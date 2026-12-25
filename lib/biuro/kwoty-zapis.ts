@@ -11,7 +11,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { readAllById } from '@/lib/pagination/keyset';
+import { POSTGREST_MAX_ROWS, readAllById } from '@/lib/pagination/keyset';
 
 /** Rodzaje z CHECK w 00245. Podatek dochodowy i VAT liczy biuro w swoim programie. */
 export const RODZAJE_KWOT = ['zus_spoleczne', 'zdrowotna'] as const;
@@ -227,20 +227,21 @@ export async function czytajWyslaneMiesiace(
   przed: string,
 ): Promise<{ ok: true; miesiace: BiuroKwotaRow[][] } | Odmowa> {
   try {
-    const wiersze = await readAllById<BiuroKwotaRow>('wcześniejsze miesiące', (afterId, limit) => {
-      let q = client
-        .from('biuro_kwoty')
-        .select('*')
-        .eq('tenant_id', tenantId)
-        .gte('miesiac', `${od}-01`)
-        .lt('miesiac', `${przed}-01`)
-        .not('wyslano_o', 'is', null);
-      if (afterId) q = q.gt('id', afterId);
-      return q.order('id', { ascending: true }).limit(limit);
-    });
-    if (!wiersze.every(poprawnaKwota)) throw new Error('wiersz poza kształtem z 00245');
+    // Jedno zapytanie, nie strony: poprawka wysłana między stronami dałaby połowę wersji, czyli za małą kwotę.
+    const { data, error } = await client
+      .from('biuro_kwoty')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .gte('miesiac', `${od}-01`)
+      .lt('miesiac', `${przed}-01`)
+      .not('wyslano_o', 'is', null)
+      .limit(POSTGREST_MAX_ROWS);
+    if (error) return odmowa('wcześniejsze miesiące', error);
+    if (!Array.isArray(data) || !data.every(poprawnaKwota)) throw new Error('wiersz poza kształtem z 00245');
+    // Rok jednej firmy to kilkadziesiąt wierszy; pełna odpowiedź mogłaby być ucięta.
+    if (data.length >= POSTGREST_MAX_ROWS) throw new Error('za dużo wersji kwot na jedno zapytanie');
     const miesiace = new Map<string, BiuroKwotaRow[]>();
-    for (const w of wiersze) {
+    for (const w of data) {
       const dotad = miesiace.get(w.miesiac) ?? [];
       const wersja = dotad[0]?.wersja ?? 0;
       if (w.wersja > wersja) miesiace.set(w.miesiac, [w]);

@@ -120,6 +120,11 @@ export function usePrzewijanie() {
   const okno = useRef<ScrollViewInstance>(null);
   const tresc = useRef<ViewInstance>(null);
   const pasek = useHeaderHeight();
+  /** Dokąd lista jest przewinięta; `null`: jeszcze nikt jej nie ruszył. */
+  const przewiniecie = useRef<number | null>(null);
+  // iOS: z rozwiniętym dużym tytułem pasek jest najwyższy i o tyle nad treścią zaczyna się lista.
+  const [pelnyPasek, setPelnyPasek] = useState(pasek);
+  if (pasek > pelnyPasek) setPelnyPasek(pasek);
   const bezRuchu = useReducedMotion();
   // iOS: ujemne przesunięcie (sam początek listy pod paskiem) przechodzi tylko ze `scrollToOverflowEnabled`. Na stałe
   // ta opcja psuje chowanie klawiatury: lista zostaje przewinięta za koniec, z pustym miejscem. Stąd włączenie na chwilę.
@@ -144,7 +149,18 @@ export function usePrzewijanie() {
       });
     });
   };
-  return { lista: { scrollViewRef: okno, innerViewRef: tresc, scrollToOverflowEnabled: zaPoczatek !== null }, przewinDo };
+  /** Sam początek listy, z rozwiniętym dużym tytułem: treść ekranu zmienia się na inną (Z-139, inny miesiąc). */
+  const naPoczatek = () => {
+    // Lista na początku zostaje: świeżo otwarta zakładka nie zna jeszcze wysokości paska i tytuł by się zwinął.
+    const poczatek = Platform.OS === 'ios' ? -pelnyPasek : 0;
+    if (przewiniecie.current === null || przewiniecie.current <= poczatek + 1) return;
+    if (Platform.OS === 'ios') setZaPoczatek(poczatek);
+    else okno.current?.scrollTo({ y: poczatek, animated: !bezRuchu });
+  };
+  const onScroll = (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+    przewiniecie.current = e.nativeEvent.contentOffset.y;
+  };
+  return { naPoczatek, lista: { onScroll, scrollViewRef: okno, innerViewRef: tresc, scrollToOverflowEnabled: zaPoczatek !== null }, przewinDo };
 }
 
 type SekcjaProps = {

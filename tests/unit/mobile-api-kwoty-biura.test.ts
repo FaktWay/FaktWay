@@ -516,20 +516,30 @@ describe('wcześniejsze miesiące (Z-139)', () => {
     expect((await ekran()).status).toBe('Składki zapłacone');
   });
 
+  it('poprawka wysłana w trakcie odczytu nie daje połowy miesiąca: lista to jedno zapytanie, a pełna odpowiedź to 503', async () => {
+    kwoty = [...LISTOPAD, ...PAZDZIERNIK_V2];
+    await wyslane();
+    // Kwoty pokazanego miesiąca i lista.
+    expect(wywolania.filter((w) => w === 'biuro_kwoty')).toHaveLength(2);
+    kwoty = [...LISTOPAD, ...Array.from({ length: 500 }, (_, i) => miesiac('2026-10', i + 1, [1, 1])).flat()];
+    expect((await pobierz('pracownik')).status).toBe(503);
+  });
+
   it('niezapłacone wrzesień i październik są oba, od najstarszego; zapłacony, zerowy i miesiąc u góry nie', async () => {
     kwoty = [
       ...miesiac('2026-11', 1, [1, 1]),
       ...PAZDZIERNIK_V2,
       // Zapłacona część miesiąca nie wchodzi do kwoty, a termin jest najbliższy z niezapłaconych.
       ...miesiac('2026-09', 1, [50_000, 43_258], { termin: '2026-10-20' }).map((k, i) => (i === 0 ? { ...k, zaplacono_o: ZAPLACONO, termin: '2026-10-10' } : k)),
+      ...miesiac('2026-06', 1, [1, 2], { termin: '2026-07-20' }).map((k, i) => (i === 0 ? { ...k, termin: '2026-07-22' } : k)),
       // Nowa wersja z tą samą kwotą ma przeniesioną zapłatę, a stara wersja bez zapłaty się nie liczy.
       ...miesiac('2026-08', 1, [7, 7]), ...miesiac('2026-08', 2, [9, 9], { zaplacono_o: ZAPLACONO }),
       ...miesiac('2026-07', 1, [0, 0]),
     ];
-    expect((await lista())?.map((m) => [m.miesiac, m.doZaplatyGr, m.termin])).toEqual([['2026-09', 43_258, '2026-10-20'], ['2026-10', 180_000, '2026-11-20']]);
+    expect((await lista())?.map((m) => [m.miesiac, m.doZaplatyGr, m.termin])).toEqual([['2026-06', 3, '2026-07-20'], ['2026-09', 43_258, '2026-10-20'], ['2026-10', 180_000, '2026-11-20']]);
     // Otwarty październik: wcześniejszy od niego jest już tylko wrzesień.
-    expect((await lista('owner', '?miesiac=2026-10'))?.map((m) => m.miesiac)).toEqual(['2026-09']);
-    expect(await lista('owner', '?miesiac=2026-09')).toBeUndefined();
+    expect((await lista('owner', '?miesiac=2026-10'))?.map((m) => m.miesiac)).toEqual(['2026-06', '2026-09']);
+    expect(await lista('owner', '?miesiac=2026-06')).toBeUndefined();
   });
 
   it('miesiąc starszy niż 12 ostatnich nie wchodzi: lista kończy się tam, gdzie menu aplikacji', async () => {
@@ -546,7 +556,9 @@ describe('wcześniejsze miesiące (Z-139)', () => {
   it('wersji zatwierdzonej i niewysłanej nie ma na liście, także gdy pyta pracownik biura, który w bazie widzi wszystkie', async () => {
     kwoty = [
       ...LISTOPAD,
-      ...miesiac('2026-10', 1, [100, 200], { termin: '2026-11-20' }), ...miesiac('2026-10', 2, [777, 888], { wyslano_o: null }),
+      // Pracownik biura widzi też wersję zastąpioną nowszą: liczy się ostatnia wysłana.
+      ...miesiac('2026-10', 1, [5, 6], { termin: '2026-11-20' }), ...miesiac('2026-10', 3, [777, 888], { wyslano_o: null }),
+      ...miesiac('2026-10', 2, [100, 200], { termin: '2026-11-20' }),
       ...miesiac('2026-09', 1, [555, 666], { wyslano_o: null }),
     ];
     for (const kto of ['owner', 'pracownik'] as const) {
@@ -576,6 +588,7 @@ describe('wcześniejsze miesiące (Z-139)', () => {
     rodzaj = 'spolka';
     expect(await wyslane()).not.toHaveProperty('wczesniejsze');
     biura = [];
+    kwoty.push(...miesiac('2026-11', 2, [77, 88]));
     expect(await (await pobierz()).text()).not.toMatch(/wczesniejsz/);
   });
 });

@@ -21,13 +21,16 @@ type Props = {
 export function KartyTerminow({ dzis, terminy, onPress }: Props) {
   const stylKarty = useStylKarty();
   // Przy dużym tekście kwota obok nazwy wychodziła poza ekran, więc stoi pod nią.
-  const pionowo = useWindowDimensions().fontScale >= SKALA_PIONOWA;
+  const { fontScale, width } = useWindowDimensions();
+  const pionowo = fontScale >= SKALA_PIONOWA;
+  // Dłuższa nazwa („Składki za październik 2026”) zawija się na szerokość ekranu, zamiast z niego wychodzić (Z-139).
+  const najszersza = pionowo ? { maxWidth: width - 2 * MARGINES } : null;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.terminy}>
       {terminy.map(({ termin, pozycje }) => (
         // Sam termin nie wystarcza: wcześniejszy miesiąc (Z-139) może mieć taki sam.
         <View key={`${termin}-${pozycje[0]?.klucz}`} style={styles.grupa}>
-          <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={styles.kiedy}>
+          <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={[styles.kiedy, najszersza]}>
             {`${dataKrotka(termin)}, ${kiedyTermin(dzis, termin)}`}
           </Tekst>
           <View style={styles.platnosci}>
@@ -37,7 +40,7 @@ export function KartyTerminow({ dzis, terminy, onPress }: Props) {
                 onPress={() => onPress(p.klucz)}
                 accessibilityRole="button"
                 accessibilityLabel={`${p.nazwa}, ${kwota(p.kwotaGr)}, termin ${dataKrotka(termin)}`}
-                style={[styles.platnosc, pionowo ? styles.platnoscPionowa : null, stylKarty]}>
+                style={[styles.platnosc, pionowo ? styles.platnoscPionowa : null, najszersza, stylKarty]}>
                 <Tekst styl="callout">{p.nazwa}</Tekst>
                 <Tekst styl="callout" waga="semibold" cyfry>
                   {kwota(p.kwotaGr)}

@@ -13,6 +13,7 @@ import {
   drogaVat,
   miesiacDoDopytania,
   miesiaceKwot,
+  miesiacPoLinku,
   nadchodzaceBiura,
   nazwaZBiurem,
   poOdmowieZaplaty,
@@ -163,6 +164,16 @@ describe('kwota poprawiona bez oznaczonej zapłaty (Z-139)', () => {
     expect(zdania({ zaplaconoO: '2026-12-15T10:00:00Z' })?.[1]).toBe('Jeśli z banku wyszedł też przelew na wcześniejszą kwotę, o zwrot zapytaj biuro.');
   });
 
+  it('obie kwoty oznaczone jako zapłacone, a obecną wysłano drugi raz: dzień zapłaty zamiast pytania o przelew', () => {
+    expect(zdania({ zaplaconoO: '2026-12-15T10:00:00Z', wczesniejsza: { ...wczesniejsza, zaplaconoO: '2026-12-11T10:00:00Z' } })).toEqual([
+      'Poprzednia: 1122,74 zł, zapłacona 11 grudnia 2026', 'Biuro zmieniło tę kwotę. O dopłatę albo zwrot zapytaj biuro.',
+    ]);
+  });
+
+  it('zmiana na 0 zł mówi tylko o zwrocie', () => {
+    expect(zdania({ kwotaGr: 0 })?.[1]).toBe('Jeśli z banku wyszedł już przelew za tę składkę, o zwrot zapytaj biuro.');
+  });
+
   it('po zapłaconej kwocie biuro wysłało dwie następne: widać zapłaconą i zmianę ostatniej', () => {
     expect(zdania({ poprzednia: { kwotaGr: 100_000, zaplaconoO: '2026-12-08T10:00:00Z' } })).toEqual([
       'Poprzednia: 1000,00 zł, zapłacona 8 grudnia 2026', 'Biuro zmieniło tę kwotę z 1122,74 zł na 1222,74 zł. O dopłatę albo zwrot zapytaj biuro.',
@@ -225,6 +236,37 @@ describe('wcześniejsze miesiące (Z-139)', () => {
     expect(widokKwot({ stan: 'blad', blad: 'Awaria.' }, null, undefined, DZIS)).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
     const w = widokKwot(gotowe(wyslane(ZAPLACONE, { wczesniejsze: TRZY }), 'Awaria.'), null, undefined, DZIS);
     expect(w).toMatchObject({ rodzaj: 'kwoty', blad: 'Awaria.', wczesniejsze: [{}, {}, {}] });
+  });
+
+  it('termin mija dopiero dzień po nim', () => {
+    const opis = (dzis: string) => kwoty(wyslane(ZAPLACONE, { wczesniejsze: [m('2026-10', '2026-12-31')] }), dzis).wczesniejsze[0]?.opis;
+    expect([opis('2026-12-31'), opis('2027-01-01')]).toEqual(['Termin 31 grudnia', 'Termin minął 31 grudnia']);
+  });
+
+  it('otwarty i zapłacony wcześniejszy miesiąc mówi, który jest zapłacony: późniejszy może czekać', () => {
+    expect(widokKwot(gotowe(wyslane()), gotowe(wyslane(ZAPLACONE, { miesiac: '2026-09' })), '2026-09', DZIS)).toMatchObject({ status: 'Składki za wrzesień 2026 zapłacone' });
+  });
+
+  it('wejście z Pulpitu: karta otwiera swój miesiąc, zwykłe wejście ostatni, a po zmianie firmy stare dotknięcie się nie liczy', () => {
+    const karta = { miesiac: '2026-09', firma: 'A', klik: '1' };
+    let o = miesiacPoLinku(null, {}, 'A');
+    const wejdz = (link: Parameters<typeof miesiacPoLinku>[1], firma = 'A') => (o = miesiacPoLinku(o, link, firma)).miesiac;
+    expect(wejdz(karta)).toBe('2026-09');
+    // Karta bieżących kwot albo „Ten miesiąc” po karcie września, dwa razy.
+    expect(wejdz({ firma: 'A', klik: '2' })).toBeUndefined();
+    expect(wejdz({ firma: 'A', klik: '3' })).toBeUndefined();
+    // Router po nowych parametrach przywraca stare: spóźnione dotknięcie września niczego nie zmienia.
+    expect(wejdz(karta)).toBeUndefined();
+    expect(wejdz({ ...karta, klik: '4' })).toBe('2026-09');
+    // Miesiąc z menu zostaje przy ponownym rysowaniu i po powrocie bez parametrów (sam pasek zakładek).
+    o = { ...o, miesiac: '2026-07' };
+    expect(miesiacPoLinku(o, { ...karta, klik: '4' }, 'A')).toBe(o);
+    expect(wejdz({})).toBe('2026-07');
+    // Ta sama karta drugi raz otwiera znów swój miesiąc.
+    expect(wejdz({ ...karta, klik: '5' })).toBe('2026-09');
+    expect([wejdz({ ...karta, klik: '5' }, 'B'), wejdz({ ...karta, klik: '5' }, 'A')]).toEqual([undefined, undefined]);
+    // Zakładka otwarta pierwszy raz właśnie kartą.
+    expect(miesiacPoLinku(null, karta, 'A').miesiac).toBe('2026-09');
   });
 
   it('miesiąc z listy otwiera się z jego własnej odpowiedzi', () => {

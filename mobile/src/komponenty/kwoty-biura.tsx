@@ -5,11 +5,11 @@
  */
 import * as Haptics from 'expo-haptics';
 import { Stack, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Share, StyleSheet, View } from 'react-native';
 
 import { KartyTerminow } from '@/komponenty/karty-terminow';
-import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
+import { EkranListy, Sekcja, usePrzewijanie, Wiersz } from '@/komponenty/lista';
 import { otworzStrone } from '@/komponenty/na-stronie';
 import { NaglowekKwoty } from '@/komponenty/naglowek';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
@@ -31,13 +31,22 @@ import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 /** Bez `bez-biura`: tę firmę obsługuje dotychczasowy ekran. */
 export type WidokBiura = Exclude<WidokKwot, { rodzaj: 'bez-biura' }>;
 
-type PropsEkranu = { widok: WidokBiura; odswiez: () => Promise<void>; miesiac: string | undefined; onMiesiac: (m: string) => void };
+type PropsEkranu = { widok: WidokBiura; odswiez: () => Promise<void>; miesiac: string | undefined; onMiesiac: (m: string) => void; klik: string | undefined };
 
 /** „Ten miesiąc” firmy z biurem oraz miesiąca, za który kwoty wysłało biuro, którego firma już nie ma. */
-export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkranu) {
+export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac, klik }: PropsEkranu) {
   const pasek = useKoloryPaska(true);
   const { dzis } = useStanFaktur();
   const modul = useModulKsiegowosci();
+  const { lista, naPoczatek } = usePrzewijanie();
+  const naPoczatekTeraz = useEffectEvent(naPoczatek);
+  const pierwszyKlik = useRef(klik);
+  // Dotknięcie na Pulpicie zmienia miesiąc w otwartej zakładce, która mogła być przewinięta.
+  useEffect(() => {
+    if (klik === pierwszyKlik.current) return;
+    pierwszyKlik.current = klik;
+    naPoczatekTeraz();
+  }, [klik]);
   const otwarty = 'miesiac' in widok ? widok.miesiac : miesiac;
 
   // Spółka nie ma tu kwot za żaden miesiąc, więc nie ma czego wybierać.
@@ -58,7 +67,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
     return (
       <>
         {menu}
-        <EkranListy gradient>
+        <EkranListy {...lista} gradient>
           {widok.rodzaj === 'blad' ? (
             <BladKwot zdanie={widok.zdanie} odswiez={odswiez} />
           ) : (
@@ -75,8 +84,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
   return (
     <>
       {menu}
-      {/* Klucz: miesiąc otwarty z „Wcześniejszych miesięcy” (nisko na liście) zaczyna się od góry. */}
-      <EkranListy key={otwarty} gradient onOdswiez={async () => void (await Promise.all([odswiez(), modul.odswiez()]))}>
+      <EkranListy {...lista} gradient onOdswiez={async () => void (await Promise.all([odswiez(), modul.odswiez()]))}>
         {widok.rodzaj === 'kwoty' ? (
           <>
             <NaglowekKwoty podpis={`Rozliczenie za ${nazwaMiesiaca(widok.miesiac)}`} wartosc={kwota(widok.sumaGr)} styl="title1" status={widok.status} statusKolor={widok.statusKolor} />
@@ -103,7 +111,11 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
                     podtytul={m.opis}
                     wartosc={kwota(m.kwotaGr)}
                     strzalka
-                    onPress={() => onMiesiac(m.miesiac)}
+                    onPress={() => {
+                      // Lista stoi nisko, a wybrany miesiąc czyta się od góry.
+                      naPoczatek();
+                      onMiesiac(m.miesiac);
+                    }}
                     etykietaDostepnosci={`${m.tytul}, do zapłaty ${kwota(m.kwotaGr)}. ${m.opis.replace(/\.$/, '')}. Dotknij, żeby otworzyć ten miesiąc.`}
                   />
                 ))}
@@ -191,9 +203,8 @@ function ZmianaKwoty({ zmiana }: { zmiana: NonNullable<Skladka['zmiana']> }) {
 export function NadchodzaceOdBiura({ widok, odswiez, firma }: { widok: WidokBiura; odswiez: () => Promise<void>; firma: string | undefined }) {
   const router = useRouter();
   const { dzis } = useStanFaktur();
-  const otworz = () => router.push('/ksiegowosc');
-  // `klik` odróżnia drugie dotknięcie tej samej karty: zakładka jest już otwarta, może na innym miesiącu.
-  const otworzMiesiac = (miesiac: string) => router.push({ pathname: '/ksiegowosc', params: { miesiac, firma, klik: String(Date.now()) } });
+  // Zakładka jest już otwarta, może na innym miesiącu: `miesiacPoLinku` ustawia go przy każdym dotknięciu.
+  const otworz = (miesiac?: string) => router.push({ pathname: '/ksiegowosc', params: { ...(miesiac && { miesiac }), firma, klik: String(Date.now()) } });
   if (widok.rodzaj === 'ladowanie') return null;
   if (widok.rodzaj === 'blad') {
     // Bez tego wiersza brak sekcji znaczyłby „nic do zapłaty”.
@@ -208,22 +219,18 @@ export function NadchodzaceOdBiura({ widok, odswiez, firma }: { widok: WidokBiur
   const nieOdswiezono = widok.blad ? `Nie udało się odświeżyć: ${widok.blad}` : '';
   if (n.rodzaj === 'terminy') {
     return (
-      <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: otworz }} stopka={[n.zdanie, nieOdswiezono].filter(Boolean).join(' ') || undefined} bezKarty>
+      <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => otworz() }} stopka={[n.zdanie, nieOdswiezono].filter(Boolean).join(' ') || undefined} bezKarty>
         <KartyTerminow
           dzis={dzis}
           terminy={n.terminy.map((t) => ({ termin: t.termin, pozycje: t.pozycje.map((p) => ({ klucz: p.rodzaj, nazwa: p.nazwa, kwotaGr: p.kwotaGr })) }))}
-          onPress={(klucz) => {
-            const miesiac = n.terminy.flatMap((t) => t.pozycje).find((p) => p.rodzaj === klucz)?.miesiac;
-            if (miesiac) otworzMiesiac(miesiac);
-            else otworz();
-          }}
+          onPress={(klucz) => otworz(n.terminy.flatMap((t) => t.pozycje).find((p) => p.rodzaj === klucz)?.miesiac)}
         />
       </Sekcja>
     );
   }
   return (
     <Sekcja naglowek="Nadchodzące" stopka={nieOdswiezono || undefined}>
-      <Wiersz tytul={n.tytul} podtytul={n.opis} strzalka onPress={otworz} />
+      <Wiersz tytul={n.tytul} podtytul={n.opis} strzalka onPress={() => otworz()} />
     </Sekcja>
   );
 }
