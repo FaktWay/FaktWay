@@ -42,6 +42,9 @@ export const PYTANIA_FIRM: Readonly<Record<number, readonly WzorPytania[]>> = {
   41: [przelew(90_000, 'Jan Przykładowy')],
 };
 
+/** Auta wpisane przez biuro (Z-137): te same nazwy, które firma ma w pytaniu, a w pozostałych firmach żadnych. */
+export const autaFirmy = (nr: number): string[] => (PYTANIA_FIRM[nr] ?? []).flatMap((p) => (p.rodzaj === 'expense.vehicle' ? p.pojazdy : []));
+
 export type PytanieDemo =
   | { rodzaj: 'expense.review'; kosztId: string; pewnosc: number }
   | { rodzaj: 'expense.rule'; dostawcaNip: string }
@@ -95,7 +98,7 @@ function doKlienta(p: Extract<PytanieDemo, { rodzaj: 'expense.vehicle' | 'paymen
 }
 
 /**
- * Włącza rodzaje pytań i zadaje je. `zestawy` w kolejności `FIRMY_DEMO`, już po zapisie kosztów i po usunięciu
+ * Wpisuje auta, włącza rodzaje pytań i zadaje je. `zestawy` w kolejności `FIRMY_DEMO`, już po zapisie kosztów i po usunięciu
  * starych kart. Powiadomienie dostaje tylko firma z kontem klienta.
  */
 export async function zadajPytania(
@@ -105,6 +108,11 @@ export async function zadajPytania(
 ): Promise<void> {
   const db = admin as unknown as FloDbClient;
   await poKilka(FIRMY.flatMap((tenantId) => RODZAJE.map((r) => ({ tenantId, ...r }))), (r) => setKindForTenant(r, db));
+  // Każdej firmie, bo na pokazie ktoś mógł zmienić nazwy. Prosto do tabeli: skrypt nie ma sesji pracownika biura.
+  await poKilka(FIRMY_DEMO, async (f) => {
+    const { error } = await admin.from('biuro_klienci').update({ auta: autaFirmy(FIRMY_DEMO.indexOf(f)) }).eq('tenant_id', f.id);
+    if (error) throw new Error(`Zapis aut firmy „${f.nazwa}”: ${error.message}`);
+  });
 
   await poKilka(zestawy.map((z, nr) => ({ ...z, nr })).filter((z) => z.pytania.length > 0), async ({ nr, koszty, pytania }) => {
     const { id: tenantId, nazwa } = FIRMY_DEMO[nr]!;

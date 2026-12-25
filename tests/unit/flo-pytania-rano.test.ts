@@ -169,6 +169,7 @@ function przebieg(kiedy: Date, zmiany: Partial<FloTickSources> = {}): Promise<Fl
     expenseMissing: braki,
     invoiceMissing: { readIssuedInvoices: async () => [], readGlobalKill: async () => false },
     onboarding: { readAccount: async () => null, readGlobalKill: async () => false },
+    pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }),
     powiadomOPytaniach: productionTickSources().powiadomOPytaniach,
     ...zmiany,
   });

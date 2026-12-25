@@ -35,7 +35,7 @@ import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/scripts/demo/biuro-demo-dane';
 import { dokumentyFirmy } from '@/scripts/demo/biuro-demo-dokumenty';
-import { PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
+import { autaFirmy, PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
@@ -189,6 +189,17 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     const wyjscie = JSON.stringify(wypisane);
     expect(wyjscie).toContain(KLIENT_EMAIL);
     for (const haslo of Object.values(HASLA)) expect(wyjscie).not.toContain(haslo);
+  });
+
+  it('cztery firmy mają wpisane auta (Z-137), a zmienione na pokazie wracają po ponownym uruchomieniu', async () => {
+    const auta = async () => new Map((await wiersze<{ tenant_id: string; auta: string[] }>('biuro_klienci', 'tenant_id, auta')).map((w) => [w.tenant_id, w.auta]));
+    const wpisane = new Map(FIRMY.map((f, nr) => [f, autaFirmy(nr)]));
+    expect([...wpisane.values()].filter((a) => a.length > 1)).toHaveLength(4);
+    expect(await auta()).toEqual(wpisane);
+    for (const tenant_id of [KLIENT, SPOLKA]) expect((await admin.from('biuro_klienci').update({ auta: ['Inne'] }).eq('tenant_id', tenant_id)).error).toBeNull();
+    await uruchom([]);
+    expect(await auta()).toEqual(wpisane);
+    expect(await stany()).toEqual(STANY);
   });
 
   it('konto klienta jest właścicielem tylko tej jednej firmy', async () => {

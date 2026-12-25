@@ -125,6 +125,8 @@ describe('najwyżej 5 otwartych pytań o przelew i auto w firmie (Z-135)', () =>
     expect(wolajacy.sort()).toEqual([
       // „Bank” mówi, ile przelewów zostało, a po odpowiedzi ten sam plik pokazuje je jeszcze raz (`wyciag-bez-dokumentu.test.ts`).
       'app/actions/bank-statement.ts',
+      // Poranna reguła o autach: przy `limit` przestaje pytać i wraca następnego dnia (`flo-pytania-o-auto.test.ts`).
+      'lib/flo/functions/expense-vehicle-producer.ts',
       'lib/flo/functions/pytanie-klienta.ts',
       // Każdy wynik inny niż `created` i `updated` kończy skrypt błędem.
       'scripts/demo/biuro-demo-pytania.ts',
@@ -273,7 +275,7 @@ describe('pytanie, którego zapis odpowiedzi przerwano, i karta nie do odpowiedz
     expect(await zapytajKlienta(TENANT, [PRZELEW])).toEqual([{ status: 'in_progress', id: karta.id }]);
     expect(karty()).toHaveLength(1);
 
-    const puste = { listTenantIds: async () => [], powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }) } as unknown as FloTickSources;
+    const puste = { listTenantIds: async () => [], pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }), powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }) } as unknown as FloTickSources;
     await runFloTick(undefined, NOW, db.client, puste);
     expect(karty()[0]).toMatchObject({ status: 'open', approved_at: null, approved_by: null });
     const [wrocila] = await listOpen(TENANT);
