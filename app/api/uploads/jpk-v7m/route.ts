@@ -21,6 +21,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 const ROUTE = '/api/uploads/jpk-v7m';
+const ZAPIS = 'zapis wyniku';
 
 /** Pole `zapisz`: odpowiedzi biura. Liczb tu nie ma, a dopisane w żądaniu odpadają. */
 const potwierdzeniaSchema = z.object({
@@ -67,7 +68,6 @@ export async function POST(req: Request): Promise<Response> {
   if (!headers.ok) return refused(headers);
 
   let etap = 'dostęp';
-  let zapis = false;
   try {
     const adres = new URL(req.url).searchParams;
     const auth = await authorizeBiuroUpload(adres.get('tenantId') ?? '');
@@ -89,9 +89,8 @@ export async function POST(req: Request): Promise<Response> {
       const file = body.form.get('plik');
       if (!(file instanceof File)) return uploadJson({ success: false, error: 'Brak pliku' }, 400);
       const pole = body.form.get('zapisz');
-      zapis = pole !== null;
       const potwierdzenia = typeof pole === 'string' ? odczytajPotwierdzenia(pole) : null;
-      if (zapis && !potwierdzenia?.success) return uploadJson({ success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' }, 400);
+      if (pole !== null && !potwierdzenia?.success) return uploadJson({ success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' }, 400);
       const odczyt = await odczytajPlikJpk(file);
       if (!odczyt.ok) return uploadJson({ success: false, error: odczyt.komunikat }, odczyt.status);
 
@@ -99,7 +98,7 @@ export async function POST(req: Request): Promise<Response> {
       const wynik = await porownajPlikFirmy(auth.ctx, miesiac, odczyt.plik);
       if (!wynik.ok) return uploadJson({ success: false, error: wynik.komunikat }, wynik.status);
       if (potwierdzenia?.success) {
-        etap = 'zapis wyniku';
+        etap = ZAPIS;
         const zapisano = await zapiszKontroleJpk(auth.ctx.client, auth.ctx.tenantId, miesiac, {
           ocena: ocenJpk(wynik.dopasowanie, potwierdzenia.data), fakturMiesiaca: wynik.fakturMiesiaca, plikSha256: odczyt.sha256,
         });
@@ -112,7 +111,7 @@ export async function POST(req: Request): Promise<Response> {
   } catch (error) {
     await refund?.();
     Sentry.captureException(new Error(`Kontrola JPK, ${etap}: ${error instanceof Error ? error.name : 'nieznany błąd'}`), { tags: { route: ROUTE } });
-    const error500 = zapis ? 'Nie udało się zapisać wyniku. Spróbuj ponownie za chwilę.' : 'Nie udało się porównać pliku z fakturami z KSeF. Spróbuj ponownie za chwilę.';
+    const error500 = etap === ZAPIS ? 'Nie udało się zapisać wyniku. Spróbuj ponownie za chwilę.' : 'Nie udało się porównać pliku z fakturami z KSeF. Spróbuj ponownie za chwilę.';
     return uploadJson({ success: false, error: error500 }, 500);
   }
 }

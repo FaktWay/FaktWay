@@ -70,7 +70,10 @@ function ustawBaze({ klienci = [T], biura = ['biuro-1'], faktury = [faktura], ni
         return { eq: async () => (bladDostepu ? { data: null, error: { message: 'awaria' } } : { data: klienci.map((tenant_id) => ({ tenant_id, biuro_id: 'biuro-1', rodzaj: 'spolka' })), error: null }) };
       }
       zapisy(nazwa, argumenty);
-      return Promise.resolve({ data: null, error: bladZapisu ?? null });
+      // Ten sam warunek co więz `biuro_kontrole_jpk_liczby_check` (00274): suma, która się nie zgadza, to błąd bazy.
+      const a = argumenty as Record<string, number>;
+      const suma = a.p_zgodnych! + a.p_bledow! + a.p_niezgodnych_kwot! + a.p_do_sprawdzenia! + a.p_informacji!;
+      return Promise.resolve({ data: null, error: bladZapisu ?? (suma === a.p_faktur ? null : { code: '23514', message: 'liczby_check' }) });
     },
     from: (tabela: string) => {
       odczyty.push(tabela);
@@ -306,6 +309,25 @@ describe('zapis wyniku (Z-037)', () => {
     expect(liczby.tejSamejKwoty).toBe(1);
   });
 
+  describe.each(['spolka', 'dzialalnosc'])('liczby sumują się do liczby faktur, %s', (rodzaj) => {
+    // Zgodna, brak w pliku, inna kwota (wiersz z pliku ma 238,02 zł VAT), nieznana treść i zakup spoza pliku.
+    const inna: Row = { ...pelna, vat_total: '1.00' };
+    const nieznana: Row = { ...brakujaca, id: '00000000-0000-4000-8000-000000000012', ksef_number: '1234567890-20261104-0100001AF603-B3', fa3_data: null };
+    const zakup: Row = {
+      ...pelna, id: '00000000-0000-4000-8000-000000000013', direction: 'incoming', ksef_number: '9480000096-20261105-0100001AF604-B4', seller_nip: '9480000096', buyer_nip: '1234567890',
+    };
+    it.each<[string, typeof PELNE]>([
+      ['bez potwierdzeń', { ...PELNE, spolka: false, sprzedaz: false, zakupy: false }], ['z potwierdzeniami', PELNE], ['z wyjątkiem', { ...PELNE, wyjatki: [NUMER] }],
+    ])('%s', async (_opis, odpowiedzi) => {
+      for (const pierwsza of [pelna, inna]) {
+        zapisy.mockReset();
+        ustawBaze({ faktury: [pierwsza, brakujaca, nieznana, zakup], rodzaj });
+        expect((await wyslij(PLIK, { zapisz: zapisz(odpowiedzi) })).status).toBe(200);
+        expect(zapisy.mock.calls[0]![1]).toMatchObject({ p_faktur: 4, p_tryb: rodzaj === 'spolka' ? 'ocena' : 'dopasowanie' });
+      }
+    });
+  });
+
   it.each<[string, string]>([['nie JSON', 'x'], ['brak odpowiedzi', '{}'], ['zły typ', zapisz({ ...PELNE, spolka: 'tak' })], ['puste pole', '']])('%s w polu odpowiedzi: odmowa bez zapisu i bez odczytu faktur', async (_opis, pole) => {
     expect(await wyslij(PLIK, { zapisz: pole })).toMatchObject({ status: 400, body: { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' } });
     expect(zapisy).not.toHaveBeenCalled();
@@ -324,5 +346,9 @@ describe('zapis wyniku (Z-037)', () => {
     ustawBaze({ bladZapisu: { code: '08006', message: `awaria ${NUMER}` } });
     expect(await wyslij(PLIK, { zapisz: zapisz() })).toMatchObject({ status: 500, body: { error: 'Nie udało się zapisać wyniku. Spróbuj ponownie za chwilę.' } });
     expect(String(m.sentry.mock.calls[0]![0])).toBe('Error: Kontrola JPK, zapis wyniku: Error');
+    // Awaria przed zapisem mówi o porównaniu, nie o zapisie.
+    ustawBaze({ bladFaktur: 'awaria' });
+    expect(await wyslij(PLIK, { zapisz: zapisz() })).toMatchObject({ status: 500, body: { error: 'Nie udało się porównać pliku z fakturami z KSeF. Spróbuj ponownie za chwilę.' } });
+    expect(zapisy).toHaveBeenCalledTimes(2);
   });
 });
