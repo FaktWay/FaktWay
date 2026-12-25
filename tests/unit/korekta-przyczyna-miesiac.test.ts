@@ -232,7 +232,7 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
 
   it('zapytanie o korekty firmy bierze dokładnie te dokumenty, które program uznaje za korektę, przy każdym rodzaju i typie', async () => {
     for (const kind of ['regular', 'correction', 'advance', 'final', null]) {
-      for (const type of ['VAT', 'UPR', 'KOR', 'kor', 'KOR_ZAL', 'Kor_Zal', 'KOR_ROZ', 'ZAL', 'ROZ', null]) {
+      for (const type of ['VAT', 'UPR', 'KOR', 'kor', 'KOR ', 'KOR_ZAL', 'KOR_ROZ', 'KOR_INNA', 'ZAL', 'ROZ', null]) {
         // Dokument z 2028 r. ze sporną odpowiedzią: w odczycie 2027 r. widać go tylko wtedy, gdy zapytanie o korekty go zwróciło.
         const k = korekta('kor-1', '2028-02-10', -1_000, 'fv-1', 'nowa_okolicznosc', { invoice_kind: kind, invoice_type: type, sale_date: '2028-02-10' });
         const b: Baza = { faktury: [faktura('fv-1', '2027-01-15', 10_000), k], odpowiedzi: [odp('kor-1', { przyczyna: 'blad_rachunkowy' })] };

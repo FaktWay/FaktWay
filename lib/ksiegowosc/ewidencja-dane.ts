@@ -305,12 +305,12 @@ interface WierszPozycji {
 const doGroszy = (zl: number | string | null | undefined) => Math.round(Number(zl ?? 0) * 100);
 
 /**
- * Korekta w kolumnach `invoices`: jedno źródło dla `rodzajFaktury` i dla zapytania o korekty firmy (`WARUNEK_KOREKTY`), oba bez względu na
- * wielkość liter. Innych typów korekty nie ma: `InvoiceType` w `types/invoice.ts`, a import zapisuje VAT, KOR, ZAL albo ROZ.
+ * Korekta w kolumnach `invoices`: jedno źródło dla `rodzajFaktury` i dla zapytania o korekty firmy (`WARUNEK_KOREKTY`). W obu ten sam warunek:
+ * rodzaj `correction` albo typ zaczynający się od KOR, bez względu na wielkość liter.
  */
 const RODZAJ_KOREKTY = 'correction';
-const TYPY_KOREKTY = ['KOR', 'KOR_ZAL', 'KOR_ROZ'];
-const WARUNEK_KOREKTY = [`invoice_kind.eq.${RODZAJ_KOREKTY}`, ...TYPY_KOREKTY.map((t) => `invoice_type.ilike.${t}`)].join(',');
+const TYP_KOREKTY = 'KOR';
+const WARUNEK_KOREKTY = `invoice_kind.eq.${RODZAJ_KOREKTY},invoice_type.ilike.${TYP_KOREKTY}*`;
 
 /**
  * Kwoty przychodu liczy się jak w KPiR (`kpirRevenueNet`): tylko `final`
@@ -319,7 +319,7 @@ const WARUNEK_KOREKTY = [`invoice_kind.eq.${RODZAJ_KOREKTY}`, ...TYPY_KOREKTY.ma
  */
 export function rodzajFaktury(kind: string | null, type: string | null): RodzajFaktury {
   const typ = (type ?? '').toUpperCase();
-  if (kind === RODZAJ_KOREKTY || TYPY_KOREKTY.includes(typ)) return 'korekta';
+  if (kind === RODZAJ_KOREKTY || typ.startsWith(TYP_KOREKTY)) return 'korekta';
   if (kind === 'final') return 'rozliczenie';
   if (kind === 'advance' || typ === 'ZAL') return 'zaliczka';
   return 'zwykla';

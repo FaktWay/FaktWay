@@ -119,10 +119,12 @@ export function orPredicate(filters: string): (row: Row) => boolean {
       switch (op) {
         case 'eq': return text === value;
         case 'neq': return text !== value;
-        case 'ilike':
-          // Tylko całe słowo bez względu na wielkość liter; wzorców z gwiazdką atrapa nie zna.
-          if (/[*%]/.test(value)) throw new Error(`fakePostgrest: nieobsługiwane or(${filters})`);
-          return text.toLowerCase() === value.toLowerCase();
+        case 'ilike': {
+          // Początek słowa z gwiazdką na końcu (`KOR*`), bez względu na wielkość liter; innych wzorców atrapa nie zna.
+          const prefix = /^([^*%_]+)\*$/.exec(value)?.[1];
+          if (!prefix) throw new Error(`fakePostgrest: nieobsługiwane or(${filters})`);
+          return text.toLowerCase().startsWith(prefix.toLowerCase());
+        }
         case 'gt': return text > value;
         case 'gte': return text >= value;
         case 'lt': return text < value;
