@@ -40,6 +40,12 @@ describe('ile odłożyć', () => {
 });
 
 describe('karta „Odłóż na podatek” w pilotażu', () => {
+  it('policzony podatek i wstrzymany VAT: suma byłaby bez VAT, więc jest „Brak kwoty” i powód (Z-122)', () => {
+    const w = ileOdlozyc('2026-11', { ...dane([pozycja('ryczalt', 153_600)]), vatWstrzymany: 'Samochód z innego kraju UE: zakup RE-18.' });
+    expect(w).toEqual({ ok: false, miesiac: '2026-11', braki: [], vatWstrzymany: 'Samochód z innego kraju UE: zakup RE-18.' });
+    expect(odlozycProps(w)).toMatchObject({ pct: 0, lines: ['', 'Brak kwoty', 'bez szacunku'], caption: 'Samochód z innego kraju UE: zakup RE-18.' });
+  });
+
   it('udział w przychodzie, kwota, podpis z rokiem stawek', () => {
     const p = odlozycProps({ ok: true, miesiac: '2026-11', kwotaGr: 429_334, przychodGr: 1_500_000, pozycje: [], braki: [] });
     expect(p).toMatchObject({ title: 'Odłóż na podatek', subtitle: 'Szacunek za listopad 2026 z danych do dziś', pct: 29, caption: 'Według Twoich danych i stawek na 2026 r.' });
@@ -72,6 +78,8 @@ describe('karta „Odłóż na podatek” w pilotażu', () => {
     expect(bezProfilu.caption).toBe('Bez ustawień podatkowych nie liczymy szacunku.');
     const d7 = odlozycProps({ ok: false, miesiac: '2026-11', braki: ['Stawki na 2026 r. (ryczałt) czekają na sprawdzenie przez księgową.'] });
     expect(d7.caption).toBe('Szacunku jeszcze nie liczymy; powód jest w „Ten miesiąc”.');
+    // Z-122: brak to nie zero.
+    for (const p of [bezProfilu, d7]) expect(p).toMatchObject({ pct: 0, lines: ['', 'Brak kwoty', 'bez szacunku'] });
     const teksty = JSON.stringify([bezProfilu, d7]);
     expect(teksty).not.toMatch(/[—–]|Uzupełnij|Sprawdź|Zapłać/);
   });

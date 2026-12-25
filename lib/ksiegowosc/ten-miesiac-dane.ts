@@ -77,6 +77,11 @@ export type DaneMiesiaca = {
    * „tak” bez kwoty, więc nie czeka na podpis sekcji, księgi ani VAT. Przy innym etapie pola nie ma: przypomnienie zawsze je wymienia.
    */
   brakSkladekSpolecznych?: true;
+  /**
+   * Tylko dla karty „Odłóż na podatek” (Z-122): VAT bez kwoty i powód, który widzi odbiorca: ze strony VAT, a w miesiącu biura zdanie o biurze. Osobne pole,
+   * bo przy brakach wszystkich sekcji miesiąc kończy się bez pozycji VAT. Nieznanej nadwyżki tu nie ma: kwotę daje jej wpisanie.
+   */
+  vatWstrzymany?: string;
 } & (
   | {
       ok: true;
@@ -219,6 +224,8 @@ export interface OpcjeMiesiaca {
   odbiorca?: OdbiorcaKwot;
   /** Tylko `ksiegowosc-terminy` (Z-018): dokłada `vatBiura` i `brakSkladekSpolecznych` (Z-071); bez opcji wynik ich nie ma. */
   dlaPrzypomnienia?: true;
+  /** Tylko karta „Odłóż na podatek”: dokłada `vatWstrzymany`. */
+  dlaKarty?: true;
 }
 
 export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string, miesiac: string, opcje: OpcjeMiesiaca = {}): Promise<DaneMiesiaca> {
@@ -249,14 +256,14 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
   if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...zapisane };
 
-  const { d7, dlaBiura, pytanieOVat, vat, bezKsiag } = await ktoCoWidzi({ tenantId, miesiac, forma, brakPodpisu, daneVat, odbiorca: opcje.odbiorca ?? 'klient' });
-  if (bezKsiag) return { ok: false, braki: bezKsiag, ...zapisane };
+  const { d7, dlaBiura, pytanieOVat, vat, powodVat, bezKsiag } = await ktoCoWidzi({ tenantId, miesiac, forma, brakPodpisu, daneVat, odbiorca: opcje.odbiorca ?? 'klient', dlaKarty: opcje.dlaKarty });
+  if (bezKsiag) return { ok: false, braki: bezKsiag, ...zapisane, ...powodVat };
 
   const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);
-  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...zapisane, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
+  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...zapisane, ...powodVat, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
 
   const wynik = policz(vat, ksiegi.wejscie);
-  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...zapisane };
+  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...zapisane, ...powodVat };
 
   const maskowane: PozycjaMiesiaca[] = wynik.wynik.pozycje.map((poz) => {
     const brak = d7.get(poz.rodzaj);
@@ -275,6 +282,7 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     pozycje: kontrola.pozycje.map((poz) => zeSkrotem(miesiac, poz)),
     parametryWersja: skrotParametrow(miesiac, forma),
     ...zapisane,
+    ...powodVat,
     ...(opcje.dlaPrzypomnienia ? polaPrzypomnienia({ tenantId, miesiac, pytanieOVat, vat, policz: (zVat) => policz(zVat, ksiegi.wejscie) }) : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
@@ -349,7 +357,7 @@ function sekcjeMiesiaca(miesiac: string, forma: WersjaProfilu['forma']): [Rodzaj
  * Co zobaczy odbiorca: braki D7 i zasady biura przy pozycjach (`d7`) oraz VAT przed zasłonięciem (`pytanieOVat`) i po nim
  * (`vat`). `bezKsiag`: żadnej pozycji nie da się pokazać, więc miesiąc kończy się na tych brakach, bez czytania ksiąg.
  */
-async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaProfilu['forma']; brakPodpisu: BrakPodpisu; daneVat: DaneVat | null; odbiorca: OdbiorcaKwot }) {
+async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaProfilu['forma']; brakPodpisu: BrakPodpisu; daneVat: DaneVat | null; odbiorca: OdbiorcaKwot; dlaKarty?: true }) {
   const { tenantId, miesiac, odbiorca } = d;
   const sekcje = sekcjeMiesiaca(miesiac, d.forma);
   const d7 = new Map<RodzajRozliczenia, string>();
@@ -370,8 +378,9 @@ async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaP
   const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : vatBezBiura(pytanieOVat, odbiorca, brakOdBiura);
   // Powód braku VAT stoi obok zasady biura: bez niego klient nie wiedziałby, że ma coś uzupełnić.
   const brakVat = podpisane.length > 0 && vat && !vat.ok ? [vat.brak] : [];
+  const powodVat = d.dlaKarty && vat && !vat.ok && !vat.nadwyzkaNieznana ? { vatWstrzymany: vat.brak } : {};
   const bezKsiag = d7.size === sekcje.length && !vatNaEkranie(vat) ? [...new Set([...d7.values(), ...brakVat])] : null;
-  return { d7, dlaBiura, pytanieOVat, vat, bezKsiag };
+  return { d7, dlaBiura, pytanieOVat, vat, powodVat, bezKsiag };
 }
 
 /** Zapłacone rozliczenia jako płatności dla silnika (odliczenia liczą się po dniu zapłaty). */

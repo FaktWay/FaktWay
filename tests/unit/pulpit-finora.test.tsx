@@ -96,8 +96,10 @@ const NOW = new Date('2026-10-23T08:00:00Z');
  * Odwołanie D-W (02.11.2026) świadomie +1: prawdziwa firma ma w Należnościach
  * `getReceivables` (faktury, korekty i ROZ) zamiast wpływów od dziś z korektami.
  * Z-093 świadomie +1: odczyt kosztów pyta o samochody z innego kraju UE (`pojazdy_z_ue`).
+ * Z-122 świadomie +7: zakupy z zagranicy po 3 odczyty (koszty, odpowiedzi, samochody) w Finansach i w VAT oraz zwolnienie z VAT
+ * w Finansach. Bez `cache()` drugie 3 i zwolnienie to powtórki; w jednym żądaniu wychodzi +2, czego pilnuje `pulpit-jeden-odczyt`.
  */
-const READS_PULPITU = 26;
+const READS_PULPITU = 33;
 const ZWERYFIKOWANA: Proof = { verifiedAt: '2026-10-12T08:00:00Z', verifiedEnvironment: 'test' };
 
 async function html(node: ReactNode): Promise<string> {

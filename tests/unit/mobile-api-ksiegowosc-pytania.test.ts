@@ -122,6 +122,8 @@ describe('pytanie w księdze i odpowiedź z telefonu', () => {
       [{ dotyczy: 'szablon', dotyczyId: SZABLON, odpowiedz: { okres: 'nie' } }, undefined],
       [{ miesiac: '2026-03' }, undefined],
       [{ rodzaj: 'inne_pytanie' }, undefined],
+      // Z-076: przy tej fakturze program pyta o okres, więc odpowiedź o korektę nie może się pod nią zapisać.
+      [{ rodzaj: 'korekta', odpowiedz: { przyczyna: 'nowa_okolicznosc', okolicznosci: 'nie' } }, undefined],
     ] as const) {
       const r = await odpowiedz({ ...PYTANIE, ...zmiana });
       expect(r.status, JSON.stringify(zmiana)).toBe(422);
@@ -175,9 +177,15 @@ describe('pytanie w księdze i odpowiedź z telefonu', () => {
     expect((await odpowiedz(PYTANIE)).status).toBe(422);
   });
 
-  it('w przeglądarce klient widzi samo zdanie: żaden ekran panelu nie ma pól odpowiedzi', () => {
+  it('w przeglądarce klient widzi samo zdanie: pola odpowiedzi ma tylko strona korekty, na jedno pytanie o nią (Z-076)', () => {
     const pliki = readdirSync('app/(dashboard)', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(pliki.length).toBeGreaterThan(100);
-    expect(pliki.filter((f) => /pytaniaMiesiaca|pytanieDlaTelefonu|zapiszOdpowiedz/.test(readFileSync(`app/(dashboard)/${f}`, 'utf8')))).toEqual([]);
+    expect(pliki.filter((f) => /pytaniaMiesiaca|pytanieDlaTelefonu|pytanieOKorekteDlaTelefonu|zapiszOdpowiedz/.test(readFileSync(`app/(dashboard)/${f}`, 'utf8')))).toEqual(['invoices/[id]/page.tsx']);
+    const wolajace = ['app', 'components'].flatMap((k) =>
+      readdirSync(k, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f) && readFileSync(`${k}/${f}`, 'utf8').includes('odpowiedzOKorekteAction')).map((f) => `${k}/${f}`),
+    );
+    expect(wolajace.sort()).toEqual(['app/actions/ksiegowosc-ewidencja.ts', 'components/ksiegowosc/pytanie-o-korekte-form.tsx']);
+    // Strona pokazuje tylko pytanie o korektę, a jej akcja nie przyjmuje innego rodzaju (`pytanie-o-korekte-strona`).
+    expect(readFileSync('app/(dashboard)/invoices/[id]/page.tsx', 'utf8')).not.toMatch(/zapiszOdpowiedz|pytaniaMiesiaca|pytanieDlaTelefonu|okres_uslugi|noclegi/);
   });
 });
