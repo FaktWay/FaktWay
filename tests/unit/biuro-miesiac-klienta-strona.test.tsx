@@ -22,6 +22,10 @@ import { dane, id, kontrola, ok, powiazanie, SKLADKI, WYNIK_RYCZALTU, wyliczenie
  */
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= ((query: string) => ({
+  matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {},
+  addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false,
+})) as typeof window.matchMedia;
 
 const m = vi.hoisted(() => ({
   flaga: true,
@@ -39,6 +43,8 @@ const m = vi.hoisted(() => ({
   tenMiesiac: vi.fn(),
   dziennik: vi.fn(),
   sentry: vi.fn(),
+  podsumuj: vi.fn(),
+  wyslij: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -57,6 +63,8 @@ vi.mock('@supabase/ssr', () => ({
     return m.baza;
   },
 }));
+// Drogę wysłania od bazy do wyniku sprawdza `biuro-wysylka.test.ts`; tu chodzi o okno na tej stronie.
+vi.mock('@/app/actions/biuro-wysylka', () => ({ podsumujWysylkeAction: m.podsumuj, wyslijKwotyAction: m.wyslij }));
 vi.mock('sonner', () => ({ toast: { error: m.blad, success: () => {} } }));
 vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: m.przelacz }));
 vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({ ...(await orig<object>()), getGlobalFlag: async () => m.flaga }));
@@ -1786,6 +1794,93 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         await wpisz(1, '999,00');
         expect(zatwierdzPrzycisk()!.disabled).toBe(true);
         expect(opisPrzycisku()).toContain(ZAPISZ);
+      });
+    });
+
+    describe('wysłanie ze strony klienta (Z-144)', () => {
+      const wersja = (nr: number, zdrowotnaGr: number, wyslano_o: string | null, o: Row = {}) => (['zus_spoleczne', 'zdrowotna'] as const).map((rodzaj, i): Row => ({
+        id: id(70 + nr * 2 + i), biuro_id: id(3), tenant_id: T, miesiac: '2026-11-01', wersja: nr, rodzaj, kwota_gr: [42_086, zdrowotnaGr][i], termin: '2026-12-21', zrodlo: 'biuro',
+        zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o, zaplacono_o: null, zaplacil: null, ...o,
+      }));
+      const DNIA_6 = '2026-12-06T10:00:00Z';
+      const zatwierdzony = (...biuro_kwoty: Row[]): Ustawienia => ({
+        tabele: {
+          ...zWpisana(wpisana('zus_spoleczne', 42_086), wpisana('zdrowotna', 43_100)), biuro_kwoty,
+          biuro_miesiace: [zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4), zatwierdzone_dokumenty: null })],
+        },
+      });
+      const wyslijPrzycisk = () => przycisk('Wyślij klientowi', sekcjaZatwierdzenia()) as HTMLButtonElement | null;
+
+      it.each<[string, Row[], string, boolean]>([
+        ['zatwierdzone', wersja(1, 43_100, null), 'Klient nie ma jeszcze tych kwot.', true],
+        ['poprawka zatwierdzona', [...wersja(1, 40_000, DNIA_6), ...wersja(2, 43_100, null)], 'Klient nie ma jeszcze tych kwot. Ma te, które wysłano 6 grudnia 2026.', true],
+        ['te same kwoty po zmianie biura', [...wersja(1, 43_100, DNIA_6, { biuro_id: id(9) }), ...wersja(2, 43_100, null)], 'Klient ma już takie same kwoty, wysłane 6 grudnia 2026.', true],
+        ['wysłane', wersja(1, 43_100, DNIA_6), 'Kwoty wysłane klientowi 6 grudnia 2026.', false],
+      ])('%s', async (_opis, kwoty, zdanie, maPrzycisk) => {
+        m.zapisz.mockResolvedValue({ data: [], error: null });
+        await otworz(zatwierdzony(...kwoty));
+        expect([...sekcjaZatwierdzenia().querySelectorAll('p')].map((p) => p.textContent)).toContain(zdanie);
+        expect(wyslijPrzycisk() !== null).toBe(maPrzycisk);
+      });
+
+      it('przed zatwierdzeniem i przy „Zatwierdź ponownie” przycisku nie ma', async () => {
+        await otworz(zatwierdzony(...wersja(1, 40_000, null)));
+        expect([zatwierdzPrzycisk()!.textContent, wyslijPrzycisk()]).toEqual(['Zatwierdź ponownie', null]);
+        await otworz({ tabele: gotowy() });
+        expect(wyslijPrzycisk()).toBeNull();
+      });
+
+      describe('okno zostaje z wynikiem, choć akcja odświeżyła stronę, a dane są już inne', () => {
+        const plan = (kwotaGr: number) => ({
+          skrot: 'a'.repeat(64), bezPowiadomienia: [], juzWyslane: 0, pominieci: [], bezDostepu: 0, spolki: 0,
+          doWyslania: [{ nazwa: 'Klient Testowy', poprawka: false, maKonto: true, skladki: [{ rodzaj: 'zdrowotna', kwotaGr, termin: '2026-12-21', poTerminie: false }] }],
+        });
+        const okno = () => (document.body.querySelector('[role="dialog"]')?.textContent ?? '').replace(/\u00a0/g, ' ');
+        const kliknijWOknie = (nazwa: string) => kliknij(przycisk(nazwa, document.body.querySelector('[role="dialog"]')!));
+        const otworzOkno = async () => {
+          m.podsumuj.mockResolvedValue({ success: true, podsumowanie: plan(43_100) });
+          await otworz(zatwierdzony(...wersja(1, 43_100, null)));
+          await kliknij(wyslijPrzycisk());
+          expect(okno()).toContain('431,00 zł');
+        };
+
+        it.each<[string, () => Ustawienia]>([
+          ['ktoś zmienił kwotę i zatwierdził ją', () => {
+            const u = zatwierdzony(...wersja(1, 43_100, null), ...wersja(2, 99_900, null));
+            return { ...u, tabele: { ...u.tabele, biuro_kwoty_wpisane: [wpisana('zus_spoleczne', 42_086), wpisana('zdrowotna', 99_900)] } };
+          }],
+          ['po odświeżeniu trzeba zatwierdzić ponownie', () => zatwierdzony(...wersja(1, 40_000, null))],
+          ['po odświeżeniu nie udał się odczyt kwot', () => ({ ...zatwierdzony(...wersja(1, 43_100, null)), pada: ['biuro_kwoty'] })],
+        ])('odmowa: %s', async (_opis, po) => {
+          await otworzOkno();
+          m.wyslij.mockResolvedValue({ success: false, error: 'Coś się zmieniło, więc niczego teraz nie wysłano. Sprawdź jeszcze raz.', podsumowanie: plan(99_900) });
+          await kliknijWOknie('Wyślij kwoty');
+          await otworz(po());
+          expect(okno()).toContain('Coś się zmieniło, więc niczego teraz nie wysłano.');
+          expect(okno()).toContain('999,00 zł');
+        });
+
+        it('wysłane bez powiadomienia, a na stronie jest już nowy koszt', async () => {
+          await otworzOkno();
+          m.wyslij.mockResolvedValue({ success: true, wyslane: [{ tenantId: T, nazwa: 'Klient Testowy' }], niewyslane: [], bezKonta: [], bezPowiadomienia: [{ tenantId: T, nazwa: 'Klient Testowy' }], ponowione: 0 });
+          await kliknijWOknie('Wyślij kwoty');
+          const u = zatwierdzony(...wersja(1, 43_100, DNIA_6));
+          await otworz({ ...u, tabele: { ...u.tabele, expenses: [koszt(10, { is_reviewed: true }), koszt(11, { is_reviewed: true })] } });
+          expect(okno()).toContain('klient nie dostał powiadomienia');
+          await kliknijWOknie('Zamknij');
+          expect([okno(), wyslijPrzycisk()]).toEqual(['', null]);
+        });
+      });
+
+      it('niezapisana kwota zatrzymuje też wysłanie, z tym samym zdaniem przy przycisku', async () => {
+        await otworz(zatwierdzony(...wersja(1, 43_100, null)));
+        expect(wyslijPrzycisk()!.disabled).toBe(false);
+        await wpisz(1, '999,00');
+        expect(wyslijPrzycisk()!.disabled).toBe(true);
+        expect(document.getElementById(wyslijPrzycisk()!.getAttribute('aria-describedby')!)!.textContent).toBe('Zapisz wpisaną kwotę składki zdrowotnej.');
+        await wpisz(1, '431.00');
+        expect(wyslijPrzycisk()!.disabled).toBe(false);
+        expect(wyslijPrzycisk()!.hasAttribute('aria-describedby')).toBe(false);
       });
     });
 

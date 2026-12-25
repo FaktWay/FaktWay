@@ -11,9 +11,10 @@ import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-contex
 
 /** `RRRR-MM`; przyszły albo zły miesiąc to odmowa, nie miesiąc domyślny. */
 const miesiacSchema = z.string().refine((m) => miesiacBiura(m) === m);
-const podsumowanieSchema = z.object({ miesiac: miesiacSchema });
-/** `skrot`: `Podsumowanie.skrot`, które widziało biuro. Firm żądanie nie niesie. */
-const wysylkaSchema = z.object({ miesiac: miesiacSchema, skrot: z.string().regex(/^[0-9a-f]{64}$/) });
+/** `tenantId`: tylko ten klient, ze swojej strony (Z-144). Zawęża listę serwera i niczego do niej nie dodaje. */
+const podsumowanieSchema = z.object({ miesiac: miesiacSchema, tenantId: z.uuid().optional() });
+/** `skrot`: `Podsumowanie.skrot`, które widziało biuro. */
+const wysylkaSchema = podsumowanieSchema.extend({ skrot: z.string().regex(/^[0-9a-f]{64}$/) });
 
 type Odmowa = { success: false; error: string };
 export type WynikPodsumowania = { success: true; podsumowanie: Podsumowanie } | Odmowa;
@@ -22,6 +23,8 @@ export type WynikAkcjiWysylki = ({ success: true } & WynikWyslania) | (Odmowa & 
 const ZLE_DANE = 'Nieprawidłowe dane. Odśwież stronę.';
 const BLAD_PODSUMOWANIA = 'Nie udało się przygotować podsumowania. Spróbuj ponownie za chwilę.';
 const BLAD_WYSYLKI = 'Nie udało się potwierdzić wysłania. Zamknij to okno i kliknij „Wyślij klientom” jeszcze raz: zobaczysz, które kwoty już poszły. Drugi raz się nie wyślą.';
+const BLAD_WYSYLKI_JEDNEMU = 'Nie udało się potwierdzić wysłania. Odśwież stronę: gdy kwoty poszły, stoi na niej „Kwoty wysłane klientowi” z dzisiejszym dniem. Drugi raz się nie wyślą.';
+const NOWA_WERSJA_JEDNEGO = 'Niczego nie wysłano, bo ktoś właśnie zatwierdził nowe kwoty. Odśwież stronę i sprawdź je.';
 const NOWA_WERSJA = 'Niczego nie wysłano, bo ktoś właśnie zatwierdził nowe kwoty. Zamknij to okno i kliknij „Wyślij klientom” jeszcze raz.';
 
 /** Sesja z 2FA, panel biura (flaga i `moje_biura()`, więc nie klient) i miesiąc, który się skończył; dostęp do firm rozstrzyga baza. */
@@ -45,7 +48,7 @@ export async function podsumujWysylkeAction(wejscie: z.input<typeof podsumowanie
   try {
     const sesja = await sesjaBiura(dane.data.miesiac);
     if (!('client' in sesja)) return sesja;
-    const plan = await ulozPlan(sesja.client, dane.data.miesiac);
+    const plan = await ulozPlan(sesja.client, dane.data.miesiac, dane.data.tenantId);
     return plan ? { success: true, podsumowanie: podsumowanie(plan) } : { success: false, error: BLAD_PODSUMOWANIA };
   } catch (e) {
     return odmowaZBledu(e, BLAD_PODSUMOWANIA);
@@ -60,21 +63,28 @@ export async function podsumujWysylkeAction(wejscie: z.input<typeof podsumowanie
 export async function wyslijKwotyAction(wejscie: z.input<typeof wysylkaSchema>): Promise<WynikAkcjiWysylki> {
   const dane = wysylkaSchema.safeParse(wejscie);
   if (!dane.success) return { success: false, error: ZLE_DANE };
-  const { miesiac, skrot } = dane.data;
+  const { miesiac, tenantId, skrot } = dane.data;
+  const jeden = tenantId !== undefined;
+  const bladWysylki = jeden ? BLAD_WYSYLKI_JEDNEMU : BLAD_WYSYLKI;
+  const odswiez = () => {
+    revalidatePath('/biuro/klienci');
+    if (jeden) revalidatePath(`/biuro/klient/${tenantId}`);
+  };
   try {
     const sesja = await sesjaBiura(miesiac);
     if (!('client' in sesja)) return sesja;
-    const plan = await ulozPlan(sesja.client, miesiac);
+    const plan = await ulozPlan(sesja.client, miesiac, tenantId);
     if (!plan) return { success: false, error: 'Niczego nie wysłano, bo nie udało się sprawdzić listy klientów. Spróbuj ponownie za chwilę.' };
     if (skrotPlanu(plan) !== skrot) {
-      revalidatePath('/biuro/klienci');
-      return { success: false, error: 'Lista się zmieniła, więc niczego teraz nie wysłano. Sprawdź ją jeszcze raz.', podsumowanie: podsumowanie(plan) };
+      odswiez();
+      const error = jeden ? 'Coś się zmieniło, więc niczego teraz nie wysłano. Sprawdź jeszcze raz.' : 'Lista się zmieniła, więc niczego teraz nie wysłano. Sprawdź ją jeszcze raz.';
+      return { success: false, error, podsumowanie: podsumowanie(plan) };
     }
-    if (!(await wersjeBezZmian(sesja.client, plan))) return { success: false, error: NOWA_WERSJA };
+    if (!(await wersjeBezZmian(sesja.client, plan))) return { success: false, error: jeden ? NOWA_WERSJA_JEDNEGO : NOWA_WERSJA };
     const wynik = await wyslijWedlugPlanu(sesja.client, plan);
-    revalidatePath('/biuro/klienci');
-    return wynik ? { success: true, ...wynik } : { success: false, error: BLAD_WYSYLKI };
+    odswiez();
+    return wynik ? { success: true, ...wynik } : { success: false, error: bladWysylki };
   } catch (e) {
-    return odmowaZBledu(e, BLAD_WYSYLKI);
+    return odmowaZBledu(e, bladWysylki);
   }
 }

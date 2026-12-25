@@ -546,6 +546,82 @@ describe('kto nie dostanie kwot', () => {
   });
 });
 
+describe('jeden klient ze swojej strony (Z-144)', () => {
+  const podsumujJednego = async (tenantId: string) => {
+    const wynik = await podsumujWysylkeAction({ miesiac: MIESIAC, tenantId });
+    if (!wynik.success) throw new Error(wynik.error);
+    return wynik.podsumowanie;
+  };
+  const wyslijJednemu = (tenantId: string, skrot: string) => wyslijKwotyAction({ miesiac: MIESIAC, tenantId, skrot });
+
+  it('okno ma tylko tę firmę, wersję i wpis dostaje tylko ona, a inne zatwierdzone dalej czekają', async () => {
+    for (const firma of [A, B]) zatwierdz(firma);
+    const p = await podsumujJednego(A);
+    expect(p).toMatchObject({ doWyslania: [{ nazwa: 'Firma A' }], pominieci: [], juzWyslane: 0, bezDostepu: 0, spolki: 0 });
+    expect(await wyslijJednemu(A, p.skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A }], niewyslane: [] });
+    expect([wyslaneWersje(), wpisy()]).toEqual([[[A, 1]], [[A, '2026-11:1']]]);
+    // Strona klienta pokazuje po tym dzień wysłania, a tablica nową kropkę.
+    expect(m.revalidate.mock.calls.flat().sort()).toEqual(['/biuro/klienci', `/biuro/klient/${A}`]);
+    expect(await podsumuj()).toMatchObject({ doWyslania: [{ nazwa: 'Firma B' }], juzWyslane: 1 });
+    // Drugie kliknięcie z tym samym oknem.
+    expect(await wyslijJednemu(A, p.skrot)).toMatchObject({ success: false, podsumowanie: { doWyslania: [], juzWyslane: 1 } });
+    expect([wyslaneWersje(), wpisy()]).toEqual([[[A, 1]], [[A, '2026-11:1']]]);
+  });
+
+  it('zaległe powiadomienie innego klienta czeka na listę', async () => {
+    zatwierdz(B);
+    padaPowiadomienie.add(B);
+    await wyslij((await podsumuj()).skrot);
+    padaPowiadomienie.clear();
+    zatwierdz(A);
+    const p = await podsumujJednego(A);
+    expect(p.bezPowiadomienia).toEqual([]);
+    expect(await wyslijJednemu(A, p.skrot)).toMatchObject({ success: true, ponowione: 0 });
+    expect(wpisy()).toEqual([[A, '2026-11:1']]);
+  });
+
+  it.each<[string, () => void, string]>([
+    ['niezatwierdzony', () => {}, 'Miesiąc nie jest zatwierdzony.'],
+    ['do ponownego zatwierdzenia', () => zatwierdz(A, { zdrowotna: 60_000 }), 'Dane się zmieniły'],
+    ['zatwierdzony przez poprzednie biuro', () => zatwierdz(A, { biuro: POPRZEDNIE_BIURO }), 'Te kwoty zatwierdziło poprzednie biuro.'],
+    ['klient innego biura', () => { zatwierdz(A); klienci = [B]; }, 'Nie masz już dostępu do tej firmy.'],
+  ])('miesiąc %s: powód jak na liście i nic nie wychodzi', async (_opis, ustaw, powod) => {
+    zatwierdz(B);
+    ustaw();
+    const p = await podsumujJednego(A);
+    expect(p).toMatchObject({ doWyslania: [], pominieci: [{ powod: expect.stringContaining(powod) }] });
+    expect(await wyslijJednemu(A, p.skrot)).toMatchObject({ success: true, wyslane: [] });
+    expect([wyslaneWersje(), wpisy()]).toEqual([[], []]);
+  });
+
+  it('zmieniony między otwarciem okna a wysłaniem: nic nie wychodzi, a okno dostaje nowe kwoty', async () => {
+    zatwierdz(A);
+    const { skrot } = await podsumujJednego(A);
+    zatwierdz(A);
+    expect(await wyslijJednemu(A, skrot)).toMatchObject({
+      success: false, error: 'Coś się zmieniło, więc niczego teraz nie wysłano. Sprawdź jeszcze raz.', podsumowanie: { doWyslania: [{ nazwa: 'Firma A' }] },
+    });
+    expect([wyslaneWersje(), wpisy()]).toEqual([[], []]);
+  });
+
+  it('potwierdzenie jednego klienta nie wysyła innemu, a spółce i złemu identyfikatorowi nikt nic nie wysyła', async () => {
+    for (const firma of [A, B]) zatwierdz(firma);
+    const { skrot } = await podsumujJednego(A);
+    expect(await wyslijJednemu(B, skrot)).toMatchObject({ success: false });
+    expect(await wyslij(skrot)).toMatchObject({ success: false });
+    expect(await podsumujJednego(SPOLKA)).toMatchObject({ doWyslania: [], spolki: 1 });
+    expect(await podsumujWysylkeAction({ miesiac: MIESIAC, tenantId: 'firma' })).toMatchObject({ success: false });
+    expect([wyslaneWersje(), wpisy()]).toEqual([[], []]);
+  });
+
+  it('awaria wysłania każe odświeżyć stronę, bo na niej stoi dzień wysłania', async () => {
+    zatwierdz(A);
+    const { skrot } = await podsumujJednego(A);
+    padaRpc.add('biuro_wyslij_kwoty');
+    expect(await wyslijJednemu(A, skrot)).toEqual({ success: false, error: 'Nie udało się potwierdzić wysłania. Odśwież stronę: gdy kwoty poszły, stoi na niej „Kwoty wysłane klientowi” z dzisiejszym dniem. Drugi raz się nie wyślą.' });
+  });
+});
+
 describe('odmowy', () => {
   beforeEach(() => zatwierdz(A));
   const bezWysylki = () => expect([wyslaneWersje(), wpisy()]).toEqual([[], []]);
