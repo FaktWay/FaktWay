@@ -6,6 +6,7 @@
 import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz, type OdpowiedzNaPytanieZadanie, type PytaniaOdpowiedz, type PytanieOdBiura } from './api/kontrakt-pytania';
 import type { Wynik } from './api/rdzen';
 import { kwota } from './format';
+import { oznaczNieaktualne, zmienOdczyt } from './odczyty';
 import { odmiana } from './wiecej';
 
 export const SCIEZKA_PYTAN = 'biuro/pytania';
@@ -133,6 +134,15 @@ export type Wysylka = {
   odNowa: () => void;
 };
 
+/** Lista pytań firmy z chwili dotknięcia: odpowiedź, która wróci po zmianie firmy, nie rusza listy nowej. */
+export function listaFirmy(konto: string | undefined, firma: string | undefined): Pick<Wysylka, 'usun' | 'odNowa'> {
+  if (!konto || !firma) return { usun: () => undefined, odNowa: () => undefined };
+  return {
+    usun: (id) => zmienOdczyt<PytaniaOdpowiedz>(konto, firma, SCIEZKA_PYTAN, (d) => bezPytania(d, id)),
+    odNowa: () => oznaczNieaktualne(konto, firma, (sciezka) => sciezka === SCIEZKA_PYTAN),
+  };
+}
+
 /** Tyle po zapisanej odpowiedzi nie przyjmujemy następnej: „Zgadza się” drugiego pytania stoi w tym samym miejscu. */
 const PRZERWA_MS = 600;
 
@@ -140,7 +150,8 @@ const PRZERWA_MS = 600;
  * Wysyłanie odpowiedzi jednego ekranu. Drugie dotknięcie w trakcie pierwszego nie wysyła nic i
  * oddaje `null`: blokada jest tutaj, bo stan przycisku zmienia się dopiero przy następnym rysowaniu.
  * To samo tuż po zapisie: podwójne stuknięcie nie odpowiada na pytanie, którego klient jeszcze nie przeczytał.
- * Ponowienie po zerwanym połączeniu jest bezpieczne, serwer nie zapisze odpowiedzi drugi raz.
+ * Ponowienie po zerwanym połączeniu jest bezpieczne: serwer nie zapisze odpowiedzi drugi raz
+ * (`tests/unit/mobile-api-pytania-odpowiedz.test.ts`, „ta sama odpowiedź drugi raz daje 200 bez zapisu”).
  */
 export function utworzWysylanie(zegar: () => number = Date.now) {
   let trwa = false;
