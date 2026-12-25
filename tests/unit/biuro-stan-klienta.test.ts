@@ -132,7 +132,7 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
   it('faktura spółki bez przyjęcia w KSeF i korekta bez przyczyny nie trafiają na jej listę „Do obejrzenia”', () => {
     const f = { id: 'f', numer: 'FV/1', dataWystawienia: '2026-11-10', nettoGr: 100, waluta: 'PLN' };
     const pusto = { liczba: 1, nettoGr: 100, bezKwoty: 0, nieprzyjete: 1 };
-    const sprzedaz = ok({ miesiac: pusto, poprzedni: pusto, korektyBezPrzyczyny: [f], bezPrzyjeciaWRoku: [f] });
+    const sprzedaz = ok({ miesiac: pusto, poprzedni: pusto, korektyBezPrzyczyny: [f], bezPrzyjeciaWRoku: [{ ...f, szkic: null }] });
     expect(policz({ ...spolka, ...komplet }, '2026-11', { sprzedaz })).toMatchObject({ stan: 'gotowy', powod: null });
     expect(policz({}, '2026-11', { sprzedaz }).stan).toBe('do_decyzji');
   });
