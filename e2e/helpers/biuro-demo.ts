@@ -9,7 +9,7 @@ import { createScriptAdminClient } from '../../scripts/_supabase';
 // eslint-disable-next-line no-restricted-imports -- reguła pilnuje lib/demo; to skrypt danych biura demo
 import { uruchom } from '../../scripts/demo/biuro-demo';
 // eslint-disable-next-line no-restricted-imports -- jak wyżej
-import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_EMAIL, KONTO_ID } from '../../scripts/demo/biuro-demo-dane';
+import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_EMAIL, KONTO_ID } from '../../lib/demo/biuro/dane';
 
 /**
  * Biuro demo dla testów panelu biura (Z-097): te same dane co na pokazie

@@ -6,8 +6,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { parseJpkV7mXml, type PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
-import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK } from '@/scripts/demo/biuro-demo-dane';
-import { dokumentyFirmy } from '@/scripts/demo/biuro-demo-dokumenty';
+import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK } from '@/lib/demo/biuro/dane';
+import { dokumentyFirmy } from '@/lib/demo/biuro/dokumenty';
 import { przygotujPlikiJpk, type SciezkiJpk } from '@/scripts/demo/biuro-demo-jpk';
 
 /** Z-038: pliki JPK_V7M biura demo bez bazy. Ocena względem faktur z bazy: tests/rls-biuro-demo-pytania.test.ts. */

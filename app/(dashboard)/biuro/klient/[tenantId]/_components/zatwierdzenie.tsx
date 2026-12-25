@@ -3,28 +3,35 @@
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 
+import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { zatwierdzMiesiacAction } from '@/app/actions/biuro-miesiac';
 import { Button } from '@/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import type { OdpowiedziBiura, PytanieDoBiura } from '@/lib/biuro/zatwierdzenie';
+import type { ZmianaDokumentu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
+import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca';
+import type { OdpowiedziBiura, Ponowienie, PytanieDoBiura } from '@/lib/biuro/zatwierdzenie';
+
+/** Tyle dokumentów zmienionych po zatwierdzeniu stoi na liście; dalej jest sama liczba. */
+const NA_LISCIE = 10;
 
 /**
  * „Zatwierdź miesiąc” z powodami, dla których jeszcze nie można. Przycisk oddaje tylko skrót
  * danych z ekranu i odpowiedzi biura: kwoty i wszystkie warunki serwer liczy jeszcze raz.
  */
-export function Zatwierdzenie({ tenantId, miesiac, skrot, przeszkody, pytania, zatwierdzony }: {
+export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pytania, zatwierdzony }: {
   tenantId: string;
   miesiac: string;
+  nazwa: string;
   /** `null`, gdy części danych nie odczytano; powód jest wtedy w `przeszkody`. */
   skrot: string | null;
   przeszkody: readonly string[];
   pytania: readonly PytanieDoBiura[];
-  zatwierdzony: { kto: string; kiedy: string; powodPonowienia: string | null } | null;
+  zatwierdzony: { kto: string; kiedy: string; ponowienie: Ponowienie | null; granica: string | null; wyslany: boolean } | null;
 }) {
   const [odpowiedzi, setOdpowiedzi] = useState<OdpowiedziBiura>({});
   const [zapisuje, setZapisuje] = useState(false);
   const id = useId();
-  const doZatwierdzenia = zatwierdzony === null || zatwierdzony.powodPonowienia !== null;
+  const doZatwierdzenia = zatwierdzony === null || zatwierdzony.ponowienie !== null;
   const gotowe = skrot !== null && przeszkody.length === 0 && pytania.every((p) => odpowiedzi[p.id] === 'nie');
 
   const zatwierdz = async () => {
@@ -48,9 +55,13 @@ export function Zatwierdzenie({ tenantId, miesiac, skrot, przeszkody, pytania, z
         {zatwierdzony ? (
           <p className="[overflow-wrap:anywhere]">
             Miesiąc zatwierdzony {zatwierdzony.kiedy}. Zatwierdza: {zatwierdzony.kto}.
-            {zatwierdzony.powodPonowienia ? ` ${zatwierdzony.powodPonowienia}` : null}
+            {zatwierdzony.ponowienie ? ` ${zatwierdzony.ponowienie.powod}` : null}
           </p>
         ) : null}
+        {zatwierdzony?.ponowienie && zatwierdzony.ponowienie.zmiany.length > 0 ? (
+          <Zmiany tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} ponowienie={zatwierdzony.ponowienie} wyslany={zatwierdzony.wyslany} />
+        ) : null}
+        {zatwierdzony?.granica ? <p className="text-muted-foreground">{zatwierdzony.granica}</p> : null}
         {doZatwierdzenia ? (
           <>
             {pytania.map((p) => (
@@ -92,6 +103,39 @@ export function Zatwierdzenie({ tenantId, miesiac, skrot, przeszkody, pytania, z
         )}
       </div>
     </section>
+  );
+}
+
+/** Ubyły dokument mówi o tym w tytule. */
+const STANY: Record<ZmianaDokumentu['stan'], string> = { doszedl: 'Dodano. ', zmieniony: 'Zmieniono. ', ubyl: '' };
+
+/** Dokumenty, które zmieniły się po zatwierdzeniu, i oba wyjścia (Z-149). */
+function Zmiany({ tenantId, miesiac, nazwa, ponowienie: { zmiany, inneKwoty }, wyslany }: { tenantId: string; miesiac: string; nazwa: string; ponowienie: Ponowienie; wyslany: boolean }) {
+  const wyslij = wyslany ? 'wyślij klientowi poprawkę' : 'wyślij kwoty klientowi';
+  const reszta = zmiany.length - NA_LISCIE;
+  return (
+    <div className="flex flex-col gap-3">
+      <ul aria-label="Dokumenty zmienione po zatwierdzeniu" className="divide-y border">
+        {zmiany.slice(0, NA_LISCIE).map((z) => (
+          <li key={z.klucz} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
+            <div className="min-w-60 flex-1 [overflow-wrap:anywhere]">
+              <p className="font-medium">{z.tytul}</p>
+              <p className="text-muted-foreground">{`${STANY[z.stan]}Kwota ${z.rodzaj === 'koszt' ? 'brutto' : 'netto'}: ${z.kwota}`}</p>
+            </div>
+            {z.link ? (
+              <OtworzFirme organizationId={tenantId} nazwa={nazwa} cel={`${z.link}?${PARAMETR_MIESIACA}=${miesiac}`} tekst="Otwórz dokument" etykieta={`Otwórz dokument: ${z.tytul}`} />
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {reszta > 0 ? <p>{`Zmienionych dokumentów jest więcej, jeszcze ${reszta}.`}</p> : null}
+      <p>
+        {inneKwoty
+          ? `Sprawdź, czy kwoty z części „Kwoty” obejmują te dokumenty, a potem zatwierdź ponownie i ${wyslij}.`
+          : `Gdy kwoty się nie zmieniły, zatwierdź ponownie${wyslany ? ': klient nie dostanie nic nowego' : ' i wyślij kwoty klientowi'}. ` +
+            `Gdy są inne, wpisz je w części „Kwoty”, zatwierdź ponownie i ${wyslij}.`}
+      </p>
+    </div>
   );
 }
 

@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 import { type SpisWejscie } from '@/lib/ksiegowosc/spis-z-natury';
 import { type WpisKpirWejscie, type WpisWejscie } from '@/lib/ksiegowosc/wpisy-reczne';
-import { dodajSpis, dodajWpisKpir, dodajWpisReczny, usunSpis, usunWpisReczny, type WynikWpisu } from '@/lib/ksiegowosc/ewidencja-zapis';
+import { dodajSpis, dodajWpisKpir, dodajWpisReczny, usunSpis, usunWpisReczny, zapiszOdpowiedz, type WynikWpisu } from '@/lib/ksiegowosc/ewidencja-zapis';
 import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 import { EWIDENCJA_NIEDOSTEPNA, pobierzJpkEwp, pobierzJpkPkpir, stanEwidencji, type pobranieSchema, type WynikPobrania } from '@/lib/ksiegowosc/ewidencja-pliki';
 import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
@@ -206,4 +206,24 @@ export async function zapiszDzienWykonaniaAction(wejscie: z.input<typeof wykonan
   revalidatePath('/reports/ewidencja');
   revalidatePath('/reports/ten-miesiac');
   return { success: true };
+}
+
+const odpowiedzSchema = z.object({ firma: z.uuid(), korekta: z.uuid(), miesiac: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/), odpowiedz: z.record(z.string(), z.string()) }).strict();
+
+/** Odpowiedź na pytanie o korektę z jej strony (Z-076). Dozwolone odpowiedzi, wyłącznik, zapis i audyt: `zapiszOdpowiedz`, to samo dla telefonu. */
+export async function odpowiedzOKorekteAction(wejscie: z.input<typeof odpowiedzSchema>): Promise<WynikWpisu> {
+  const parsed = odpowiedzSchema.safeParse(wejscie);
+  if (!parsed.success) return { success: false, error: 'Nie udało się zapisać odpowiedzi i nic się nie zmieniło. Można spróbować jeszcze raz.' };
+  const { firma, korekta, miesiac, odpowiedz } = parsed.data;
+  let ctx;
+  try {
+    ctx = await requireOrgRole(['owner', 'admin', 'accountant'], { expectedTenantId: firma });
+  } catch (e) {
+    if (e instanceof ActionAuthError) return { success: false, error: e.message };
+    throw e;
+  }
+  return zapiszOdpowiedz(
+    { client: ctx.supabase as unknown as SupabaseClient, tenantId: ctx.tenantId, userId: ctx.user.id },
+    { miesiac, rodzaj: 'korekta', dotyczy: 'faktura', dotyczyId: korekta, odpowiedz },
+  );
 }

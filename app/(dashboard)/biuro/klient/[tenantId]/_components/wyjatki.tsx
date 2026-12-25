@@ -20,12 +20,14 @@ const otworz = (link: string) => (link === '/bank' ? 'Otwórz bank' : link.start
  * Wyjątki miesiąca do obejrzenia. Wyjątek znika dopiero po odpowiedzi serwera i nie wraca:
  * klucz ma w sobie kwotę, więc zmieniony koszt to nowy wyjątek.
  */
-export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy }: {
+export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy, zmienionePoZatwierdzeniu }: {
   tenantId: string;
   miesiac: string;
   nazwa: string;
   otwarte: readonly Wyjatek[];
   bledy: readonly string[];
+  /** Dokumenty z tego miesiąca doszły albo zmieniły się po zatwierdzeniu; ich lista stoi przy zatwierdzeniu (Z-149). */
+  zmienionePoZatwierdzeniu: boolean;
 }) {
   const [sprawdzone, setSprawdzone] = useState<readonly string[]>([]);
   const [zapisywane, setZapisywane] = useState<readonly string[]>([]);
@@ -95,7 +97,11 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy }: {
         </ul>
       ) : null}
       {lista.length === 0 && bledy.length === 0 ? (
-        <p className="bg-card text-muted-foreground border px-4 py-3 text-sm">Nie ma nic do obejrzenia w tym miesiącu.</p>
+        <p className="bg-card text-muted-foreground border px-4 py-3 text-sm">
+          {zmienionePoZatwierdzeniu
+            ? 'Dokumenty zmienione po zatwierdzeniu są niżej, w części „Zatwierdzenie miesiąca”. Poza nimi nie ma nic do obejrzenia.'
+            : 'Nie ma nic do obejrzenia w tym miesiącu.'}
+        </p>
       ) : null}
     </section>
   );
