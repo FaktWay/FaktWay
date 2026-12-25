@@ -180,13 +180,20 @@ function przyjeteFaktury<Q>(zapytanie: Q, tenantId: string): Q {
   return (zapytanie as unknown as Filtr).eq('tenant_id', tenantId).eq('direction', 'outgoing').eq('ksef_status', 'accepted') as unknown as Q;
 }
 
+/** Faktury, które według pliku KSeF poprawia korekta z importu (Z-090). */
+const poprawianeZPliku = (w: WierszFaktury) =>
+  (Array.isArray(w.import_korygowane) ? (w.import_korygowane as { ksefNumber?: unknown; issueDate?: unknown }[]) : []).map((r) => ({
+    numerKsef: typeof r.ksefNumber === 'string' ? r.ksefNumber : null,
+    dataWystawienia: typeof r.issueDate === 'string' ? r.issueDate : null,
+  }));
+
 /** Faktury firmy po numerze KSeF, który korekta z importu podaje w pliku; import nie zapisuje `parent_invoice_id`. */
 async function fakturyZPlikuKorekty(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, korekty: readonly WierszFaktury[], znane: readonly WierszFaktury[]): Promise<Map<string, WierszFaktury>> {
   const numery = new Map<string, string>();
   for (const k of korekty) {
-    const lista = Array.isArray(k.import_korygowane) ? (k.import_korygowane as { ksefNumber?: unknown }[]) : [];
+    const lista = poprawianeZPliku(k);
     // Korekta zbiorcza (kilka faktur) może poprawiać kilka okresów naraz, więc nie idzie za żadnym: zostaje pytanie.
-    if (lista.length === 1 && typeof lista[0].ksefNumber === 'string') numery.set(k.id, kluczNumeruKsef(lista[0].ksefNumber));
+    if (lista.length === 1 && lista[0].numerKsef) numery.set(k.id, kluczNumeruKsef(lista[0].numerKsef));
   }
   const poNumerze = new Map<string, WierszFaktury>();
   const zapamietaj = (w: WierszFaktury) => {
@@ -231,7 +238,6 @@ async function dniPierwotne(
   zBrzegow: readonly WierszFaktury[],
 ): Promise<Pierwotne> {
   const wynik: Pierwotne = { faktury: new Map(), dni: new Map() };
-  const czyKorekta = (w: WierszFaktury) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta';
   const wszystkie = [...wiersze, ...zBrzegow].filter(czyKorekta);
   const znane = new Map([...wiersze, ...zBrzegow].map((w) => [w.id, w]));
   let kolejka = wszystkie.flatMap((w) => (w.parent_invoice_id ? [w.parent_invoice_id] : []));
@@ -268,7 +274,7 @@ async function dniPierwotne(
       throw new BrakFakturyPierwotnej(w.id, (numerDokumentu(w) ?? w.ksef_number ?? w.id).trim());
     }
     wynik.dni.set(w.id, {
-      dzien: kpirSaleEventDate({ saleDate: r.sale_date, issueDate: r.issue_date }),
+      dzien: dzienFaktury(r),
       zaliczka: r.invoice_kind === 'advance' ? 'wystawiona' : zaliczkaAlboRozliczenieZImportu(r) ? 'z_importu' : null,
     });
   }
@@ -287,6 +293,11 @@ function niepewnyImport(w: WierszFaktury): NiepewnyImport | null {
   if (prawda(w.import_sumy_nieznane)) return 'sumy';
   return null;
 }
+
+const czyKorekta = (w: WierszFaktury) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta';
+/** Dzień przychodu faktury z samych dat. */
+const dzienFaktury = (w: Pick<WierszFaktury, 'sale_date' | 'issue_date'>) => kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
+const walutaFaktury = (w: WierszFaktury) => (w.currency ?? 'PLN').trim().toUpperCase() || 'PLN';
 
 interface WierszPozycji {
   id: string;
@@ -476,7 +487,7 @@ function zWierszaFaktury(
     przyczynaKorekty: przyczynaKorekty(w.correction_cause),
     dzienPierwotny: przyczynaKorekty(w.correction_cause) === 'blad_rachunkowy' ? (pierwotna?.dzien ?? null) : null,
     nettoGr: doGroszy(w.net_total),
-    waluta: (w.currency ?? 'PLN').trim().toUpperCase() || 'PLN',
+    waluta: walutaFaktury(w),
     numerKsef: w.ksef_number,
     fp,
     niepewnyImport: niepewnyImport(w),

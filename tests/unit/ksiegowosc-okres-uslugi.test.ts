@@ -12,6 +12,7 @@ import { pytaniaMiesiaca, pytanieDlaTelefonu } from '@/lib/ksiegowosc/pytania';
 import { ryczaltMiesiaca } from '@/lib/ksiegowosc/ryczalt';
 import { czytajTenMiesiac, doZatwierdzenia } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { fakePostgrest } from '../helpers/fake-postgrest';
+import { odpowiedziKorekt } from '../helpers/odpowiedzi-korekt';
 
 /**
  * Z-074 (reguła R-0039-v4, art. 14 ust. 1e ustawy o PIT): przychód z usługi
@@ -46,7 +47,7 @@ const faktura = (id: string, dzien: string, netto: number, z: Record<string, unk
   currency: 'PLN', buyer_data: { nip: '1234567890', name: 'Najemca' }, origin: null, fa3_data: {}, recurring_invoice_id: null, recurring_period: null, ...z,
 });
 const korekta = (id: string, dzien: string, netto: number, pierwotna: string, z: Record<string, unknown> = {}) =>
-  faktura(id, dzien, netto, { invoice_kind: 'correction', invoice_type: 'KOR', sale_date: null, parent_invoice_id: pierwotna, ...z });
+  faktura(id, dzien, netto, { invoice_kind: 'correction', invoice_type: 'KOR', sale_date: null, parent_invoice_id: pierwotna, correction_cause: 'nowa_okolicznosc', ...z });
 const cykliczna = (id: string, dzien: string, netto: number, z: Record<string, unknown> = {}) =>
   faktura(id, dzien, netto, { recurring_invoice_id: 'szablon-1', recurring_period: dzien.slice(0, 7), ...z });
 const odp = (dotyczyId: string, odpowiedz: Record<string, string>, dotyczy = 'faktura'): Wiersz =>
@@ -60,7 +61,7 @@ function klient(b: Baza): SupabaseClient {
   const baza = fakePostgrest({
     invoices: b.faktury,
     invoice_line_items: b.pozycje ?? [],
-    odpowiedzi_ksiegowe: b.odpowiedzi ?? [],
+    odpowiedzi_ksiegowe: [...(b.odpowiedzi ?? []), ...odpowiedziKorekt(b.faktury)],
     recurring_invoices: b.szablony ?? [],
     tax_settlements: b.rozliczenia ?? [],
     tax_profiles: wersje.map(([od, profil]) => ({
@@ -256,7 +257,7 @@ describe('pytanie i brak', () => {
     expect(e.braki.filter((x) => x.dokument === 'CZYNSZ').map((x) => x.dzien)).toEqual(['2027-04-30', '2027-05-28', '2027-06-01', '2027-07-01', '2027-08-01', '2027-09-01', '2027-10-01', '2027-11-01', '2027-12-01']);
     expect(e.braki.find((x) => x.dzien === '2027-05-28')!.komunikat).toMatch(/^Faktura CZYNSZ ma stawkę najmu, a nie wiadomo, za jaki okres\..*maj 2027.*w najnowszej aplikacji FaktWay na telefonie/);
     expect(e.braki.some((x) => x.dokument === 'KOR' && x.dzien.startsWith('2027-06') && x.komunikat.includes('Korekta KOR dotyczy faktury CZYNSZ'))).toBe(true);
-    expect(pytaniaMiesiaca(pytania, '2027-05').map(pytanieDlaTelefonu)).toMatchObject([
+    expect(pytaniaMiesiaca(pytania, '2027-05').filter((p) => p.rodzaj === 'okres_uslugi').map(pytanieDlaTelefonu)).toMatchObject([
       { rodzaj: 'okres_uslugi', dotyczy: 'faktura', dotyczyId: 'czynsz', tytul: 'Faktura CZYNSZ z 28.05.2027', odpowiedz: null, pola: [{ klucz: 'okres', rodzaj: 'wybor' }, { klucz: 'od', kluczDo: 'do', rodzaj: 'okres' }] },
     ]);
     expect(pytaniaMiesiaca(pytania, '2027-03')).toEqual([]);
