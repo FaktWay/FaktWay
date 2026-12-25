@@ -101,6 +101,9 @@ describe('kody błędów kontraktu', () => {
       password_code_required: 'odmowa',
       // Kwoty od biura (Z-046).
       amounts_changed: 'odmowa',
+      // Odpowiedź na pytanie od biura (Z-052).
+      question_closed: 'odmowa',
+      question_refused: 'odmowa',
     };
     expect(Object.keys(oczekiwane).sort()).toEqual([...MOBILE_API_ERROR_CODES].sort());
     for (const kod of MOBILE_API_ERROR_CODES) expect(rodzajBledu(500, kod)).toBe(oczekiwane[kod]);

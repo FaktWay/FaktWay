@@ -13,7 +13,8 @@
  *   w rozliczeniach przyciskiem „Zapłacone” z datą. Przy kolejnej wersji
  *   rozliczenia liczy się tylko dopłata (przyrost między zapłaconymi wersjami).
  * - Próg zdrowotnej: przychód od początku roku pomniejszony o zapłacone
- *   składki społeczne bez FP (sekcja 5, pewność średnia).
+ *   składki społeczne bez FP (sekcja 5, pewność średnia). Ponad niższym progiem
+ *   kwota jest tylko przy znanej podstawie tych składek (Z-111, `brakProguZdrowotnej`).
  * - Okres składek społecznych, którego zapłacone wersje różnie dzielą kwotę
  *   między FP i część bez FP (`zmianyPodzialu`, FZ-027), to brak każdej kwoty
  *   liczonej z odliczeń od miesiąca pierwszej jego zapłaty (ryczałt, próg
@@ -39,7 +40,7 @@ import { terminDla, type Termin } from '@/lib/ksiegowosc/kalendarz';
 import { rokSkladkowyZdrowotnej, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
 import { rokZdrowotnej } from '@/lib/ksiegowosc/rok-zdrowotnej';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
-import { brakZPytan, inneOdpowiedzi, skladkiBezKwoty, type Odpowiedz } from '@/lib/ksiegowosc/skladki-pytania';
+import { brakProguZdrowotnej, brakZPytan, inneOdpowiedzi, skladkiBezKwoty, type Odpowiedz } from '@/lib/ksiegowosc/skladki-pytania';
 import { ryczaltMiesiaca, type RyczaltMiesiaca, type WejscieRyczaltu } from '@/lib/ksiegowosc/ryczalt';
 import { zdrowotnaOdDochodu, zdrowotnaRyczaltu, type ZdrowotnaOdDochodu, type ZdrowotnaRyczaltu } from '@/lib/ksiegowosc/zdrowotna';
 import { dodajMiesiace, PROPORCJA, skladkiSpoleczne, type SkladkiSpoleczne } from '@/lib/ksiegowosc/zus';
@@ -400,6 +401,9 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
       .reduce((s, z) => s + z.spoleczneBezFpGr, 0);
     const z = zdrowotnaRyczaltu(przychodNarastajacoGr - spoleczneNarastajacoGr, zdrowotnaRoku.zdrowotna.liczby);
     if (!z.ok) return z;
+    const progGr = zdrowotnaRoku.zdrowotna.liczby.progRyczaltu60Tys.wartosc;
+    const podstawa = progGr !== null && z.zdrowotna.przychodNarastajacoGr > progGr ? brakProguZdrowotnej(w.miesiac, w.wersje, progGr) : null;
+    if (podstawa) return { ok: false, brak: podstawa };
     return { ok: true, zdrowotna: z.zdrowotna, przychodNarastajacoGr, spoleczneNarastajacoGr };
   })();
 

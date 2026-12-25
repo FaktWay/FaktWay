@@ -1,5 +1,3 @@
-import { readdirSync, readFileSync } from 'node:fs';
-
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -13,17 +11,9 @@ import { doZatwierdzenia, skrotPozycji } from '@/lib/ksiegowosc/ten-miesiac-dane
 import { zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
-// Tabela dochodzi w następnym PR; te testy sprawdzają księgę tak, jakby już była.
-const tabela = vi.hoisted(() => ({ jest: true }));
-vi.mock('@/lib/ksiegowosc/zaliczki-tabela', () => ({
-  get JEST_TABELA_DNI_WYKONANIA() {
-    return tabela.jest;
-  },
-}));
-
 /**
  * Z-107 (reguły R-0032-v4 i R-0076-v4, decyzja D36): zaliczki na całą cenę nie mają faktury rozliczającej
- * (art. 106f ust. 3 i 4 ustawy o VAT), więc dzień wykonania zamówienia wpisuje firma (`zaliczki_wykonanie`, 00268).
+ * (art. 106f ust. 3 i 4 ustawy o VAT), więc dzień wykonania zamówienia wpisuje firma (`zaliczki_wykonanie`, 00279).
  * Prawdziwa ścieżka: `czytajKpir` i `czytajEwidencje` na atrapie bazy, która naprawdę filtruje wiersze.
  */
 
@@ -43,7 +33,7 @@ const zaliczka = (id: string, dzien: string, netto: number, z: Record<string, un
   dokument(id, dzien, netto, { invoice_kind: 'advance', invoice_type: 'ZAL', gross_total: netto * 1.23, ...zamowienie(netto), ...z });
 const rozliczajaca = (id: string, dzien: string, netto: number, zaliczki: string[], z: Record<string, unknown> = {}) =>
   dokument(id, dzien, netto, { invoice_kind: 'final', invoice_type: 'ROZ', advance_invoice_ids: zaliczki, ...z });
-/** Dzień wykonania jednego zamówienia, wspólny dla jego zaliczek (00268). */
+/** Dzień wykonania jednego zamówienia, wspólny dla jego zaliczek (00279). */
 const wykonanie = (dzien: string, ...zaliczki: string[]): Wiersz[] =>
   zaliczki.map((z) => ({ id: `w-${z}`, invoice_id: z, tenant_id: FIRMA, zamowienie_id: `zam-${zaliczki[0]}`, dzien_wykonania: dzien }));
 
@@ -53,7 +43,7 @@ const profil = (forma: 'skala' | 'ryczalt') => ({
 });
 const kurs = vi.fn(async () => ({ found: false as const }));
 type Zapytanie = { or(f: string): Zapytanie; lte?: unknown };
-/** `dni`: tabela 00268; `null`: jeszcze jej nie ma, `blad`: baza nie odpowiada. */
+/** `dni`: tabela 00279; `null`: jeszcze jej nie ma, `blad`: baza nie odpowiada. */
 type Dni = Wiersz[] | null | 'blad';
 function klient(invoices: Wiersz[], forma: 'skala' | 'ryczalt', dni: Dni): SupabaseClient {
   const baza = fakePostgrest({ invoices, tax_profiles: [profil(forma)], zaliczki_wykonanie: Array.isArray(dni) ? dni : [] } as never) as unknown as { from(t: string): Zapytanie };
@@ -115,6 +105,12 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
     expect(await zdania(2027, '2027-01-31', faktury, dni)).toBeNull();
   });
 
+  it('wartość zamówienia z połówką grosza: ten sam grosz co w bazie, więc przyjęty dzień daje przychód', async () => {
+    // Baza zaokrągla dziesiętnie: 9 840,005 to 9 840,01. Liczba zmiennoprzecinkowa dawała 9 840,00, czyli brak.
+    const faktury = [zaliczka('zal-1', '2026-12-15', 8_000, { gross_total: 9_840.01, fa3_data: { advanceEnvelope: { totalContractAmount: 9_840.005 } } })];
+    expect(await przychod('2027-01', faktury, wykonanie('2027-01-14', 'zal-1'))).toBe(8_000);
+  });
+
   it('przyjęta faktura rozliczająca: liczy się jej data i kwota, a wpisany dzień nic nie zmienia', async () => {
     const dni = wykonanie('2027-01-14', 'zal-1', 'zal-2');
     const zaliczki = [zaliczka('zal-1', '2026-12-15', 3_000, zamowienie(8_000)), zaliczka('zal-2', '2026-12-16', 5_000, zamowienie(8_000))];
@@ -135,18 +131,6 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
     expect(await przychody(miesiace, NA_CALA_CENE, wykonanie('2027-01-14', 'zal-1'))).toEqual([8_000, 0]);
     expect(await przychody(miesiace, NA_CALA_CENE, wykonanie('2027-02-03', 'zal-1'))).toEqual([0, 8_000]);
     expect(await przychody(miesiace, NA_CALA_CENE, [])).toEqual([0, 0]);
-  });
-
-  it('stała mówi prawdę o tabeli: do migracji księga nie pyta o dni, a migracja bez zmiany stałej nie przejdzie', async () => {
-    const { JEST_TABELA_DNI_WYKONANIA } = await vi.importActual<typeof import('@/lib/ksiegowosc/zaliczki-tabela')>('@/lib/ksiegowosc/zaliczki-tabela');
-    const migracje = readdirSync('supabase/migrations').map((p) => readFileSync(`supabase/migrations/${p}`, 'utf8'));
-    expect(JEST_TABELA_DNI_WYKONANIA).toBe(migracje.some((sql) => /CREATE TABLE[^;(]*zaliczki_wykonanie/i.test(sql)));
-    tabela.jest = false;
-    try {
-      expect(await przychod('2027-01', NA_CALA_CENE, 'blad')).toBe(0);
-    } finally {
-      tabela.jest = true;
-    }
   });
 
   it('korekta zaliczki z wpisanym dniem: brak, a nie pełna kwota bez korekty', async () => {
@@ -255,7 +239,7 @@ describe('„Ten miesiąc” po zmianie dnia', () => {
 
 describe('zdanie o zaliczkach, które czekają', () => {
   it('grudniowa zaliczka bez wykonania jest w zdaniu za styczeń następnego roku, a z dniem wykonania już nie', async () => {
-    expect(await zdania(2027, '2027-01-31', NA_CALA_CENE)).toMatch(/: ZAL-1\. .*po zgłoszeniu w Pomocy/);
+    expect(await zdania(2027, '2027-01-31', NA_CALA_CENE)).toMatch(/: ZAL-1\. .*dzień wpisuje się.*na stronie faktury zaliczkowej.*po zgłoszeniu w Pomocy/);
     expect(await zdania(2027, '2027-01-31', NA_CALA_CENE, wykonanie('2027-01-14', 'zal-1'))).toBeNull();
     for (const dzien of ['2026-12-20', '2027-01-20']) {
       expect(await zdania(2027, '2027-01-31', [...NA_CALA_CENE, rozliczajaca('roz-1', dzien, 8_000, ['zal-1'])])).toBeNull();

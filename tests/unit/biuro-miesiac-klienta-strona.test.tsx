@@ -471,7 +471,7 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
     ['zero przy etacie', 0, 0, 'etat_obok', UWAGA_ZERO_PRZY_ETACIE, 'Składki społeczne ZUS'],
     ['zdrowotna', 1, 42_086, 'standard', UWAGA_ZDROWOTNEJ, 'Składka zdrowotna'],
   ])('%s: jedno zdanie, a po rozwinięciu cała treść słowo w słowo', async (_opis, nr, zusGr, zusEtap, uwaga, nazwa) => {
-    const wynik = { ...WYNIK_RYCZALTU, przychodGr: 100_000_000, profil: { forma: 'ryczalt', zusEtap } };
+    const wynik = { ...WYNIK_RYCZALTU, przychodGr: 100_000_000, profil: { validFrom: '2026-01-01', forma: 'ryczalt', zusEtap } };
     m.tenMiesiac.mockResolvedValue(wyliczenie([{ ...SKLADKI[0], kwotaGr: zusGr, spoleczneBezFpGr: zusGr }, SKLADKI[1]], wynik));
     await otworz();
     const wiersz = sekcja('Kwoty')!.querySelectorAll('li')[nr]!;

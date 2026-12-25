@@ -9,7 +9,7 @@
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
-import type { DaneKlienta, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
+import type { DaneKlienta, DaneStanu, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
@@ -59,7 +59,7 @@ function podwojonaMediana(kwotyGr: readonly number[]): number {
 
 type Powod = { etykieta: string; zdanie: string };
 
-export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
+export function wyjatki(dane: DaneStanu): WynikWyjatkow {
   const sprzedaz = sprzedazDoObejrzenia(dane);
   const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
   const pytamy = new Set(dane.pytania.ok ? dane.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);

@@ -16,7 +16,7 @@
  *   więc dają brak;
  * - zaliczki na całą cenę nie mają faktury rozliczającej (art. 106f ust. 3 i 4
  *   ustawy o VAT), więc dzień wykonania wpisuje firma (Z-107, `zaliczki_wykonanie`,
- *   00268) i zaliczki wchodzą tego dnia. Przyjęta faktura rozliczająca go wyłącza.
+ *   00279) i zaliczki wchodzą tego dnia. Przyjęta faktura rozliczająca go wyłącza.
  *
  * Poza zakresem: wykonanie w częściach (Z-079) i VAT od zaliczki (Z-075).
  */
@@ -29,8 +29,7 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
 import type { FakturaEwidencji, PominietaFaktura } from '@/lib/ksiegowosc/ewidencja';
-import { JEST_TABELA_DNI_WYKONANIA } from '@/lib/ksiegowosc/zaliczki-tabela';
-import { toGrosze } from '@/lib/xml/invoice-calculator';
+import { multiplyToGrosze, toGrosze } from '@/lib/xml/invoice-calculator';
 import type { KsefEnvironment } from '@/types/ksef';
 
 const POWOD_ZALICZKA =
@@ -38,7 +37,7 @@ const POWOD_ZALICZKA =
   'Przychodem jest pełna kwota zamówienia w dniu wykonania, z faktury rozliczającej.';
 const POWOD_ZALICZKA_WYKONANA =
   'Zaliczka na zamówienie wykonane w innym miesiącu nie jest przychodem w miesiącu otrzymania (art. 14 ust. 3 pkt 1 ustawy o PIT). ' +
-  'Przychodem jest pełna kwota zamówienia w dniu wykonania, zapisanym przez firmę.';
+  'Przychodem jest pełna kwota zamówienia w dniu wykonania, wpisanym na stronie faktury zaliczkowej.';
 /**
  * Zaliczka bez przyjętej faktury rozliczającej stoi na liście pominiętych, a nie w brakach. Opis zadania Z-073:
  * „Zaliczka czekająca na wykonanie jest na liście pominiętych z powodem”. Art. 14 ust. 3 pkt 1 ustawy o PIT
@@ -52,7 +51,8 @@ const POWOD_ZALICZKA_WYKONANA =
  */
 export const POWOD_ZALICZKA_CZEKA =
   'Zaliczka czeka na wykonanie zamówienia i nie jest jeszcze przychodem (art. 14 ust. 3 pkt 1 ustawy o PIT). Przychodem będzie pełna kwota zamówienia ' +
-  'w dniu wykonania, z faktury rozliczającej przyjętej w KSeF. Jeśli zamówienie już wykonano, a takiej faktury nie ma w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.';
+  'w dniu wykonania. Gdy zaliczki obejmują całą cenę, ten dzień wpisuje się na stronie faktury zaliczkowej; przy części ceny podaje go faktura rozliczająca przyjęta w KSeF. ' +
+  'Jeśli zamówienie już wykonano, a takiej faktury nie ma w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.';
 const POWOD_KOREKTA_ZALICZKI =
   'Korekta zaliczki nie zmienia przychodu: jest nim pełna kwota zamówienia w dniu wykonania, z faktury rozliczającej (art. 14 ust. 1c i ust. 3 pkt 1 ustawy o PIT).';
 
@@ -195,11 +195,12 @@ export function zdanieCzekajacychZaliczek(ksiega: { pominiete: readonly Pominiet
   const reszta = numery.length - MAKS_CZEKAJACYCH;
   return (
     `Poza przychodem są zaliczki, dla których nie znamy dnia wykonania zamówienia: ${numery.slice(0, MAKS_CZEKAJACYCH).join(', ')}${reszta > 0 ? ` i jeszcze ${reszta}` : ''}. ` +
-    'Jeśli zamówienie już wykonano albo zaliczkę zwrócono, przychód ustalimy po zgłoszeniu w Pomocy.'
+    'Gdy zaliczki obejmują całą cenę, ten dzień wpisuje się w przeglądarce, na stronie faktury zaliczkowej. ' +
+    'W innych przypadkach, gdy zamówienie już wykonano albo zaliczkę zwrócono, przychód ustalimy po zgłoszeniu w Pomocy.'
   );
 }
 
-/** Dzień wykonania wpisany przez firmę (00268); `zamowienie` łączy zaliczki, które razem obejmują całą cenę. */
+/** Dzień wykonania wpisany przez firmę (00279); `zamowienie` łączy zaliczki, które razem obejmują całą cenę. */
 export interface WpisanyDzien {
   dzien: string;
   zamowienie: string;
@@ -207,7 +208,6 @@ export interface WpisanyDzien {
 
 /** Wpisane dni wykonania po `id` zaliczki. Każdy błąd odczytu rzuca, bo bez dnia brakowałoby przychodu. */
 export async function czytajDniWykonania(client: SupabaseClient, tenantId: string): Promise<Map<string, WpisanyDzien>> {
-  if (!JEST_TABELA_DNI_WYKONANIA) return new Map();
   type Wiersz = { id: string; invoice_id: string; zamowienie_id: string; dzien_wykonania: string };
   const wiersze = await readCompletePagesByKey<Wiersz>('dni wykonania zamówień', async ({ afterId, limit, count, head }) => {
     let q = client
@@ -219,7 +219,7 @@ export async function czytajDniWykonania(client: SupabaseClient, tenantId: strin
     return { data: w.data as Wiersz[] | null, count: w.count, error: w.error };
   });
   const dni = new Map(wiersze.map((w) => [w.invoice_id, { dzien: w.dzien_wykonania, zamowienie: w.zamowienie_id }]));
-  // Baza trzyma jeden dzień na zaliczkę (UNIQUE w 00268); dwa to nie „któryś z nich”.
+  // Baza trzyma jeden dzień na zaliczkę (UNIQUE w 00279); dwa to nie „któryś z nich”.
   if (dni.size !== wiersze.length) throw new Error('dni wykonania zamówień: zaliczka ma więcej niż jeden dzień');
   return dni;
 }
@@ -285,8 +285,14 @@ export async function firmaMaZaliczki(client: SupabaseClient, tenantId: string, 
 }
 
 /**
+ * Wartość zamówienia z faktury w groszach, dla księgi i strony faktury; `null`: to nie liczba. Zaokrąglenie dziesiętne,
+ * jak `round(numeric, 2)` w `zaliczki_wykonanie_zapisz`: inny grosz znaczyłby przyjęty dzień bez przychodu.
+ */
+export const wartoscZamowieniaGr = (wartosc: unknown): number | null => (typeof wartosc === 'number' ? multiplyToGrosze(wartosc, 1) : null);
+
+/**
  * Zamówienia, których zaliczki (przyjęte w tym środowisku KSeF, w złotych) dają razem dokładnie jego wartość brutto
- * z faktury. FaktWay wystawia zaliczki tylko w złotych, a dnia kursu dla waluty obcej żadna reguła jeszcze nie wskazuje, więc daje ona brak. To samo sprawdza zapis (00268), ale przychodem jest suma zaliczek, więc odczyt nie wierzy samemu wpisowi.
+ * z faktury. FaktWay wystawia zaliczki tylko w złotych, a dnia kursu dla waluty obcej żadna reguła jeszcze nie wskazuje, więc daje ona brak. To samo sprawdza zapis (00279), ale przychodem jest suma zaliczek, więc odczyt nie wierzy samemu wpisowi.
  */
 async function zamowieniaWCalejCenie(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, wpisane: ReadonlyMap<string, WpisanyDzien>): Promise<Set<string>> {
   type Wiersz = { id: string; gross_total: number | string | null; currency: string | null; wartosc: unknown };
@@ -312,7 +318,7 @@ async function zamowieniaWCalejCenie(client: SupabaseClient, tenantId: string, s
   const pelne = new Set<string>();
   for (const [zamowienie, lista] of zamowienia) {
     const razem = lista.reduce((s, z) => s + toGrosze(Number(z?.gross_total ?? 0)), 0);
-    if (lista.every((z) => z && typeof z.wartosc === 'number' && toGrosze(z.wartosc) === razem && waluta(z.currency) === 'PLN')) pelne.add(zamowienie);
+    if (lista.every((z) => z && wartoscZamowieniaGr(z.wartosc) === razem && waluta(z.currency) === 'PLN')) pelne.add(zamowienie);
   }
   return pelne;
 }
