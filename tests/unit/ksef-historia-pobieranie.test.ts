@@ -761,6 +761,7 @@ describe('pobranie → archiwum → odczyt → silnik', () => {
       db.tables.invoices = [{
         id: 'dawna', tenant_id: TENANT, direction, origin: 'ksef_import', ksef_status: 'accepted', ksef_number: N, ksef_environment: 'test',
         internal_number, notes, seller_nip: NIP, issue_date: '2026-09-10', sale_date: null, xml_storage_path: null, fa3_data: { import: { importJobId: 'dawny' } },
+        updated_at: '2026-09-11T10:00:00.000Z', // w bazie jest zawsze; od Z-108 zapis uzupełnienia go porównuje
       }];
       db.tables.invoice_line_items = [{ id: 'poz-1', invoice_id: 'dawna' }];
       db.tables.ksef_history_items = [itemRow({ tenant_id: TENANT, direction, invoice_number: NUMER, reason_code: 'repair_content', invoice_id: 'dawna' })];

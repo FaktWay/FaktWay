@@ -40,6 +40,12 @@ const faktura = (n: number, o: Row = {}): Row => ({
 const karta = (n: number, kind: string, payload: Row = {}, o: Row = {}): Row => ({
   id: id(n), tenant_id: T, kind, status: 'open', payload, title: 'Pytanie?', created_at: '2026-12-05T10:00:00Z', expires_at: '2027-01-05T10:00:00Z', ...o,
 });
+/** Chwila odpowiedzi: `executeProposal` zużywa zgodę i zamyka kartę z tym samym czasem. */
+const ODPOWIEDZ = '2026-12-06T10:00:00Z';
+const ODPOWIEDZI = ['inne', 'prywatne', 'nie_wiem'].map((o) => ({ id: o, label: o }));
+const zgoda = (n: number, kartaNr: number, value: string, consumed_at: string | null): Row => ({
+  id: id(n), tenant_id: T, proposal_id: id(kartaNr), user_id: KTO, consumed_at, snapshot: { input: { value }, payload: { odpowiedzi: ODPOWIEDZI } },
+});
 
 function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
   const pamiec = memoryClient(tabele, { maxRows: 1000 });
@@ -167,8 +173,8 @@ describe('koszty i pytania', () => {
     const z = (status: string) => czytaj({
       expenses: [zKsef(10), koszt(11), historia],
       expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status: 'linked' }],
-      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(11) }, { status })],
-      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-12-06T10:00:00Z' }],
+      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(11) }, { status, executed_at: status === 'done' ? ODPOWIEDZ : null })],
+      flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
     expect(tytuly(await z('open'))).toEqual([]);
     expect(tytuly(await z('done'))).toEqual(['Koszt do opisania, klient nie zna odpowiedzi: Hurtownia']);
@@ -176,16 +182,16 @@ describe('koszty i pytania', () => {
 
   it('data z ładunku karty w złej postaci znika, zamiast psuć listę', async () => {
     const d = await czytaj({
-      flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11', data: 'wczoraj' }, { status: 'done' })],
-      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-12-06T10:00:00Z' }],
+      flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11', data: 'wczoraj' }, { status: 'done', executed_at: ODPOWIEDZ })],
+      flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
     expect(d.nieWiem.ok && d.nieWiem.dane[0]!.data).toBeNull();
   });
 
   it('„nie wiem” o usuniętym koszcie nie jest wyjątkiem', async () => {
     const d = await czytaj({
-      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(99) }, { status: 'done', created_at: '2026-11-06T10:00:00Z' })],
-      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-11-06T10:00:00Z' }],
+      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(99) }, { status: 'done', created_at: '2026-11-06T10:00:00Z', executed_at: ODPOWIEDZ })],
+      flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
     expect(d.nieWiem).toEqual({ ok: true, dane: [] });
   });
@@ -208,14 +214,19 @@ describe('koszty i pytania', () => {
     expect(miesiacPytania(k({ month: '2026-13' }), null)).toBe('2026-12');
   });
 
-  it('„nie wiem” liczy się z najnowszego wpisu przy zamkniętej karcie z tego miesiąca', async () => {
-    const wpis = (n: number, kartaId: string, odpowiedz: string, godzina: number): Row => ({
-      id: id(n), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: kartaId, metadata: { odpowiedz }, created_at: `2026-12-06T${godzina}:00:00Z`,
-    });
-    const przelew = (n: number, month = '2026-11') => karta(n, 'payment.unknown', { month }, { status: 'done' });
+  it('„nie wiem” liczy się ze zgody, która zamknęła kartę z tego miesiąca, bez wpisu w dzienniku', async () => {
+    const wczesniej = '2026-12-06T09:00:00Z';
+    const przelew = (n: number, month = '2026-11') => karta(n, 'payment.unknown', { month }, { status: 'done', executed_at: ODPOWIEDZ });
     const d = await czytaj({
-      flo_proposals: [przelew(20), przelew(21), przelew(22, '2026-10'), przelew(23)],
-      audit_logs: [wpis(40, id(20), 'nie_wiem', 12), wpis(41, id(20), 'inne', 10), wpis(42, id(21), 'nie_wiem', 10), wpis(43, id(21), 'inne', 12), wpis(44, id(22), 'nie_wiem', 10), wpis(45, id(23), 'prywatne', 10)],
+      flo_proposals: [przelew(20), przelew(21), przelew(22, '2026-10'), przelew(23), przelew(24)],
+      flo_approvals: [
+        zgoda(40, 20, 'inne', wczesniej), zgoda(41, 20, 'nie_wiem', ODPOWIEDZ),
+        // Późniejsza inna odpowiedź na to samo pytanie zdejmuje wyjątek.
+        zgoda(42, 21, 'nie_wiem', wczesniej), zgoda(43, 21, 'inne', ODPOWIEDZ),
+        zgoda(44, 22, 'nie_wiem', ODPOWIEDZ), zgoda(45, 23, 'prywatne', ODPOWIEDZ),
+        // Nieużyta zgoda nie zamknęła karty.
+        zgoda(46, 24, 'nie_wiem', null),
+      ],
     });
     expect(d.nieWiem.ok && d.nieWiem.dane.map((n) => n.kartaId)).toEqual([id(20)]);
   });
@@ -333,8 +344,8 @@ describe('błąd jednej części to „brak” z komunikatem w jej wierszu', () 
     expect(wiersz(d, 'wyliczenie').stan).toBe('ok');
   });
 
-  it('awaria dziennika z odpowiedziami jest w błędach wyjątków', async () => {
-    const d = await czytaj({ flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11' }, { status: 'done' })] }, { padaTabela: 'audit_logs' });
+  it('awaria odczytu zgód z odpowiedziami jest w błędach wyjątków', async () => {
+    const d = await czytaj({ flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11' }, { status: 'done', executed_at: ODPOWIEDZ })] }, { padaTabela: 'flo_approvals' });
     expect(wyjatki(d)).toEqual({ otwarte: [], bledy: ['Nie udało się odczytać odpowiedzi klienta.'] });
   });
 

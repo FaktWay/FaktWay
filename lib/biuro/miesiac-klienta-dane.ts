@@ -10,13 +10,15 @@
 import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
-import { czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
+import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
+import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
+import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia } from '@/lib/biuro/zgody-odpowiedzi';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
@@ -137,13 +139,17 @@ export interface DaneKlienta {
   bank: Odczyt<WplatyMiesiaca>;
   /** `null` dla spółki: składek właściciela działalności jej nie liczymy. */
   wyliczenie: Odczyt<DaneMiesiaca | null>;
+  /** Składki wpisane przez to biuro z jego programu (Z-103); u spółki puste. */
+  kwotyBiura: Odczyt<KwotaBiura[]>;
   zapis: Odczyt<BiuroMiesiacRow | null>;
   /** `null`: miesiąca nikt jeszcze nie zatwierdził. */
   zatwierdzone: Odczyt<ZatwierdzoneKwoty | null>;
+  /** Co ma teraz klient: ostatnia wysłana wersja, także poprzedniego biura (Z-126). Pusta: niczego nie dostał. */
+  wyslane: Odczyt<BiuroKwotaRow[]>;
 }
 
 /** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
-export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'biuroId' | 'wyliczenie' | 'zatwierdzone'>;
+export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'wyliczenie' | 'kwotyBiura' | 'zatwierdzone'>;
 
 /** Do wysłania kwot (Z-054): także sprzedaż i sprawdzone wyjątki, bo faktura spoza wyliczenia nie zmienia kwoty (`sprzedazDoSprawdzenia`). */
 export type MiesiacDoWysylki = ZatwierdzonyMiesiac & Pick<DaneKlienta, 'rodzaj' | 'sprzedaz' | 'zapis'>;
@@ -186,7 +192,7 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
   kopie.catch(() => undefined);
   const zapisany = czytajZapis(client, tenantId, miesiac);
   zapisany.catch(() => undefined);
-  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone] = await Promise.all([
+  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, kwotyBiura, zapis, zatwierdzone, wyslane] = await Promise.all([
     czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
@@ -195,10 +201,12 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, await kopie)),
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
+    czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => zapisany),
     czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
+    czytajWyslane(client, tenantId, miesiac, rodzaj),
   ]);
-  return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone } };
+  return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, kwotyBiura, zapis, zatwierdzone, wyslane } };
 }
 
 /** Dla wysyłki do wielu firm naraz (Z-054): te same odczyty co na stronie klienta, bez reszty miesiąca. Dostęp do firmy sprawdza `otworzKlienta`, zanim cokolwiek przeczyta. */
@@ -207,12 +215,13 @@ export async function czytajMiesiacDoWysylki(tenantId: string, miesiac: string):
   if (!otwarty.ok) return otwarty;
   const { client, userId, biuroId, rodzaj } = otwarty;
   const zapis = await czesc('zapis miesiąca', KWOTY_NIEODCZYTANE, () => czytajZapis(client, tenantId, miesiac));
-  const [sprzedaz, wyliczenie, zatwierdzone] = await Promise.all([
+  const [sprzedaz, wyliczenie, kwotyBiura, zatwierdzone] = await Promise.all([
     czytajSprzedaz(client, tenantId, miesiac, rodzaj),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
+    czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     zapis.ok ? czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, () => czytajZatwierdzone(client, tenantId, miesiac, zapis.dane)) : zapis,
   ]);
-  return { ok: true, dane: { rodzaj, biuroId, sprzedaz, wyliczenie, zapis, zatwierdzone } };
+  return { ok: true, dane: { miesiac, rodzaj, biuroId, sprzedaz, wyliczenie, kwotyBiura, zapis, zatwierdzone } };
 }
 
 async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<T>): Promise<Odczyt<T>> {
@@ -251,12 +260,32 @@ async function czytajZapis(client: SupabaseClient, tenantId: string, miesiac: st
   return data as BiuroMiesiacRow | null;
 }
 
+const ktoTo = (nazwy: ReadonlyMap<string, string>, osoba: string | null) => (osoba === null ? 'konto usunięte' : (nazwy.get(osoba) ?? 'osoba spoza firmy'));
+
+async function czytajKwotyBiura(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj'], biuroId: string): Promise<DaneKlienta['kwotyBiura']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: [] };
+  return czesc('kwoty biura', 'Nie udało się odczytać kwot wpisanych przez biuro.', async () => {
+    const wiersze = await czytajWpisaneKwoty(client, tenantId, miesiac, biuroId);
+    const nazwy = await czytajNazwy(client, wiersze.flatMap((w) => w.wpisal ?? []));
+    return wiersze.map((w) => ({ rodzaj: w.rodzaj, kwotaGr: w.kwota_gr, kto: ktoTo(nazwy, w.wpisal), kiedy: w.wpisano_o }));
+  });
+}
+
 async function czytajZatwierdzone(client: SupabaseClient, tenantId: string, miesiac: string, zapis: BiuroMiesiacRow | null): Promise<ZatwierdzoneKwoty | null> {
   if (!zapis?.zatwierdzono_o) return null;
   const osoba = zapis.zatwierdzil;
   const [wynik, nazwy] = await Promise.all([czytajZatwierdzoneKwoty(client, tenantId, miesiac), czytajNazwy(client, osoba ? [osoba] : [])]);
   if (!wynik.ok) throw new Error(wynik.powod);
-  return { kto: osoba === null ? 'konto usunięte' : (nazwy.get(osoba) ?? 'osoba spoza firmy'), kiedy: zapis.zatwierdzono_o, kwoty: wynik.kwoty };
+  return { kto: ktoTo(nazwy, osoba), kiedy: zapis.zatwierdzono_o, kwoty: wynik.kwoty };
+}
+
+async function czytajWyslane(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['wyslane']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: [] };
+  return czesc('wysłane kwoty', 'Nie wiadomo, jaką kwotę ma klient, bo nie udało się jej odczytać.', async () => {
+    const wynik = await czytajWyslaneKwoty(client, tenantId, miesiac);
+    if (!wynik.ok) throw new Error(wynik.powod);
+    return wynik.kwoty;
+  });
 }
 
 /** RLS oddaje osoby, które mają wspólną aktywną firmę z zalogowanym (00058). */
@@ -475,7 +504,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
   }
 }
 
-type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at'>;
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'executed_at'>;
 type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
@@ -498,7 +527,7 @@ async function czytajKarty(client: SupabaseClient, tenantId: string, status: 'op
   const karty = await readAllById<Karta>(`karty ${status}`, (afterId, limit) => {
     let q = client
       .from('flo_proposals')
-      .select('id, kind, status, expires_at, payload, title, created_at')
+      .select('id, kind, status, expires_at, payload, title, created_at, executed_at')
       .eq('tenant_id', tenantId)
       .eq('status', status)
       .in('kind', [...rodzaje]);
@@ -534,37 +563,15 @@ async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: 
     .map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at }));
 }
 
-interface WpisOdpowiedzi {
-  id: string;
-  entity_id: string;
-  created_at: string;
-  odpowiedz: string | null;
-}
-
-/** Przyjętą odpowiedź niesie najnowszy wpis o wykonaniu przy zamkniętej karcie (Z-020). */
+/** Odpowiedź ze zgody, która zamknęła kartę (Z-109). Karta otwarta i zamknięta drugi raz ma nową zgodę, więc liczy się ostatnia odpowiedź. */
 async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie): Promise<NieWiem[]> {
   const karty = (await czytajKarty(client, tenantId, 'done', RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi))).filter(
     // Koszt usunięty po odpowiedzi: nie ma już czego obejrzeć.
     ({ karta, koszt }) => (koszt !== null || idKosztu(karta) === null) && miesiacPytania(karta, koszt) === miesiac,
   );
-  const wpisy = await readAllByIdInList<WpisOdpowiedzi>('odpowiedzi klienta', karty.map(({ karta }) => karta.id), (ids, afterId, limit) => {
-    let q = client
-      .from('audit_logs')
-      .select('id, entity_id, created_at, odpowiedz:metadata->>odpowiedz')
-      .eq('tenant_id', tenantId)
-      .eq('entity_type', 'flo_proposal')
-      .eq('action', 'flo.proposal.executed')
-      .in('entity_id', ids);
-    if (afterId) q = q.gt('id', afterId);
-    return q.order('id', { ascending: true }).limit(limit).returns<WpisOdpowiedzi[]>();
-  });
-  const najnowszy = new Map<string, WpisOdpowiedzi>();
-  for (const w of wpisy) {
-    const dotad = najnowszy.get(w.entity_id);
-    if (!dotad || Date.parse(w.created_at) > Date.parse(dotad.created_at)) najnowszy.set(w.entity_id, w);
-  }
+  const zgody = await czytajZgody(client, tenantId, karty.map(({ karta }) => karta.id));
   return karty
-    .filter(({ karta }) => najnowszy.get(karta.id)?.odpowiedz === NIE_WIEM.id)
+    .filter(({ karta }) => odpowiedzZeZgody(zgodaZamkniecia(karta, zgody))?.id === NIE_WIEM.id)
     .map(({ karta, koszt }) => ({
       kartaId: karta.id,
       tytul: karta.title,

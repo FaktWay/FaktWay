@@ -177,6 +177,8 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
 
   it('klient widzi tyle samo pytań, ile liczy jego biuro w tym miesiącu', async () => {
     const pytania = await piecPytan(FIRMA);
+    // Auto bez kosztu (usunięty): biuro i klient liczą je tak samo.
+    pytania.push(await karta(FIRMA, { kind: 'expense.vehicle', payload: { ...wybor, expenseId: uuid(997) } }));
     await niePytania(FIRMA);
     await karta(DRUGA, przelew);
 

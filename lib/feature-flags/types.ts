@@ -88,7 +88,7 @@ export type GlobalFlag =
    */
   | 'biuroEnabled'
   /**
-   * WŁĄCZNIK pytań od biura w aplikacji klienta (Z-007). Wiersz wyłączony z 00270; brak
+   * WŁĄCZNIK pytań od biura w aplikacji klienta (Z-007). Wiersz wyłączony z 00276; brak
    * wiersza, `false` albo błąd odczytu = wyłączone. Odczyt: `lib/api/mobile/pytania.ts`.
    */
   | 'pytaniaKlientaEnabled';

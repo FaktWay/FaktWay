@@ -34,6 +34,8 @@ export type StatisticsImpressionCardProps = {
   seriesLabel: string
   points: LiniaPunkt[]
   note?: string
+  /** Drugie zdanie pod kartą. Osobno od `note`, bo `note` znaczy lukę w linii i włącza na niej punkty. */
+  dopisek?: string
   className?: string
 }
 
@@ -46,6 +48,7 @@ const StatisticsImpressionCard = ({
   seriesLabel,
   points,
   note,
+  dopisek,
   className
 }: StatisticsImpressionCardProps) => {
   const config = {
@@ -96,6 +99,11 @@ const StatisticsImpressionCard = ({
       {note ? (
         <CardContent>
           <p className='text-muted-foreground text-sm'>{note}</p>
+        </CardContent>
+      ) : null}
+      {dopisek ? (
+        <CardContent>
+          <p className='text-muted-foreground text-sm'>{dopisek}</p>
         </CardContent>
       ) : null}
     </Card>

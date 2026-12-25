@@ -88,6 +88,19 @@ describe('kwota na karcie ma walutę dokumentu (Z-105)', () => {
     expect(sellersToForget(payload)).toEqual(['Hosting Testowy']);
   });
 
+  it('karta sprzed Z-007 dostaje kwotę przy odświeżeniu: ta sama karta i ten sam odcisk', async () => {
+    for (const miesiac of MIESIACE) koszt('Hosting Testowy', `${miesiac}-05`, 100, EUR);
+    await tresc();
+    const karta = db.tables.flo_proposals[0]!;
+    const { id, fingerprint } = karta;
+    karta.payload = { ...(karta.payload as object), missing: [{ sellerName: 'Hosting Testowy' }] };
+
+    await produceMissingDocs(TENANT, NOW, db.client, zrodla());
+    expect(db.tables.flo_proposals).toEqual([expect.objectContaining({
+      id, fingerprint, payload: expect.objectContaining({ missing: [{ sellerName: 'Hosting Testowy', zwykle: { kwotaGr: 10_000, waluta: 'EUR' } }] }),
+    })]);
+  });
+
   it('dwie obce waluty też nie dają kwoty', async () => {
     koszt('Hosting Testowy', '2026-08-05', 100, EUR);
     koszt('Hosting Testowy', '2026-09-05', 110, { currency: 'USD' });

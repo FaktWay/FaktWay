@@ -272,6 +272,21 @@ describe('GET /api/mobile/v1/biuro/pytania: treść', () => {
     })]);
   });
 
+  it.each([null, '', 'brak'])('koszt bez czytelnej kwoty (%j): brak kwoty zamiast 0 zł i bez „Zgadza się”', async (gross_amount) => {
+    for (const currency of [null, 'EUR']) dodajKarte(przeglad(dodajKoszt({ gross_amount, currency })));
+    const bezKwoty = expect.objectContaining({ pytanie: 'Ile ten wydatek kosztował w złotych?', kwotaGr: null, waluta: null, odpowiedzi: [] });
+    expect((await lista()).pytania).toEqual([bezKwoty, bezKwoty]);
+  });
+
+  it('koszt, który stracił kurs po utworzeniu karty: bez „Zgadza się”', async () => {
+    const karta = przeglad(dodajKoszt({ gross_amount: 100, currency: 'EUR' }));
+    expect(karta.payload).not.toHaveProperty('primaryIntent');
+    dodajKarte(karta);
+    expect((await lista()).pytania[0]).toMatchObject({
+      pytanie: 'Ile ten wydatek kosztował w złotych?', kwotaGr: 10_000, waluta: 'EUR', odpowiedzi: [],
+    });
+  });
+
   it('koszt przeliczony kursem ma kwotę w złotych', async () => {
     dodajKarte(przeglad(dodajKoszt({ gross_amount: 431.22, currency: 'EUR', fx: { mid: 4.3122 } })));
     expect((await lista()).pytania[0]).toMatchObject({ kwotaGr: 43_122, waluta: 'PLN' });
@@ -388,7 +403,7 @@ describe('kontrakt, rodzaje i flaga', () => {
 
   it('flaga jest na liście, a migracja wstawia ją wyłączoną i nie nadpisuje istniejącej', () => {
     expect(GLOBAL_FLAGS).toContain('pytaniaKlientaEnabled');
-    const sql = plik('supabase/migrations/00270_flaga_pytan_klienta.sql').replace(/--[^\n]*/g, '');
+    const sql = plik('supabase/migrations/00276_flaga_pytan_klienta.sql').replace(/--[^\n]*/g, '');
     expect(sql).toMatch(/VALUES \(\s*'pytaniaKlientaEnabled',\s*false,[^;]*ON CONFLICT \(flag\) DO NOTHING;/);
   });
 });

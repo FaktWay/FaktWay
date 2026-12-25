@@ -94,7 +94,7 @@ function atrapa(dane: Dane) {
         const o = (dane.faktury ?? []).map((f) => ({ id: `o-${String(f.id)}`, dotyczy: 'faktura', dotyczy_id: f.id, odpowiedz: { okres: 'nie' } }));
         return { data: o, count: o.length, error: null };
       }
-      if (['tax_settlements', 'sprzedaz_majatku', 'odpowiedzi_ksiegowe', 'recurring_invoices'].includes(tabela)) return { data: [], count: 0, error: null };
+      if (['tax_settlements', 'sprzedaz_majatku', 'odpowiedzi_ksiegowe', 'recurring_invoices', 'zaliczki_wykonanie'].includes(tabela)) return { data: [], count: 0, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };
     const lancuch: Record<string, unknown> = new Proxy(
