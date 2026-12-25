@@ -77,6 +77,8 @@ export const UWAGA_ZERO_PRZY_ETACIE =
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
+/** Firma z wyłączonym modułem księgowości (Z-133): powód przy obu składkach. */
+export const BEZ_WYLICZENIA = 'FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.';
 const BEZ_POZYCJI = 'Nie udało się policzyć tej składki, więc kwoty nie pokazujemy.';
 
 export type PozycjaSkladki =

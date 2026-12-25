@@ -97,7 +97,8 @@ export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] 
   if (otwarte.length > 0) lista.push(doObejrzeniaCzeka(otwarte.length));
   // Zatwierdza się zawsze obie składki naraz, więc także ta, której w wyliczeniu w ogóle nie ma, blokuje.
   const skladki = skladkiMiesiaca(dane);
-  // Bez wyliczenia nie ma skrótu, więc obie wpisane kwoty nie wystarczą, a „braków” z tym powodem już nie widać.
+  // Nieudany odczyt wyliczenia, a nie wyłączony moduł: nie ma wtedy skrótu, więc obie wpisane kwoty nie wystarczą,
+  // a „braków” z tym powodem już nie widać.
   if (!dane.wyliczenie.ok && skladki.some((p) => p.stan === 'kwota')) lista.push(dane.wyliczenie.komunikat);
   const poleDziala = dane.wyliczenie.ok && dane.kwotyBiura.ok && skladki.length > 0;
   for (const rodzaj of RODZAJE_KWOT) {
@@ -132,7 +133,12 @@ export interface PytanieDoBiura {
   gdyTak: string;
 }
 
+/**
+ * Pytania dotyczą kwoty programu. Gdy żadna nie idzie do zatwierdzenia, nie ma żadnego (Z-133): przy obu kwotach biura
+ * sprzedaż rzeczy, zawieszenie, wyższe składki, wakacje składkowe i zasiłek uwzględnił już jego program.
+ */
 export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
+  if (!RODZAJE_KWOT.some((rodzaj) => zatwierdzaKwoteProgramu(dane, rodzaj))) return [];
   // Obie składki zależą od roku zatwierdzanego miesiąca, a grudzień zatwierdza się już w styczniu.
   const { from, to } = monthRange(dane.miesiac);
   const okres = `od ${formatIsoDatePl(`${dane.miesiac.slice(0, 4)}-01-01`)} do ${formatIsoDatePl(to)}`;
@@ -141,7 +147,8 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
       id: 'sprzedaz_albo_zawieszenie',
       tresc: `Czy ${okres} klient sprzedał rzecz używaną w firmie, której nie oznaczono przy fakturze, albo miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej?`,
       gdyTak:
-        'Tego miesiąca nie można teraz zatwierdzić. Sprzedaż takiej rzeczy oznacz przy jej fakturze i sprawdź kwoty jeszcze raz. Rok z zawieszeniem działalności rozlicz w swoim programie.',
+        'Tego miesiąca nie można teraz zatwierdzić. Sprzedaż takiej rzeczy oznacz przy jej fakturze i sprawdź kwoty jeszcze raz. Rok z zawieszeniem działalności rozlicz w swoim programie. ' +
+        'Gdy wpiszesz z niego obie kwoty w części „Kwoty”, to pytanie zniknie.',
     },
   ];
   if (ryczaltZKwotaZdrowotnej(dane)) {
