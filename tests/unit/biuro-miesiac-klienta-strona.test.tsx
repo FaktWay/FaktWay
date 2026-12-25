@@ -1164,6 +1164,9 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         m.tenMiesiac.mockResolvedValue({ ok: false, braki: ['Brak stawek.'], rozliczenia: [], zaplatyReczne: [] });
         await otworz({ tabele: gotowy({ tax_profiles, invoices: [odrzucona] }) });
         expect(wyjatkiNaEkranie()).toHaveLength(ile);
+        // Awaria odczytu ustawień: formy nie znamy, więc faktura zostaje do obejrzenia.
+        await otworz({ tabele: gotowy({ tax_profiles, invoices: [odrzucona] }), pada: ['tax_profiles'] });
+        expect(wyjatkiNaEkranie()).toHaveLength(1);
       });
 
       it.each<[string, () => void, string]>([

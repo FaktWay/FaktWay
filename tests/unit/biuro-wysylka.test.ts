@@ -406,6 +406,23 @@ describe('kto nie dostanie kwot', () => {
     expect((await podsumuj()).pominieci[0]).toEqual({ powod: expect.stringContaining('Nie udało się sprawdzić'), firmy: ['Firma A'] });
   });
 
+  it('wyłączony moduł, obie kwoty biura: korekta bez przyczyny i odrzucona faktura nie wstrzymują wysłania (Z-136)', async () => {
+    m.modul = false;
+    zatwierdz(A);
+    const wspolne = { tenant_id: A, direction: 'outgoing', issue_date: '2026-11-12', sale_date: null, currency: 'PLN', advance_invoice_ids: [], fa3_data: {}, origin: 'manual', correction_cause: null, created_at: '2026-11-12T10:00:00Z' };
+    tabele.invoices = [
+      { ...wspolne, id: 'f-1', internal_number: 'KOR/1', ksef_status: 'accepted', ksef_environment: 'test', invoice_kind: 'correction', invoice_type: 'KOR', net_total: '-50.05' },
+      { ...wspolne, id: 'f-2', internal_number: 'FV/2', ksef_status: 'rejected', ksef_environment: null, invoice_kind: 'regular', invoice_type: 'VAT', net_total: '100.00' },
+    ];
+    tabele.biuro_kwoty_wpisane = ([['zus_spoleczne', 42_086], ['zdrowotna', 49_835]] as const).map(([rodzaj, kwota_gr]) => ({
+      id: `w-${rodzaj}`, tenant_id: A, biuro_id: BIURO, miesiac: '2026-11-01', rodzaj, kwota_gr, wpisal: null, wpisano_o: CZAS, wycofano_o: null,
+    }));
+    const plan = await podsumuj();
+    expect(nazwy(plan)).toEqual(['Firma A']);
+    expect(await wyslij(plan.skrot)).toMatchObject({ success: true });
+    expect(wyslaneWersje()).toHaveLength(1);
+  });
+
   it('faktura odrzucona po zatwierdzeniu nie wstrzymuje kwoty zdrowotnej z programu biura, a po jej wycofaniu znów wstrzymuje (Z-136)', async () => {
     zatwierdz(A);
     tabele.invoices = [{

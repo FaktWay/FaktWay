@@ -26,7 +26,7 @@ describe('korekta bez przyczyny (Z-035)', () => {
       {
         klucz: `korekta:${id(80)}:-5005`, tytul: 'Korekta bez przyczyny: KOR/1/11/2026', link: `/invoices/${id(80)}`,
         powod:
-          'Korekta sprzedaży KOR/1/11/2026 z 12.11.2026 na -50,05 zł netto nie ma podanej przyczyny, więc program przypisał ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ' +
+          'Korekta sprzedaży KOR/1/11/2026 z 12.11.2026 na -50,05 zł netto nie ma podanej przyczyny, więc program przypisuje ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ' +
           'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, tylko wpisz przy składce zdrowotnej kwotę ze swojego programu. Ta pozycja wtedy zniknie.',
       },
     ]);
@@ -91,6 +91,16 @@ describe('sprzedaż jest do obejrzenia tylko wtedy, gdy zdrowotną ma podać pro
     ['nieodczytana forma', { wyliczenie: bezWyniku() }, OBIE],
     ['nieodczytane kwoty biura', { kwotyBiura: blad('Awaria.') }, OBIE],
   ])('%s', (_opis, o, oczekiwane) => expect(klucze(o)).toEqual(oczekiwane));
+
+  it.each<[string, Partial<DaneKlienta>]>([
+    ['kwota programu', {}],
+    ['zdrowotna z programu biura', { kwotyBiura: zBiura('zdrowotna') }],
+    ['obie kwoty biura przy wyłączonym module', { wyliczenie: bezWyniku(null, BEZ_WYLICZENIA), kwotyBiura: zBiura('zus_spoleczne', 'zdrowotna') }],
+    ['skala', { wyliczenie: forma('skala') }],
+  ])('koszt do opisania, nowy dostawca i nietypowa kwota są do obejrzenia przy każdym źródle kwot: %s', (_opis, o) => {
+    const koszty = [koszt(1, { opisany: false }), koszt(2, { nip: '1234567890' }), koszt(3, { bruttoGr: 200_000 })];
+    expect(wynik(koszty, PIEC, o).otwarte.map((w) => w.tytul.split(':')[0])).toEqual(['Koszt do opisania', 'Nowy dostawca', 'Nietypowa kwota']);
+  });
 
   it('przychód od stycznia znika po wpisaniu zdrowotnej razem ze sprzedażą i razem z nią wraca po wycofaniu', () => {
     const w = wyliczenie();

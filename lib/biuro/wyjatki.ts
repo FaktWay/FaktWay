@@ -161,7 +161,7 @@ function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
     klucz: `korekta:${k.id}:${k.nettoGr ?? 'brak'}`,
     tytul: `Korekta bez przyczyny: ${k.numer}`,
     powod:
-      `Korekta sprzedaży ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ${kwotaNetto(k)} nie ma podanej przyczyny, więc program przypisał ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ` +
+      `Korekta sprzedaży ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ${kwotaNetto(k)} nie ma podanej przyczyny, więc program przypisuje ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ` +
       'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, tylko wpisz przy składce zdrowotnej kwotę ze swojego programu. Ta pozycja wtedy zniknie.',
     link: `/invoices/${k.id}`,
   };
