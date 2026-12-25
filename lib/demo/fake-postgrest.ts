@@ -92,7 +92,7 @@ function valueAt(row: Row, path: readonly string[]): unknown {
   return value ?? null;
 }
 
-const OR_CONDITION = /^(\w+(?:->>?\w+)*)\.(eq|neq|gt|gte|lt|lte|is)\.(.*)$/;
+const OR_CONDITION = /^(\w+(?:->>?\w+)*)\.(eq|neq|gt|gte|lt|lte|is|ilike)\.(.*)$/;
 
 /**
  * `or(...)` PostgREST-a: warunki `kolumna[->klucz->>pole].operator.wartość`
@@ -119,6 +119,12 @@ export function orPredicate(filters: string): (row: Row) => boolean {
       switch (op) {
         case 'eq': return text === value;
         case 'neq': return text !== value;
+        case 'ilike': {
+          // Początek słowa z gwiazdką na końcu (`KOR*`), bez względu na wielkość liter; innych wzorców atrapa nie zna.
+          const prefix = /^([^*%_]+)\*$/.exec(value)?.[1];
+          if (!prefix) throw new Error(`fakePostgrest: nieobsługiwane or(${filters})`);
+          return text.toLowerCase().startsWith(prefix.toLowerCase());
+        }
         case 'gt': return text > value;
         case 'gte': return text >= value;
         case 'lt': return text < value;
