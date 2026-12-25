@@ -117,6 +117,13 @@ const karta = (kind: string, payload: Record<string, unknown>, pola: Record<stri
   zapisz('flo_proposals', {
     tenant_id: A1, kind, topic_key: `test:${randomUUID()}`, title: 'Co to było?', body: 'Treść', fingerprint: 'x', payload, expires_at: '2099-01-01T00:00:00Z', ...pola,
   });
+/** `executeProposal` zużywa zgodę i zamyka kartę z tym samym czasem. */
+const ODPOWIEDZ = '2026-12-02T10:00:00.000Z';
+const zgoda = (proposal_id: string, value: string, consumed_at: string) =>
+  zapisz('flo_approvals', {
+    tenant_id: A1, proposal_id, user_id: id.wlasciciel, consumed_at,
+    snapshot: { input: { value }, payload: { odpowiedzi: ['inne', 'nie_wiem'].map((o) => ({ id: o, label: o })) } },
+  });
 
 const wplyw = (tenant: string) =>
   zapisz('payment_imports', {
@@ -252,16 +259,16 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     expect(wyjatki(await czytaj()).otwarte).toHaveLength(1);
   });
 
-  it('odpowiedź „nie wiem” z dziennika jest wyjątkiem, a baza przyjmuje oba klucze i sprawdzone znikają', async () => {
+  it('odpowiedź „nie wiem” jest wyjątkiem bez wpisu w dzienniku, późniejsza inna go zdejmuje, a baza przyjmuje oba klucze i sprawdzone znikają', async () => {
     const expense = await koszt({ is_reviewed: true });
-    const oKoszcie = await karta('expense.vehicle', { expenseId: expense }, { status: 'done' });
-    const oPrzelewie = await karta('payment.unknown', { month: '2026-11', data: '2026-11-03' }, { status: 'done' });
-    for (const entity_id of [oKoszcie, oPrzelewie]) {
-      const { error } = await admin.from('audit_logs').insert({
-        tenant_id: A1, user_id: id.wlasciciel, action: 'flo.proposal.executed', entity_type: 'flo_proposal', entity_id, metadata: { odpowiedz: 'nie_wiem' },
-      });
-      expect(error).toBeNull();
-    }
+    const oKoszcie = await karta('expense.vehicle', { expenseId: expense }, { status: 'done', executed_at: ODPOWIEDZ });
+    const przelew = () => karta('payment.unknown', { month: '2026-11', data: '2026-11-03' }, { status: 'done', executed_at: ODPOWIEDZ });
+    const [oPrzelewie, poprawiona] = [await przelew(), await przelew()];
+    for (const proposal_id of [oKoszcie, oPrzelewie]) await zgoda(proposal_id, 'nie_wiem', ODPOWIEDZ);
+    await zgoda(poprawiona, 'nie_wiem', '2026-12-01T09:00:00.000Z');
+    await zgoda(poprawiona, 'inne', ODPOWIEDZ);
+    const dziennik = await admin.from('audit_logs').select('id').in('entity_id', [oKoszcie, oPrzelewie, poprawiona]);
+    expect([dziennik.error, dziennik.data]).toEqual([null, []]);
     const klucze = wyjatki(await czytaj()).otwarte.map((w) => w.klucz);
     expect(klucze).toEqual([expect.stringMatching(`^koszt:${expense}:12300:[0-9a-f]{8}$`), `pytanie:${oPrzelewie}`]);
     const sesja = (await m.klient(A1)) as SupabaseClient;
