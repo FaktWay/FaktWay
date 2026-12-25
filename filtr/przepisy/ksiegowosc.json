@@ -2055,7 +2055,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Prognozowane przeciętne wynagrodzenie”, „ZUS pełny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2. Potwierdzone: podstawa, stopy i kwoty bez Funduszu Pracy. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak”. Fundusz Pracy za 2026 r. rozstrzyga R-0096-v2, która wejdzie osobnym wpisem ze stopą. Program liczy od najniższej podstawy: odpowiedź inna niż „nie” na pytanie o wyższą daje „brak” (Z-111)."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2. Potwierdzone: podstawa, stopy i kwoty bez Funduszu Pracy. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak”. Fundusz Pracy za 2026 r. rozstrzyga R-0096-v2, która wejdzie osobnym wpisem ze stopą; pytanie zostaje otwarte do tego wpisu. Program liczy od najniższej podstawy: odpowiedź inna niż „nie” na pytanie o wyższą daje „brak” (Z-111)."
     },
     {
       "id": "RP-ZUS-PREF-01",
@@ -2107,7 +2107,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „ZUS preferencyjny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Tabela składek ZUS na 2026 r. podaje przy tej podstawie te same sumy do zapłaty, bez Funduszu Pracy, a za 2026 r. potwierdza to R-0096-v2, która wejdzie osobnym wpisem. Wyłączenia z art. 18a ust. 2: pytanie w ustawieniach, a odpowiedź inna niż „nie” to „brak”. Mały ZUS plus (art. 18c): zawsze „brak”. Tak samo pytanie o wyższą podstawę (Z-111). O zasiłku, wakacjach składkowych, emeryturze i zawieszeniu mówi uwaga przy kwocie."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Tabela składek ZUS na 2026 r. podaje przy tej podstawie te same sumy do zapłaty, bez Funduszu Pracy, a za 2026 r. potwierdza to R-0096-v2 (osobny wpis), ale tylko klientowi bez innego tytułu do ubezpieczeń. Wyłączenia z art. 18a ust. 2: pytanie w ustawieniach, a odpowiedź inna niż „nie” to „brak”. Mały ZUS plus (art. 18c): zawsze „brak”. Tak samo pytanie o wyższą podstawę (Z-111). O zasiłku, wakacjach składkowych, emeryturze i zawieszeniu mówi uwaga przy kwocie, a o zasiłek i wakacje biuro odpowiada przed zatwierdzeniem miesiąca (Z-103)."
     },
     {
       "id": "RP-ZUS-ULGA-01",
@@ -2155,7 +2155,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Ulga na start”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1. Potwierdzone: 6 miesięcy. Start w trakcie miesiąca rozstrzyga R-0047-v2, która wejdzie osobnym wpisem po Z-155. Do tego czasu za miesiąc, w którym mija sześć miesięcy od dnia startu, biuro ma „brak”, a nie złą kwotę."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1. Potwierdzone: 6 miesięcy. Start w trakcie miesiąca rozstrzyga R-0047-v2, która wejdzie osobnym wpisem po Z-155. Pytanie zostaje otwarte do tego wpisu. Zero w miesiącach przed rocznicą sześciu miesięcy wychodzi przy każdym sposobie liczenia, a za miesiąc, w którym ona mija, biuro ma „brak”."
     },
     {
       "id": "RP-ZUS-ETAP-01",

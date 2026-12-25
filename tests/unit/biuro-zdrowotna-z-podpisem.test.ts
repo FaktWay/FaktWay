@@ -16,7 +16,9 @@ import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
  * `czytajTenMiesiac` z silnikiem i oznaczeniami sprzedaży rzeczy firmy,
  * `kwotyKlienta` (jedyna droga kwoty na ekran biura), sprawdzenie biura
  * `lib/biuro/widok-kwot.ts` i odpowiedź telefonu. Atrapy: baza w pamięci,
- * księgi firmy, VAT i wyłącznik modułu.
+ * księgi firmy, VAT i wyłącznik modułu. Zapas przy progu liczy `pelneSkladkiGr`
+ * (`kwoty-miesiaca.ts`), a „brak” przy wyższej podstawie `brakProguZdrowotnej`
+ * (`skladki-pytania.ts`).
  */
 
 const FIRMA = 'firma-1';
@@ -244,11 +246,11 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     Object.assign(m, { przychodGr: 8_000_000, etap: 'pelny', zusOd: null, wyzszaPodstawa });
     const { dane, naEkranie, zus } = await odczyt('2026-10', 'pracownik');
     expect(naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('ponad próg 60 000,00 zł') });
-    expect(zus).toMatchObject({ stan: 'brak' });
+    expect(zus).toMatchObject({ stan: 'brak', powod: expect.stringContaining('podstawę składek wyższą niż najniższa') });
     expect(JSON.stringify(dane)).not.toMatch(/83058|830,58/);
   });
 
-  it('zaliczka bez dnia wykonania (Z-125): brak, gdy z wartością zamówienia próg byłby inny; po dniu wykonania kwota', async () => {
+  it('zaliczka bez dnia wykonania (Z-125): brak, gdy z wartością zamówienia próg byłby inny; ten sam przychód już w ewidencji to kwota', async () => {
     m.przychodGr = 5_000_000;
     const zaliczka = { id: 'z1', numer: 'ZAL/1', dzien: '2026-05-10', nettoGr: 4_000_000, waluta: 'PLN', przychodDoGr: 4_000_000, klucz: 'k', trwa: false };
     const czeka: ZaliczkiBezDnia = { stan: 'odczytane', niesprawdzone: [zaliczka] };
