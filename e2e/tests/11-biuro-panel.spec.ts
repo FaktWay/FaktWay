@@ -151,9 +151,9 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await page.waitForURL((url) => url.pathname === '/biuro' && url.searchParams.get('miesiac') === poprzedni);
     await expect(tresc().getByText(`Sprawy klientów biura, ${monthLabel(poprzedni)}.`)).toBeVisible();
     await expect(tresc().locator('[data-podsumowanie] p')).toHaveText([
-      // Ostatni miesiąc historii demo ma u każdej firmy koszt od nowego dostawcy; bez niego jest tylko spółka z plikiem JPK (trzech stałych dostawców).
+      // W ostatnim miesiącu historii demo każda działalność ma koszt od nowego dostawcy; kosztów spółek program nie ocenia (Z-037).
       '45 działalności: 0 gotowych, 0 czeka na odpowiedź, 45 do Twojej decyzji',
-      '15 spółek: żadna nie ma jeszcze kompletu dokumentów; 14 do Twojej decyzji, 1 z brakiem dokumentów',
+      '15 spółek: żadna nie ma jeszcze kompletu dokumentów',
     ]);
   });
 });
