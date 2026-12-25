@@ -8,11 +8,12 @@
 import type { PytanieTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
 import { kluczPary, opisKosztu, RODZAJ_DUBLA, type KosztZId, type ParaKosztow } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { formatPlMoney } from '@/lib/format/pl';
+import { toGrosze } from '@/lib/xml/invoice-calculator';
 
 /** `ten_sam`: zostaje koszt z KSeF, a bez niego niższa kwota; `ten_sam_wyzsza`: klient potwierdził wyższą kwotę z dokumentu. */
 export type OdpowiedzDubla = 'ten_sam' | 'ten_sam_wyzsza' | 'rozne';
 
-const grosze = (w: KosztZId) => Math.round(Number(w.gross_amount ?? 0) * 100);
+const grosze = (w: KosztZId) => toGrosze(Number(w.gross_amount ?? 0));
 const zl = (w: KosztZId) => `${formatPlMoney(Number(w.gross_amount ?? 0))} zł`;
 
 /** Koszt, przy którym odpowiedź wyłącza „Uwzględnij w KPiR”; `null`: liczą się oba. */
