@@ -339,10 +339,14 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
   describe('usunięcie kosztu ze sprawą (00282, Z-128)', () => {
     it.each(['wlasciciel', 'administrator', 'ksiegowa', 'pracownik'] as const)('w firmie z biurem %s nie usunie kosztu, gdy sprawa czeka', async (osoba) => {
       const k = await zeZdjecia();
+      const wiersz = async () => (await admin.from('expenses').select('*').eq('id', k).single()).data;
+      const przed = await wiersz();
       expect(await usun(osoba, k)).toBe(
         'Ten koszt to samochód z innego kraju UE, a jego sprawa czeka na biuro rachunkowe. Najpierw sprawę zamyka biuro, potem koszt da się usunąć.',
       );
-      expect(await jestKoszt(k)).toBe(true);
+      // Cały wiersz bez zmian, razem z odczytem i ścieżką zdjęcia.
+      expect(przed).toMatchObject({ id: k, ocr_extracted_data: { pojazd_z_ue: true } });
+      expect(await wiersz()).toEqual(przed);
       expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
       expect(await wpisyUsuniecia(k)).toEqual([]);
     });
@@ -371,6 +375,9 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
       const k = await koszt({ source: 'ksef_inbox', ocr_extracted_data: { pojazd_z_ue: true } });
       expect(await widok('wlasciciel', k)).toEqual([]);
       expect(await usun('wlasciciel', k)).toBe('Koszt powiązany z KSeF pozostaje jako ślad faktury. Możesz wyłączyć go z KPiR.');
+      // Z pominięciem akcji: pierwszy odmawia strażnik KSeF z 00127.
+      const wprost = await (await jako('wlasciciel')).from('expenses').delete().eq('id', k);
+      expect([wprost.error?.code, wprost.error?.message]).toEqual(['42501', 'KSeF expense evidence is server-managed']);
       expect(await jestKoszt(k)).toBe(true);
       expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
     });
@@ -430,7 +437,10 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
       const k = await zeZdjecia();
       await zmien('biuro_a', k, 'zalatwione');
       await usun('wlasciciel', k);
+      expect(await dziennik(k)).toEqual([[id.biuro_a, { z: 'czeka', na: 'zalatwione' }]]);
       expect((await admin.rpc('anonymize_user_audit_logs', { p_user_id: id.biuro_a })).error).toBeNull();
+      // Własne wpisy tej osoby czyści jak w 00052.
+      expect(await dziennik(k)).toEqual([[null, { anonymized_at: expect.any(String), reason: 'gdpr_user_deletion' }]]);
       expect(await wpisyUsuniecia(k)).toEqual([
         { user_id: id.wlasciciel, metadata: expect.objectContaining({ dokument: 'RE-18', stan: 'zalatwione', zamknal: null }) },
       ]);

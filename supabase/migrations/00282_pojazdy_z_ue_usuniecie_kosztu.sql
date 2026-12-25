@@ -34,8 +34,8 @@ BEGIN
   IF v_sprawa.stan = 'czeka' AND auth.uid() IS NOT NULL THEN
     -- Te same prawa co przy zamykaniu sprawy (00258). Firma bez biura i biuro bez dostępu
     -- do firmy mają ma_biuro = false. Brak wiersza też odmawia: funkcja nie wie, czyja to sprawa.
-    -- Dziś brak wiersza daje tylko koszt z KSeF, a ten zatrzymuje wcześniej 00127 z własnym zdaniem
-    -- (test). Z inną aktywną firmą RLS (00034) nie pokazuje kosztu, więc wyzwalacz nie rusza.
+    -- Dziś brak wiersza daje tylko koszt z KSeF, a ten zatrzymuje wcześniej a_guard_ksef_expense_provenance
+    -- (00127): wyzwalacze BEFORE idą alfabetycznie, a „a_” jest przed „trg_” (test). Z inną aktywną firmą RLS (00034) nie pokazuje kosztu, więc wyzwalacz nie rusza.
     SELECT s.* INTO v_prawo FROM public.pojazd_z_ue_stan(OLD.id) AS s;
     IF NOT FOUND OR (v_prawo.ma_biuro IS NOT FALSE AND v_prawo.moze_zamknac IS NOT TRUE) THEN
       RAISE EXCEPTION 'Ten koszt to samochód z innego kraju UE, a jego sprawa czeka na biuro rachunkowe. Najpierw sprawę zamyka biuro, potem koszt da się usunąć.'
@@ -62,7 +62,7 @@ CREATE TRIGGER trg_expenses_pojazd_z_ue_usuniecie
 
 -- ─── Usunięcie konta osoby, która zamknęła sprawę ───────────────
 
--- Jedyna wcześniejsza definicja jest w 00052, a prawa w 00069: pierwszy UPDATE, flaga i wynik zostają te same. Dochodzi drugi UPDATE: „zamknal” we wpisie wyżej to identyfikator osoby w metadata
+-- Jedyna wcześniejsza definicja jest w 00052 (pilnuje tego koszt-pojazd-z-ue.test.tsx), a prawa w 00069: pierwszy UPDATE, flaga i wynik zostają te same. Dochodzi drugi UPDATE: „zamknal” we wpisie wyżej to identyfikator osoby w metadata
 -- cudzego wpisu, więc samo wyczyszczenie user_id by go zostawiło. Dokument i stan zostają.
 CREATE OR REPLACE FUNCTION public.anonymize_user_audit_logs(p_user_id uuid)
 RETURNS jsonb

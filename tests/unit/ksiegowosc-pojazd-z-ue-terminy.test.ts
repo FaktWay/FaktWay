@@ -211,6 +211,7 @@ describe('fakty i treści', () => {
 
   it('każde pytanie jest w formularzu raz', () => {
     expect(GRUPY_PYTAN.flatMap((g) => g.klucze).sort()).toEqual([...KLUCZE_FAKTOW].sort());
+    expect(KLUCZE_FAKTOW).toContain('naSprzedaz');
   });
 
   it('treści bez kwot, trybu rozkazującego i długich myślników (NZ-TRESC-04)', () => {
