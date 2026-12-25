@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
@@ -544,7 +545,7 @@ describe('co ma teraz klient (Z-126)', () => {
       expect(tekst().replace(/\u00a0/g, ' ')).not.toContain('152,80');
     });
 
-    it('bez wcześniejszej zapłaty i po cofniętej zdanie jest jak przedtem', async () => {
+    it('bez wcześniejszej zapłaty zdanie jest jak przedtem (cofniętą odsiewa baza: `rls-biuro-miesiac-klienta`)', async () => {
       zaplaty({ data: [], error: null });
       await otworzZ(...poprawka);
       expect(uKlienta()[1]).toBe(PO_POPRAWCE);
@@ -1391,7 +1392,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         await otworz({ tabele: gotowy() });
         expect(wierszeKwot()[1]).not.toContain('Ta kwota nie jest zapisana.');
         await wpisz(1, '830,585');
-        expect(wierszeKwot()[1]).toContain('Ta kwota nie jest zapisana. Zapisz ją, zanim zatwierdzisz miesiąc.');
+        expect(wierszeKwot()[1]).toContain('Ta kwota nie jest zapisana. Zapisz ją albo wyczyść pole.');
         await kliknij(przycisk('Zapisz kwotę składki zdrowotnej'));
         expect(pole(1).value).toBe('830,585');
         expect(document.getElementById(pole(1).getAttribute('aria-describedby')!.split(' ')[1]!)!.textContent).toContain('najwyżej dwoma miejscami po przecinku');
@@ -1400,6 +1401,8 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         await kliknij(przycisk('Zapisz kwotę składki zdrowotnej'));
         expect(wywolania('biuro_wpisz_kwote')).toEqual([{ p_tenant: T, p_miesiac: '2026-11-01', p_rodzaj: 'zdrowotna', p_kwota_gr: 83_058 }]);
         expect(pole(1).getAttribute('aria-invalid')).toBeNull();
+        // Zapisana jest dopiero kwota, którą oddał serwer.
+        await otworz({ tabele: zWpisana(wpisana('zdrowotna', 83_058)) });
         expect(wierszeKwot()[1]).not.toContain('Ta kwota nie jest zapisana.');
       });
 
@@ -1441,6 +1444,15 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         expect([CZEKA, ZATWIERDZONA, WYSLANA].filter((z) => wierszeKwot()[1]!.includes(z))).toEqual([zdanie]);
       });
 
+      it('koszt po wysłaniu prosi o ponowne zatwierdzenie, a kwota, która się nie zmieniła, jest dalej wysłana', async () => {
+        await otworz({ tabele: {
+          ...zWpisana(wpisana('zdrowotna', 83_058)), expenses: [koszt(10, { is_reviewed: true, created_at: '2026-12-08T10:00:00Z' })],
+          biuro_miesiace: [zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4) })], biuro_kwoty: wersja(1, 83_058, true),
+        } });
+        expect(zatwierdzPrzycisk()!.textContent).toBe('Zatwierdź ponownie');
+        expect(wierszeKwot()[1]).toContain(WYSLANA);
+      });
+
       it('bez odczytu zatwierdzonych kwot nie mówi żadnego z tych zdań', async () => {
         await otworz({ tabele: { ...zWpisana(wpisana('zdrowotna', 83_058)), biuro_miesiace: [zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4) })] }, pada: ['biuro_kwoty'] });
         expect(wierszeKwot()[1]).toContain('Z programu biura.');
@@ -1460,6 +1472,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         await wpisz(1, '999,00');
         expect(zatwierdzPrzycisk()!.disabled).toBe(true);
         expect(opisPrzycisku()).toBe(ZAPISZ);
+        expect(wierszeKwot()[1]).toContain('Ta kwota nie jest zapisana. Zapisz ją albo przywróć 431,00.');
         await kliknij(zatwierdzPrzycisk());
         expect(zapisaneKwoty()).toEqual([]);
 
@@ -1475,6 +1488,21 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         expect(zatwierdzPrzycisk()!.disabled).toBe(false);
         await kliknij(zatwierdzPrzycisk());
         expect(zapisaneKwoty()).toEqual([doZapisu([42_086, 'biuro'], [99_900, 'biuro'])]);
+      });
+
+      it('kwota wpisana, zanim załaduje się skrypt strony, też zatrzymuje, a „Zapisz” bierze ją z pola', async () => {
+        ustawBaze({ tabele: obie() });
+        const element = await strona();
+        act(() => root.unmount());
+        host.innerHTML = renderToString(element);
+        // React przy przejmowaniu gotowej strony zostawia tekst z pola i nie woła `onChange`.
+        pole(1).value = '999,00';
+        await act(async () => void (root = hydrateRoot(host, element)));
+        expect(pole(1).value).toBe('999,00');
+        expect(zatwierdzPrzycisk()!.disabled).toBe(true);
+        expect(opisPrzycisku()).toBe(ZAPISZ);
+        await kliknij(przycisk('Zapisz kwotę składki zdrowotnej'));
+        expect(wywolania('biuro_wpisz_kwote')).toMatchObject([{ p_rodzaj: 'zdrowotna', p_kwota_gr: 99_900 }]);
       });
 
       it.each(['431.00', '431', ' 431,0 '])('„%s” to ta sama kwota i nie zatrzymuje', async (tekstPola) => {

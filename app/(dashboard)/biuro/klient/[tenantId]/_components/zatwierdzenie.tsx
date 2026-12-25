@@ -28,7 +28,7 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
   skrot: string | null;
   przeszkody: readonly string[];
   pytania: readonly PytanieDoBiura[];
-  /** To samo zdanie, którym odmawia serwer (`BEZ_ODPOWIEDZI`). */
+  /** `BEZ_ODPOWIEDZI`: od tego zdania zaczyna się też odmowa serwera. */
   bezOdpowiedzi: string;
   zatwierdzony: { kto: string; kiedy: string; ponowienie: Ponowienie | null; granica: string | null; wyslany: boolean } | null;
 }) {
