@@ -245,7 +245,8 @@ export async function srodkiTrwale(
   const mozeRzecz = (k: KosztDoProgu) => srodek(k) || czyRzecz(k) || zReguly(k);
   const potrzebne = nowe.some((k) => mozeRzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null || (zReguly(k) && kwotaPonadProg(k))));
   const zakupyFirmy = potrzebne ? await drogieZakupyFirmy(client, tenantId) : [];
-  const zwykleZDecyzji = zakupyFirmy.filter((z) => decyzje.get(z.id)?.srodek_trwaly === 'zwykly_koszt' && kwotaPonadProg(z));
+  // Bez kategorii od automatu, bo tylko przy pozostałych sprzedawcy pilnuje `odmowaZmianyKosztu`.
+  const zwykleZDecyzji = zakupyFirmy.filter((z) => decyzje.get(z.id)?.srodek_trwaly === 'zwykly_koszt' && kwotaPonadProg(z) && !isAutoCategorized(z.categorization_method));
   const regulaPotwierdzona = (k: KosztDoProgu) => {
     const tenSam = new Set(sprzedawca(k));
     return zwykleZDecyzji.some((z) => z.id !== k.id && z.kpir_column === k.kpir_column && sprzedawca(z).some((s) => tenSam.has(s)));
@@ -358,7 +359,8 @@ export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string
 }
 
 type KosztPrzyZapisie = KosztDoProgu & { is_deductible: boolean };
-const zmienionoKategorie = (a: KosztPrzyZapisie, b: KosztPrzyZapisie) => (['category_label', 'kpir_column', 'categorization_method'] as const).some((p) => a[p] !== b[p]);
+const zmienionoKategorie = (a: KosztPrzyZapisie, b: KosztPrzyZapisie) => (['category_label', 'kpir_column', 'categorization_method'] as const).some((p) => a[p] !== b[p]) ||
+  (['seller_name', 'seller_nip'] as const).some((p) => (a[p] ?? '').trim() !== (b[p] ?? '').trim()); // reguła firmy jest po sprzedawcy
 const zmienionoKwoty = (a: KosztPrzyZapisie, b: KosztPrzyZapisie) =>
   (['net_amount', 'vat_amount', 'gross_amount', 'vat_deductible_amount'] as const).some((p) => groszeZBazy(a[p]) !== groszeZBazy(b[p])) ||
   a.document_type !== b.document_type || a.issue_date !== b.issue_date || JSON.stringify(a.ocr_extracted_data) !== JSON.stringify(b.ocr_extracted_data);

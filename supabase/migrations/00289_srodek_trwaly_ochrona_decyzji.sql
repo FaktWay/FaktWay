@@ -10,7 +10,9 @@
 --    jest słowo w słowo z 00282 (pilnuje tego koszt-srodek-trwaly-kategoria.test.ts).
 -- 2. Zmiana i usunięcie przez sesję. Kategoria wybrana przez człowieka zwalnia koszt z pytania, więc w firmie na skali albo podatku liniowym
 --    kategorię, datę i kwoty kosztu powyżej 10 000 zł z 2027 r. zmienia
---    i taki koszt usuwa tylko osoba, która o nim decyduje (00268). Reguła jest
+--    i taki koszt usuwa tylko osoba, która o nim decyduje (00268).
+--    Koszt wpisany od razu ręcznie jako np. „Usługi obce” działa jak dotąd, także w firmie z biurem: to kryterium 3 zadania
+--    Z-106, a czy ma być inaczej, pyta postęp Z-106. Reguła zmiany jest
 --    celowo szersza niż w programie: który koszt naprawdę czeka, zależy też od VAT, pozycji i kategorii.
 -- Poprzednie wydanie działa: osoba z prawem do decyzji zapisuje jak dotąd, a pozostałym strona pokazuje zdanie z wyzwalacza
 -- (telefon w tym wydaniu mówi tylko, że się nie udało).
@@ -103,12 +105,13 @@ BEGIN
   -- 1. Kwot i daty kosztu powyżej progu, także na niższe i na 2026 r.: inaczej wyszedłby spod pytania bez decyzji.
   -- 2. Kategorii, która może zwolnić koszt, i włączenia do KPiR z taką kategorią. Kategoria od automatu nie zwalnia (te same metody
   --    co AUTO_METHODS w lib/categorization/methods.ts), a pusta i reguła firmy („learned”) mogą. Także poza KPiR, bo koszt da się
-  --    potem włączyć, a kategoria kopii przechodzi na koszt z KSeF (00217).
+  --    potem włączyć, a kategoria kopii przechodzi na koszt z KSeF (00217). Sprzedawcy też, bo reguła firmy jest po sprzedawcy.
   -- 3. Usunięcia: ten sam zakup wpisany od nowa ręcznie z inną kategorią też wyszedłby spod pytania.
   IF (TG_OP = 'DELETE' AND v_przed) OR (v_przed AND v_kwoty)
      OR (v_po AND COALESCE(NEW.categorization_method::text, '') NOT IN ('rule_nip', 'rule_keyword', 'rule_global_nip', 'rule_global_keyword', 'ml_heuristic', 'ai_claude')
          AND (v_kwoty OR (NEW.is_deductible AND NOT OLD.is_deductible)
-              OR ROW(NEW.category_label, NEW.kpir_column, NEW.categorization_method) IS DISTINCT FROM ROW(OLD.category_label, OLD.kpir_column, OLD.categorization_method))) THEN
+              OR ROW(NEW.category_label, NEW.kpir_column, NEW.categorization_method, btrim(NEW.seller_name), COALESCE(btrim(NEW.seller_nip), ''))
+                 IS DISTINCT FROM ROW(OLD.category_label, OLD.kpir_column, OLD.categorization_method, btrim(OLD.seller_name), COALESCE(btrim(OLD.seller_nip), '')))) THEN
     NULL;
   ELSE
     RETURN CASE TG_OP WHEN 'DELETE' THEN OLD ELSE NEW END;

@@ -249,6 +249,7 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
         [{ gross_amount: 9_999 }, uslugi],
         [{}, { ...uslugi, categorization_method: null }],
         [{ is_deductible: false }, uslugi],
+        [{ kpir_column: 'col_10', categorization_method: 'learned' }, { seller_name: 'Hurtownia X' }],
         [{}, { issue_date: '2026-12-31' }],
         [{ is_deductible: false }, { issue_date: '2026-12-31' }],
         [{}, maly],
@@ -258,7 +259,7 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
       ]) expect(await klienta(pola!, zmiana!)).toContain('zmienia biuro rachunkowe,');
       for (const [pola, zmiana] of [
         [{}, { notes: 'x', is_reviewed: true }], [uslugi, { notes: 'x' }], [uslugi, { is_deductible: false }], [maly, uslugi], [{ issue_date: '2026-12-31' }, uslugi],
-        [{}, { is_deductible: false }], [{ is_deductible: false, ocr_extracted_data: { currency: 'AED', fx: null } }, { ...maly, is_deductible: true, ocr_extracted_data: { currency: 'AED', fx: null, pln_confirmation: { confirmed_by: 'x' } } }],
+        [{}, { is_deductible: false }], [{}, { seller_name: 'Serwery S.A.' }], [{ is_deductible: false, ocr_extracted_data: { currency: 'AED', fx: null } }, { ...maly, is_deductible: true, ocr_extracted_data: { currency: 'AED', fx: null, pln_confirmation: { confirmed_by: 'x' } } }],
       ]) expect(await klienta(pola!, zmiana!)).toBe('zapisano');
       // Usunięcie: ten sam zakup wpisany od nowa ręcznie z inną kategorią też ominąłby decyzję.
       const usun = async (osoba: Osoba, firma: string, pola: Record<string, unknown> = {}) => {

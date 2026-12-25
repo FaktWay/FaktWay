@@ -281,6 +281,8 @@ describe('kategoria nadana przez automat', () => {
     expect(await czekaja(dostawa('serwer'), dostawa('druga'))).toEqual([]);
     expect(await czekaja(dostawa('serwer'), dostawa('druga', { seller_nip: '1234563218', seller_name: 'Inny' }))).toEqual(['druga']);
     expect(await czekaja(dostawa('serwer', { kpir_column: 'col_12' }), dostawa('druga'))).toEqual(['druga']);
+    // Przy kategorii od automatu sprzedawcę może zmienić każdy, więc taka decyzja reguły nie potwierdza.
+    expect(await czekaja(dostawa('serwer', { categorization_method: 'ai_claude' }), dostawa('druga'))).toEqual(['druga']);
     // Decyzja przy samym koszcie obejmuje jego kwotę, a nie późniejszą zmianę.
     expect(await czekaja(dostawa('serwer', { net_amount: 13_000, vat_amount: 2_990, gross_amount: 15_990, vat_deductible_amount: 2_990 }))).toEqual(['serwer']);
     tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
