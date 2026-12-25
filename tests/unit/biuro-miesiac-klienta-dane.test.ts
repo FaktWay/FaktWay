@@ -266,7 +266,9 @@ describe('sprzedaż, bank, wyliczenie', () => {
         faktura(68, { fa3_data: { lineAmountTotalsUnknown: 'true' }, net_total: 0 }),
       ],
     });
-    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 }, korektyBezPrzyczyny: [expect.objectContaining({ id: id(61) })], bezPrzyjeciaWRoku: [] } });
+    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 }, faktury: expect.any(Array), korektyBezPrzyczyny: [expect.objectContaining({ id: id(61) })], bezPrzyjeciaWRoku: [] } });
+    // Te same faktury, które są w sumie, każda ze swoją kwotą (Z-149).
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.faktury.map((f) => [f.id, f.nettoGr])).toEqual([[id(60), 10_010], [id(61), -5_005], [id(67), null], [id(68), null]]);
   });
 
   it('korekta bez przyczyny: z tego miesiąca i środowiska, przyjęta, także z importu; numer z oryginału', async () => {
