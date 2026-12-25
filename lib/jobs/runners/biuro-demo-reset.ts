@@ -1,6 +1,7 @@
 /**
  * Reset danych biura demo (Z-041): firmy, dokumenty, pytania i stany miesiąca wracają
- * do zestawu początkowego. Nazwa i logo biura oraz konta logowania zostają.
+ * do zestawu początkowego. Nazwa i logo biura oraz konta logowania zostają, a z magazynu
+ * znikają dawne pliki logo (Z-055).
  *
  * To samo robi skrypt `scripts/demo/biuro-demo.ts`; wspólny rdzeń leży w `lib/demo/biuro/`.
  * Rdzeń najpierw usuwa, a potem wpisuje wiersze o stałych identyfikatorach, więc przebieg
@@ -10,12 +11,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 /* eslint-disable no-restricted-imports -- jedyne miejsce w aplikacji, które przywraca biuro demo; do ekranów dane stąd nie trafiają */
-import { FIRMY_DEMO, NR_KLIENTA } from '@/lib/demo/biuro/dane';
+import { BIURO_ID, FIRMY_DEMO, NR_KLIENTA } from '@/lib/demo/biuro/dane';
 import { miesiacDemo, srodowiskoDemo, zapiszDokumenty } from '@/lib/demo/biuro/dokumenty';
 import { jestKonto, KONTA, przywrocFirmy, wierszBiura } from '@/lib/demo/biuro/zalozenie';
 /* eslint-enable no-restricted-imports */
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { isBypassAllowedEnv } from '@/lib/security/environment';
+import { listaLogBiura, usunLogoBiura } from '@/lib/storage/logo-biura';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 import { withJobsTransaction } from '../enqueue';
@@ -26,6 +28,26 @@ export interface WynikResetu {
   faktury: number;
   koszty: number;
   pytania: number;
+}
+
+const bladMagazynu = (e: unknown) =>
+  console.error('[biuro] dawne logo demo zostało w magazynie:', e instanceof Error ? e.message : 'nieznany błąd');
+
+/**
+ * Usuwa pliki logo sprzed resetu poza bieżącym. Awaria magazynu nie psuje resetu: dane są już
+ * przywrócone, a pliki usunie następny. Wskaźnik czytamy przed każdym usunięciem, bo ktoś może
+ * właśnie zapisywać logo: trasa najpierw wysyła plik, a dopiero potem zmienia wskaźnik.
+ */
+async function usunDawneLoga(admin: SupabaseClient, dawne: readonly string[]): Promise<void> {
+  try {
+    for (const klucz of dawne) {
+      const biuro = await wierszBiura(admin);
+      if (biuro?.demo !== true) return;
+      if (klucz !== biuro.logo_storage_key) await usunLogoBiura(klucz, BIURO_ID);
+    }
+  } catch (e) {
+    bladMagazynu(e);
+  }
 }
 
 export async function runBiuroDemoReset(dane: { miesiac?: string }): Promise<WynikResetu> {
@@ -59,7 +81,14 @@ export async function runBiuroDemoReset(dane: { miesiac?: string }): Promise<Wyn
     }
 
     // Firmy mają stałe, zmyślone identyfikatory (`FIRMY_DEMO`), więc prawdziwa firma nie może się wśród nich znaleźć.
+    // Lista sprzed zmian: logo wgrane w trakcie resetu na nią nie trafia, więc zostaje.
+    const dawneLoga = await listaLogBiura(BIURO_ID).catch((e: unknown) => {
+      bladMagazynu(e);
+      return [];
+    });
     await przywrocFirmy(admin);
-    return { miesiac, ...(await zapiszDokumenty(admin, miesiac, srodowisko)) };
+    const zapisane = await zapiszDokumenty(admin, miesiac, srodowisko);
+    await usunDawneLoga(admin, dawneLoga);
+    return { miesiac, ...zapisane };
   });
 }

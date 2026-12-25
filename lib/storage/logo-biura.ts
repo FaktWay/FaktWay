@@ -46,22 +46,35 @@ export async function zapiszLogoBiura(biuroId: string, logo: PreparedLogo): Prom
   return klucz;
 }
 
-/**
- * Usuwa wszystkie pliki logo biura, które znika (Z-059): także dawne, bo przy
- * zmianie logo poprzedni plik zostaje, a baza już na niego nie wskazuje.
- * Tylko klucze logo tego biura. Ponowienie jest bezpieczne; błąd magazynu rzuca.
- */
-export async function usunLogaBiura(biuroId: string): Promise<void> {
+/** Klucze wszystkich plików logo tego biura, także dawnych. Innych plików z katalogu nie podaje; błąd magazynu rzuca. */
+export async function listaLogBiura(biuroId: string): Promise<string[]> {
   if (!UUID_RE.test(biuroId)) throw new Error('Invalid office id for a logo sweep');
   const { bucketName } = getR2Config();
+  const klucze: string[] = [];
   let dalej: string | undefined;
   do {
     const strona: ListObjectsV2CommandOutput = await getR2Client().send(
       new ListObjectsV2Command({ Bucket: bucketName, Prefix: `biura/${biuroId}/logo/`, ContinuationToken: dalej }),
     );
     for (const { Key } of strona.Contents ?? []) {
-      if (czyKluczLogoBiura(Key, biuroId)) await usunObiektLogo(Key);
+      if (czyKluczLogoBiura(Key, biuroId)) klucze.push(Key);
     }
     dalej = strona.IsTruncated ? strona.NextContinuationToken : undefined;
   } while (dalej);
+  return klucze;
+}
+
+/** Usuwa jeden plik logo tego biura. Brak pliku to sukces; klucz spoza katalogu biura i błąd magazynu rzucają. */
+export async function usunLogoBiura(klucz: string, biuroId: string): Promise<void> {
+  if (!czyKluczLogoBiura(klucz, biuroId)) throw new Error('Storage key is not a logo of this office');
+  await usunObiektLogo(klucz);
+}
+
+/**
+ * Usuwa wszystkie pliki logo biura, które znika (Z-059): także dawne, bo przy
+ * zmianie logo poprzedni plik zostaje, a baza już na niego nie wskazuje.
+ * Tylko klucze logo tego biura. Ponowienie jest bezpieczne; błąd magazynu rzuca.
+ */
+export async function usunLogaBiura(biuroId: string): Promise<void> {
+  for (const klucz of await listaLogBiura(biuroId)) await usunLogoBiura(klucz, biuroId);
 }

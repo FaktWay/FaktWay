@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { miesiaceDemo } from '@/lib/biuro/dane-demo';
+import { shiftMonth } from '@/lib/expenses/month';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { zWiersza } from '@/lib/ksiegowosc/profil';
 import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
@@ -62,6 +64,20 @@ describe('miesiąc demo', () => {
   it('domyślnie 2026-11, przyjmuje zakończone miesiące od 2026-04', () => {
     expect(miesiacDemo(undefined, TERAZ)).toBe('2026-11');
     expect(miesiacDemo('2026-04', TERAZ)).toBe('2026-04');
+  });
+
+  it('ekran „Dane demo” podaje dokładnie te miesiące, które reset przyjmuje i dla których ma składki', () => {
+    expect(miesiaceDemo(TERAZ)).toEqual(['2026-11', '2026-10', '2026-09', '2026-08', '2026-07', '2026-06', '2026-05', '2026-04']);
+    // Za kilka lat ogranicza je już tylko tabela składek, a pierwszy miesiąc wynika z profilu firm.
+    const pozniej = new Date('2028-06-15T12:00:00Z');
+    const wszystkie = Array.from({ length: 36 }, (_, i) => shiftMonth('2025-06', i)).filter((m) => {
+      try {
+        return SPOLECZNE_DEMO.some((k) => k.od <= miesiacDemo(m, pozniej) && m <= k.do);
+      } catch {
+        return false;
+      }
+    });
+    expect(miesiaceDemo(pozniej).reverse()).toEqual(wszystkie);
   });
 
   it.each(['2026-03', '2026-12', '2027-01', '2026-13', '2026-1', '11-2026', ''])('odrzuca %j', (raw) => {
