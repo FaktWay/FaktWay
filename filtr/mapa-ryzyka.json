@@ -180,6 +180,7 @@
         "lib/biuro/kwoty-miesiaca.ts",
         "lib/biuro/{miesiac-klienta-dane,lista-kontrolna,wyjatki}.ts",
         "lib/biuro/zatwierdzenie.ts",
+        "lib/biuro/{stan-klienta,stany-klientow,partiami}.ts",
         "lib/biuro/kwota-biura.ts",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/pole-kwoty-biura.tsx",
         "lib/biuro/wysylka.ts",
@@ -194,7 +195,8 @@
         "app/actions/ksiegowosc-ten-miesiac.ts",
         "components/ksiegowosc/ten-miesiac-akcje.tsx",
         "supabase/migrations/{00168,00172}_*.sql",
-        "supabase/migrations/00252_*.sql"
+        "supabase/migrations/00252_*.sql",
+        "supabase/migrations/00279_*.sql"
       ]
     },
     {
@@ -846,7 +848,8 @@
         "app/actions/flo.ts",
         "app/(dashboard)/flo/**",
         "app/(dashboard)/settings/flo/**",
-        "supabase/migrations/00247_*.sql"
+        "supabase/migrations/00247_*.sql",
+        "supabase/migrations/00280_*.sql"
       ]
     },
     {
@@ -998,6 +1001,7 @@
         "mobile/src/lib/api/kontrakt-ksiegowosc.ts",
         "mobile/src/lib/api/kontrakt-ksiegi.ts",
         "mobile/src/lib/api/kontrakt-kwoty-biura.ts",
+        "mobile/src/lib/kwoty-biura.ts",
         "mobile/src/lib/api/kontrakt-pulpit.ts",
         "mobile/src/lib/pulpit.ts",
         "mobile/src/lib/do-zaplaty.ts",
@@ -1223,6 +1227,7 @@
         "supabase/migrations/00277_biuro_drugi_krok.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
         "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
+        "lib/api/mobile/pytania-odpowiedz.ts",
         "app/api/mobile/v1/biuro/**",
         "app/api/biuro/dane-demo/logo/route.ts",
         "lib/biuro/kwoty-zapis.ts",

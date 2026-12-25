@@ -316,7 +316,7 @@ const PRZECZYTANE_RECZNIE = [
   'my_organizations_summary', 'odpowiedz_ksiegowa_zapisz', 'pojazd_z_ue_stan', 'pojazd_z_ue_zamyka_biuro',
   // Własne odejście z firmy działa w niej bez kodu, jak każde cofnięcie dostępu (00163); cudze idzie przez has_org_role.
   'revoke_membership',
-  'shares_active_org_with', 'sprzedaz_majatku_oznacz',
+  'shares_active_org_with', 'sprzedaz_majatku_oznacz', 'zaliczki_wykonanie_zapisz',
 ];
 
 const SPIS_POLITYK: Record<string, string> = {
