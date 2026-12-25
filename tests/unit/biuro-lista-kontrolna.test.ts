@@ -29,6 +29,17 @@ const jpk = (o: Parameters<typeof kontrola>[0] = {}, doszlo: number | null = 0) 
 const JPK_86 = { faktur: 87, zgodnych: 86 };
 const eur = koszt(9, { waluta: 'EUR', bruttoGr: 10_000 });
 
+/** Zatwierdzone kwoty: domyślnie te same, które program liczy teraz. */
+const zatwierdzone = ({ zdrowotnaGr = 49_835, biuro = id(901) }: { zdrowotnaGr?: number; biuro?: string } = {}): Partial<DaneKlienta> => ({
+  zatwierdzone: ok({
+    kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z', dokumenty: null,
+    kwoty: (['zus_spoleczne', 'zdrowotna'] as const).map((rodzaj, i) => ({
+      id: id(70 + i), biuro_id: biuro, tenant_id: id(1), miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr: [42_086, zdrowotnaGr][i]!, termin: '2026-12-21',
+      zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: null, zaplacono_o: null, zaplacil: null, zrodlo: 'program' as const,
+    })),
+  }),
+});
+
 const BEZ_ZMIAN = 'Koszty brutto: 246,00 zł, tyle samo co miesiąc wcześniej.';
 
 type Przypadek = [IdWiersza, string, Partial<DaneKlienta>, StanWiersza, string];
@@ -159,6 +170,11 @@ const PRZYPADKI: Przypadek[] = [
   ['wyliczenie', 'błąd', { wyliczenie: blad('Błąd wyliczenia.') }, 'brak', 'Błąd wyliczenia.'],
 
   ['zatwierdzenie', 'zatwierdzony', {}, 'ok', 'Miesiąc zatwierdzony 05.12.2026.'],
+  // Z-144: miesiąc do ponownego zatwierdzenia nie jest „w porządku”, a powód jest ten sam co przy przycisku (`powodPonowienia`).
+  ['zatwierdzenie', 'zmieniona kwota', zatwierdzone({ zdrowotnaGr: 40_000 }), 'uwaga', 'Miesiąc zatwierdzony 05.12.2026. Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.'],
+  ['zatwierdzenie', 'kwoty poprzedniego biura', zatwierdzone({ biuro: id(999) }), 'uwaga', 'Miesiąc zatwierdzony 05.12.2026. Te kwoty zatwierdziło poprzednie biuro. Sprawdź je i zatwierdź ponownie.'],
+  ['zatwierdzenie', 'brak kwoty po zatwierdzeniu', { ...zatwierdzone(), wyliczenie: ok(wyliczenie([SKLADKI[0], brakZdrowotnej])) }, 'uwaga', 'Miesiąc zatwierdzony 05.12.2026. Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.'],
+  ['zatwierdzenie', 'zatwierdzone kwoty bez zmian', zatwierdzone(), 'ok', 'Miesiąc zatwierdzony 05.12.2026.'],
   ['zatwierdzenie', 'bez zapisu', { zapis: ok(null) }, 'uwaga', 'Miesiąc nie jest jeszcze zatwierdzony.'],
   ['zatwierdzenie', 'nieodczytane kwoty', { zatwierdzone: blad('Błąd kwot.') }, 'brak', 'Błąd kwot.'],
   ['zatwierdzenie', 'błąd', { zapis: blad('Błąd zapisu.') }, 'brak', 'Błąd zapisu.'],

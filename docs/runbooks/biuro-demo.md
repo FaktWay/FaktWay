@@ -163,7 +163,7 @@ a ze zrzutami opisuje je „Aplikacja klienta” niżej.
 - **Nie ma linku „Panel biura”:** flaga `biuroEnabled` jest wyłączona (krok 2 przygotowania) albo serwer pamięta jeszcze poprzednią wartość. Odczekaj minutę i odśwież stronę.
 - **Klient nie ma pytań w telefonie:** sprawdź flagę `pytaniaKlientaEnabled`. Gdy jest włączona, ktoś już na nie odpowiedział: zrób reset.
 - **Telefon odmawia logowania:** „chwilowo niedostępne” znaczy brak Redisa, „zbyt wiele prób” mija po 15 minutach bez następnej próby.
-- **„Zatwierdź miesiąc” jest nieaktywne:** powody stoją nad przyciskiem, w „Nie można jeszcze zatwierdzić”. Gdy ich nie ma, brakuje odpowiedzi „Nie” na któreś pytanie.
+- **„Zatwierdź miesiąc” jest nieaktywne:** powody stoją nad przyciskiem: w „Nie można jeszcze zatwierdzić”, a pod tą listą także brak odpowiedzi na pytania i kwota wpisana w polu, której nikt nie zapisał.
 - **Kontrola JPK pokazuje inne liczby:** plik jest z innego uruchomienia skryptu albo z innego miesiąca. Załóż dane i plik jeszcze raz poleceniem z przygotowania.
 - **Okno wysyłki nie wymienia firmy albo podaje powód:** jej miesiąc nie jest zatwierdzony albo dane zmieniły się po zatwierdzeniu. Wróć do kroku 5 albo 6.
 - **Reset trwa kilka minut albo kończy się błędem:** patrz „Reset w tle” niżej. Bez workera przywraca dane polecenie z przygotowania.

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, oznaczKwoteZaplacona, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
@@ -590,6 +590,42 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       expect(await stronaBiura()).toEqual(wyslane);
       await wyslij();
       expect(await klientWidzi()).toEqual([wyslane[0], ['zdrowotna', 90_000, '2026-12-21']]);
+    });
+
+    it('zapłata sprzed poprawki: biuro czyta tę samą kwotę i dzień co klient, a po cofnięciu zapłaty żadnej (Z-144)', async () => {
+      const zdrowotnaMa = async (osoba: string) => {
+        m.osoba = osoba;
+        const wynik = await czytajWyslaneKwoty((await m.klient(A1)) as SupabaseClient, A1, '2026-11');
+        m.osoba = 'pracownik';
+        if (!wynik.ok) throw new Error(wynik.powod);
+        return wynik.kwoty.find((k) => k.rodzaj === 'zdrowotna')!;
+      };
+      const oznacz = async (zaplacone: boolean) => {
+        const { id: kwota } = await zdrowotnaMa('wlasciciel');
+        m.osoba = 'wlasciciel';
+        const wynik = await oznaczKwoteZaplacona((await m.klient(A1)) as SupabaseClient, kwota, zaplacone);
+        m.osoba = 'pracownik';
+        expect(wynik).toEqual({ ok: true });
+      };
+      /** Zatwierdza i wysyła miesiąc ze zdrowotną w podanej kwocie. */
+      const wyslijZdrowotna = async (kwotaGr: number) => {
+        m.wyliczenie = wyliczenie([SKLADKI[0], { ...SKLADKI[1], kwotaGr }]);
+        expect(await zatwierdz(skrotMiesiaca(await czytaj())!)).toEqual({ success: true });
+        await wyslijKwotyKlientom((await m.klient(A1)) as SupabaseClient, [A1], '2026-11');
+      };
+      const wczesniej = async () => (await czytaj()).wczesniejZaplacone;
+
+      await wyslijZdrowotna(177_396);
+      expect(await wczesniej()).toEqual({ ok: true, dane: [] });
+      await oznacz(true);
+      const { zaplacono_o } = await zdrowotnaMa('pracownik');
+      await wyslijZdrowotna(192_676);
+      expect(await wczesniej()).toEqual({ ok: true, dane: [{ rodzaj: 'zdrowotna', kwota_gr: 177_396, zaplacono_o }] });
+      // Ta sama kwota wraca do klienta z oznaczeniem, klient je cofa, a potem dostaje znów inną.
+      await wyslijZdrowotna(177_396);
+      await oznacz(false);
+      await wyslijZdrowotna(192_676);
+      expect(await wczesniej()).toEqual({ ok: true, dane: [] });
     });
 
     it('wyłączony moduł: obie kwoty z programu biura przechodzą od pola do klienta, a włączenie i wyłączenie modułu ich nie rusza (Z-133)', async () => {
