@@ -149,17 +149,18 @@ export class JpkV7mOkresVatError extends JpkDocumentNotSupportedError {
 }
 
 /**
- * Dlaczego VAT nie liczy korekty z odpowiedzią inną niż na niej samej (Z-076): `ukryta`: Księgowość jest wyłączona, więc odpowiedzi nie widać;
+ * Dlaczego VAT nie liczy korekty, której odpowiedź jest inna niż ona sama (Z-076): `ukryta`: Księgowość jest wyłączona, więc odpowiedzi nie widać;
  * `brak`: ewidencja i KPiR odpowiedzi nie przyjęły (np. „tak” przy szczególnej okoliczności albo przyczyna niezgodna z kwotami);
- * `okres`: przy tej przyczynie FaktWay jeszcze nie rozstrzyga miesiąca VAT (Z-091).
+ * `okres`: przy tej przyczynie, z odpowiedzi albo z samej korekty, FaktWay jeszcze nie rozstrzyga miesiąca VAT (Z-091).
  */
-export type PowodSpornejKorekty = { rodzaj: 'ukryta' } | { rodzaj: 'brak' } | { rodzaj: 'okres'; przyczyna: string };
+export type PowodSpornejKorekty = { rodzaj: 'ukryta' } | { rodzaj: 'brak' } | { rodzaj: 'okres'; przyczyna: string; zOdpowiedzi: boolean };
 
 /** Rzuca ją odczyt, zanim cokolwiek się policzy, za każdy miesiąc, do którego korekta może należeć (`miesiaceSporu`). */
 export class SpornaKorektaVatError extends JpkDocumentNotSupportedError {
   constructor(k: { numer: string; numerKsef: string | null; dataWystawienia: string }, powod: PowodSpornejKorekty) {
-    super(k.numer, k.numerKsef ?? undefined, 'to korekta, a od jej przyczyny zapisanej w Księgowości zależy miesiąc VAT.');
+    super(k.numer, k.numerKsef ?? undefined, 'to korekta, a od jej przyczyny zależy miesiąc VAT.');
     const pozaFaktWay = 'JPK_V7M za ten miesiąc można przygotować poza FaktWay, np. z księgową.';
+    const zOdpowiedzi = powod.rodzaj !== 'okres' || powod.zOdpowiedzi;
     const opis: Record<PowodSpornejKorekty['rodzaj'], string> = {
       ukryta:
         'a przyczyna zapisana dla niej w Księgowości nie zgadza się z samą korektą (jest tam inna albo nie ma żadnej). Od przyczyny zależy, czy korekta należy do tego miesiąca VAT, ' +
@@ -169,8 +170,8 @@ export class SpornaKorektaVatError extends JpkDocumentNotSupportedError {
         'a w Księgowości ma brak: z zapisanej odpowiedzi nie wynika jeszcze, do którego miesiąca należy. Dlatego plik nie powstał. Powód i dalsza droga są przy tym braku w Księgowości. ' +
         `Do tego czasu ${pozaFaktWay}`,
       okres:
-        `a jej przyczyna według odpowiedzi w Księgowości to: ${powod.rodzaj === 'okres' ? powod.przyczyna : ''}. Taka korekta może należeć do tego miesiąca VAT albo do innego, np. do miesiąca sprzedaży, ` +
-        `a FaktWay jeszcze tego nie rozstrzyga, więc plik nie powstał. ${pozaFaktWay} Odpowiedź można zmienić na stronie tej korekty, a gdy pytania już tam nie ma, pomożemy po zgłoszeniu w Pomocy.`,
+        `a jej przyczyna${zOdpowiedzi ? ' według odpowiedzi w Księgowości' : ''} to: ${powod.rodzaj === 'okres' ? powod.przyczyna : ''}. Taka korekta może należeć do tego miesiąca VAT albo do innego, np. do miesiąca sprzedaży, ` +
+        `a FaktWay jeszcze tego nie rozstrzyga, więc plik nie powstał. ${pozaFaktWay} ${zOdpowiedzi ? 'Odpowiedź można zmienić na stronie tej korekty, a gdy pytania już tam nie ma, pomożemy po zgłoszeniu w Pomocy.' : 'Jeśli przyczyna na korekcie jest błędna, pomożemy po zgłoszeniu w Pomocy.'}`,
     };
     this.message = `${JPK_DOCUMENT_REFUSAL_PREFIX} faktura ${k.numer}${k.numerKsef ? ` (KSeF ${k.numerKsef})` : ''} jest korektą z ${formatIsoDatePl(k.dataWystawienia)}, ${opis[powod.rodzaj]}`;
     this.name = 'SpornaKorektaVatError';

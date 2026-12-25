@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import fc from 'fast-check';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { SpornaKorektaVatError } from '@/lib/exports/okres-vat';
 import { sumyOkresu, wierszeOkresu } from '@/lib/ksiegowosc/ewidencja';
@@ -627,6 +628,20 @@ describe('korekta pobrana z KSeF, bez przyczyny', () => {
     expect(await zaLuty()).toBeNull();
     b.odpowiedzi = [odp('kor-1', { przyczyna: 'blad_rachunkowy' })];
     expect(((await zaLuty()) as { kwotaGr: number }).kwotaGr).toBeLessThan(przed.kwotaGr);
+  });
+
+  it('ekran biura przy ryczałcie: zamiast wyjątku jest brak składki zdrowotnej od miesiąca sprzedaży, a po odpowiedzi kwota', async () => {
+    m.biuro = true;
+    const b: Baza = { profil: 'ryczalt', faktury: [faktura('fv-1', '2026-10-15', 5_000), zImportu('kor-1', '2026-11-10', -1_000, ['fv-1'])] };
+    const zdrowotna = async (miesiac: string) => {
+      const dane = await czytajTenMiesiac(klient(b), FIRMA, miesiac, { odbiorca: { biuro: 'pracownik' } });
+      if (!dane.ok) throw new Error(dane.braki.join(' '));
+      // Reszta danych ekranu jak w firmie, którą biuro prowadzi w FaktWay od stycznia i która nie ma zaliczek.
+      return kwotyKlienta({ ...dane, przychodOdStycznia: { stan: 'znany' }, zaliczkiBezDnia: { stan: 'odczytane', niesprawdzone: [] } }).find((p) => p.rodzaj === 'zdrowotna');
+    };
+    for (const miesiac of ['2026-10', '2026-11', '2026-12']) expect(await zdrowotna(miesiac), miesiac).toMatchObject({ stan: 'brak', miesiacBraku: '2026-10' });
+    b.odpowiedzi = [odp('kor-1', { przyczyna: 'nowa_okolicznosc' })];
+    for (const miesiac of ['2026-10', '2026-11', '2026-12']) expect(await zdrowotna(miesiac), miesiac).toMatchObject({ stan: 'kwota' });
   });
 });
 

@@ -12,7 +12,7 @@ import { isReceiptInvoiceFa3 } from '@/lib/invoices/receipt-invoice';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
 import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
 import { parseVatUe } from '@/lib/invoices/vat-ue';
-import { miesiaceSporu, NAZWY_PRZYCZYN, sporPrzyczyn, type PrzyczynaKorekty } from '@/lib/ksiegowosc/korekty';
+import { miesiaceSporu, NAZWY_PRZYCZYN, przyczynaKorekty, sporPrzyczyn, type PrzyczynaKorekty } from '@/lib/ksiegowosc/korekty';
 import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
 import { korektyZBrakiem } from '@/lib/ksiegowosc/korekty-vat';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
@@ -494,7 +494,8 @@ async function mapRowsToJpkInvoices(
  * Odpowiedź liczy się w VAT tylko wtedy, gdy przyjęły ją księgi (`korektyZBrakiem`): brak w ewidencji i KPiR to także odmowa VAT. Odmawia też, gdy
  * miesiąca VAT przy nowej przyczynie nie rozstrzygamy (`okresVatNierozstrzygniety`) i po wyłączeniu modułu, bo odpowiedzi wtedy w programie
  * nie widać (NZ-WYL-01). Odmowa jest za miesiąc wystawienia korekty i za każdy inny, do którego może należeć (`miesiaceSporu`), także gdy
- * korektę wystawiono później. Tylko przy sprzedaży do VAT (`okresVat`): inne pliki od przyczyny nie zależą. Odmowę łapią oba miejsca
+ * korektę wystawiono później. Tak samo, gdy przyczyną bez ustalonego miesiąca VAT (`BEZ_MIESIACA_VAT`) jest ta zapisana na samej korekcie: wtedy
+ * odpowiedź ani wyłącznik niczego nie zmieniają. Tylko przy sprzedaży do VAT (`okresVat`): inne pliki od przyczyny nie zależą. Odmowę łapią oba miejsca
  * z `okresVat`: `vat-dane.ts` i `exports-generate.ts`. Błąd odczytu odpowiedzi, a przy innej przyczynie także wyłącznika, zatrzymuje VAT.
  */
 async function answeredCorrectionCauses(
@@ -504,15 +505,24 @@ async function answeredCorrectionCauses(
   issuedRows: readonly InvoiceRow[],
 ): Promise<Map<string, PrzyczynaKorekty>> {
   const answers = await czytajOdpowiedziKorekt(supabase, tenantId);
-  if (answers.size === 0) return new Map();
   const known = new Set(issuedRows.map((row) => row.id));
-  const others = await fetchSalesByIds(supabase, tenantId, environment, [...answers.keys()].filter((id) => !known.has(id)));
-  const changed = [...issuedRows, ...others].filter((row) => isCorrectionRow(row) && sporPrzyczyn(row.correction_cause, answers.get(row.id)));
+  const others = [
+    ...(await fetchSalesByIds(supabase, tenantId, environment, [...answers.keys()].filter((id) => !known.has(id)))),
+    ...(await fetchCorrectionsWithoutVatMonth(supabase, tenantId, environment, periodStart)),
+  ];
+  const causeOf = (row: InvoiceRow) => answers.get(row.id)?.przyczyna ?? przyczynaKorekty(row.correction_cause);
+  const isDispute = (row: InvoiceRow) => sporPrzyczyn(row.correction_cause, answers.get(row.id));
+  const changed = [...new Map([...issuedRows, ...others].map((row) => [row.id, row])).values()]
+    .filter(isCorrectionRow)
+    .flatMap((row) => {
+      const przyczyna = causeOf(row);
+      return przyczyna && (isDispute(row) || BEZ_MIESIACA_VAT.includes(przyczyna)) ? [{ row, przyczyna }] : [];
+    });
   if (changed.length === 0) return new Map();
-  const parents = new Map((await fetchSalesByIds(supabase, tenantId, environment, changed.flatMap((row) => row.parent_invoice_id ?? []))).map((row) => [row.id, row]));
+  const parents = new Map((await fetchSalesByIds(supabase, tenantId, environment, changed.flatMap(({ row }) => row.parent_invoice_id ?? []))).map((row) => [row.id, row]));
   const [from, to] = [periodStart.slice(0, 7), periodEnd.slice(0, 7)];
   const possible = changed
-    .filter((row) => {
+    .filter(({ row, przyczyna }) => {
       // `issuedRows` to już wybór okresu (`wierszWOkresieVat`), więc taka korekta jest w pliku.
       if (known.has(row.id)) return true;
       // Poprawiana faktura jest nieznana albo sama jest korektą: dnia sprzedaży nie znamy.
@@ -521,26 +531,49 @@ async function answeredCorrectionCauses(
       // Miesiąc VAT poprawianej faktury nie zawsze jest miesiącem sprzedaży (np. zaliczka, faktura przed dostawą): rozstrzyga ta sama
       // funkcja, która przydziela faktury do pliku.
       if (parent && wierszWOkresieVat(parent, periodStart, periodEnd)) return true;
-      return miesiaceSporu({ dataWystawienia: row.issue_date, sprzedaz }, answers.get(row.id)!, from).some((m) => m >= from && m <= to);
+      return miesiaceSporu({ dataWystawienia: row.issue_date, sprzedaz }, przyczyna, from).some((m) => m >= from && m <= to);
     })
-    .sort((a, b) => a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
+    .sort(({ row: a }, { row: b }) => a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
   if (possible.length === 0) return new Map();
-  const { wlaczony } = await czyKsiegowoscWlaczona(supabase, tenantId, 'ewidencja');
-  const withoutLedger = wlaczony ? await korektyZBrakiem(supabase as unknown as SupabaseClient, tenantId, possible) : new Set<string>();
-  for (const row of possible) {
-    const { przyczyna } = answers.get(row.id)!;
-    const powod: PowodSpornejKorekty | null = !wlaczony
-      ? { rodzaj: 'ukryta' }
-      : withoutLedger.has(row.id)
-        ? { rodzaj: 'brak' }
-        : okresVatNierozstrzygniety(przyczyna, row)
-          ? { rodzaj: 'okres', przyczyna: NAZWY_PRZYCZYN[przyczyna] }
-          : null;
+  const disputes = possible.flatMap(({ row }) => (isDispute(row) ? [row] : []));
+  const { wlaczony } = disputes.length > 0 ? await czyKsiegowoscWlaczona(supabase, tenantId, 'ewidencja') : { wlaczony: false };
+  const withoutLedger = wlaczony ? await korektyZBrakiem(supabase as unknown as SupabaseClient, tenantId, disputes) : new Set<string>();
+  for (const { row, przyczyna } of possible) {
+    const okres: PowodSpornejKorekty = { rodzaj: 'okres', przyczyna: NAZWY_PRZYCZYN[przyczyna], zOdpowiedzi: isDispute(row) };
+    const powod: PowodSpornejKorekty | null = !okres.zOdpowiedzi
+      ? okres
+      : !wlaczony
+        ? { rodzaj: 'ukryta' }
+        : withoutLedger.has(row.id)
+          ? { rodzaj: 'brak' }
+          : okresVatNierozstrzygniety(przyczyna, row)
+            ? okres
+            : null;
     if (!powod) continue;
     const numer = numerDokumentu({ internal_number: row.internal_number, origin: row.origin, numer_z_oryginalu: numerZOryginalu(row.fa3_data) }) ?? row.ksef_number ?? '';
     throw new SpornaKorektaVatError({ numer, numerKsef: row.ksef_number, dataWystawienia: row.issue_date }, powod);
   }
-  return new Map(possible.filter((row) => known.has(row.id)).map((row) => [row.id, answers.get(row.id)!.przyczyna]));
+  return new Map(possible.filter(({ row }) => known.has(row.id)).map(({ row, przyczyna }) => [row.id, przyczyna]));
+}
+
+/** Przyczyny, przy których miesiąca VAT nie ustalamy ani w górę, ani w dół (do Z-091). */
+const BEZ_MIESIACA_VAT: readonly PrzyczynaKorekty[] = ['bledny_nip', 'cofniecie_korekty'];
+
+/** Korekty z taką przyczyną zapisaną na nich samych, od początku okresu: także wystawione po nim, bo mogą należeć do miesiąca sprzedaży. */
+async function fetchCorrectionsWithoutVatMonth(supabase: ReturnType<typeof createAdminClient>, tenantId: string, environment: KsefEnvironment, periodStart: string): Promise<InvoiceRow[]> {
+  return readCompletePagesByKey('invoices', ({ afterId, limit, count, head }) => {
+    let query = supabase
+      .from('invoices')
+      .select('*', count ? { count: 'exact', head } : undefined)
+      .eq('tenant_id', tenantId)
+      .eq('direction', 'outgoing')
+      .eq('ksef_status', 'accepted')
+      .eq('ksef_environment', environment)
+      .in('correction_cause', [...BEZ_MIESIACA_VAT])
+      .gte('issue_date', periodStart);
+    if (afterId !== null) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit);
+  });
 }
 
 /**
@@ -549,7 +582,7 @@ async function answeredCorrectionCauses(
  * podatek albo sprzedaż (art. 29a ust. 17 ustawy o VAT), błędny NIP i cofnięcie korekty. Zmniejszenie i nowa okoliczność: miesiąc wystawienia.
  */
 function okresVatNierozstrzygniety(przyczyna: PrzyczynaKorekty, row: InvoiceRow): boolean {
-  if (przyczyna === 'bledny_nip' || przyczyna === 'cofniecie_korekty') return true;
+  if (BEZ_MIESIACA_VAT.includes(przyczyna)) return true;
   return przyczyna !== 'nowa_okolicznosc' && (Number(row.net_total ?? 0) > 0 || Number(row.vat_total ?? 0) > 0);
 }
 
@@ -835,10 +868,8 @@ function correctionStatesFields(row: InvoiceRow): Pick<JpkInvoice, 'correctionSt
   return states ? { correctionStates: states } : { correctionStatesMissing: true };
 }
 
-/** D35: przyczyna korekty z kolumny (00222); wartość spoza listy to „nieznana”. */
-function correctionCauseOf(value: string | null | undefined): JpkInvoice['correctionCause'] {
-  return value === 'blad_rachunkowy' || value === 'blad_w_dniu_sprzedazy' || value === 'nowa_okolicznosc' ? value : null;
-}
+/** D35: przyczyna korekty z kolumny (00222, 00293); wartość spoza listy to „nieznana”. */
+const correctionCauseOf = (value: string | null | undefined): JpkInvoice['correctionCause'] => przyczynaKorekty(value);
 
 /** Koperta korekty FaktWay (`special_data.correctionData`, A4b) albo `undefined`. */
 function correctionEnvelope(row: InvoiceRow): Record<string, unknown> | undefined {

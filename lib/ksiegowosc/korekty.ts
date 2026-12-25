@@ -229,15 +229,15 @@ export const sporPrzyczyn = (naKorekcie: string | null | undefined, odpowiedz: O
   odpowiedz !== undefined && odpowiedz.przyczyna !== przyczynaKorekty(naKorekcie);
 
 /**
- * Miesiące VAT, do których może należeć korekta z odpowiedzią inną niż na niej samej: sprzedaży i wystawienia, a przy odpowiedzi „cofnięcie” także każdy
+ * Miesiące VAT, do których może należeć korekta z tą przyczyną, gdy VAT jej miesiąca nie rozstrzyga: sprzedaży i wystawienia, a przy cofnięciu także każdy
  * między nimi (miesiąc cofanej korekty). Gdy dnia sprzedaży nie znamy (`null`): każdy od `pierwszy`, czyli
  * od pierwszego miesiąca pliku.
  */
-export function miesiaceSporu(k: { dataWystawienia: string; sprzedaz: string | null }, odpowiedz: OdpowiedzKorekta, pierwszy: string): string[] {
+export function miesiaceSporu(k: { dataWystawienia: string; sprzedaz: string | null }, przyczyna: PrzyczynaKorekty, pierwszy: string): string[] {
   const wystawienia = miesiac(k.dataWystawienia);
   const sprzedazy = k.sprzedaz === null ? pierwszy : miesiac(k.sprzedaz);
   const wynik = new Set([wystawienia, ...(k.sprzedaz === null ? [] : [sprzedazy])]);
-  if (k.sprzedaz === null || odpowiedz.przyczyna === 'cofniecie_korekty') for (let m = sprzedazy; m < wystawienia; m = shiftMonth(m, 1)) wynik.add(m);
+  if (k.sprzedaz === null || przyczyna === 'cofniecie_korekty') for (let m = sprzedazy; m < wystawienia; m = shiftMonth(m, 1)) wynik.add(m);
   return [...wynik].sort();
 }
 
