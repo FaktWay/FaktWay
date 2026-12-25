@@ -18,7 +18,7 @@
 import { z } from 'zod';
 
 import type { PytanieTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
-import { monthLabel } from '@/lib/expenses/month';
+import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { CORRECTION_CAUSES } from '@/lib/validators/invoice-validators';
 
@@ -220,16 +220,28 @@ const GDZIE_PYTANIE = 'Pytanie o tę korektę jest na jej stronie w FaktWay w pr
 const DO_KSIEGOWEJ = 'Miesiąc przychodu z takiej korekty ustala biuro rachunkowe albo księgowa, a FaktWay policzy go ręcznie po zgłoszeniu w Pomocy.';
 const ZMIANA = 'Odpowiedź można zmienić na stronie tej korekty.';
 
+/** Odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta): nie wiadomo, która obowiązuje. */
+export const sporPrzyczyn = (naKorekcie: string | null | undefined, odpowiedz: OdpowiedzKorekta | undefined): boolean =>
+  odpowiedz !== undefined && odpowiedz.przyczyna !== przyczynaKorekty(naKorekcie);
+
 /**
- * Odpowiedź podaje inną przyczynę niż sama korekta: miesiąc przychodu jest niepewny, więc brak stoi w każdym możliwym (`dni`),
- * tak jak JPK_V7M odmawia wtedy pliku (D35: jedna przyczyna dla VAT i podatku dochodowego).
+ * Miesiące, do których może należeć korekta ze sporną przyczyną: sprzedaży i wystawienia, a przy odpowiedzi „cofnięcie” także każdy
+ * między nimi (miesiąc cofanej korekty). Gdy dnia sprzedaży nie znamy (`null`): każdy od początku 2026 r., bo wcześniejszych FaktWay nie liczy.
  */
-export function brakPrzyInnejPrzyczynie(k: { numer: string; dataWystawienia: string }, dni: readonly string[]): RozstrzygnietaKorekta {
-  const poMiesiacu = new Map([...dni].reverse().map((d) => [miesiac(d), d]));
+export function miesiaceSporu(k: { dataWystawienia: string; sprzedaz: string | null }, odpowiedz: OdpowiedzKorekta): string[] {
+  const wystawienia = miesiac(k.dataWystawienia);
+  const sprzedazy = k.sprzedaz === null ? '2026-01' : miesiac(k.sprzedaz);
+  const wynik = new Set([wystawienia, ...(k.sprzedaz === null ? [] : [sprzedazy])]);
+  if (k.sprzedaz === null || odpowiedz.przyczyna === 'cofniecie_korekty') for (let m = sprzedazy; m < wystawienia; m = shiftMonth(m, 1)) wynik.add(m);
+  return [...wynik].sort();
+}
+
+/** Brak zamiast kwoty w każdym możliwym miesiącu korekty ze sporną przyczyną, tak jak JPK_V7M odmawia wtedy pliku (D35: jedna przyczyna dla VAT i podatku dochodowego). */
+export function brakPrzySporze(k: { numer: string; dataWystawienia: string }, miesiace: readonly string[]): RozstrzygnietaKorekta {
   return {
     stan: 'brak',
-    braki: [...poMiesiacu].sort().map(([m, dzien]) => ({
-      dzien,
+    braki: [...new Set(miesiace)].sort().map((m) => ({
+      dzien: m === miesiac(k.dataWystawienia) ? k.dataWystawienia : monthRange(m).to,
       komunikat:
         `Korekta ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ma w Księgowości zapisaną przyczynę, która nie zgadza się z samą korektą (jest tam inna albo nie ma żadnej). ` +
         `Tego miesiąca (${monthLabel(m)}) FaktWay nie liczy, żeby przychód nie wszedł do złego miesiąca. ${DO_KSIEGOWEJ}`,

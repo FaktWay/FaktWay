@@ -11,7 +11,8 @@ import { isReceiptInvoiceFa3 } from '@/lib/invoices/receipt-invoice';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
 import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
 import { parseVatUe } from '@/lib/invoices/vat-ue';
-import { czytajInnePrzyczyny } from '@/lib/ksiegowosc/korekty-dane';
+import { miesiaceSporu, sporPrzyczyn } from '@/lib/ksiegowosc/korekty';
+import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
@@ -131,7 +132,7 @@ export async function fetchInvoicesForExport(
   // Trzy zapytania niezależne od siebie — odpalane równolegle.
   // Wcześniej szły sekwencyjnie (tenant → issued → received), co dla okresu
   // miesięcznego dawało 3 round-tripy do Postgresa. Promise.all ścina to do 1.
-  const [tenantResult, issuedRows, receivedRows] = await Promise.all([
+  const [tenantResult, periodRows, receivedRows] = await Promise.all([
     supabase
       .from('tenants')
       .select('nip, name, address_json')
@@ -164,6 +165,10 @@ export async function fetchInvoicesForExport(
     throw new Error('Tenant not found');
   }
 
+  // Korekta ze sporną przyczyną spoza okresu dochodzi tylko po to, żeby plik VAT odmówił (`addRowAmounts`): kwoty z niej nikt nie weźmie.
+  const disputed = params.okresVat === true && needIssued ? await disputedCorrections(supabase, params, environment, periodRows) : null;
+  const issuedRows = disputed ? [...periodRows, ...disputed.outsidePeriod] : periodRows;
+
   const issuer: JpkFaInputData['issuer'] = {
     nip: tenantResult.data.nip ?? '',
     name: tenantResult.data.name ?? '',
@@ -173,7 +178,7 @@ export async function fetchInvoicesForExport(
   // Mapowanie rows → JpkInvoice też idzie równolegle dla obu kierunków
   // (każde robi swoje SELECT-y na liniach + parentach).
   const [issuedInvoices, receivedInvoices, { koszty: expenses, pary }, settledAdvances, advanceRows] = await Promise.all([
-    mapRowsToJpkInvoices(supabase, issuedRows, params.tenantId, environment, params.okresVat === true),
+    mapRowsToJpkInvoices(supabase, issuedRows, params.tenantId, environment, disputed?.conflicts),
     mapRowsToJpkInvoices(supabase, receivedRows, params.tenantId, environment),
     needExpenses
       ? fetchExpensesForExport(supabase, params, environment)
@@ -440,41 +445,74 @@ async function mapRowsToJpkInvoices(
   rows: InvoiceRow[],
   tenantId: string,
   environment: KsefEnvironment,
-  sprzedazVat = false,
+  conflicts?: ReadonlyMap<string, Pick<JpkInvoice, 'correctionCauseConflict'>>,
 ): Promise<JpkInvoice[]> {
   if (rows.length === 0) return [];
 
   // Parents (faktury korygowane: numer i GTU pozycji) i linie pozycji są
   // niezależne — jeden SELECT po `invoices`, drugi po `invoice_line_items`.
   // Promise.all ścina latencję per direction o ~50% przy paczkach miesięcznych.
-  const [parentById, linesByInvoiceId, otherAnswer] = await Promise.all([
+  const [parentById, linesByInvoiceId] = await Promise.all([
     fetchParentInvoices(supabase, rows, tenantId, environment),
     resolveLinesForInvoices(supabase, rows),
-    sprzedazVat ? correctionsWithOtherAnswer(supabase, tenantId, rows) : null,
   ]);
 
   return rows.map((row) => ({
     ...mapInvoiceRow(row, linesByInvoiceId.get(row.id) ?? [], parentById),
-    ...otherAnswer?.get(row.id),
+    ...conflicts?.get(row.id),
   }));
 }
 
 /**
  * Z-076: korekty, przy których odpowiedź w Księgowości podaje inną przyczynę niż sama korekta. Przyczyna to jeden fakt, z którego
- * wynika miesiąc w VAT i w podatku dochodowym (D35), więc przy dwóch różnych JPK_V7M odmawia, zamiast wybrać jedną po cichu.
- * Tylko przy sprzedaży do VAT (`okresVat`): inne pliki od przyczyny nie zależą. Po wyłączeniu modułu
- * odpowiedzi w programie nie widać (NZ-WYL-01), więc komunikat to mówi. Błąd odczytu odpowiedzi albo wyłącznika zatrzymuje plik VAT.
+ * wynika miesiąc w VAT i w podatku dochodowym (D35), więc przy dwóch różnych JPK_V7M odmawia, zamiast wybrać jedną po cichu: za
+ * miesiąc wystawienia korekty i za każdy inny, do którego może należeć (`miesiaceSporu`), tak samo jak ewidencja i KPiR.
+ * Tylko przy sprzedaży do VAT (`okresVat`): inne pliki od przyczyny nie zależą. Po wyłączeniu modułu odpowiedzi w programie nie
+ * widać (NZ-WYL-01), więc komunikat to mówi. Błąd odczytu odpowiedzi, a przy sporze także wyłącznika, zatrzymuje plik VAT.
  */
-async function correctionsWithOtherAnswer(
+async function disputedCorrections(
   supabase: ReturnType<typeof createAdminClient>,
-  tenantId: string,
-  rows: readonly InvoiceRow[],
-): Promise<Map<string, Pick<JpkInvoice, 'correctionCauseConflict'>>> {
-  const corrections = rows.filter((row) => row.invoice_kind === 'correction');
-  if (corrections.length === 0) return new Map();
+  { tenantId, periodStart, periodEnd }: Pick<FetchInvoicesParams, 'tenantId' | 'periodStart' | 'periodEnd'>,
+  environment: KsefEnvironment,
+  periodRows: readonly InvoiceRow[],
+): Promise<{ outsidePeriod: InvoiceRow[]; conflicts: Map<string, Pick<JpkInvoice, 'correctionCauseConflict'>> }> {
+  const answers = await czytajOdpowiedziKorekt(supabase, tenantId);
+  const isDisputed = (row: InvoiceRow) => sporPrzyczyn(row.correction_cause, answers.get(row.id));
+  const inPeriod = new Set(periodRows.map((row) => row.id));
+  const others = (await fetchSalesByIds(supabase, tenantId, environment, [...answers.keys()].filter((id) => !inPeriod.has(id)))).filter(isDisputed);
+  const parents = new Map(
+    (await fetchSalesByIds(supabase, tenantId, environment, others.flatMap((row) => row.parent_invoice_id ?? []))).map((row) => [row.id, row]),
+  );
+  const outsidePeriod = others.filter((row) => {
+    // Poprawiana faktura jest nieznana albo sama jest korektą: dnia sprzedaży nie znamy.
+    const parent = row.parent_invoice_id ? parents.get(row.parent_invoice_id) : undefined;
+    const sprzedaz = parent && mapInvoiceKind(parent.invoice_kind) !== 'correction' && !importedDocumentType(parent) ? (parent.sale_date ?? parent.issue_date) : null;
+    return miesiaceSporu({ dataWystawienia: row.issue_date, sprzedaz }, answers.get(row.id)!).some((m) => m >= periodStart.slice(0, 7) && m <= periodEnd.slice(0, 7));
+  });
+  const all = [...periodRows.filter(isDisputed), ...outsidePeriod];
+  if (all.length === 0) return { outsidePeriod, conflicts: new Map() };
   const { wlaczony } = await czyKsiegowoscWlaczona(supabase, tenantId, 'ewidencja');
-  const other = await czytajInnePrzyczyny(supabase, tenantId, corrections);
-  return new Map([...other.keys()].map((id) => [id, { correctionCauseConflict: wlaczony ? 'widoczna' : 'ukryta' }]));
+  const conflict = { correctionCauseConflict: wlaczony ? 'widoczna' : 'ukryta' } as const;
+  return { outsidePeriod, conflicts: new Map(all.map((row) => [row.id, conflict])) };
+}
+
+/** Przyjęta sprzedaż firmy o tych `id`, z tego środowiska KSeF. */
+async function fetchSalesByIds(supabase: ReturnType<typeof createAdminClient>, tenantId: string, environment: KsefEnvironment, ids: readonly string[]): Promise<InvoiceRow[]> {
+  const unique = [...new Set(ids)];
+  const rows: InvoiceRow[] = [];
+  for (let from = 0; from < unique.length; from += 100) {
+    const { data, error } = await supabase
+      .from('invoices')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .eq('direction', 'outgoing')
+      .eq('ksef_status', 'accepted')
+      .eq('ksef_environment', environment)
+      .in('id', unique.slice(from, from + 100));
+    if (error) throw new Error(`Nie udało się odczytać korekt do VAT: ${error.message}`);
+    rows.push(...(data ?? []));
+  }
+  return rows;
 }
 
 /** Faktura korygowana: numer i oznaczenia GTU jej pozycji (krok 2.6, część 2b-2). */

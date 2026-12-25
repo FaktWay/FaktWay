@@ -363,16 +363,15 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
     const dzienZDat = dzienPrzychodu({ ...f, okres: null });
     // Dokument, który przychodu nie zmienia, i korekta z ustalonym dniem nie czekają na okres usługi.
     const okresNieznany = f.korekta?.stan === 'poza' || f.korekta?.stan === 'dzien' ? null : brakiOkresuFaktury(f, dzienZDat);
-    if (okresNieznany) {
-      const doKsiegi = okresNieznany.filter((b) => wRoku(b.dzien, rok) && wersjaNa(wersje, b.dzien)?.forma !== 'ryczalt');
-      braki.push(...doKsiegi.map((b) => ({ ...b, dokument: f.numer })));
-      continue;
-    }
-    if (f.korekta?.stan === 'brak') {
-      const doKsiegi = f.korekta.braki.filter((b) => wRoku(b.dzien, rok) && wersjaNa(wersje, b.dzien)?.forma !== 'ryczalt');
+    const brakKorekty = f.korekta?.stan === 'brak' ? f.korekta.braki : [];
+    if (okresNieznany || brakKorekty.length > 0) {
+      // Miesiąc z pytaniem o okres ma to pytanie, a pozostałe możliwe miesiące korekty jej własny brak.
+      const zOkresu = okresNieznany ?? [];
+      const pozostale = brakKorekty.filter((b) => !zOkresu.some((o) => o.dzien.slice(0, 7) === b.dzien.slice(0, 7)));
+      const doKsiegi = [...zOkresu, ...pozostale].filter((b) => wRoku(b.dzien, rok) && wersjaNa(wersje, b.dzien)?.forma !== 'ryczalt');
       braki.push(...doKsiegi.map((b) => ({ ...b, dokument: f.numer })));
       // Niepewny import ma niżej własny brak, w miesiącu wystawienia.
-      if (!f.niepewnyImport && !f.bezPowiazania) continue;
+      if (okresNieznany || (!f.niepewnyImport && !f.bezPowiazania)) continue;
     }
     const przedWykonaniem = pominietaPrzedWykonaniem(f, rok);
     if (przedWykonaniem) pominiete.push(przedWykonaniem);

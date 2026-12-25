@@ -75,6 +75,15 @@ describe('rozstrzygnięcie reguły korekt w ewidencji i KPiR', () => {
     for (const x of [bez.ewidencja, bez.kpir]) expect(x.braki).toHaveLength(2);
   });
 
+  it('korekta z pytaniem o okres i z własnym brakiem: zostają oba zbiory miesięcy, każdy miesiąc raz', () => {
+    const okres: FakturaEwidencji['okres'] = { stan: 'pytanie', powod: 'cykliczna', numer: 'FV/1', miesiace: ['2027-03', '2027-04'] };
+    const w = ksiegi([korekta(BRAK, { okres })]);
+    for (const x of [w.ewidencja, w.kpir]) {
+      expect([x.wiersze, x.braki.map((b) => b[1].slice(0, 7)).sort()]).toEqual([[], ['2027-02', '2027-03', '2027-04']]);
+      expect(x.braki.filter((b) => b[2].includes('za jaki okres'))).toHaveLength(2);
+    }
+  });
+
   it('brak w miesiącu sprzed ustawień podatkowych stoi w obu księgach, żeby nie zniknął z żadnej', () => {
     const w = ksiegi([korekta(BRAK)], 2027, [profil('ryczalt', '2027-03-01')]);
     expect([w.ewidencja.braki.map((b) => b[1]), w.kpir.braki.map((b) => b[1])]).toEqual([['2027-02-10', '2027-04-17'], ['2027-02-10']]);

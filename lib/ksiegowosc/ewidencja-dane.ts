@@ -50,8 +50,8 @@ import {
   type RodzajFaktury,
   type WpisReczny,
 } from '@/lib/ksiegowosc/ewidencja';
-import { brakPrzyInnejPrzyczynie, przyczynaKorekty } from '@/lib/ksiegowosc/korekty';
-import { czytajInnePrzyczyny } from '@/lib/ksiegowosc/korekty-dane';
+import { brakPrzySporze, miesiaceSporu, przyczynaKorekty, sporPrzyczyn } from '@/lib/ksiegowosc/korekty';
+import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
@@ -526,6 +526,17 @@ async function fakturyZBrzegowRoku(client: SupabaseClient, tenantId: string, sro
   return [...wynik.values()];
 }
 
+/** Przyjęte korekty sprzedaży firmy o tych `id`, z tego środowiska KSeF, z dowolnego roku. */
+async function korektyPoId(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, id: readonly string[]): Promise<WierszFaktury[]> {
+  const wynik: WierszFaktury[] = [];
+  for (const paczka of paczki(id)) {
+    const { data, error } = await przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY), tenantId).eq('ksef_environment', srodowisko).in('id', paczka);
+    if (error) throw new Error(`Nie udało się odczytać korekt: ${error.message}`);
+    wynik.push(...((data ?? []) as unknown as WierszFaktury[]).filter(czyKorekta));
+  }
+  return wynik;
+}
+
 /** Własny, wąski typ zapytania: łańcuch typów supabase-js przekazywany przez funkcję przepełnia pamięć `tsc`. */
 interface ZapytanieFaktur extends PromiseLike<{ data: unknown[] | null; count: number | null; error: { message: string } | null }> {
   lt(kolumna: string, wartosc: string): ZapytanieFaktur;
@@ -637,7 +648,14 @@ export async function czytajFakturyRoku(
     // Zaliczka i rozliczenie to nie usługa za okres, więc wśród faktur dołączonych z brzegów roku ich nie ma (`okresyFaktur`).
     const zaliczki = await zaliczkiOkresowe(client, tenantId, srodowisko, [...wiersze, ...stareZaliczki], wpisaneDni);
     const wykonaneWRoku = stareZaliczki.filter((w) => (zaliczki.wykonanaDnia.get(w.id) ?? zaliczki.nieCalaCena.get(w.id))?.startsWith(String(rok)));
-    const zBrzegow = await fakturyZBrzegowRoku(client, tenantId, srodowisko, rok, new Set(wiersze.map((w) => w.id)));
+    const zRoku = new Set(wiersze.map((w) => w.id));
+    // Z-076: odpowiedź o przyczynie inna niż na korekcie. Korekta z innego roku może wtedy należeć do tego, więc dochodzi do odczytu.
+    const odpowiedziKorekt = await czytajOdpowiedziKorekt(client, tenantId);
+    const sporna = (w: WierszFaktury) => czyKorekta(w) && sporPrzyczyn(w.correction_cause, odpowiedziKorekt.get(w.id));
+    const spozaRoku = await korektyPoId(client, tenantId, srodowisko, [...odpowiedziKorekt.keys()].filter((id) => !zRoku.has(id)));
+    const sporneSpozaRoku = spozaRoku.filter(sporna);
+    const brzegi = await fakturyZBrzegowRoku(client, tenantId, srodowisko, rok, zRoku);
+    const zBrzegow = [...brzegi, ...sporneSpozaRoku.filter((w) => !brzegi.some((b) => b.id === w.id))];
     const pierwotne = await dniPierwotne(client, tenantId, srodowisko, wiersze, zBrzegow);
     const korektyBezFaktury = [...wiersze, ...zBrzegow].filter((w) => czyKorekta(w) && !pierwotne.faktury.has(w.id));
     const zPliku = await fakturyZPlikuKorekty(client, tenantId, srodowisko, korektyBezFaktury, [...wiersze, ...zBrzegow]);
@@ -690,19 +708,18 @@ export async function czytajFakturyRoku(
     }
     const dolaczone = zBrzegow.filter((w) => wRokuOkresu(okresy.get(w.id), rok));
     if (dolaczone.some((w) => !w.ksef_environment)) return { ok: false, komunikat: KOMUNIKAT_SRODOWISKO };
-    // Z-076: odpowiedź o przyczynie inna niż na korekcie to brak w każdym miesiącu, do którego korekta może należeć, a nie kwota z samej korekty.
-    const innePrzyczyny = await czytajInnePrzyczyny(client, tenantId, [...wiersze, ...dolaczone].filter(czyKorekta));
+    // Spór o przyczynę to brak w każdym miesiącu, do którego korekta może należeć, a nie kwota według samej korekty.
+    const zOkresu = (o: OkresFaktury | undefined) => (!o ? [] : o.stan === 'dzien' ? [o.dzien.slice(0, 7)] : o.miesiace);
     const korekta = (w: WierszFaktury): Pick<FakturaEwidencji, 'korekta'> => {
-      if (!innePrzyczyny.has(w.id)) return {};
-      const pierwotna = poprawiane.get(w.id);
-      const okres = okresy.get(w.id);
-      const dni = [w.issue_date, ...(pierwotna ? [dzienFaktury(pierwotna)] : []), ...(okres?.stan === 'dzien' ? [okres.dzien] : [])];
-      return { korekta: brakPrzyInnejPrzyczynie({ numer: numerFaktury(w), dataWystawienia: w.issue_date }, dni) };
+      if (!sporna(w)) return {};
+      const p = poprawiane.get(w.id);
+      const miesiace = miesiaceSporu({ dataWystawienia: w.issue_date, sprzedaz: p ? dzienFaktury(p) : null }, odpowiedziKorekt.get(w.id)!);
+      return { korekta: brakPrzySporze({ numer: numerFaktury(w), dataWystawienia: w.issue_date }, [...miesiace, ...zOkresu(okresy.get(w.id)), ...(p ? zOkresu(okresy.get(p.id)) : [])]) };
     };
     const doFaktury = (w: WierszFaktury): FakturaEwidencji => ({ ...zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne, okresy.get(w.id) ?? null), ...korekta(w) });
     // Zbiory się nie nakładają (wystawione od początku roku albo przed nim), a klucz po `id` pilnuje, żeby tak zostało.
     const bezPowtorzen = (lista: WierszFaktury[]) => [...new Map(lista.map((w) => [w.id, w])).values()];
-    const faktury = bezPowtorzen([...wiersze, ...dolaczone, ...wykonaneWRoku]).map(doFaktury);
+    const faktury = bezPowtorzen([...wiersze, ...dolaczone, ...wykonaneWRoku, ...sporneSpozaRoku]).map(doFaktury);
     // Zaliczka z grudnia z fakturą ze stycznia (art. 106i ust. 2 ustawy o VAT) jest w `wiersze`, ale jej dzień należy do poprzedniego roku.
     const czekajaceZPoprzednichLat = bezPowtorzen([...stareZaliczki, ...wiersze])
       .map(doFaktury)

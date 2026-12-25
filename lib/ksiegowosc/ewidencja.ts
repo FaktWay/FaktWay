@@ -525,16 +525,15 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
   for (const f of wejscie.faktury) {
     // Dokument, który przychodu nie zmienia, i korekta z ustalonym dniem nie czekają na okres usługi.
     const okresNieznany = f.korekta?.stan === 'poza' || f.korekta?.stan === 'dzien' ? null : brakiOkresuFaktury(f, dzienZDat(f));
-    if (okresNieznany) {
-      const doEwidencji = okresNieznany.filter((b) => wRoku(b.dzien, rok) && (wersjaNa(wersje, b.dzien)?.forma ?? 'ryczalt') === 'ryczalt');
-      braki.push(...doEwidencji.map((b) => ({ ...b, dokument: f.numer })));
-      continue;
-    }
-    if (f.korekta?.stan === 'brak') {
-      const doEwidencji = f.korekta.braki.filter((b) => wRoku(b.dzien, rok) && (wersjaNa(wersje, b.dzien)?.forma ?? 'ryczalt') === 'ryczalt');
+    const brakKorekty = f.korekta?.stan === 'brak' ? f.korekta.braki : [];
+    if (okresNieznany || brakKorekty.length > 0) {
+      // Miesiąc z pytaniem o okres ma to pytanie, a pozostałe możliwe miesiące korekty jej własny brak.
+      const zOkresu = okresNieznany ?? [];
+      const pozostale = brakKorekty.filter((b) => !zOkresu.some((o) => o.dzien.slice(0, 7) === b.dzien.slice(0, 7)));
+      const doEwidencji = [...zOkresu, ...pozostale].filter((b) => wRoku(b.dzien, rok) && (wersjaNa(wersje, b.dzien)?.forma ?? 'ryczalt') === 'ryczalt');
       braki.push(...doEwidencji.map((b) => ({ ...b, dokument: f.numer })));
       // Niepewny import ma niżej własny brak, w miesiącu wystawienia.
-      if (!f.niepewnyImport && !f.bezPowiazania) continue;
+      if (okresNieznany || (!f.niepewnyImport && !f.bezPowiazania)) continue;
     }
     const przedWykonaniem = pominietaPrzedWykonaniem(f, rok);
     if (przedWykonaniem) pominiete.push(przedWykonaniem);
