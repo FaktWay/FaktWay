@@ -7,6 +7,7 @@ import { sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/kpir';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import type { ParametryRoku } from '@/lib/ksiegowosc/parametry/typy';
+import { czytajPytanieOKorekte } from '@/lib/ksiegowosc/pytanie-korekty';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
 /**
@@ -165,7 +166,7 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     for (const zKsiegi of [zEwidencji, zKpir]) expect([await zKsiegi(b, '2026-06'), await zKsiegi(b, '2027-01'), await zKsiegi(b, '2027-02'), await zKsiegi(b, '2027-03')]).toEqual(['brak', 'brak', 'brak', 3_000]);
   });
 
-  it('sporna korekta korekty: brak w miesiącu pierwszej faktury, a gdy plik importu wskazuje korektę, w każdym miesiącu do wystawienia', async () => {
+  it('sporna korekta korekty: brak w miesiącu pierwszej faktury, także gdy na poprzednią korektę wskazuje numer z pliku importu', async () => {
     const kor1 = korekta('kor-1', '2027-02-10', -1_000, 'fv-1', 'nowa_okolicznosc');
     const lancuch = (kor2: Wiersz, przyczyna: string): Baza => ({
       faktury: [faktura('fv-1', '2027-01-15', 10_000), faktura('fv-2', '2027-05-05', 3_000), kor1, kor2],
@@ -181,7 +182,13 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     const zPliku = faktura('kor-2', '2027-04-10', 500, {
       invoice_type: 'KOR', origin: 'ksef_import', sale_date: null, fa3_data: { annotations: {}, parsed: { invoiceTypeCode: 'KOR', correctedInvoices: [{ ksefNumber: kor1.ksef_number }] } },
     });
-    expect(await miesiaceBraku(lancuch(zPliku, 'blad_rachunkowy'))).toEqual([wszystkie, wszystkie]);
+    expect(await miesiaceBraku(lancuch(zPliku, 'blad_rachunkowy'))).toEqual([['2027-01', '2027-04'], ['2027-01', '2027-04']]);
+    // Poprzednia korekta wystawiona w innym roku niż ta: program doczytuje ją i jej fakturę.
+    const stara = lancuch({ ...zPliku, issue_date: '2028-04-10' }, 'blad_rachunkowy');
+    expect((await ewidencja(stara, 2028)).ewidencja.braki.map((x) => [x.dokument, x.dzien.slice(0, 7)])).toEqual([['KOR-2', '2028-04']]);
+    expect((await ewidencja(stara, 2027)).ewidencja.braki.map((x) => [x.dokument, x.dzien.slice(0, 7)])).toEqual([['KOR-2', '2027-01']]);
+    const obcy = { ...zPliku, fa3_data: { annotations: {}, parsed: { invoiceTypeCode: 'KOR', correctedInvoices: [{ ksefNumber: 'OBCY' }] } } };
+    expect(await miesiaceBraku(lancuch(obcy, 'blad_rachunkowy'))).toEqual([wszystkie, wszystkie]);
   });
 
   it('korekta zaliczki z wpisanym dniem wykonania: brak stoi też w miesiącu wykonania, w którym jest przychód', async () => {
@@ -207,5 +214,15 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     expect(korekty).toEqual(expect.arrayContaining(['2027-01', '2027-04']));
     expect(new Set(korekty).size).toBe(korekty.length);
     expect(e.braki.some((x) => x.dokument === 'FV-1' && x.komunikat.includes('za jaki okres'))).toBe(true);
+  });
+
+  it('strona korekty czyta pytanie z tego samego odczytu roku co księga: `null` bez pytania i sprzed 2026 r., a przy nieudanym odczycie zdanie bez numeru innej korekty', async () => {
+    const strona = (b: Baza, dataWystawienia = '2027-02-10', id = 'kor-1') => czytajPytanieOKorekte(klient(b), FIRMA, { id, dataWystawienia });
+    expect(await strona(dane('nowa_okolicznosc', 'nowa_okolicznosc'), '2027-02-10', 'inna')).toBeNull();
+    const from = vi.fn(() => { throw new Error('odczyt roku'); });
+    expect(await czytajPytanieOKorekte({ from } as never, FIRMA, { id: 'kor-1', dataWystawienia: '2025-02-10' })).toBeNull();
+    expect(from).not.toHaveBeenCalled();
+    const zepsuta = dane('blad_rachunkowy', null, { parent_invoice_id: 'nieznana' });
+    expect(await strona(zepsuta, '2027-02-10', 'inna')).toEqual({ komunikat: 'Powód widać w Księgowości, w roku 2027.' });
   });
 });

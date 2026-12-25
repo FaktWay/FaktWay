@@ -2,16 +2,23 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { czytajFakturyRoku } from '@/lib/ksiegowosc/ewidencja-dane';
 import type { PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
 
-type CzytajPytanie = (client: SupabaseClient, tenantId: string, korekta: { id: string; dataWystawienia: string }) => Promise<PytanieOKorekte | { komunikat: string } | null>;
+/** Moduł liczy od 2026 r. (00166), więc o starsze korekty nikt nie pyta. */
+const PIERWSZY_ROK = 2026;
 
 /**
- * `null`: program o nic nie pyta; `komunikat`: pytań nie da się teraz odczytać.
- * Ewidencja i KPiR nie pytają jeszcze o korekty, więc nie ma czego szukać i strona nie czyta całego roku. Odczyt dojdzie
- * w części, która podłącza regułę do ksiąg i VAT. Do tego czasu `zapiszOdpowiedz` też odmawia (nie ma takiego pytania).
+ * `null`: program o nic nie pyta; `komunikat`: nie da się teraz sprawdzić, czy pyta. Szuka w tym samym odczycie roku co księga
+ * i `zapiszOdpowiedz`. Zdanie jest ogólne, bo powód z odczytu mówi o całym roku i bywa w nim numer innej korekty.
  */
-export const czytajPytanieOKorekte: CzytajPytanie = async () => null;
+export async function czytajPytanieOKorekte(client: SupabaseClient, tenantId: string, korekta: { id: string; dataWystawienia: string }): Promise<PytanieOKorekte | { komunikat: string } | null> {
+  const rok = Number(korekta.dataWystawienia.slice(0, 4));
+  if (rok < PIERWSZY_ROK) return null;
+  const w = await czytajFakturyRoku(client, tenantId, rok, { kurs: async () => ({ found: false, reason: 'no_table_before' }) });
+  if (!w.ok) return { komunikat: `Powód widać w Księgowości, w roku ${rok}.` };
+  return w.pytania.find((p): p is PytanieOKorekte => p.rodzaj === 'korekta' && p.dotyczyId === korekta.id) ?? null;
+}
 
 /** Miesiąc, z którym strona zapisuje odpowiedź: `zapiszOdpowiedz` szuka pytania tylko w jego własnych miesiącach, więc bierzemy go z nich. */
 export const miesiacZapisu = (p: Pick<PytanieOKorekte, 'faktura' | 'miesiace'>): string => {
