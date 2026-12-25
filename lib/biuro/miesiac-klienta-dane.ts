@@ -86,6 +86,13 @@ export interface SumaSprzedazy {
   nieprzyjete: number;
 }
 
+/** Przyjęta faktura z datą wystawienia w miesiącu, ta sama, którą liczy `SumaSprzedazy`. */
+export interface FakturaMiesiaca {
+  id: string;
+  /** Netto w złotych jak w `SumaSprzedazy.nettoGr`; `null`: bez znanej kwoty w złotych. */
+  nettoGr: number | null;
+}
+
 export interface FakturaDoObejrzenia {
   id: string;
   numer: string;
@@ -126,6 +133,15 @@ export interface FirmaKlientaBiura {
   certyfikatWygaslO: string | null;
 }
 
+export interface SprzedazMiesiaca {
+  miesiac: SumaSprzedazy;
+  poprzedni: SumaSprzedazy;
+  faktury: FakturaMiesiaca[];
+  korektyBezPrzyczyny: KorektaBezPrzyczyny[];
+  /** Z dniem przychodu od 1 stycznia do końca miesiąca, bo składka zdrowotna zależy od przychodu od początku roku. U spółki pusta. */
+  bezPrzyjeciaWRoku: FakturaBezPrzyjecia[];
+}
+
 export interface DaneKlienta {
   miesiac: string;
   rodzaj: BiuroKlientRow['rodzaj'];
@@ -135,13 +151,7 @@ export interface DaneKlienta {
   /** `null`: spółka albo działalność bez ustawień podatkowych na ten miesiąc. */
   forma: Odczyt<Forma | null>;
   koszty: Odczyt<{ miesiac: KosztKlienta[]; historia: KosztKlienta[] }>;
-  sprzedaz: Odczyt<{
-    miesiac: SumaSprzedazy;
-    poprzedni: SumaSprzedazy;
-    korektyBezPrzyczyny: KorektaBezPrzyczyny[];
-    /** Z dniem przychodu od 1 stycznia do końca miesiąca, bo składka zdrowotna zależy od przychodu od początku roku. U spółki pusta. */
-    bezPrzyjeciaWRoku: FakturaBezPrzyjecia[];
-  }>;
+  sprzedaz: Odczyt<SprzedazMiesiaca>;
   pytania: Odczyt<PytanieKlienta[]>;
   nieWiem: Odczyt<NieWiem[]>;
   bank: Odczyt<WplatyMiesiaca>;
@@ -499,7 +509,10 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
       nieprzyjete: wszystkie.length - faktury.length,
     };
   };
-  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia, ({ szkic }) => ({ szkic })) } };
+  const faktury = wiersze
+    .filter((w) => w.ksef_status === 'accepted' && w.issue_date.slice(0, 7) === miesiac)
+    .map((w): FakturaMiesiaca => ({ id: w.id, nettoGr: kwota(w) }));
+  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), faktury, korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia, ({ szkic }) => ({ szkic })) } };
 }
 
 /**

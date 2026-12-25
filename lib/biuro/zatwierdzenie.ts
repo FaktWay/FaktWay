@@ -71,7 +71,7 @@ export function skrotMiesiaca(dane: DaneKlienta): string | null {
   const wejscia = wyliczenie.dane.ok ? wyliczenie.dane.pozycje.flatMap((p) => (p.ok && p.rodzaj in NAZWY_SKLADEK ? [[p.rodzaj, p.wejsciaHash]] : [])) : [];
   // Bez osoby i czasu wpisu: ta sama kwota wpisana jeszcze raz to nie zmiana.
   const skladki = skladkiZBiurem(dane).map(({ program, biuro }) => ({ program, biuroGr: biuro?.kwotaGr ?? null }));
-  return skrot(stabilnyJson({ miesiac, skladki, wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
+  return skrot(stabilnyJson({ miesiac, skladki, wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, faktury: sprzedaz.dane.faktury, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
 }
 
 // ─── Przeszkody ─────────────────────────────────────────────────

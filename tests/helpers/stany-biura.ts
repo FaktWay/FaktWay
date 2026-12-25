@@ -1,5 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { dokumentyDoZapisu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
+import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { StanyKlientow } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
@@ -21,6 +23,12 @@ export async function stanyBiura(sesja: SupabaseClient, miesiac: string, teraz: 
   const lista = await czytajStanMiesiaca(sesja as unknown as KlientRpc, miesiac);
   if (!lista.ok) throw new Error(lista.powod);
   return { wiersze: lista.wiersze, stany: await czytajStanyKlientow(sesja, lista.wiersze, miesiac, teraz) };
+}
+
+/** Lista do zatwierdzenia z tego, co jest na ekranie, tak jak w akcji (Z-149). */
+export function dokumentyEkranu({ koszty, sprzedaz }: DaneKlienta) {
+  if (!koszty.ok || !sprzedaz.ok) throw new Error('nieodczytane dokumenty');
+  return dokumentyDoZapisu({ koszty: koszty.dane.miesiac, faktury: sprzedaz.dane.faktury });
 }
 
 /** Ile firm ma każdy stan, np. `dzialalnosc/gotowy`. */
