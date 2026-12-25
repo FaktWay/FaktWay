@@ -192,24 +192,33 @@ export async function closeProposal(
   now: Date = new Date(),
   db: FloDbClient = floDb(),
 ): Promise<boolean> {
-  const wspolne = {
+  const muteUntil = new Date(now.getTime() + MUTE_DAYS * 86_400_000).toISOString();
+  if (unchanged) {
+    if (decision === 'accepted') throw new Error('Zgoda sprawdza wersję karty przy przejęciu (execute.ts)');
+    const { data, error } = await db.rpc('flo_dismiss_unchanged_proposal', {
+      p_expected: proposalContent(unchanged),
+      p_proposal_id: proposalId,
+      p_tenant_id: tenantId,
+      p_decision: decision,
+      p_user_id: userId,
+      p_now: now.toISOString(),
+      p_mute_after: MUTE_AFTER_DISMISSALS,
+      p_mute_until: muteUntil,
+    });
+    if (error) throw new Error(error.message);
+    return data === true;
+  }
+  const { data, error } = await db.rpc('flo_close_proposal', {
     p_proposal_id: proposalId,
     p_tenant_id: tenantId,
+    p_from_status: decision === 'accepted' ? 'executing' : 'open',
+    p_decision: decision,
     p_user_id: userId,
     p_now: now.toISOString(),
     p_mute_after: MUTE_AFTER_DISMISSALS,
-    p_mute_until: new Date(now.getTime() + MUTE_DAYS * 86_400_000).toISOString(),
-  };
-  if (unchanged && decision === 'accepted') throw new Error('Zgoda sprawdza wersję karty przy przejęciu (execute.ts)');
-  const { data, error } =
-    unchanged && decision !== 'accepted'
-      ? await db.rpc('flo_dismiss_unchanged_proposal', { ...wspolne, p_decision: decision, p_expected: proposalContent(unchanged) })
-      : await db.rpc('flo_close_proposal', {
-          ...wspolne,
-          p_from_status: decision === 'accepted' ? 'executing' : 'open',
-          p_decision: decision,
-          p_payload: payload ?? null,
-        });
+    p_mute_until: muteUntil,
+    p_payload: payload ?? null,
+  });
   if (error) throw new Error(error.message);
   return data === true;
 }
