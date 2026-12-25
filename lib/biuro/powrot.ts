@@ -8,7 +8,7 @@
  */
 
 import { pokazPanelBiura } from './dostep';
-import { miesiacBiura, PARAMETR_MIESIACA } from './stan-miesiaca';
+import { miesiacBiura, PARAMETR_MIESIACA, PARAMETR_POWROTU } from './stan-miesiaca';
 
 /** Parametry adresu strony dokumentu; pole opcjonalne, bo testy stron otwierają je bez parametrów. */
 export type ParametryPowrotu = Promise<{ [PARAMETR_MIESIACA]?: string | string[] }> | undefined;
@@ -25,7 +25,6 @@ export async function powrotDoMiesiacaKlienta(tenantId: string, parametry: Param
   return `/biuro/klient/${tenantId}?${PARAMETR_MIESIACA}=${zAdresu}`;
 }
 
-const PARAMETR_POWROTU = 'powrot';
 const zPowrotem = (miesiac: string) => `${PARAMETR_POWROTU}=${miesiac}`;
 
 /** Wydatki klienta za miesiąc z ekranu biura. */

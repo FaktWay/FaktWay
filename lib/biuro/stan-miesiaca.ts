@@ -12,6 +12,8 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 
 /** Parametr adresu: `?miesiac=RRRR-MM`. */
 export const PARAMETR_MIESIACA = 'miesiac' as const;
+/** Miesiąc powrotu z „Ewidencji” i „Wydatków” (Z-148): te listy mają w adresie własny miesiąc. */
+export const PARAMETR_POWROTU = 'powrot';
 
 const MIESIAC = /^20\d{2}-(0[1-9]|1[0-2])$/;
 

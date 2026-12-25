@@ -11,7 +11,7 @@ import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { tenMiesiac } from '@/lib/ksiegowosc/ten-miesiac';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, SKLADKI, wyliczenie } from './helpers/miesiac-klienta';
+import { id, powiazanie, SKLADKI, wyliczenie, WYNIK_RYCZALTU } from './helpers/miesiac-klienta';
 
 /**
  * Z-116: dokument otwarty z „Miesiąca klienta” ma powrót do tej strony. Prawdziwe są trzy strony
@@ -414,6 +414,16 @@ describe('Ewidencja z powodu braku kwoty (Z-148)', () => {
     expect(host.textContent).toContain(naglowek);
     expect(powrot()).toBe(MIESIAC_KLIENTA);
     // Braki bywają w kilku miesiącach: zmiana miesiąca zostawia powrót.
+    expect(link('inny miesiąc')).toBe('/reports/ewidencja?month=10&year=2026&powrot=2026-11');
+  });
+
+  it('wyjątek „Przychód od stycznia” otwiera Ewidencję za miesiąc z ekranu z tym samym powrotem', async () => {
+    tabele.biuro_klienci = [powiazanie(id(3), T, '2026-12-04T10:00:00Z')];
+    tabele.tenants = [{ id: T, business_started_on: '2019-05-01' }];
+    brakWKsiedze('ryczalt');
+    m.wyliczenie = wyliczenie(SKLADKI, WYNIK_RYCZALTU);
+    await otworzZWyjatku('Otwórz ewidencję: Przychód od stycznia');
+    expect(powrot()).toBe(MIESIAC_KLIENTA);
     expect(link('inny miesiąc')).toBe('/reports/ewidencja?month=10&year=2026&powrot=2026-11');
   });
 
