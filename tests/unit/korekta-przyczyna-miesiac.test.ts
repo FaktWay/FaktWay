@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { sumyOkresu, wierszeOkresu } from '@/lib/ksiegowosc/ewidencja';
-import { czytajEwidencje } from '@/lib/ksiegowosc/ewidencja-dane';
+import { czytajEwidencje, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/kpir';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
@@ -228,6 +228,18 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     expect(korekty).toEqual(expect.arrayContaining(['2027-01', '2027-04']));
     expect(new Set(korekty).size).toBe(korekty.length);
     expect(e.braki.some((x) => x.dokument === 'FV-1' && x.komunikat.includes('za jaki okres'))).toBe(true);
+  });
+
+  it('zapytanie o korekty firmy bierze dokładnie te dokumenty, które program uznaje za korektę, przy każdym rodzaju i typie', async () => {
+    for (const kind of ['regular', 'correction', 'advance', 'final', null]) {
+      for (const type of ['VAT', 'UPR', 'KOR', 'KOR_ZAL', 'KOR_ROZ', 'ZAL', 'ROZ', null]) {
+        // Dokument z 2028 r. ze sporną odpowiedzią: w odczycie 2027 r. widać go tylko wtedy, gdy zapytanie o korekty go zwróciło.
+        const k = korekta('kor-1', '2028-02-10', -1_000, 'fv-1', 'nowa_okolicznosc', { invoice_kind: kind, invoice_type: type, sale_date: '2028-02-10' });
+        const b: Baza = { faktury: [faktura('fv-1', '2027-01-15', 10_000), k], odpowiedzi: [odp('kor-1', { przyczyna: 'blad_rachunkowy' })] };
+        const wOdczycie = (await ewidencja(b, 2027)).ewidencja.braki.some((x) => x.dokument === 'KOR-1');
+        expect(wOdczycie, `${kind} ${type}`).toBe(rodzajFaktury(kind, type) === 'korekta');
+      }
+    }
   });
 
   it('strona korekty czyta pytanie z tego samego odczytu roku co księga: `null` bez pytania i sprzed 2026 r., a przy nieudanym odczycie zdanie bez numeru innej korekty', async () => {

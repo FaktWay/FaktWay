@@ -7,7 +7,8 @@ import { PIERWSZY_ROK, type PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
 
 /**
  * `null`: program o nic nie pyta; `komunikat`: nie da się teraz sprawdzić, czy pyta. Szuka w tym samym odczycie roku co księga
- * i `zapiszOdpowiedz`, tylko bez pytania NBP o kursy: kurs zmienia kwotę w złotych, a nie to, o co program pyta. O korekty sprzed
+ * i `zapiszOdpowiedz`, tylko bez pytania NBP o kursy: kurs zmienia kwotę w złotych, a nie to, o co program pyta.
+ * Brak kursu nie zatrzymuje też odczytu przy zapisie: daje brak przy fakturze w walucie (`kursy`). O korekty sprzed
  * pierwszego roku modułu nikt nie pyta. Zdanie jest ogólne, bo powód z odczytu mówi o całym roku i bywa w nim numer innej korekty.
  */
 export async function czytajPytanieOKorekte(client: SupabaseClient, tenantId: string, korekta: { id: string; dataWystawienia: string }): Promise<PytanieOKorekte | { komunikat: string } | null> {

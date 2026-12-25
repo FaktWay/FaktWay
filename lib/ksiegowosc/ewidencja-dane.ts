@@ -304,6 +304,11 @@ interface WierszPozycji {
 
 const doGroszy = (zl: number | string | null | undefined) => Math.round(Number(zl ?? 0) * 100);
 
+/** Korekta w kolumnach `invoices`: jedno źródło dla `rodzajFaktury` i dla zapytania o korekty firmy (`WARUNEK_KOREKTY`). */
+const RODZAJ_KOREKTY = 'correction';
+const TYPY_KOREKTY = ['KOR', 'KOR_ZAL', 'KOR_ROZ'];
+const WARUNEK_KOREKTY = [`invoice_kind.eq.${RODZAJ_KOREKTY}`, ...TYPY_KOREKTY.map((t) => `invoice_type.eq.${t}`)].join(',');
+
 /**
  * Kwoty przychodu liczy się jak w KPiR (`kpirRevenueNet`): tylko `final`
  * odejmuje rozliczone zaliczki. Typ z importu (KOR, ZAL) decyduje o dniu
@@ -311,7 +316,7 @@ const doGroszy = (zl: number | string | null | undefined) => Math.round(Number(z
  */
 export function rodzajFaktury(kind: string | null, type: string | null): RodzajFaktury {
   const typ = (type ?? '').toUpperCase();
-  if (kind === 'correction' || typ.startsWith('KOR')) return 'korekta';
+  if (kind === RODZAJ_KOREKTY || TYPY_KOREKTY.includes(typ)) return 'korekta';
   if (kind === 'final') return 'rozliczenie';
   if (kind === 'advance' || typ === 'ZAL') return 'zaliczka';
   return 'zwykla';
@@ -534,14 +539,14 @@ async function fakturyZBrzegowRoku(client: SupabaseClient, tenantId: string, sro
 }
 
 /**
- * Przyjęte korekty sprzedaży firmy z tego środowiska KSeF, ze wszystkich lat. Warunek zapytania to `rodzajFaktury(...) === 'korekta'`: te same dwie
- * kolumny. Import „bez rodzaju” (`importBezRodzaju`) też ma w kolumnie KOR; brakuje mu tylko rodzaju z pliku w `fa3_data`.
+ * Przyjęte korekty sprzedaży firmy z tego środowiska KSeF, ze wszystkich lat: te same, które rozpoznaje `rodzajFaktury` (`WARUNEK_KOREKTY`).
+ * Import „bez rodzaju” (`importBezRodzaju`) też ma w kolumnie KOR; brakuje mu tylko rodzaju z pliku w `fa3_data`.
  */
 async function czytajKorektyFirmy(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment): Promise<WierszFaktury[]> {
   const wiersze = await readCompletePagesByKey<WierszFaktury>('ewidencja: korekty sprzedaży', async ({ afterId, limit, count, head }) => {
     let q = przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined), tenantId)
       .eq('ksef_environment', srodowisko)
-      .or('invoice_kind.eq.correction,invoice_type.eq.KOR,invoice_type.eq.KOR_ZAL,invoice_type.eq.KOR_ROZ');
+      .or(WARUNEK_KOREKTY);
     if (afterId !== null) q = q.gt('id', afterId);
     const w = await q.order('id', { ascending: true }).limit(limit);
     return { data: w.data as WierszFaktury[] | null, count: w.count, error: w.error };
