@@ -372,11 +372,13 @@ describe('sprzedaż, bank, wyliczenie', () => {
     expect(d.bank).toEqual({ ok: true, dane: { czekaja: 1, rozliczone: 1, czekajaKomplet: false, rozliczoneKomplet: true } });
   });
 
-  it('spółka i firma z wyłączonym modułem nie mają wyliczenia', async () => {
+  it('spółka nie ma wyliczenia, a wyłączony moduł to „brak” z powodem, nie błąd odczytu (Z-133)', async () => {
     const spolka = await czytaj({}, { klienci: [{ tenant_id: T, biuro_id: id(3), rodzaj: 'spolka' }] });
     expect(spolka.wyliczenie).toEqual({ ok: true, dane: null });
     m.wlaczony = false;
-    expect(wiersz(await czytaj(), 'wyliczenie')).toMatchObject({ stan: 'brak', zdanie: expect.stringContaining('wyłączony') });
+    const bezModulu = await czytaj();
+    expect(bezModulu.wyliczenie).toMatchObject({ ok: true, dane: { ok: false, braki: ['FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.'] } });
+    expect(wiersz(bezModulu, 'wyliczenie')).toMatchObject({ stan: 'brak', zdanie: expect.stringContaining('FaktWay nie liczy składek tej firmy') });
     expect(m.tenMiesiac).not.toHaveBeenCalled();
   });
 });

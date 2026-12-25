@@ -4,6 +4,7 @@ import type { DaneStanu } from '@/lib/biuro/miesiac-klienta-dane';
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import type { StanFirmy, StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 
 import { blad, dane, ok, SKLADKI, wyliczenie } from './helpers/miesiac-klienta';
@@ -135,6 +136,13 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
     const sprzedaz = ok({ miesiac: pusto, poprzedni: pusto, korektyBezPrzyczyny: [f], bezPrzyjeciaWRoku: [{ ...f, szkic: null }] });
     expect(policz({ ...spolka, ...komplet }, '2026-11', { sprzedaz })).toMatchObject({ stan: 'gotowy', powod: null });
     expect(policz({}, '2026-11', { sprzedaz }).stan).toBe('do_decyzji');
+  });
+
+  it('wyłączony moduł to stan, a nie awaria: bez kwot biuro ma je wpisać, a z obiema miesiąc jest gotowy (Z-133)', () => {
+    const bezModulu = { wyliczenie: ok({ ok: false as const, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [] }) };
+    const wpisane = ok((['zus_spoleczne', 'zdrowotna'] as const).map((rodzaj) => ({ rodzaj, kwotaGr: 1, kto: 'Osoba Testowa', kiedy: CZAS })));
+    expect(policz({}, '2026-11', bezModulu)).toMatchObject({ stan: 'do_decyzji', powod: expect.stringContaining(BEZ_WYLICZENIA) });
+    expect(policz({}, '2026-11', { ...bezModulu, kwotyBiura: wpisane })).toMatchObject({ stan: 'gotowy', powod: null });
   });
 
   it('awaria modułu przy obu kwotach wpisanych przez biuro niczego nie blokuje', () => {
