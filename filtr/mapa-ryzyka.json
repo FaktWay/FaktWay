@@ -1273,6 +1273,8 @@
         "app/actions/biuro-miesiac.ts",
         "app/actions/biuro-odpowiedzi.ts",
         "supabase/migrations/00290_biuro_auta_klienta.sql",
+        "supabase/migrations/00292_biuro_cofnij_wyjatek.sql",
+        "lib/biuro/opisany-koszt.ts",
         "lib/biuro/auta.ts",
         "lib/biuro/auta-dane.ts",
         "lib/biuro/odpowiedzi.ts",

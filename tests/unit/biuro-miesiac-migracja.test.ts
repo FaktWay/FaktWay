@@ -125,3 +125,25 @@ describe('00244: stan miesiąca klientów biura, treść migracji', () => {
     expect(kod.match(/CREATE POLICY \w+ ON public\.biuro_miesiace\s+FOR \w+/g)).toHaveLength(1);
   });
 });
+
+describe('00292: cofnięcie sprawdzonego wyjątku, treść migracji (Z-147)', () => {
+  const plik = readFileSync('supabase/migrations/00292_biuro_cofnij_wyjatek.sql', 'utf8');
+  const sql = plik.replace(/--.*$/gm, '');
+  const podpis = 'public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[])';
+
+  it('ten sam dostęp co przy „Sprawdzone”, tylko dla zalogowanych, do wgrania przed wdrożeniem', () => {
+    expect(plik).toContain('-- KIEDY WGRAĆ: PRZED wdrożeniem');
+    expect(sql).toMatch(/SECURITY DEFINER\s+SET search_path = ''/);
+    expect(sql).toMatch(/FROM public\.moi_klienci_biura\(\)/);
+    expect(sql).not.toMatch(/public\.(biuro_klienci|biuro_pracownicy|memberships)\b/);
+    expect(sql).toContain(`REVOKE ALL ON FUNCTION ${podpis} FROM PUBLIC, anon, authenticated, service_role;`);
+    expect(sql.match(/GRANT [^;]+;/g)).toEqual([`GRANT EXECUTE ON FUNCTION ${podpis} TO authenticated;`]);
+    expect(sql).toContain("NOTIFY pgrst, 'reload schema';");
+  });
+
+  it('stan zatwierdzenia czyta na zablokowanym wierszu, przed zapisem', () => {
+    const kolejnosc = ['FOR UPDATE', "'month_approved'", 'UPDATE public.biuro_miesiace', 'INSERT INTO public.audit_logs'].map((co) => sql.indexOf(co));
+    expect(kolejnosc.every((n) => n > 0)).toBe(true);
+    expect(kolejnosc).toEqual([...kolejnosc].sort((a, b) => a - b));
+  });
+});

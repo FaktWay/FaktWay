@@ -119,8 +119,8 @@ export type PozycjaKlienta =
 
 /** `klucz`: „Sprawdzone” w `biuro_miesiace.sprawdzone_wyjatki`. `trwa`: miesiąc się nie skończył, więc sprawdzenie działa tylko do jego końca. */
 export type ZaliczkaDoSprawdzenia = ZaliczkaBezDnia & { klucz: string; trwa: boolean };
-/** Zaliczki bez dnia wykonania, których biuro nie sprawdziło w tym miesiącu (Z-125); przy innej formie niż ryczałt lista jest pusta. */
-export type ZaliczkiBezDnia = { stan: 'odczytane'; niesprawdzone: readonly ZaliczkaDoSprawdzenia[] } | { stan: 'nieodczytane' };
+/** Zaliczki bez dnia wykonania, których biuro nie sprawdziło w tym miesiącu (Z-125); przy innej formie niż ryczałt lista jest pusta. `sprawdzone` nie zmieniają kwoty, służą tylko do „Cofnij” (Z-147). */
+export type ZaliczkiBezDnia = { stan: 'odczytane'; niesprawdzone: readonly ZaliczkaDoSprawdzenia[]; sprawdzone?: readonly ZaliczkaDoSprawdzenia[] } | { stan: 'nieodczytane' };
 
 /** Wynik modułu z tym, czego moduł nie wie o przychodzie. Oba pola są obowiązkowe: bez nich nie wiadomo, czy próg składki zdrowotnej jest dobry. */
 export type WyliczenieKlienta =

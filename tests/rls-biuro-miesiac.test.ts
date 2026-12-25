@@ -181,6 +181,8 @@ const oznacz = (c: SupabaseClient, tenant: string, komplet: boolean | null = tru
   c.rpc('biuro_oznacz_dokumenty', { p_tenant: tenant, p_miesiac: miesiac, p_komplet: komplet });
 const sprawdz = (c: SupabaseClient, tenant: string, klucz: string | null, miesiac: string | null = MIESIAC) =>
   c.rpc('biuro_sprawdz_wyjatek', { p_tenant: tenant, p_miesiac: miesiac, p_klucz: klucz });
+const cofnij = (c: SupabaseClient, tenant: string, klucze: unknown, miesiac: string | null = MIESIAC) =>
+  c.rpc('biuro_cofnij_wyjatek', { p_tenant: tenant, p_miesiac: miesiac, p_klucze: klucze });
 
 describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziwym PostgREST', () => {
   beforeAll(async () => {
@@ -669,6 +671,74 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
     expect(wyniki.map((w) => w.error)).toEqual([null, null, null, null]);
     expect([...(await stanA1()).sprawdzone_wyjatki].sort()).toEqual(['koszt:1', 'koszt:2', 'koszt:3', 'koszt:4']);
     expect(await wpisyDziennika('biuro.exception_checked')).toHaveLength(przed + 4);
+  });
+
+  describe('cofnięcie sprawdzonego wyjątku (00292)', () => {
+    const cofniecia = () => wpisyDziennika('biuro.exception_reopened');
+
+    it('zdejmuje podane klucze, resztę zostawia, a ponowienie nic nie zmienia i nie dopisuje dziennika', async () => {
+      const c = await zaloguj('pracownik-a');
+      const przed = (await cofniecia()).length;
+      expect((await cofnij(c, A1, ['koszt:1'])).error).toBeNull();
+      expect(await zapisane()).toEqual([]);
+      for (const k of ['koszt:1', 'koszt:2', 'koszt:1:odp']) expect((await sprawdz(c, A1, k)).error).toBeNull();
+      const klucze = ['koszt:1:odp', 'koszt:1', 'tego nie zapisano'];
+      for (let raz = 0; raz < 2; raz++) {
+        expect((await cofnij(c, A1, klucze)).error).toBeNull();
+        expect((await stanA1()).sprawdzone_wyjatki).toEqual(['koszt:2']);
+      }
+      const wpisy = await cofniecia();
+      expect(wpisy).toHaveLength(przed + 1);
+      // Cały wpis: bez nazwy dostawcy, NIP-u i kluczy, których nie było.
+      expect(wpisy[0]).toEqual(wpis({ klucze: ['koszt:1', 'koszt:1:odp'] }));
+      expect((await sprawdz(c, A1, 'koszt:1')).error).toBeNull();
+      expect((await stanA1()).sprawdzone_wyjatki).toEqual(['koszt:2', 'koszt:1']);
+    });
+
+    it('po zatwierdzeniu miesiąca odmawia, także gdy klucza nie ma, a inny miesiąc działa', async () => {
+      const c = await zaloguj('pracownik-a');
+      await zapisz('biuro_miesiace', [
+        { biuro_id: BIURO_A, tenant_id: A1, miesiac: MIESIAC, sprawdzone_wyjatki: ['k'], zatwierdzono_o: '2026-12-10T10:00:00Z' },
+        { biuro_id: BIURO_A, tenant_id: A1, miesiac: '2026-10-01', sprawdzone_wyjatki: ['k'] },
+      ]);
+      for (const klucz of ['k', 'inny']) expect((await cofnij(c, A1, [klucz])).error).toMatchObject({ code: 'P0001', message: 'month_approved' });
+      expect((await cofnij(c, A1, ['k'], '2026-10-01')).error).toBeNull();
+      expect((await zapisane()).map((w) => w.sprawdzone_wyjatki)).toEqual([[], ['k']]);
+    });
+
+    it('klient, osoba spoza biura, firma bez membership i firma innego biura: odmowa bez zmiany', async () => {
+      await zapisz('biuro_miesiace', FIRMY.map((tenant_id) => ({ tenant_id, miesiac: MIESIAC, sprawdzone_wyjatki: ['k'] })));
+      const proby: [Osoba, string][] = [['klient-a1', A1], ['bez-biura', A3], ['wlasciciel-b', A1], ['pracownik-a', A2], ['pracownik-a', B1], ['pracownik-a', uuid(999)]];
+      for (const [osoba, firma] of proby) {
+        expect((await cofnij(await zaloguj(osoba, firma), firma, ['k'])).error, `${osoba} ${firma}`).toMatchObject({ code: '42501', message: 'insufficient_role' });
+      }
+      expect((await klient().rpc('biuro_cofnij_wyjatek', { p_tenant: A1, p_miesiac: MIESIAC, p_klucze: ['k'] })).error?.code).toBe('42501');
+      for (const firma of FIRMY) expect((await zapisane(firma))[0]!.sprawdzone_wyjatki, firma).toEqual(['k']);
+    });
+
+    it('zły miesiąc i zła lista to błąd 22023, a zapisane klucze zostają', async () => {
+      const c = await zaloguj('pracownik-a');
+      expect((await sprawdz(c, A1, 'k')).error).toBeNull();
+      for (const miesiac of ['2026-11-02', 'infinity', null]) expect((await cofnij(c, A1, ['k'], miesiac)).error?.code).toBe('22023');
+      for (const klucze of [null, [], ['k', null], [['k']], Array.from({ length: 51 }, (_, i) => `k${i}`)]) {
+        expect((await cofnij(c, A1, klucze)).error?.code, JSON.stringify(klucze)).toBe('22023');
+      }
+      expect((await stanA1()).sprawdzone_wyjatki).toEqual(['k']);
+    });
+
+    it('„Sprawdzone” i „Cofnij” naraz zostawiają jeden stan, zgodny z dziennikiem, a inny klucz się nie gubi', async () => {
+      const c = await zaloguj('pracownik-a');
+      expect((await sprawdz(c, A1, 'zostaje')).error).toBeNull();
+      const ile = async () => [(await wpisyDziennika('biuro.exception_checked')).length, (await cofniecia()).length] as const;
+      const [sprawdzen, cofniec] = await ile();
+      const wyniki = await Promise.all(Array.from({ length: 10 }, (_, i) => (i % 2 ? cofnij(c, A1, ['k']) : sprawdz(c, A1, 'k'))));
+      expect(wyniki.map((w) => w.error)).toEqual(wyniki.map(() => null));
+      const klucze = (await stanA1()).sprawdzone_wyjatki;
+      expect(klucze.filter((k) => k !== 'k')).toEqual(['zostaje']);
+      const [poSprawdzen, poCofniec] = await ile();
+      // Każda zmiana ma jeden wpis, więc różnica wpisów mówi, czy klucz jest teraz zapisany.
+      expect(poSprawdzen - sprawdzen - (poCofniec - cofniec)).toBe(klucze.filter((k) => k === 'k').length);
+    });
   });
 
   it('zły miesiąc, klucz albo komplet to błąd 22023 i brak zapisu', async () => {

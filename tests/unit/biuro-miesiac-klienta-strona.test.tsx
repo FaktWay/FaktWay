@@ -37,6 +37,7 @@ const m = vi.hoisted(() => ({
   revalidate: vi.fn(),
   tenMiesiac: vi.fn(),
   dziennik: vi.fn(),
+  sentry: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -69,13 +70,16 @@ vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => {
     return { wlaczony: m.modul };
   } };
 });
-vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireVerifiedUser: m.sesja }));
+vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireVerifiedUser: m.sesja,
+  requireUserAndActiveOrg: async () => ({ supabase: m.baza, user: { id: id(2) }, tenantId: id(1), role: 'accountant' }) }));
+vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn() }));
 
 const { BEZ_KONTA } = await import('@/app/(dashboard)/biuro/_components/co-ma-klient');
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
-const { sprawdzWyjatekAction, wpiszKwoteBiuraAction, wycofajKwoteBiuraAction, zapiszAutaAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
+const { cofnijWyjatekAction, sprawdzWyjatekAction, wpiszKwoteBiuraAction, wycofajKwoteBiuraAction, zapiszAutaAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
 const { czytajMiesiacKlienta } = await import('@/lib/biuro/miesiac-klienta-dane');
 const { kwotyDoZapisu, przeszkody, skrotMiesiaca } = await import('@/lib/biuro/zatwierdzenie');
+const { reviewExpenseAction } = await import('@/app/actions/expenses');
 const { odpowiedziKlientaAction } = await import('@/app/actions/biuro-odpowiedzi');
 
 const T = id(1);
@@ -169,7 +173,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-10T12:00:00Z'), toFake: ['Date'] });
   vi.stubEnv('KSEF_ENV', 'test');
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  for (const atrapa of [m.ustawCiasteczko, m.przelacz, m.zapisz, m.push, m.blad, m.revalidate]) atrapa.mockReset();
+  for (const atrapa of [m.ustawCiasteczko, m.przelacz, m.zapisz, m.push, m.blad, m.revalidate, m.sentry]) atrapa.mockReset();
   m.flaga = true;
   m.modul = true;
   m.naglowki = [];
@@ -359,6 +363,220 @@ describe('wyjątki', () => {
     m.flaga = false;
     expect((await sprawdzWyjatekAction({ tenantId: T, miesiac: '2026-11', klucz })).success).toBe(false);
     expect(m.zapisz).not.toHaveBeenCalled();
+  });
+});
+
+/** Klient odpowiedział „Nie wiem, zapytaj biuro” o koszt 10. */
+function odpowiedzNieWiem(): MemoryTables {
+  const zamkniete = '2026-12-02T10:00:00Z';
+  const pytanie = { id: id(40), tenant_id: T, kind: 'expense.vehicle', status: 'done', payload: { expenseId: id(10) }, title: 'Co kupiono?', created_at: '2026-12-01T10:00:00Z', expires_at: '2027-01-05T10:00:00Z', executed_at: zamkniete };
+  const zgoda = { id: id(41), tenant_id: T, proposal_id: id(40), user_id: id(5), consumed_at: zamkniete, snapshot: { input: { value: NIE_WIEM.id }, payload: { odpowiedzi: [{ id: 'prywatne', label: 'Prywatne' }, { id: 'firmowe', label: 'Firmowe' }, NIE_WIEM] } } };
+  return { flo_proposals: [pytanie], flo_approvals: [zgoda] };
+}
+
+describe('„Sprawdzone” i „Cofnij” (Z-147)', () => {
+  const KLUCZ = `koszt:${id(10)}:12300`;
+  const czesc = () => host.querySelector<HTMLDetailsElement>('details[data-czesc="sprawdzone"]');
+  const sprawdzone = () => [...(czesc()?.querySelectorAll('li') ?? [])];
+  const tytuly = (pozycje: Element[]) => pozycje.map((w) => w.querySelector('p')?.textContent);
+  const przeszkoda = () => sekcja('Zatwierdzenie miesiąca')!.textContent!.includes('z listy „Do obejrzenia”');
+  const wiersz = (o: Row = {}): Row => ({ ...zapis(), tenant_id: T, ...o });
+  /** Oba zapisy z 00244 i 00292 na wierszu miesiąca; prawdziwe funkcje sprawdza `rls-biuro-miesiac.test.ts`. */
+  function zapisujWBazie(miesiac: Row) {
+    m.zapisz.mockImplementation(async (nazwa: string, a: Row) => {
+      const klucze = miesiac.sprawdzone_wyjatki as string[];
+      if (nazwa === 'biuro_sprawdz_wyjatek') miesiac.sprawdzone_wyjatki = [...new Set([...klucze, a.p_klucz as string])];
+      if (nazwa === 'biuro_cofnij_wyjatek') {
+        if (miesiac.zatwierdzono_o !== null) return { data: null, error: { code: 'P0001', message: 'month_approved' } };
+        miesiac.sprawdzone_wyjatki = klucze.filter((k) => !(a.p_klucze as string[]).includes(k));
+      }
+      return { data: null, error: null };
+    });
+  }
+
+  it('„Cofnij” przywraca pozycję na listę i znowu wstrzymuje zatwierdzenie; drugie kliknięcie nic nie zmienia', async () => {
+    const miesiac = wiersz({ sprawdzone_wyjatki: [KLUCZ] });
+    const u: Ustawienia = { tabele: { expenses: [koszt(10)], biuro_miesiace: [miesiac] } };
+    zapisujWBazie(miesiac);
+    await otworz(u);
+    expect(wyjatkiNaEkranie()).toHaveLength(0);
+    expect(przeszkoda()).toBe(false);
+    expect(czesc()!.open).toBe(false);
+    expect(czesc()!.querySelector('summary')!.textContent).toBe('Sprawdzone (1)');
+    expect(sprawdzone()[0]!.textContent).toContain('Koszt 123,00 zł brutto z 10.11.2026 nie jest opisany.');
+
+    await kliknij(przycisk('Cofnij', czesc()!));
+    expect(m.zapisz).toHaveBeenCalledExactlyOnceWith('biuro_cofnij_wyjatek', { p_tenant: T, p_miesiac: '2026-11-01', p_klucze: [KLUCZ] });
+    expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
+    expect(tytuly(wyjatkiNaEkranie())).toEqual(['Koszt do opisania: Dostawca 10']);
+    expect(czesc()).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('#wyjatki'));
+
+    await otworz(u);
+    expect(tytuly(wyjatkiNaEkranie())).toEqual(['Koszt do opisania: Dostawca 10']);
+    expect(przeszkoda()).toBe(true);
+    expect(await cofnijWyjatekAction({ tenantId: T, miesiac: '2026-11', klucze: [KLUCZ] })).toEqual({ success: true });
+    expect(miesiac.sprawdzone_wyjatki).toEqual([]);
+  });
+
+  it('kliknięte „Sprawdzone” od razu stoi niżej i da się cofnąć przed odświeżeniem strony', async () => {
+    await otworz({ tabele: { expenses: [koszt(10), koszt(11)] } });
+    await kliknij(przycisk('Sprawdzone', wyjatkiNaEkranie()[0]));
+    expect(tytuly(sprawdzone())).toEqual(['Koszt do opisania: Dostawca 10']);
+    vi.setSystemTime(Date.now() + 1_000);
+    await kliknij(przycisk('Cofnij', czesc()!));
+    expect(m.zapisz).toHaveBeenLastCalledWith('biuro_cofnij_wyjatek', { p_tenant: T, p_miesiac: '2026-11-01', p_klucze: [KLUCZ] });
+    expect(wyjatkiNaEkranie()).toHaveLength(2);
+  });
+
+  it('nowe dane z serwera zastępują kliknięcie: pozycja cofnięta przez inną osobę wraca na listę', async () => {
+    const u: Ustawienia = { tabele: { expenses: [koszt(10)] } };
+    await otworz(u);
+    await kliknij(przycisk('Sprawdzone', wyjatkiNaEkranie()[0]));
+    expect(wyjatkiNaEkranie()).toHaveLength(0);
+    await otworz(u);
+    expect(wyjatkiNaEkranie()).toHaveLength(1);
+  });
+
+  it('koszt sprawdzony dwa razy (drugi raz po „nie wiem”) cofa się jednym kliknięciem, z oboma kluczami', async () => {
+    const oba = [`${KLUCZ}:00000070`, `${KLUCZ}:00000071`];
+    await otworz({ tabele: { expenses: [koszt(10)], biuro_miesiace: [wiersz({ sprawdzone_wyjatki: [...oba, `koszt:${id(10)}:999`, 'pytanie:inne'] })] } });
+    await kliknij(przycisk('Cofnij', czesc()!));
+    expect((m.zapisz.mock.calls[0]![1] as Row).p_klucze).toEqual([...oba, KLUCZ]);
+  });
+
+  it('po zatwierdzeniu miesiąca przycisku nie ma, a akcja odmawia i odświeża stronę', async () => {
+    const miesiac = wiersz({ sprawdzone_wyjatki: [KLUCZ], zatwierdzono_o: '2026-12-05T10:00:00Z' });
+    zapisujWBazie(miesiac);
+    await otworz({ tabele: { expenses: [koszt(10)], biuro_miesiace: [miesiac] } });
+    expect(sprawdzone()).toHaveLength(1);
+    expect(przycisk('Cofnij')).toBeNull();
+    expect(await cofnijWyjatekAction({ tenantId: T, miesiac: '2026-11', klucze: [KLUCZ] })).toEqual({
+      success: false, error: 'Miesiąc jest już zatwierdzony, więc sprawdzenia nie można cofnąć. Odśwież stronę.',
+    });
+    expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
+    expect(miesiac.sprawdzone_wyjatki).toEqual([KLUCZ]);
+  });
+
+  it('odmowa i awaria zostawiają pozycję w „Sprawdzone” z komunikatem, a złe dane nie idą do bazy', async () => {
+    await otworz({ tabele: { expenses: [koszt(10)], biuro_miesiace: [wiersz({ sprawdzone_wyjatki: [KLUCZ] })] } });
+    m.zapisz.mockResolvedValue({ data: null, error: { code: '42501', message: 'insufficient_role' } });
+    await kliknij(przycisk('Cofnij', czesc()!));
+    m.zapisz.mockResolvedValue({ data: null, error: { message: 'awaria' } });
+    await kliknij(przycisk('Cofnij', czesc()!));
+    expect(m.blad.mock.calls.flat()).toEqual(['Nie masz już dostępu do tej firmy. Odśwież stronę.', 'Nie udało się zapisać. Spróbuj ponownie za chwilę.']);
+    expect(sprawdzone()).toHaveLength(1);
+    m.zapisz.mockClear();
+    expect((await cofnijWyjatekAction({ tenantId: T, miesiac: '2026-11', klucze: [] })).success).toBe(false);
+    m.flaga = false;
+    expect((await cofnijWyjatekAction({ tenantId: T, miesiac: '2026-11', klucze: [KLUCZ] })).success).toBe(false);
+    expect(m.zapisz).not.toHaveBeenCalled();
+  });
+
+  it('sprawdzona pozycja spółki też da się cofnąć', async () => {
+    await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10)], biuro_miesiace: [wiersz({ sprawdzone_wyjatki: [KLUCZ] })] } });
+    expect(przycisk('Cofnij', czesc()!)).not.toBeNull();
+  });
+
+  it('potwierdzony przychód od stycznia cofa się w miesiącu, w którym go kliknięto', async () => {
+    const klucz = `przychod-od-stycznia:2026:2026-11:${id(3)}`;
+    const u = (miesiac: string): Ustawienia => ({ tabele: {
+      tax_profiles: [profil({ forma: 'ryczalt' })], biuro_klienci: [powiazanie(id(3), T, '2026-12-04T10:00:00Z')], tenants: [{ id: T, business_started_on: '2019-05-01' }],
+      biuro_miesiace: [wiersz({ miesiac, sprawdzone_wyjatki: [klucz] })],
+    } });
+    await otworz(u('2026-11-01'));
+    expect(tytuly(sprawdzone())).toEqual(['Przychód od stycznia']);
+    expect(wyjatkiNaEkranie()).toHaveLength(0);
+    await kliknij(przycisk('Cofnij', czesc()!));
+    expect((m.zapisz.mock.calls[0]![1] as Row).p_klucze).toEqual([klucz]);
+    await otworz(u('2026-12-01'));
+    expect(czesc()).toBeNull();
+  });
+
+  describe('opis zapisany przez biuro', () => {
+    // Pięć zwykłych kosztów od znanego dostawcy: dopiero przy nich jest „nowy dostawca” i „nietypowa kwota”.
+    const historia = [20, 21, 22, 23, 24].map((n) => koszt(n, { issue_date: '2026-10-05', is_reviewed: true }));
+    const zwykly = { net_amount: '4000.00', vat_amount: '920.00', gross_amount: '4920.00', vat_deductible_amount: '920.00', is_deductible: true, document_type: 'invoice', kpir_column: 'col_13', category_label: 'Biuro' };
+    const PRZYPADKI: [string, Row, string][] = [
+      ['nietypowa kwota', { ...zwykly }, 'Nietypowa kwota: Dostawca 10'],
+      ['nowy dostawca', { ...zwykly, net_amount: '100.00', vat_amount: '23.00', gross_amount: '123.00', vat_deductible_amount: '23.00', seller_nip: '1234567890' }, 'Nowy dostawca: Dostawca 10'],
+    ];
+    function przygotuj(pola: Row) {
+      const miesiac = wiersz();
+      const wydatek = koszt(10, pola);
+      zapisujWBazie(miesiac);
+      const u = (o: Partial<Ustawienia> = {}): Ustawienia => ({ tabele: { expenses: [...historia, wydatek], biuro_miesiace: [miesiac] }, ...o });
+      return { miesiac, wydatek, u };
+    }
+
+    it.each(PRZYPADKI)('koszt do opisania, %s: po opisie znika od razu, stoi w „Sprawdzone”, a „Cofnij” go przywraca', async (powod, pola, tytul) => {
+      const { wydatek, u } = przygotuj(pola);
+      await otworz(u());
+      expect(tytuly(wyjatkiNaEkranie())).toEqual([`Koszt do opisania, ${powod}: Dostawca 10`]);
+      expect(await reviewExpenseAction(id(10), { notes: 'Materiały' })).toEqual({ success: true });
+      expect(wydatek.is_reviewed).toBe(true);
+      await otworz(u());
+      expect(wyjatkiNaEkranie()).toHaveLength(0);
+      expect(tytuly(sprawdzone())).toEqual([tytul]);
+      await kliknij(przycisk('Cofnij', czesc()!));
+      await otworz(u());
+      expect(tytuly(wyjatkiNaEkranie())).toEqual([tytul]);
+      expect(m.sentry).not.toHaveBeenCalled();
+    });
+
+    it.each(PRZYPADKI)('ten sam opis od klienta niczego nie oznacza: %s', async (_powod, pola, tytul) => {
+      const { miesiac, u } = przygotuj(pola);
+      ustawBaze(u({ biura: [] }));
+      expect(await reviewExpenseAction(id(10), { notes: 'Materiały' })).toEqual({ success: true });
+      expect(m.zapisz).not.toHaveBeenCalled();
+      expect(miesiac.sprawdzone_wyjatki).toEqual([]);
+      await otworz(u());
+      expect(tytuly(wyjatkiNaEkranie())).toEqual([tytul]);
+    });
+
+    it('kwota zmieniona później przywraca go na listę', async () => {
+      const { wydatek, u } = przygotuj(PRZYPADKI[0]![1]);
+      ustawBaze(u());
+      await reviewExpenseAction(id(10), { notes: 'Materiały' });
+      wydatek.gross_amount = '4921.00';
+      await otworz(u());
+      expect(tytuly(wyjatkiNaEkranie())).toEqual(['Nietypowa kwota: Dostawca 10']);
+    });
+
+    it('odpowiedź „Nie wiem” o tym koszcie zostaje na liście, bo opis kosztu jej nie wyjaśnia', async () => {
+      const { u } = przygotuj(PRZYPADKI[0]![1]);
+      const zNieWiem = { tabele: { ...u().tabele, ...odpowiedzNieWiem() } };
+      ustawBaze(zNieWiem);
+      await reviewExpenseAction(id(10), { notes: 'Materiały' });
+      expect(m.zapisz).toHaveBeenCalledWith('biuro_sprawdz_wyjatek', expect.objectContaining({ p_klucz: `koszt:${id(10)}:492000` }));
+      await otworz(zNieWiem);
+      expect(tytuly(wyjatkiNaEkranie())).toEqual(['Nietypowa kwota, klient nie zna odpowiedzi: Dostawca 10']);
+      expect(czesc()).toBeNull();
+    });
+
+    it('opis z kwotą poprawioną w tym samym zapisie oznacza nową kwotę i miesiąc z nowej daty', async () => {
+      const { u } = przygotuj(PRZYPADKI[0]![1]);
+      ustawBaze(u());
+      await reviewExpenseAction(id(10), { net_amount: 5000, vat_amount: 1150, gross_amount: 6150, issue_date: '2026-10-31' });
+      expect(m.zapisz).toHaveBeenCalledExactlyOnceWith('biuro_sprawdz_wyjatek', { p_tenant: T, p_miesiac: '2026-10-01', p_klucz: `koszt:${id(10)}:615000` });
+    });
+
+    it.each<[string, () => void, number]>([
+      ['awaria oznaczenia', () => m.zapisz.mockResolvedValue({ data: null, error: { message: 'awaria' } }), 1],
+      ['własna firma pracownika biura', () => m.zapisz.mockResolvedValue({ data: null, error: { code: '42501', message: 'insufficient_role' } }), 0],
+      ['wyłączony panel biura', () => { m.flaga = false; }, 0],
+    ])('%s: opis zostaje zapisany, a pozycja zostaje na liście', async (_opis, ustaw, wSentry) => {
+      const { miesiac, wydatek, u } = przygotuj(PRZYPADKI[0]![1]);
+      ustawBaze(u());
+      ustaw();
+      expect(await reviewExpenseAction(id(10), { notes: 'Materiały' })).toEqual({ success: true });
+      expect(wydatek.is_reviewed).toBe(true);
+      expect(miesiac.sprawdzone_wyjatki).toEqual([]);
+      expect(m.sentry).toHaveBeenCalledTimes(wSentry);
+      m.flaga = true;
+      await otworz(u());
+      expect(tytuly(wyjatkiNaEkranie())).toEqual(['Nietypowa kwota: Dostawca 10']);
+    });
   });
 });
 
@@ -594,10 +812,7 @@ describe('spółka', () => {
   });
 
   it('odpowiedź „nie wiem” klienta stoi na stronie spółki z linkiem do kosztu', async () => {
-    const zamkniete = '2026-12-02T10:00:00Z';
-    const pytanie = { id: id(40), tenant_id: T, kind: 'expense.vehicle', status: 'done', payload: { expenseId: id(10) }, title: 'Co kupiono?', created_at: '2026-12-01T10:00:00Z', expires_at: '2027-01-05T10:00:00Z', executed_at: zamkniete };
-    const zgoda = { id: id(41), tenant_id: T, proposal_id: id(40), user_id: id(5), consumed_at: zamkniete, snapshot: { input: { value: NIE_WIEM.id }, payload: { odpowiedzi: [{ id: 'prywatne', label: 'Prywatne' }, { id: 'firmowe', label: 'Firmowe' }, NIE_WIEM] } } };
-    await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10, { is_reviewed: true })], flo_proposals: [pytanie], flo_approvals: [zgoda] } });
+    await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10, { is_reviewed: true })], ...odpowiedzNieWiem() } });
     expect(wyjatkiNaEkranie().map((w) => w.querySelector('p')?.textContent)).toEqual(['Klient nie zna odpowiedzi: Dostawca 10']);
     expect(przycisk('Sprawdzone', wyjatkiNaEkranie()[0])).not.toBeNull();
     await kliknij(przycisk('Otwórz dokument', wyjatkiNaEkranie()[0]));

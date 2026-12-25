@@ -12,7 +12,7 @@ import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { adresWydatkow } from '@/lib/biuro/powrot';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
-import { wyjatki } from '@/lib/biuro/wyjatki';
+import { sprawdzoneWyjatki, wyjatki } from '@/lib/biuro/wyjatki';
 import { ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
 import { monthLabel } from '@/lib/expenses/month';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
@@ -98,6 +98,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   };
 
   const doObejrzenia = wyjatki(dane);
+  const sprawdzone = sprawdzoneWyjatki(dane);
   const doPonowienia = spolka ? null : ponowienie(dane);
 
   return (
@@ -121,8 +122,17 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       <Certyfikat firma={dane.firma} />
       <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
       {/* Spółka z wyjątkiem ma na listach „Do decyzji” (Z-117), więc tu musi być co obejrzeć i jak to zamknąć. */}
-      {!spolka || doObejrzenia.otwarte.length > 0 || doObejrzenia.bledy.length > 0 ? (
-        <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} zmienionePoZatwierdzeniu={(doPonowienia?.zmiany.length ?? 0) > 0} />
+      {!spolka || doObejrzenia.otwarte.length > 0 || doObejrzenia.bledy.length > 0 || sprawdzone.length > 0 ? (
+        <Wyjatki
+          key={`${tenantId}-${miesiac}`}
+          tenantId={tenantId}
+          miesiac={miesiac}
+          nazwa={nazwa}
+          {...doObejrzenia}
+          sprawdzone={sprawdzone}
+          zatwierdzony={dane.zapis.ok && Boolean(dane.zapis.dane?.zatwierdzono_o)}
+          zmienionePoZatwierdzeniu={(doPonowienia?.zmiany.length ?? 0) > 0}
+        />
       ) : null}
       <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
       <section aria-labelledby="auta-klienta" className="flex flex-col gap-2">

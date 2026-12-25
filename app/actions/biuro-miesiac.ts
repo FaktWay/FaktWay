@@ -10,7 +10,7 @@ import { zapiszAutaKlienta } from '@/lib/biuro/auta-dane';
 import { dokumentyDoZapisu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import { kwotaZPola, wpiszKwoteBiura, wycofajKwoteBiura } from '@/lib/biuro/kwota-biura';
-import { RODZAJE_KWOT, zatwierdzMiesiacKlienta, type Odmowa } from '@/lib/biuro/kwoty-zapis';
+import { odmowa, RODZAJE_KWOT, zatwierdzMiesiacKlienta, type Odmowa } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { kwotyDoZapisu, odmowaZOdpowiedzi, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
@@ -67,19 +67,44 @@ export async function sprawdzWyjatekAction(wejscie: z.input<typeof wejscieSchema
   return { success: true };
 }
 
+const cofniecieSchema = z.object({
+  ...firmaIMiesiac,
+  /** `SprawdzonyWyjatek.zapisane`; granice jak w `biuro_cofnij_wyjatek` (00292). */
+  klucze: z.array(z.string().max(200)).min(1).max(50),
+});
+
+const PO_ZATWIERDZENIU = 'Miesiąc jest już zatwierdzony, więc sprawdzenia nie można cofnąć. Odśwież stronę.';
+
+/** „Cofnij” przy sprawdzonej pozycji (Z-147): pozycja wraca na listę i znowu wstrzymuje zatwierdzenie. Ponowienie nic nie zmienia. */
+export async function cofnijWyjatekAction(wejscie: z.input<typeof cofniecieSchema>): Promise<WynikSprawdzenia> {
+  const dane = cofniecieSchema.safeParse(wejscie);
+  if (!dane.success) return { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' };
+  const { tenantId, miesiac, klucze } = dane.data;
+  return zapiszJakoBiuro('cofnięcie sprawdzenia', tenantId, async (client) => {
+    const { error } = await client.rpc('biuro_cofnij_wyjatek', { p_tenant: tenantId, p_miesiac: `${miesiac}-01`, p_klucze: klucze });
+    if (error?.message === 'month_approved') return { ok: false, powod: 'zatwierdzony' };
+    return error ? odmowa('cofnięcie sprawdzenia', error) : { ok: true };
+  });
+}
+
 const skladkaSchema = z.object({ ...firmaIMiesiac, rodzaj: z.enum(RODZAJE_KWOT) });
 /** Tekst z pola: serwer sam sprawdza format i zamienia go na grosze. */
 const kwotaSchema = skladkaSchema.extend({ kwota: z.string().max(40) });
 
 /**
- * Wspólne dla kwoty z programu biura (Z-103, 00271) i aut klienta (Z-137, 00290). O dostępie do firmy decyduje baza,
+ * Wspólne dla kwoty z programu biura (Z-103, 00271), aut klienta (Z-137, 00290) i cofnięcia sprawdzenia (Z-147, 00292). O dostępie do firmy decyduje baza,
  * która pisze też dziennik, bez kwoty i bez nazw. Ponowienie nic nie zmienia.
  */
-async function zapiszJakoBiuro(co: string, tenantId: string, zapis: (client: SupabaseClient) => Promise<{ ok: true } | Odmowa>): Promise<WynikSprawdzenia> {
+async function zapiszJakoBiuro(co: string, tenantId: string, zapis: (client: SupabaseClient) => Promise<{ ok: true } | Odmowa | { ok: false; powod: 'zatwierdzony' }>): Promise<WynikSprawdzenia> {
   try {
     const { supabase } = await requireVerifiedUser();
     if (!(await maDostepDoBiura())) return { success: false, error: 'Panel biura jest niedostępny. Odśwież stronę.' };
     const wynik = await zapis(supabase as unknown as SupabaseClient);
+    if (!wynik.ok && wynik.powod === 'zatwierdzony') {
+      // Ktoś zatwierdził miesiąc po otwarciu strony: odświeżenie zabiera przycisk.
+      revalidatePath(`/biuro/klient/${tenantId}`);
+      return { success: false, error: PO_ZATWIERDZENIU };
+    }
     if (!wynik.ok) return { success: false, error: wynik.powod === 'brak_dostepu' ? BRAK_DOSTEPU : BLAD_ZAPISU };
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
@@ -160,8 +185,8 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     }
     if (powody.length > 0) return { success: false, error: powody.join(' ') };
     const pytania = pytaniaDoBiura(dane);
-    const odmowa = odmowaZOdpowiedzi(pytania, odpowiedzi);
-    if (odmowa !== null) return { success: false, error: odmowa };
+    const powodOdmowy = odmowaZOdpowiedzi(pytania, odpowiedzi);
+    if (powodOdmowy !== null) return { success: false, error: powodOdmowy };
 
     // Wpis jest dowodem odpowiedzi, więc bez niego nie ma zatwierdzenia. Bez kwot: dziennik widzi klient.
     // Bez pytań (obie kwoty wpisało biuro) nie ma odpowiedzi do zapisania; zatwierdzenie zapisuje w dzienniku baza.

@@ -164,7 +164,7 @@ describe('wyjatki', () => {
   it('powód kwoty nietypowej ma kwotę, medianę i wielkość historii; waluta bez kursu nie jest porównywana', () => {
     expect(wynik([koszt(1, { bruttoGr: 150_001 })]).otwarte[0]).toMatchObject({
       tytul: 'Nietypowa kwota: Hurtownia Testowa',
-      powod: 'Kwota 1 500,01 zł brutto to ponad 3 razy więcej niż typowy koszt firmy: mediana z 5 kosztów z 6 poprzednich miesięcy to 500,00 zł.',
+      powod: 'Kwota 1 500,01 zł brutto to ponad 3 razy więcej niż typowy koszt firmy: mediana z 5 kosztów z 6 poprzednich miesięcy to 500,00 zł. Od tego dostawcy jest to zwykle 500,00 zł.',
     });
     expect(wynik([koszt(1, { bruttoGr: 900_000, waluta: 'EUR' })]).otwarte).toEqual([]);
     const zEuro = [...historia(100, 100, 100, 100), koszt(120, { waluta: 'EUR' })];
@@ -244,6 +244,45 @@ describe('wyjatki', () => {
 
   it.each(['koszty', 'pytania', 'nieWiem', 'zapis'] as const)('błąd części „%s” jest w wyniku, więc pusta lista nie wygląda na czystą', (czesc) => {
     expect(wyjatki(dane({ [czesc]: blad('Awaria.') })).bledy).toEqual(['Awaria.']);
+  });
+});
+
+describe('nietypowa kwota a ten sam dostawca (Z-147)', () => {
+  const [CZYNSZ, WYNAJMUJACY] = [344_769, '1234567890'];
+  const od = (nip: string | null, ...kwotyGr: number[]) => kwotyGr.map((bruttoGr, i) => koszt(200 + i, { dataWystawienia: `2026-${10 - i}-01`, nip, bruttoGr }));
+  /** Zwykłe koszty po kilkaset złotych i czynsz od sierpnia do października; mediana z 13 kosztów to 500,00 zł. */
+  const Z_CZYNSZEM = [...PIEC, ...od('5252241585', 50_000, 50_000, 50_000, 50_000, 50_000), ...od(WYNAJMUJACY, CZYNSZ, CZYNSZ, CZYNSZ)];
+  const listopad = (bruttoGr: number, h = Z_CZYNSZEM, o: Partial<KosztKlienta> = {}) => wynik([koszt(1, { nip: WYNAJMUJACY, bruttoGr, ...o })], h).otwarte;
+
+  it('stałego czynszu nie ma na liście, a czynsz 12 000,00 zł jest i ma zdanie, ile wynosi zwykle', () => {
+    expect(listopad(CZYNSZ)).toEqual([]);
+    expect(listopad(1_200_000)).toMatchObject([{
+      tytul: 'Nietypowa kwota: Hurtownia Testowa',
+      powod:
+        'Kwota 12 000,00 zł brutto to ponad 3 razy więcej niż typowy koszt firmy: mediana z 13 kosztów z 6 poprzednich miesięcy to 500,00 zł. ' +
+        'Od tego dostawcy jest to zwykle 3 447,69 zł.',
+    }]);
+  });
+
+  it.each<[string, number, KosztKlienta[], Partial<KosztKlienta>, string[]]>([
+    ['dostawca bez wcześniejszych kosztów', CZYNSZ, PIEC, {}, ['Nowy dostawca, nietypowa kwota']],
+    ['koszt bez NIP, choć wcześniejsze bez NIP były takie same', CZYNSZ, [...PIEC, ...od(null, CZYNSZ, CZYNSZ)], { nip: null }, ['Nietypowa kwota']],
+    ['wcześniejsze koszty dostawcy tylko w obcej walucie', CZYNSZ, [...PIEC, koszt(200, { nip: WYNAJMUJACY, bruttoGr: CZYNSZ, waluta: 'EUR' })], {}, ['Nietypowa kwota']],
+    ['wcześniejszy koszt dostawcy bez czytelnej kwoty', CZYNSZ, [...PIEC, koszt(200, { nip: WYNAJMUJACY, bruttoGr: null })], {}, ['Nietypowa kwota']],
+    ['koszt w obcej walucie', 1_200_000, Z_CZYNSZEM, { waluta: 'EUR' }, []],
+    ['mniej niż 5 kosztów w historii', 1_200_000, od(WYNAJMUJACY, CZYNSZ, CZYNSZ, CZYNSZ, CZYNSZ), {}, []],
+    ['kwota duża dla dostawcy, a zwykła dla firmy', 150_000, [...PIEC, ...od(WYNAJMUJACY, 10_000)], {}, []],
+    ['jeden wcześniejszy koszt dostawcy wystarcza', CZYNSZ, [...PIEC, ...od(WYNAJMUJACY, CZYNSZ)], {}, []],
+    ['równo trzykrotność u dostawcy', 3 * CZYNSZ, Z_CZYNSZEM, {}, []],
+    ['grosz ponad trzykrotność u dostawcy', 3 * CZYNSZ + 1, Z_CZYNSZEM, {}, ['Nietypowa kwota']],
+  ])('%s', (_opis, bruttoGr, h, o, tytuly) => {
+    expect(listopad(bruttoGr, h, o).map((w) => w.tytul.split(':')[0])).toEqual(tytuly);
+  });
+
+  it('przy jednym wcześniejszym koszcie zdanie nie mówi „zwykle”, a przy samych korektach nie mówi o dostawcy nic', () => {
+    const powod = (...kwotyGr: number[]) => listopad(1_200_000, [...PIEC, ...od(WYNAJMUJACY, ...kwotyGr)])[0]!.powod;
+    expect(powod(CZYNSZ)).toMatch(/ Poprzedni koszt od tego dostawcy to 3 447,69 zł\.$/);
+    expect(powod(-CZYNSZ, -CZYNSZ)).toMatch(/ to 500,00 zł\.$/);
   });
 });
 

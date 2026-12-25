@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { isCalendarDate } from '@/lib/api/v1/pagination';
+import { oznaczOpisanyKoszt } from '@/lib/biuro/opisany-koszt';
 import {
   categorizeExpense,
   DEFAULT_CATEGORIZATION,
@@ -539,7 +540,14 @@ export async function reviewExpense(
   }
 
   // `is_reviewed: false` w zapisie: koszt dalej jest do opisania, więc pytanie zostaje.
-  if (patch.is_reviewed === true) await closeReviewCard(tenantId, expenseId);
+  if (patch.is_reviewed === true) {
+    await closeReviewCard(tenantId, expenseId);
+    await oznaczOpisanyKoszt(supabase, tenantId, {
+      id: expenseId,
+      dataWystawienia: updates.issue_date ?? existing.issue_date,
+      brutto: updates.gross_amount ?? existing.gross_amount,
+    });
+  }
 
   const resolvedKpir = updates.kpir_column ?? existing.kpir_column;
   const resolvedLabel = updates.category_label ?? existing.category_label;
