@@ -24,6 +24,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { brakVatOdBiura, VAT_POLICZYLO_BIURO } from '@/lib/biuro/widok-kwot';
 import { fetchInvoicesForExport, type FetchedInvoiceData } from '@/lib/exports/data-fetcher';
+import { SpornaKorektaVatError } from '@/lib/exports/okres-vat';
 import { exportScopeFor } from '@/lib/exports/export-scope';
 import { odmowaPlikuJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
@@ -87,7 +88,7 @@ export async function czytajVat(
   // FIR-01: zakres jak eksport JPK_V7M (cała sprzedaż z korektami i koszty).
   const scope = exportScopeFor('jpk_v7m');
   let zwolnienie: string | null;
-  let odczyt: FetchedInvoiceData | PojazdZUeError | ZakupZZagranicyError | PodejrzanyDubelError;
+  let odczyt: FetchedInvoiceData | PojazdZUeError | ZakupZZagranicyError | PodejrzanyDubelError | SpornaKorektaVatError;
   let zdanieZwolnionej: string | null;
   let wysylki: Wysylka[];
   let zatwierdzone: NadwyzkiZatwierdzone;
@@ -108,8 +109,8 @@ export async function czytajVat(
         client as unknown as ReturnType<typeof createAdminClient>,
       ).catch((e: unknown) => {
         // Z-093 i Z-101: samochód z innego kraju UE albo zakup z zagranicy; najpierw jednak zwolnienie z VAT, które rozstrzyga niżej.
-        // Z-077: tak samo podejrzenie dubla, bo zwolnionej firmy o VAT nie pytamy.
-        if (e instanceof PojazdZUeError || e instanceof ZakupZZagranicyError || e instanceof PodejrzanyDubelError) return e;
+        // Z-077 i Z-076: tak samo podejrzenie dubla i spór o przyczynę korekty, bo zwolnionej firmy o VAT nie pytamy.
+        if (e instanceof PojazdZUeError || e instanceof ZakupZZagranicyError || e instanceof PodejrzanyDubelError || e instanceof SpornaKorektaVatError) return e;
         throw e;
       }),
       czytajWysylki(client, tenantId, [`${miesiac}-01`, `${poprzedni}-01`]),
@@ -131,7 +132,7 @@ export async function czytajVat(
     const komunikat = 'Firma korzysta ze zwolnienia z VAT (art. 113), więc nie składa JPK_V7M.';
     return { ok: false, komunikat: zdanieZwolnionej ? `${komunikat} ${zdanieZwolnionej}` : komunikat, zwolniona: true };
   }
-  if (odczyt instanceof PojazdZUeError || odczyt instanceof ZakupZZagranicyError) return { ok: false, komunikat: odczyt.message };
+  if (odczyt instanceof PojazdZUeError || odczyt instanceof ZakupZZagranicyError || odczyt instanceof SpornaKorektaVatError) return { ok: false, komunikat: odczyt.message };
   if (odczyt instanceof PodejrzanyDubelError) return { ok: false, komunikat: odczyt.message, paryKosztow: odczyt.pary };
   const dane = odczyt;
   // F11-A1: sprzedaż z wpisów ręcznych (raport z kasy, inny dowód) nie ma

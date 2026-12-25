@@ -135,6 +135,22 @@ export class JpkV7mOkresVatError extends JpkDocumentNotSupportedError {
   }
 }
 
+/**
+ * Z-076: przyczyna korekty zapisana w Księgowości jest inna niż na samej korekcie, a od przyczyny zależy miesiąc VAT. Rzuca ją odczyt,
+ * zanim cokolwiek się policzy, za każdy miesiąc, do którego korekta może należeć (`miesiaceSporu`).
+ */
+export class SpornaKorektaVatError extends JpkDocumentNotSupportedError {
+  constructor(k: { numer: string; numerKsef: string | null; dataWystawienia: string }, modulWlaczony: boolean) {
+    super(k.numer, k.numerKsef ?? undefined, 'to korekta, a jej przyczyna w Księgowości nie zgadza się z samą korektą.');
+    this.message =
+      `${JPK_DOCUMENT_REFUSAL_PREFIX} faktura ${k.numer}${k.numerKsef ? ` (KSeF ${k.numerKsef})` : ''} jest korektą z ${formatIsoDatePl(k.dataWystawienia)}, a przyczyna ` +
+      'zapisana dla niej w Księgowości nie zgadza się z samą korektą (jest tam inna albo nie ma żadnej). Od przyczyny zależy, czy korekta należy do tego miesiąca VAT, więc plik nie powstał. ' +
+      (modulWlaczony ? '' : 'Księgowość jest teraz dla tej firmy wyłączona, więc zapisanej przyczyny nie widać. ') +
+      'Po zgłoszeniu w Pomocy ustalimy, która przyczyna obowiązuje; do tego czasu JPK_V7M za ten miesiąc można przygotować poza FaktWay, np. z księgową.';
+    this.name = 'SpornaKorektaVatError';
+  }
+}
+
 // ─── Miesiąc odliczenia VAT z kosztu z KSeF (Z-078) ──────────────────────────
 
 /**

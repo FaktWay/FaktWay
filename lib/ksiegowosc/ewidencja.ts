@@ -527,13 +527,15 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
     const okresNieznany = f.korekta?.stan === 'poza' || f.korekta?.stan === 'dzien' ? null : brakiOkresuFaktury(f, dzienZDat(f));
     const brakKorekty = f.korekta?.stan === 'brak' ? f.korekta.braki : [];
     if (okresNieznany || brakKorekty.length > 0) {
-      // Miesiąc z pytaniem o okres ma to pytanie, a pozostałe możliwe miesiące korekty jej własny brak.
+      // Miesiąc z pytaniem o okres ma to pytanie, a pozostałe możliwe miesiące korekty jej własny brak. Niepewny import ma niżej osobny
+      // brak w miesiącu swojego dnia, więc tu go nie powtarzamy.
       const zOkresu = okresNieznany ?? [];
-      const pozostale = brakKorekty.filter((b) => !zOkresu.some((o) => o.dzien.slice(0, 7) === b.dzien.slice(0, 7)));
+      const niepewny = !okresNieznany && Boolean(f.niepewnyImport || f.bezPowiazania);
+      const zajete = new Set([...zOkresu.map((o) => o.dzien.slice(0, 7)), ...(niepewny ? [dzienPrzychodu(f).slice(0, 7)] : [])]);
+      const pozostale = brakKorekty.filter((b) => !zajete.has(b.dzien.slice(0, 7)));
       const doEwidencji = [...zOkresu, ...pozostale].filter((b) => wRoku(b.dzien, rok) && (wersjaNa(wersje, b.dzien)?.forma ?? 'ryczalt') === 'ryczalt');
       braki.push(...doEwidencji.map((b) => ({ ...b, dokument: f.numer })));
-      // Niepewny import ma niżej własny brak, w miesiącu wystawienia.
-      if (okresNieznany || (!f.niepewnyImport && !f.bezPowiazania)) continue;
+      if (!niepewny) continue;
     }
     const przedWykonaniem = pominietaPrzedWykonaniem(f, rok);
     if (przedWykonaniem) pominiete.push(przedWykonaniem);

@@ -226,11 +226,12 @@ export const sporPrzyczyn = (naKorekcie: string | null | undefined, odpowiedz: O
 
 /**
  * Miesiące, do których może należeć korekta ze sporną przyczyną: sprzedaży i wystawienia, a przy odpowiedzi „cofnięcie” także każdy
- * między nimi (miesiąc cofanej korekty). Gdy dnia sprzedaży nie znamy (`null`): każdy od początku 2026 r., bo wcześniejszych FaktWay nie liczy.
+ * między nimi (miesiąc cofanej korekty). Gdy dnia sprzedaży nie znamy (`null`): każdy od `pierwszy`; księgi liczą od początku 2026 r.,
+ * a VAT podaje pierwszy miesiąc swojego pliku.
  */
-export function miesiaceSporu(k: { dataWystawienia: string; sprzedaz: string | null }, odpowiedz: OdpowiedzKorekta): string[] {
+export function miesiaceSporu(k: { dataWystawienia: string; sprzedaz: string | null }, odpowiedz: OdpowiedzKorekta, pierwszy = '2026-01'): string[] {
   const wystawienia = miesiac(k.dataWystawienia);
-  const sprzedazy = k.sprzedaz === null ? '2026-01' : miesiac(k.sprzedaz);
+  const sprzedazy = k.sprzedaz === null ? pierwszy : miesiac(k.sprzedaz);
   const wynik = new Set([wystawienia, ...(k.sprzedaz === null ? [] : [sprzedazy])]);
   if (k.sprzedaz === null || odpowiedz.przyczyna === 'cofniecie_korekty') for (let m = sprzedazy; m < wystawienia; m = shiftMonth(m, 1)) wynik.add(m);
   return [...wynik].sort();

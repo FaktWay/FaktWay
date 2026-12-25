@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
-import { JpkDocumentNotSupportedError } from '@/lib/exports/jpk-fa-generator';
+import { JPK_DOCUMENT_REFUSAL_PREFIX, JpkDocumentNotSupportedError } from '@/lib/exports/jpk-fa-generator';
 import { summarizeJpkV7m } from '@/lib/exports/jpk-v7m-generator';
+import { SpornaKorektaVatError } from '@/lib/exports/okres-vat';
 import { PRZYCZYNY_KOREKTY } from '@/lib/ksiegowosc/korekty';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
@@ -30,7 +31,12 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
       q.lte = (k: string, v: string) => q.or(`${k}.lte.${v}`);
       return q;
     };
-    const { issuedInvoices } = await fetchInvoicesForExport({ tenantId: 'f', periodStart: `${miesiac}-01`, periodEnd: `${miesiac}-28`, direction: 'issued', okresVat: doVat } as never, { from: (t: string) => (t === 'tenants' ? firma : from(t)) } as never);
+    const odczyt = await fetchInvoicesForExport({ tenantId: 'f', periodStart: `${miesiac}-01`, periodEnd: `${miesiac}-28`, direction: 'issued', okresVat: doVat } as never, { from: (t: string) => (t === 'tenants' ? firma : from(t)) } as never).catch((e: unknown) => {
+      if (e instanceof SpornaKorektaVatError) return e;
+      throw e;
+    });
+    if (odczyt instanceof SpornaKorektaVatError) return { spor: odczyt.message, plik: false };
+    const { issuedInvoices } = odczyt;
     let plik = true;
     try {
       summarizeJpkV7m({ issuedInvoices });
@@ -38,8 +44,7 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
       if (!(e instanceof JpkDocumentNotSupportedError)) throw e;
       plik = false;
     }
-    const kor = issuedInvoices.find((f) => f.ksefNumber === 'N-2');
-    return { przyczyna: kor?.correctionCause, znak: kor?.correctionCauseConflict, plik, ile: issuedInvoices.length };
+    return { spor: null, przyczyna: issuedInvoices.find((f) => f.ksefNumber === 'N-2')?.correctionCause, plik, ile: issuedInvoices.length };
   };
   const BLEDY_SPRZEDAZY = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy'];
 
@@ -49,25 +54,30 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
         const zgodna = odpowiedz === null || odpowiedz === zapisana;
         const opis = `${zapisana} -> ${odpowiedz}`;
         // W górę: błąd z dnia sprzedaży należy do miesiąca sprzedaży (art. 29a ust. 17), więc plik za luty go nie weźmie. W dół: miesiąc wystawienia (ust. 13).
-        expect(await luty(zapisana, odpowiedz), opis).toMatchObject({ przyczyna: zapisana, plik: zgodna && !BLEDY_SPRZEDAZY.includes(zapisana ?? '') });
-        expect(await luty(zapisana, odpowiedz, -100), opis).toMatchObject({ przyczyna: zapisana, plik: zgodna });
+        for (const netto of [100, -100]) {
+          const wynik = await luty(zapisana, odpowiedz, netto);
+          if (zgodna) expect(wynik, opis).toMatchObject({ spor: null, przyczyna: zapisana, plik: netto < 0 || !BLEDY_SPRZEDAZY.includes(zapisana ?? '') });
+          else expect(wynik.spor, opis).toContain('KOR/1');
+        }
       }
     }
   });
 
-  it('wyłączony moduł: plik też nie powstaje, a komunikat mówi, że odpowiedzi nie widać; nieznany stan wyłącznika zatrzymuje plik', async () => {
-    expect((await luty('nowa_okolicznosc', 'blad_rachunkowy', -100)).znak).toBe('widoczna');
+  it('komunikat ma numer, datę, powód i drogę do Pomocy, a przy wyłączonym module mówi, że odpowiedzi nie widać', async () => {
+    const { spor } = await luty('nowa_okolicznosc', 'blad_rachunkowy', -100);
+    for (const tekst of [JPK_DOCUMENT_REFUSAL_PREFIX, 'KOR/1 (KSeF N-2)', 'z 10.02.2027', 'nie zgadza się z samą korektą', 'zgłoszeniu w Pomocy']) expect(spor).toContain(tekst);
+    expect(spor).not.toContain('wyłączona');
     m.wylacznik.mockResolvedValue({ wlaczony: false });
-    expect(await luty('nowa_okolicznosc', 'blad_rachunkowy', -100)).toMatchObject({ znak: 'ukryta', plik: false });
+    expect((await luty('nowa_okolicznosc', 'blad_rachunkowy', -100)).spor).toContain('Księgowość jest teraz dla tej firmy wyłączona');
     expect(m.wylacznik).toHaveBeenLastCalledWith(expect.anything(), 'f', 'ewidencja');
     m.wylacznik.mockRejectedValue(new Error('awaria wyłącznika'));
     await expect(luty('nowa_okolicznosc', 'blad_rachunkowy', -100)).rejects.toThrow('awaria wyłącznika');
     // Bez sporu plik od wyłącznika nie zależy.
-    expect(await luty('nowa_okolicznosc', 'nowa_okolicznosc', -100)).toMatchObject({ znak: undefined, plik: true });
+    expect(await luty('nowa_okolicznosc', 'nowa_okolicznosc', -100)).toMatchObject({ spor: null, plik: true });
   });
 
-  it('odpowiedź na inne pytanie, o inny dokument albo innej firmy nie zatrzymuje pliku', async () => {
-    for (const z of [{ rodzaj: 'okres_uslugi', odpowiedz: { okres: 'nie' } }, { dotyczy_id: 'k2' }, { tenant_id: 'g' }]) {
+  it('odpowiedź na inne pytanie, bez przyczyny, o inny dokument albo innej firmy nie zatrzymuje pliku', async () => {
+    for (const z of [{ rodzaj: 'okres_uslugi', odpowiedz: { okres: 'nie' } }, { odpowiedz: { okolicznosci: 'nie' } }, { dotyczy_id: 'k2' }, { tenant_id: 'g' }]) {
       expect(await luty('nowa_okolicznosc', 'blad_rachunkowy', -100, z), JSON.stringify(z)).toMatchObject({ przyczyna: 'nowa_okolicznosc', plik: true });
     }
   });
@@ -86,12 +96,21 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
     expect([await plik('2026-12', 'blad_w_dniu_sprzedazy'), await plik('2027-03', 'blad_w_dniu_sprzedazy')]).toEqual([true, true]);
     // Bez sporu plik za styczeń ma samą fakturę ze stycznia, bez korekty z lutego.
     for (const odpowiedz of [null, 'nowa_okolicznosc']) {
-      expect(await luty('nowa_okolicznosc', odpowiedz, 100, {}, { miesiac: '2027-01', pierwotna })).toMatchObject({ plik: true, ile: 1, znak: undefined });
+      expect(await luty('nowa_okolicznosc', odpowiedz, 100, {}, { miesiac: '2027-01', pierwotna })).toMatchObject({ plik: true, ile: 1, spor: null });
     }
     // Sprzedaż z grudnia: styczeń leży między nią a korektą, więc dotyczy go tylko odpowiedź „cofnięcie”.
     const grudzien = { issue_date: '2026-12-15', sale_date: '2026-12-15' };
     expect([await plik('2027-01', 'blad_w_dniu_sprzedazy', grudzien), await plik('2027-01', 'cofniecie_korekty', grudzien)]).toEqual([true, false]);
     // Nieznana faktura: korekta może należeć do każdego miesiąca do swojego wystawienia.
     expect([await plik('2026-12', 'blad_w_dniu_sprzedazy', null), await plik('2027-03', 'blad_w_dniu_sprzedazy', null)]).toEqual([false, true]);
+  });
+
+  it('zwykła faktura nie ma sporu, choćby była przy niej odpowiedź o korektę: ten sam warunek co w księgach', async () => {
+    for (const miesiac of ['2027-01', '2027-02']) expect(await luty(null, 'bledny_nip', 100, {}, { rodzaj: 'regular', miesiac })).toMatchObject({ spor: null, plik: true });
+  });
+
+  it('pliki inne niż VAT i okres bez odpowiedzi o korekty działają jak dotąd', async () => {
+    expect(await luty('nowa_okolicznosc', 'blad_rachunkowy', -100, {}, { vat: false })).toMatchObject({ spor: null, ile: 1 });
+    expect(await luty('nowa_okolicznosc', null)).toMatchObject({ spor: null, plik: true, ile: 1 });
   });
 });

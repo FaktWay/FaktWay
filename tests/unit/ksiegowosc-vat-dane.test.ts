@@ -267,6 +267,14 @@ describe('F11-A4: stany trwałe z odczytu faktur to osobne komunikaty z wyjście
     expect(sentry.captureException).not.toHaveBeenCalled();
   });
 
+  it('spór o przyczynę korekty (Z-076): komunikat z numerem i drogą do Pomocy, bez Sentry', async () => {
+    const { SpornaKorektaVatError } = await import('@/lib/exports/okres-vat');
+    mocks.bladFaktur = new SpornaKorektaVatError({ numer: 'KOR/5', numerKsef: null, dataWystawienia: '2026-10-12' }, true);
+    const w = await czytajVat(client, 'firma-1', '2026-10', 0);
+    expect(w).toMatchObject({ ok: false, komunikat: expect.stringMatching(/KOR\/5 jest korektą z 12\.10\.2026.*zgłoszeniu w Pomocy/) });
+    expect(sentry.captureException).not.toHaveBeenCalled();
+  });
+
   it('przyjęte faktury bez środowiska KSeF: komunikat o zgłoszeniu w Pomocy, bez Sentry', async () => {
     const { AcceptedInvoiceEnvironmentIncompleteError } = await import('@/lib/ksef/accounting-provenance');
     mocks.bladFaktur = new AcceptedInvoiceEnvironmentIncompleteError();
