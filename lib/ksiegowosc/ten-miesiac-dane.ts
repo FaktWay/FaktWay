@@ -465,6 +465,7 @@ function vatMiesiaca(d: DaneVat | null): VatWejscie | null {
       ok: false,
       brak: `${brakNadwyzki(d.miesiac, d.powodNadwyzki)} Kwotę wpisuje się przy tej pozycji; po zatwierdzeniu miesiąca kolejny bierze nadwyżkę z tego rozliczenia.`,
       nadwyzkaNieznana: true,
+      ...(d.powodNadwyzki ? { powodNadwyzki: d.powodNadwyzki } : {}),
     };
   }
   if (!d.wynik.ok) return { ok: false, brak: d.wynik.brak, nadwyzkaNieznana: false };

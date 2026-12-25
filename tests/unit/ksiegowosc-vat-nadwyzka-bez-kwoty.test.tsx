@@ -151,7 +151,10 @@ async function pytaWszedzie(dokument: string) {
   const pozycja = miesiac.pozycje.find((p) => p.rodzaj === 'vat');
   const brak = pozycja && !pozycja.ok ? pozycja.brak : '';
   for (const tresc of [PYTANIE, ZA_GRUDZIEN, dokument, 'Kwotę wpisuje się przy tej pozycji']) expect(brak).toContain(tresc);
-  expect(JSON.stringify(await (await monthForMobile(await caller(), adres('miesiac'))).json())).toContain(ZA_GRUDZIEN);
+  // Zdanie przy pozycji telefon ucina po czterech liniach, więc dokument musi być w opisie pola, który widać w całości.
+  const miesiacTelefonu = (await (await monthForMobile(await caller(), adres('miesiac'))).json()) as { nadwyzkaVat: { opis: string | null; pole: boolean } | null };
+  expect(miesiacTelefonu.nadwyzkaVat?.pole).toBe(true);
+  for (const tresc of [PYTANIE, ZA_GRUDZIEN, dokument]) expect(miesiacTelefonu.nadwyzkaVat?.opis).toContain(tresc);
 
   const odmowa = await plik();
   expect(odmowa).toMatchObject({ success: false, error: expect.stringContaining(ZA_GRUDZIEN) });
@@ -210,9 +213,11 @@ describe('grudzień zatwierdzony z nadwyżką 1 200 zł, a potem bez kwoty VAT',
     expect(await zatwierdz(null)).toMatchObject({ success: true });
     dodajSamochod();
     expect(await vat()).toMatchObject({ nadwyzka: null });
+    expect(await vat('2027-02')).toMatchObject({ nadwyzka: null, powodNadwyzki: { miesiac: '2026-12' } });
     expect(await vatDoZatwierdzenia(1200)).toBe(true);
     expect(await zatwierdz(1200)).toMatchObject({ success: true, nowe: 1 });
     expect(await vat()).toMatchObject({ nadwyzka: { zl: 1200, zrodlo: 'ten_miesiac' }, wynik: { ok: true } });
+    expect(await vat('2027-02')).toMatchObject({ nadwyzka: { zl: 1200, zrodlo: 'zatwierdzone' }, wynik: { ok: true } });
     expect([await vatDoZatwierdzenia(1200), await vatDoZatwierdzenia(null)]).toEqual([false, false]);
   });
 

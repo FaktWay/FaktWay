@@ -120,7 +120,8 @@ export function poleNadwyzki(
   else if (nadwyzka?.zrodlo === 'zatwierdzone') opis = `${kwota}, z rozliczenia VAT za ${poprzedni} zatwierdzonego w „Ten miesiąc”.${inna}`;
   else if (nadwyzka?.zrodlo === 'ten_miesiac') {
     opis = `${kwota}, z zatwierdzonego rozliczenia VAT za ${monthLabel(miesiac)}${ekran === 'vat' ? ' w „Ten miesiąc”' : ''}.${inna}`;
-  } else if (!nadwyzka && ekran === 'vat') opis = brakNadwyzki(miesiac, powod);
+    // „Ten miesiąc” ma to zdanie przy pozycji, ale telefon ucina je po czterech liniach, przed numerem dokumentu (Z-141).
+  } else if (!nadwyzka && (ekran === 'vat' || powod)) opis = brakNadwyzki(miesiac, powod);
   return { nadwyzka, opis, pole: nadwyzka?.zrodlo !== 'mf', poprzedni, wpisana };
 }
 
