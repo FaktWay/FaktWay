@@ -9,7 +9,7 @@ import { checkTenantAiBudget, recordTenantAiUsage } from '@/lib/ai/tenant-ai-bud
 
 import { classifyByAI } from './ai-classifier';
 import { classifyByHeuristics } from './heuristics';
-import { classifyByExactName } from './name-rule';
+import { classifyByExactName, nameRulesFor } from './name-rule';
 import {
   classifyByKeyword,
   classifyByNip,
@@ -127,6 +127,10 @@ export async function categorizeExpense(
  * dopiero powstająca. Widełki z karty FLO dotyczyły starej kategorii: zostawione
  * kierowały nową do kosztów z dawnego przedziału, a poprawiony koszt spoza niego
  * pomijały (Z-069).
+ *
+ * Po nazwie poprawka zmienia każdą regułę tego sprzedawcy, znalezioną tym samym
+ * porównaniem co przy kategoryzacji, a nową dodaje tylko wtedy, gdy żadnej nie ma.
+ * Szukanie co do znaku dopisywało drugą, sprzeczną regułę (Z-114).
  */
 export async function learnFromCorrection(
   tenantId: string,
@@ -145,6 +149,15 @@ export async function learnFromCorrection(
   const supabase = createAdminClient();
   const now = new Date().toISOString();
 
+  const correction = {
+    kpir_column: kpir,
+    category_label: expense.category_label,
+    min_amount: null,
+    max_amount: null,
+    hit_count: 1,
+    last_used_at: now,
+  };
+
   const normalizedNip = expense.seller_nip
     ? normalizeNipDigits(expense.seller_nip)
     : null;
@@ -155,12 +168,7 @@ export async function learnFromCorrection(
         tenant_id: tenantId,
         match_type: 'nip',
         match_value: normalizedNip,
-        kpir_column: kpir,
-        category_label: expense.category_label,
-        min_amount: null,
-        max_amount: null,
-        hit_count: 1,
-        last_used_at: now,
+        ...correction,
       },
       { onConflict: 'tenant_id,match_type,match_value' }
     );
@@ -168,20 +176,22 @@ export async function learnFromCorrection(
     return;
   }
 
-  const { error } = await supabase.from('categorization_rules').upsert(
-    {
-      tenant_id: tenantId,
-      match_type: 'name_exact',
-      match_value: expense.seller_name,
-      kpir_column: kpir,
-      category_label: expense.category_label,
-      min_amount: null,
-      max_amount: null,
-      hit_count: 1,
-      last_used_at: now,
-    },
-    { onConflict: 'tenant_id,match_type,match_value' }
-  );
+  const sameSeller = await nameRulesFor(tenantId, expense.seller_name);
+  const { error } = sameSeller.length > 0
+    ? await supabase
+        .from('categorization_rules')
+        .update(correction)
+        .eq('tenant_id', tenantId)
+        .in('id', sameSeller.map((rule) => rule.id))
+    : await supabase.from('categorization_rules').upsert(
+        {
+          tenant_id: tenantId,
+          match_type: 'name_exact',
+          match_value: expense.seller_name,
+          ...correction,
+        },
+        { onConflict: 'tenant_id,match_type,match_value' }
+      );
   if (error) throw new Error(error.message);
 }
 

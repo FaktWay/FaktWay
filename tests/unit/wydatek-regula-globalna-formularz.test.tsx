@@ -24,6 +24,7 @@ vi.mock('@/app/actions/expenses', () => ({
 
 import { ExpenseEditForm } from '@/components/expenses/expense-edit-form';
 import type { ExpenseRow } from '@/components/expenses/expenses-list';
+import { CATEGORIZATION_METHODS, isAutoCategorized } from '@/lib/categorization/methods';
 
 type Method = ExpenseRow['categorization_method'];
 
@@ -75,6 +76,13 @@ describe('formularz kosztu: kategoria z reguły globalnej', () => {
     expect(markup).toContain('Auto-kategoryzacja');
     expect(markup).toContain('Paliwo');
     expect(markup).toContain('Pewność: 88%');
+  });
+
+  it.each(CATEGORIZATION_METHODS.filter(isAutoCategorized))('metoda %s: sama pewność, bez wewnętrznej nazwy metody (Z-114)', (method) => {
+    const markup = html(<ExpenseEditForm expense={{ ...expense(method), categorization_confidence: 0.74 }} photoUrl={null} ksefCurrency={null} />);
+
+    expect(markup).toMatch(/Pewność: 74%\s*</);
+    for (const nazwa of [...CATEGORIZATION_METHODS, 'metoda']) expect(markup).not.toContain(nazwa);
   });
 
   it('kategoria wpisana ręcznie nie udaje automatu', () => {
