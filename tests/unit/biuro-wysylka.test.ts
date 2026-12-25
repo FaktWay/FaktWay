@@ -406,6 +406,19 @@ describe('kto nie dostanie kwot', () => {
     expect((await podsumuj()).pominieci[0]).toEqual({ powod: expect.stringContaining('Nie udało się sprawdzić'), firmy: ['Firma A'] });
   });
 
+  it('faktura odrzucona po zatwierdzeniu nie wstrzymuje kwoty zdrowotnej z programu biura, a po jej wycofaniu znów wstrzymuje (Z-136)', async () => {
+    zatwierdz(A);
+    tabele.invoices = [{
+      id: 'f-1', tenant_id: A, direction: 'outgoing', issue_date: '2026-11-12', sale_date: null, currency: 'PLN', advance_invoice_ids: [], fa3_data: {},
+      internal_number: 'FV/1', origin: 'manual', correction_cause: null, ksef_status: 'rejected', ksef_environment: null, invoice_kind: 'regular', invoice_type: 'VAT', net_total: '100.00',
+    }];
+    const wpisana = { id: 'w-1', tenant_id: A, biuro_id: BIURO, miesiac: '2026-11-01', rodzaj: 'zdrowotna', kwota_gr: 49_835, wpisal: null, wpisano_o: CZAS, wycofano_o: null as string | null };
+    tabele.biuro_kwoty_wpisane = [wpisana];
+    expect(nazwy(await podsumuj())).toEqual(['Firma A']);
+    wpisana.wycofano_o = CZAS;
+    expect((await podsumuj()).pominieci).toContainEqual({ powod: expect.stringContaining('doszła faktura sprzedaży do sprawdzenia'), firmy: ['Firma A'] });
+  });
+
   it.each([
     ['faktura odrzucona przez KSeF', { ksef_status: 'rejected', ksef_environment: null, invoice_kind: 'regular', invoice_type: 'VAT', net_total: '100.00' }, 'nieprzyjeta:f-1:10000'],
     ['korekta bez przyczyny', { ksef_status: 'accepted', ksef_environment: 'test', invoice_kind: 'correction', invoice_type: 'KOR', net_total: '-50.05' }, 'korekta:f-1:-5005'],

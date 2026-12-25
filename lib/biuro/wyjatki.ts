@@ -114,8 +114,20 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
     });
   }
 
-  lista.push(...wyjatkiSprzedazy(dane), ...wyjatekPrzychodu(dane), ...wyjatkiZaliczek(dane));
+  if (zdrowotnaZProgramu(dane)) lista.push(...wyjatkiSprzedazy(dane), ...wyjatekPrzychodu(dane), ...wyjatkiZaliczek(dane));
   return { otwarte: bezSprawdzonych(lista, dane.zapis), bledy };
+}
+
+/**
+ * Czy składkę zdrowotną ma podać program (Z-136). Tylko wtedy sprzedaż, przychód od stycznia i zaliczki są do obejrzenia: przy skali,
+ * podatku liniowym, wyłączonym module i kwocie wpisanej przez biuro bierze ją ono ze swojego programu, a składki społeczne
+ * od sprzedaży nie zależą. Gdy nie wiadomo (nieudany odczyt), pozycje zostają.
+ */
+function zdrowotnaZProgramu({ rodzaj, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'rodzaj' | 'wyliczenie' | 'kwotyBiura'>): boolean {
+  if (rodzaj === 'spolka' || (kwotyBiura.ok && kwotyBiura.dane.some((k) => k.rodzaj === 'zdrowotna'))) return false;
+  if (!wyliczenie.ok || wyliczenie.dane === null) return true;
+  const forma = wyliczenie.dane.ok ? wyliczenie.dane.wynik.profil.forma : wyliczenie.dane.forma;
+  return forma === undefined || forma === 'ryczalt';
 }
 
 /** Korekty i faktury spółki nic nie zmieniają: jej miesiąca program nie rozlicza. */
@@ -136,7 +148,7 @@ function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis'])
 
 /** Niesprawdzone faktury, przez które policzona składka może być za niska albo za wysoka, choć kwota się nie zmieniła. Nieodczytaną część wykrywa wołający. */
 export function sprzedazDoSprawdzenia(dane: Pick<DaneKlienta, 'miesiac' | 'rodzaj' | 'sprzedaz' | 'zapis' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
-  return bezSprawdzonych([...wyjatkiSprzedazy(dane), ...wyjatkiZaliczek(dane)], dane.zapis);
+  return zdrowotnaZProgramu(dane) ? bezSprawdzonych([...wyjatkiSprzedazy(dane), ...wyjatkiZaliczek(dane)], dane.zapis) : [];
 }
 
 /**
@@ -150,17 +162,14 @@ function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
     tytul: `Korekta bez przyczyny: ${k.numer}`,
     powod:
       `Korekta sprzedaży ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ${kwotaNetto(k)} nie ma podanej przyczyny, więc program przypisał ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ` +
-      'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, a kwotę składki zdrowotnej weź ze swojego programu.',
+      'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, tylko wpisz przy składce zdrowotnej kwotę ze swojego programu. Ta pozycja wtedy zniknie.',
     link: `/invoices/${k.id}`,
   };
 }
 
-/**
- * Tylko wtedy, gdy potwierdzenie odda kwotę składki zdrowotnej (Z-121). Kwota wpisana przez biuro z jego programu
- * (Z-103) zastępuje kwotę FaktWay, więc nie ma wtedy czego potwierdzać.
- */
-function wyjatekPrzychodu({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
-  if (!wyliczenie.ok || wyliczenie.dane === null || zdrowotnaBiura(kwotyBiura)) return [];
+/** Tylko wtedy, gdy potwierdzenie odda kwotę składki zdrowotnej (Z-121). */
+function wyjatekPrzychodu({ miesiac, wyliczenie }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie'>): Wyjatek[] {
+  if (!wyliczenie.ok || wyliczenie.dane === null) return [];
   return kwotyKlienta(wyliczenie.dane).flatMap((p) =>
     p.stan === 'brak' && p.doPotwierdzenia
       ? [{
@@ -175,14 +184,12 @@ function wyjatekPrzychodu({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta,
   );
 }
 
-const zdrowotnaBiura = (kwotyBiura: DaneKlienta['kwotyBiura']) => kwotyBiura.ok && kwotyBiura.dane.some((k) => k.rodzaj === 'zdrowotna');
-
 /**
  * Zaliczki bez dnia wykonania (Z-125), także te, które progu w tym miesiącu nie zmieniają: w następnym mogą. Nie ma ich, gdy
- * kwotę zdrowotnej wpisało biuro i gdy „brak” ma inny powód, którego sprawdzenie zaliczki nie usunie.
+ * „brak” ma inny powód, którego sprawdzenie zaliczki nie usunie.
  */
-function wyjatkiZaliczek({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
-  if (!wyliczenie.ok || !wyliczenie.dane?.ok || wyliczenie.dane.zaliczkiBezDnia.stan !== 'odczytane' || zdrowotnaBiura(kwotyBiura)) return [];
+function wyjatkiZaliczek({ miesiac, wyliczenie }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie'>): Wyjatek[] {
+  if (!wyliczenie.ok || !wyliczenie.dane?.ok || wyliczenie.dane.zaliczkiBezDnia.stan !== 'odczytane') return [];
   const zdrowotna = kwotyKlienta(wyliczenie.dane).find((p) => p.rodzaj === 'zdrowotna');
   const zalezy = zdrowotna?.stan === 'kwota' || (zdrowotna?.stan === 'brak' && (zdrowotna.zaliczki ?? zdrowotna.doPotwierdzenia) !== undefined);
   return zalezy ? wyliczenie.dane.zaliczkiBezDnia.niesprawdzone.map((z) => wyjatekZaliczki(z, miesiac)) : [];
@@ -226,7 +233,7 @@ function wyjatekBezPrzyjecia(f: FakturaBezPrzyjecia): Wyjatek {
     tytul: `${opis.tytul}: ${f.numer}`,
     powod:
       `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} ${opis.stan}, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
-      'Oznacz ją jako sprawdzoną tylko wtedy, gdy tej sprzedaży nie było albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay. W innym razie nie oznaczaj jej, a kwotę składki zdrowotnej weź ze swojego programu.',
+      'Oznacz ją jako sprawdzoną tylko wtedy, gdy tej sprzedaży nie było albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay. W innym razie nie oznaczaj jej, tylko wpisz przy składce zdrowotnej kwotę ze swojego programu. Ta pozycja wtedy zniknie.',
     link: `/invoices/${f.id}`,
   };
 }

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import type { DaneKlienta, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from '@/lib/biuro/miesiac-klienta-dane';
-import { wyjatki } from '@/lib/biuro/wyjatki';
+import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
+import { sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
 
-import { blad, dane, id, koszt, ok, zapis } from './helpers/miesiac-klienta';
+import { blad, dane, id, koszt, ok, SKLADKI, wyliczenie, WYNIK_RYCZALTU, zapis } from './helpers/miesiac-klienta';
 
 /** Z-029: wyjątki z powodem. */
 const historia = (...kwotyGr: number[]) => kwotyGr.map((bruttoGr, i) => koszt(100 + i, { dataWystawienia: '2026-10-05', bruttoGr }));
@@ -26,7 +27,7 @@ describe('korekta bez przyczyny (Z-035)', () => {
         klucz: `korekta:${id(80)}:-5005`, tytul: 'Korekta bez przyczyny: KOR/1/11/2026', link: `/invoices/${id(80)}`,
         powod:
           'Korekta sprzedaży KOR/1/11/2026 z 12.11.2026 na -50,05 zł netto nie ma podanej przyczyny, więc program przypisał ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ' +
-          'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, a kwotę składki zdrowotnej weź ze swojego programu.',
+          'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, tylko wpisz przy składce zdrowotnej kwotę ze swojego programu. Ta pozycja wtedy zniknie.',
       },
     ]);
   });
@@ -50,6 +51,61 @@ describe('korekta bez przyczyny (Z-035)', () => {
   it('nieodczytana sprzedaż działalności to błąd, a nie „nic do obejrzenia”', () => {
     expect(wyjatki(dane({ sprzedaz: blad('Błąd sprzedaży.') }))).toEqual({ otwarte: [], bledy: ['Błąd sprzedaży.'] });
     expect(wyjatki(dane({ rodzaj: 'spolka', sprzedaz: blad('Błąd sprzedaży.') })).bledy).toEqual([]);
+  });
+});
+
+describe('sprzedaż jest do obejrzenia tylko wtedy, gdy zdrowotną ma podać program (Z-136)', () => {
+  const nieprzyjeta = { ...korekta({ id: id(81), numer: 'FV/7', dataWystawienia: '2026-03-10', nettoGr: 10_000 }), szkic: null };
+  const NIEPEWNY = { stan: 'niepewny', rok: '2026', odMiesiaca: '2026-06', klucz: 'przychod:2026' } as const;
+  const klucze = (o: Partial<DaneKlienta>) => {
+    const d = zKorekta(korekta(), o);
+    if (!d.sprzedaz.ok) throw new Error('dane testu');
+    d.sprzedaz.dane.bezPrzyjeciaWRoku = [nieprzyjeta];
+    // Wysyłka pyta tą samą regułą (`sprzedazDoSprawdzenia`), tylko bez przychodu od stycznia.
+    const lista = wyjatki(d).otwarte.map((w) => w.klucz);
+    expect(sprzedazDoSprawdzenia(d).map((w) => w.klucz)).toEqual(lista.filter((k) => !k.startsWith('przychod')));
+    return lista;
+  };
+  const OBIE = [`nieprzyjeta:${id(81)}:10000`, `korekta:${id(80)}:-5005`];
+  const zBiura = (...rodzaje: ('zus_spoleczne' | 'zdrowotna')[]) => ok(rodzaje.map((rodzaj) => ({ rodzaj, kwotaGr: 85_894, kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z' })));
+  const forma = (f: string) => ok(wyliczenie(SKLADKI, { ...WYNIK_RYCZALTU, profil: { forma: f }, zdrowotna: null }));
+  const bezWyniku = (f?: 'ryczalt' | 'skala' | 'liniowy' | null, powod = 'Brak stawek.') =>
+    ok({ ok: false as const, braki: [powod], rozliczenia: [], zaplatyReczne: [], ...(f === undefined ? {} : { forma: f }) });
+  const bezZdrowotnej = ok(wyliczenie([SKLADKI[0], { ok: false, rodzaj: 'zdrowotna', termin: null, brak: 'Brakuje przychodu.' }]));
+
+  it.each<[string, Partial<DaneKlienta>, string[]]>([
+    ['ryczałt z kwotą programu', {}, OBIE],
+    ['ryczałt, program daje „brak”', { wyliczenie: bezZdrowotnej }, OBIE],
+    ['ryczałt, cały miesiąc bez wyliczenia', { wyliczenie: bezWyniku('ryczalt') }, OBIE],
+    ['ryczałt, biuro wpisało tylko składkę społeczną', { kwotyBiura: zBiura('zus_spoleczne') }, OBIE],
+    ['ryczałt, biuro wpisało zdrowotną', { kwotyBiura: zBiura('zdrowotna') }, []],
+    ['ryczałt bez wyliczenia, biuro wpisało zdrowotną', { wyliczenie: bezWyniku('ryczalt'), kwotyBiura: zBiura('zdrowotna') }, []],
+    ['skala', { wyliczenie: forma('skala') }, []],
+    ['skala, cały miesiąc bez wyliczenia', { wyliczenie: bezWyniku('skala') }, []],
+    ['podatek liniowy', { wyliczenie: forma('liniowy') }, []],
+    ['podatek liniowy, cały miesiąc bez wyliczenia', { wyliczenie: bezWyniku('liniowy') }, []],
+    ['wyłączony moduł', { wyliczenie: bezWyniku(null, BEZ_WYLICZENIA) }, []],
+    ['wyłączony moduł, obie kwoty biura', { wyliczenie: bezWyniku(null, BEZ_WYLICZENIA), kwotyBiura: zBiura('zus_spoleczne', 'zdrowotna') }, []],
+    // Nie wiadomo, kto poda kwotę: pusta lista udawałaby, że nie ma czego obejrzeć.
+    ['nieodczytane wyliczenie', { wyliczenie: blad('Awaria.') }, OBIE],
+    ['nieodczytana forma', { wyliczenie: bezWyniku() }, OBIE],
+    ['nieodczytane kwoty biura', { kwotyBiura: blad('Awaria.') }, OBIE],
+  ])('%s', (_opis, o, oczekiwane) => expect(klucze(o)).toEqual(oczekiwane));
+
+  it('przychód od stycznia znika po wpisaniu zdrowotnej razem ze sprzedażą i razem z nią wraca po wycofaniu', () => {
+    const w = wyliczenie();
+    const niepewny = { wyliczenie: ok(w.ok ? { ...w, przychodOdStycznia: NIEPEWNY } : w) };
+    expect(klucze(niepewny)).toEqual([...OBIE, NIEPEWNY.klucz]);
+    expect(klucze({ ...niepewny, kwotyBiura: zBiura('zdrowotna') })).toEqual([]);
+    expect(klucze({ ...niepewny, kwotyBiura: zBiura() })).toEqual([...OBIE, NIEPEWNY.klucz]);
+  });
+
+  it('tekst mówi, jak zamknąć pozycję, a nieodczytana sprzedaż to błąd także przy kwocie biura', () => {
+    const d = zKorekta(korekta());
+    if (!d.sprzedaz.ok) throw new Error('dane testu');
+    d.sprzedaz.dane.bezPrzyjeciaWRoku = [nieprzyjeta];
+    for (const w of wyjatki(d).otwarte) expect(w.powod).toContain('tylko wpisz przy składce zdrowotnej kwotę ze swojego programu. Ta pozycja wtedy zniknie.');
+    expect(wyjatki(dane({ sprzedaz: blad('Błąd sprzedaży.'), kwotyBiura: zBiura('zdrowotna') })).bledy).toEqual(['Błąd sprzedaży.']);
   });
 });
 

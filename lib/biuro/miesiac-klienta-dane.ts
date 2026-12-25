@@ -339,12 +339,16 @@ async function czytajFirme(client: SupabaseClient, tenantId: string, miesiac: st
 
 const zWiersza = (w: BiuroStanMiesiacaRow): FirmaKlientaBiura => ({ nazwa: w.nazwa, ksefPodlaczony: w.ksef_podlaczony, certyfikatWygaslO: w.ksef_certyfikat_wygasl_o });
 
+/** `null`: bez ustawień podatkowych na ten miesiąc. */
+const formaMiesiaca = async (client: SupabaseClient, tenantId: string, miesiac: string): Promise<Forma | null> =>
+  wersjaMiesiaca(await czytajWersjeProfilu(client, tenantId), miesiac)?.forma ?? null;
+
 /** Ustawienia podatkowe to dane modułu księgowości, więc bez włączonego modułu ich nie czytamy (NZ-WYL-01). */
 async function czytajForme(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['forma']> {
   if (rodzaj === 'spolka') return { ok: true, dane: null };
   const odczyt = await czesc('forma opodatkowania', 'Nie udało się odczytać formy opodatkowania', async () => {
     const { wlaczony } = await czyKsiegowoscWlaczona(client, tenantId, 'ten_miesiac');
-    return wlaczony ? { forma: wersjaMiesiaca(await czytajWersjeProfilu(client, tenantId), miesiac)?.forma ?? null } : null;
+    return wlaczony ? { forma: await formaMiesiaca(client, tenantId, miesiac) } : null;
   });
   if (!odczyt.ok) return odczyt;
   if (odczyt.dane === null) return { ok: false, komunikat: 'Formy opodatkowania nie pokazujemy, bo moduł księgowości jest wyłączony dla tej firmy' };
@@ -777,9 +781,13 @@ async function czytajWyliczenie(
   // Terminu to nie zmienia: `zKwotamiBiura` bierze go z kalendarza (`terminDla`) samego miesiąca, nigdy z profilu ani z modułu. Firma jest tu
   // osobą fizyczną, więc ma 20. dzień także przy zgłoszonych pracownikach (art. 47 ust. 1 pkt 4 ustawy o systemie ubezpieczeń społecznych,
   // t.j. Dz.U. 2026 poz. 1474); 15. dzień (pkt 3) mają płatnicy z osobowością prawną, a spółka wyszła wyżej.
-  if (dane === null) return { ok: true, dane: { ok: false, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [] } };
+  if (dane === null) return { ok: true, dane: { ok: false, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [], forma: null } };
   // Awarię, którą moduł zgłasza sam (`bladOdczytu`), oddajemy bez zmian: to „brak” z jego powodem. Kwoty biura od niej nie zależą (Z-117, `awariaOdczytu`).
-  if (!dane.ok) return { ok: true, dane };
+  if (!dane.ok) {
+    // Moduł nie podaje tu formy, a od niej zależy, czy sprzedaż jest do obejrzenia (Z-136). Nieudany odczyt zostawia ją nieznaną.
+    const forma = await czesc('forma przy braku wyliczenia', '', () => formaMiesiaca(client, tenantId, miesiac));
+    return { ok: true, dane: forma.ok ? { ...dane, forma: forma.dane } : dane };
+  }
   // Skala i podatek liniowy mają „brak” składki zdrowotnej zawsze (Z-102), więc od przychodu nic tam nie zależy.
   if (dane.wynik.profil.forma !== 'ryczalt') return { ok: true, dane: { ...dane, przychodOdStycznia: { stan: 'znany' }, zaliczkiBezDnia: { stan: 'odczytane', niesprawdzone: [] } } };
   const [przychodOdStycznia, zaliczkiBezDnia] = await Promise.all([
