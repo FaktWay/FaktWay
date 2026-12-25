@@ -24,6 +24,7 @@ import { runKsefLifecycleReconcile } from '../runners/ksef-lifecycle-reconcile';
 import { runKsefLifecycleReport } from '../runners/ksef-lifecycle-report';
 import { runKsefUnsentAlarm } from '../runners/ksef-unsent-alarm';
 import { runNightlyValidationRecheck } from '../runners/nightly-validation-recheck';
+import { runNumeryZImportu } from '../runners/numery-z-importu';
 import { runRetentionDelete } from '../runners/retention-delete';
 import { runSupportChatRetention } from '../runners/support-chat-retention';
 import { runVerifyBackup } from '../runners/verify-backup';
@@ -59,6 +60,8 @@ cronJob('cron.daily-db-snapshot', runDailyDbSnapshot);
 // po błędzie magazynu biorą tylko pliki bez znacznika.
 cronJob('cron.document-archive-cleanup', runDocumentArchiveCleanup);
 cronJob('cron.gdpr-process-deletions', runGdprProcessDeletions);
+// Dawne numery faktur z importu (Z-108): każdy krok da się powtórzyć, a resztę bierze następna noc.
+cronJob('cron.import-number-repair', runNumeryZImportu, 1);
 cronJob('cron.jobs-watchdog', runJobsWatchdog);
 cronJob('cron.ksef-health-check', runKsefHealthCheck);
 // Cykl życia faktury (PR 4b): przebieg jest idempotentny (RPC + warunki w UPDATE),

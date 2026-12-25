@@ -3,17 +3,17 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
-import { etapy } from '@/lib/biuro/stan-miesiaca';
-import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
+import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { czytajStanyKlientow } from '@/lib/biuro/stany-klientow';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { powodPonowienia, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
-import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
-import { wyliczenie } from './unit/helpers/miesiac-klienta';
+import { stanyBiura } from './helpers/stany-biura';
+import { SKLADKI, wyliczenie } from './unit/helpers/miesiac-klienta';
 
 /**
  * Z-029 na prawdziwej bazie: miesiąc jednego klienta czytany sesją pracownika
@@ -87,7 +87,7 @@ async function zapisz(tabela: string, wiersz: Record<string, unknown>): Promise<
 /** Jak na produkcji: sesja akcji ma w nagłówku aktywną firmę z ciasteczka, zwykle inną (B1) niż zatwierdzana (A1). */
 m.sesja = async () => ({ supabase: await m.klient(B1), user: { id: id[m.osoba as (typeof OSOBY)[number]], email: null } });
 
-const TABELE = ['biuro_kwoty', 'biuro_miesiace', 'expense_ksef_copies', 'flo_proposals', 'payment_imports', 'expenses', 'invoices'];
+const TABELE = ['biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_miesiace', 'expense_ksef_copies', 'flo_proposals', 'payment_imports', 'expenses', 'invoices'];
 async function wyczysc() {
   for (const tabela of TABELE) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
@@ -296,19 +296,68 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
 
   it('bez danych dostępowych do KSeF: u klienta biura pokazowego dokumenty są w porządku, u zwykłego nie, na tablicy i na stronie tak samo', async () => {
     await koszt({ is_reviewed: true });
+    m.wyliczenie = wyliczenie();
     const dokumenty = async () => {
-      const stan = await czytajStanMiesiaca((await m.klient(A1)) as unknown as KlientRpc, '2026-11');
-      if (!stan.ok) throw new Error(stan.powod);
-      return { tablica: etapy(stan.wiersze.find((w) => w.tenant_id === A1)!).dokumenty, strona: wiersz(await czytaj(), 'dokumenty').stan };
+      const s = (await stanyBiura((await m.klient(A1)) as SupabaseClient, '2026-11', TERAZ)).stany[A1]!;
+      return { tablica: s.etapy!.dokumenty, stan: s.stan, strona: wiersz(await czytaj(), 'dokumenty').stan };
     };
     const pokazowe = async (demo: boolean) => expect((await admin.from('biura').update({ demo }).eq('id', BIURO_A)).error).toBeNull();
-    expect(await dokumenty()).toEqual({ tablica: 'otwarte', strona: 'uwaga' });
+    expect(await dokumenty()).toEqual({ tablica: 'otwarte', stan: 'do_decyzji', strona: 'uwaga' });
     await pokazowe(true);
     try {
-      expect(await dokumenty()).toEqual({ tablica: 'zrobione', strona: 'ok' });
+      expect(await dokumenty()).toEqual({ tablica: 'zrobione', stan: 'gotowy', strona: 'ok' });
     } finally {
       await pokazowe(false);
     }
+    // Bez KSeF także po zatwierdzeniu i wysłaniu (Z-117).
+    await zapisz('biuro_miesiace', { biuro_id: BIURO_A, tenant_id: A1, miesiac: '2026-11-01', zatwierdzono_o: ODPOWIEDZ, kwoty_wyslano_o: ODPOWIEDZ });
+    for (const [rodzaj, kwota_gr] of [['zus_spoleczne', 42_086], ['zdrowotna', 49_835]] as const) {
+      await zapisz('biuro_kwoty', { biuro_id: BIURO_A, tenant_id: A1, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr, termin: '2026-12-21', zatwierdzono_o: ODPOWIEDZ, wyslano_o: ODPOWIEDZ });
+    }
+    expect((await dokumenty()).stan).toBe('do_decyzji');
+  });
+
+  describe('odmowa na liście wielu firm (Z-117)', () => {
+    /** Wiersz listy przeczytany, zanim pracownik stracił dostęp, albo podstawiony. */
+    const wierszListy = (tenant_id: string): BiuroStanMiesiacaRow => ({
+      tenant_id, nazwa: 'Klient', nip: '1234567890', rodzaj: 'dzialalnosc', pytania_otwarte: 0, najstarsze_pytanie_o: null, starsze_pytania: 0, najstarszy_miesiac_pytan: null,
+      koszty_do_opisania: 0, dokumenty: 1, ksef_podlaczony: true, ksef_certyfikat_wygasl_o: null, dokumenty_komplet_o: null, dokumenty_komplet_kto: null, sprawdzone_wyjatki: [],
+      zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null,
+    });
+    /** Stany trzech firm i te, dla których w ogóle powstał klient bazy. */
+    const odczyt = async (naglowek: string) => {
+      const sesja = (await m.klient(naglowek)) as SupabaseClient;
+      const [klient, otwarte] = [m.klient, [] as string[]];
+      m.klient = (org) => (otwarte.push(org), klient(org));
+      try {
+        const stany = await czytajStanyKlientow(sesja, [A1, A2, B1].map(wierszListy), '2026-11', TERAZ);
+        return { stany: [A1, A2, B1].map((f) => stany[f]!.stan), otwarte };
+      } finally {
+        m.klient = klient;
+      }
+    };
+
+    beforeEach(async () => {
+      m.wyliczenie = wyliczenie();
+      await koszt({ is_reviewed: true });
+    });
+
+    it.each([['tej firmy', A1], ['firmy bez dostępu', A2], ['firmy innego biura', B1]])('bez membership i u klienta innego biura nic nie czyta, także z nagłówkiem %s', async (_opis, naglowek) => {
+      expect(await odczyt(naglowek)).toEqual({ stany: ['gotowy', 'nieznany', 'nieznany'], otwarte: [A1] });
+    });
+
+    it('membership cofnięte po odczytaniu listy zamyka też tę firmę', async () => {
+      const zmien = async (status: string) => expect((await admin.from('memberships').update({ status }).eq('organization_id', A1).eq('user_id', id.pracownik)).error).toBeNull();
+      await zmien('suspended');
+      try {
+        expect(await odczyt(B1)).toEqual({ stany: ['nieznany', 'nieznany', 'nieznany'], otwarte: [] });
+      } finally {
+        await zmien('active');
+      }
+      // `beforeEach` pliku przed każdym testem przywraca osobę i czyści wszystkie wiersze firm (`wyczysc`).
+      m.osoba = 'wlasciciel';
+      expect((await odczyt(A1)).otwarte).toEqual([]);
+    });
   });
 
   describe('zatwierdzenie miesiąca (Z-035)', () => {
@@ -382,6 +431,50 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       } finally {
         await zmien('biuro_klienci', { biuro_id: BIURO_A }, 'tenant_id', A1);
       }
+    });
+
+    it('skala z „brakiem” zdrowotnej: kwota z programu biura przechodzi od pola do klienta, a poprawka czeka na ponowne zatwierdzenie (Z-103)', async () => {
+      m.wyliczenie = wyliczenie(SKLADKI, { miesiac: '2026-11', profil: { forma: 'skala' }, zdrowotna: null });
+      const { wpiszKwoteBiuraAction, wycofajKwoteBiuraAction } = await import('@/app/actions/biuro-miesiac');
+      const pole = { tenantId: A1, miesiac: '2026-11', rodzaj: 'zdrowotna' as const };
+      const zatwierdzEkran = async () => zatwierdz(skrotMiesiaca(await czytaj())!);
+      const brak = { success: false, error: expect.stringContaining('Składka zdrowotna: brak kwoty.') };
+      expect(await zatwierdzEkran()).toEqual(brak);
+      expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '1,00' })).toEqual({ success: true });
+      expect(await wycofajKwoteBiuraAction(pole)).toEqual({ success: true });
+      expect(await zatwierdzEkran()).toEqual(brak);
+
+      expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '858,94' })).toEqual({ success: true });
+      const { kwotyBiura } = await czytaj();
+      expect(kwotyBiura).toMatchObject({ ok: true, dane: [{ rodzaj: 'zdrowotna', kwotaGr: 85_894, kto: 'pracownik' }] });
+      expect(await zatwierdzEkran()).toEqual({ success: true });
+      const pracownik = (await m.klient(A1)) as SupabaseClient;
+      const wyslij = () => wyslijKwotyKlientom(pracownik, [A1], '2026-11');
+      const klientWidzi = async () => {
+        m.osoba = 'wlasciciel';
+        const wynik = await czytajWyslaneKwoty((await m.klient(A1)) as SupabaseClient, A1, '2026-11');
+        m.osoba = 'pracownik';
+        return wynik.ok && wynik.kwoty.map((k) => [k.rodzaj, k.kwota_gr, k.termin]);
+      };
+      expect(await klientWidzi()).toEqual([]);
+      // Strona biura mówi to samo, co ma klient (Z-126).
+      const stronaBiura = async () => {
+        const { wyslane: w } = await czytaj();
+        return w.ok && w.dane.map((k) => [k.rodzaj, k.kwota_gr, k.termin]);
+      };
+      expect(await stronaBiura()).toEqual([]);
+      await wyslij();
+      const wyslane = [['zus_spoleczne', 42_086, '2026-12-21'], ['zdrowotna', 85_894, '2026-12-21']];
+      expect(await klientWidzi()).toEqual(wyslane);
+      expect(await stronaBiura()).toEqual(wyslane);
+
+      expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '900' })).toEqual({ success: true });
+      expect(powodPonowienia(await czytaj())).toContain('Dane się zmieniły');
+      expect(await zatwierdzEkran()).toEqual({ success: true });
+      expect(await klientWidzi()).toEqual(wyslane);
+      expect(await stronaBiura()).toEqual(wyslane);
+      await wyslij();
+      expect(await klientWidzi()).toEqual([wyslane[0], ['zdrowotna', 90_000, '2026-12-21']]);
     });
 
     it('bez danych dostępowych do KSeF i bez kompletu: klient biura pokazowego zatwierdza się, zwykły czeka', async () => {

@@ -6,7 +6,8 @@
  * przeszedł: do bazy nie idą, a formę, stawkę, najem i rachunek przepisuje
  * funkcja `skladki_zus_zapisz` z wersji obowiązującej w podanym dniu.
  *
- * Podstawiona forma niczego nie zmienia, bo etap ZUS nie zależy od form, które
+ * Formę podaje się tu z wersji obowiązującej w podanym dniu, bo zależy od niej pytanie
+ * o najniższą pensję na etacie (Z-111). Sam etap ZUS nie zależy od form, które
  * zna program (ryczałt, skala, liniowy). Jedyny warunek o formie, art. 18c ust. 11
  * pkt 1 ustawy o systemie ubezpieczeń społecznych (Dz.U. 2025 poz. 350), wyłącza
  * z Małego ZUS plus kartę podatkową ze zwolnieniem z VAT. Ryczałt ma do niego
@@ -14,14 +15,16 @@
  */
 
 import { formatIsoDatePl } from '@/lib/format/iso-date';
-import { profilSchema, type ProfilWejscie } from '@/lib/ksiegowosc/profil';
+import { profilSchema, STAWKI_RYCZALTU, type Forma, type ProfilWejscie } from '@/lib/ksiegowosc/profil';
+import type { PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 export type SkladkiZusWejscie = Pick<
   ProfilWejscie,
-  'validFrom' | 'zusEtap' | 'zusOd' | 'chorobowe' | 'inneOsoby' | 'wylaczenieUlg'
+  'validFrom' | 'zusEtap' | 'zusOd' | 'chorobowe' | PoleZus
 >;
 
-export const sprawdzSkladkiZus = (w: SkladkiZusWejscie) =>
+/** `forma` z wersji obowiązującej w `w.validFrom`. */
+export const sprawdzSkladkiZus = (w: SkladkiZusWejscie, forma: Forma) =>
   profilSchema.safeParse({
     validFrom: w.validFrom,
     zusEtap: w.zusEtap,
@@ -29,8 +32,10 @@ export const sprawdzSkladkiZus = (w: SkladkiZusWejscie) =>
     chorobowe: w.chorobowe,
     inneOsoby: w.inneOsoby,
     wylaczenieUlg: w.wylaczenieUlg,
-    forma: 'skala',
-    stawkaDomyslna: null,
+    wyzszaPodstawa: w.wyzszaPodstawa,
+    najnizszaPensja: w.najnizszaPensja,
+    forma,
+    stawkaDomyslna: forma === 'ryczalt' ? STAWKI_RYCZALTU[0]!.pb : null,
     najem: false,
     nrsZus: null,
   });

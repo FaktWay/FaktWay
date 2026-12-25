@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
- * 00278: widoki zmaterializowane schematu `public` czyta tylko klucz serwisowy.
+ * 00281: widoki zmaterializowane schematu `public` czyta tylko klucz serwisowy.
  * Lista idzie z katalogu bazy, więc obejmuje też widoki dodane później.
  */
 
@@ -14,7 +14,7 @@ const WIDOKI = ['mv_tenant_dashboard_summary', 'mv_tenant_monthly_stats'];
 
 interface Uprawnienie { widok: string; rola: string; czyta: boolean; zmienia: boolean }
 
-describe.skipIf(!hasDatabase)('00278: uprawnienia widoków zmaterializowanych', () => {
+describe.skipIf(!hasDatabase)('00281: uprawnienia widoków zmaterializowanych', () => {
   let boss: PgBoss;
   let uprawnienia: Uprawnienie[];
 
