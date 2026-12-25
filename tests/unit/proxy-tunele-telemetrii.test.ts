@@ -182,7 +182,7 @@ describe('tunele PostHog i Sentry w proxy', () => {
   });
 
   it.each([
-    '/logo.png', '/icons/a.png', '/_next/static/chunks/x.js', '/ingestion.png', '/x/ingest/a.png', '/ingest.png',
+    '/logo.png', '/icons/a.png', '/_next/static/chunks/x.js', '/ingestion.png', '/marketing/ingest.png', '/ingest.png',
   ])('wpis tunelu nie poszerza proxy na inne pliki: %s', (path) => {
     expect(unstable_doesMiddlewareMatch({ config, url: `https://app.example.test${path}` })).toBe(false);
   });

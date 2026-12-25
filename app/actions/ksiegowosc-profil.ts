@@ -84,7 +84,7 @@ export async function zapiszProfilPodatkowyAction(
   // `tax_profiles` dojdzie do types/database.ts po wgraniu 00166 (typy z produkcji).
   const { data, error } = await (ctx.supabase as unknown as SupabaseClient)
     .from('tax_profiles')
-    .upsert(doWiersza(ctx.tenantId, profil), { onConflict: 'tenant_id,valid_from' })
+    .upsert(doWiersza(ctx.tenantId, profil, przed), { onConflict: 'tenant_id,valid_from' })
     .select(KOLUMNY_PROFILU)
     .single();
 

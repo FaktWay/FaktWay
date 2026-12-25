@@ -11,7 +11,7 @@ import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supaba
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
-import { czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { PROGI } from '@/lib/biuro/wyjatki';
@@ -147,6 +147,8 @@ export interface DaneKlienta {
   zapis: Odczyt<BiuroMiesiacRow | null>;
   /** `null`: miesiąca nikt jeszcze nie zatwierdził. */
   zatwierdzone: Odczyt<ZatwierdzoneKwoty | null>;
+  /** Co ma teraz klient: ostatnia wysłana wersja, także poprzedniego biura (Z-126). Pusta: niczego nie dostał. */
+  wyslane: Odczyt<BiuroKwotaRow[]>;
 }
 
 /** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
@@ -193,7 +195,7 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
   kopie.catch(() => undefined);
   const zapisany = czytajZapis(client, tenantId, miesiac);
   zapisany.catch(() => undefined);
-  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, kwotyBiura, zapis, zatwierdzone] = await Promise.all([
+  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, kwotyBiura, zapis, zatwierdzone, wyslane] = await Promise.all([
     czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
@@ -205,8 +207,9 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => zapisany),
     czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
+    czytajWyslane(client, tenantId, miesiac, rodzaj),
   ]);
-  return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, kwotyBiura, zapis, zatwierdzone } };
+  return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, kwotyBiura, zapis, zatwierdzone, wyslane } };
 }
 
 /** Dla wysyłki do wielu firm naraz (Z-054): te same odczyty co na stronie klienta, bez reszty miesiąca. Dostęp do firmy sprawdza `otworzKlienta`, zanim cokolwiek przeczyta. */
@@ -277,6 +280,15 @@ async function czytajZatwierdzone(client: SupabaseClient, tenantId: string, mies
   const [wynik, nazwy] = await Promise.all([czytajZatwierdzoneKwoty(client, tenantId, miesiac), czytajNazwy(client, osoba ? [osoba] : [])]);
   if (!wynik.ok) throw new Error(wynik.powod);
   return { kto: ktoTo(nazwy, osoba), kiedy: zapis.zatwierdzono_o, kwoty: wynik.kwoty };
+}
+
+async function czytajWyslane(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['wyslane']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: [] };
+  return czesc('wysłane kwoty', 'Nie wiadomo, jaką kwotę ma klient, bo nie udało się jej odczytać.', async () => {
+    const wynik = await czytajWyslaneKwoty(client, tenantId, miesiac);
+    if (!wynik.ok) throw new Error(wynik.powod);
+    return wynik.kwoty;
+  });
 }
 
 /** RLS oddaje osoby, które mają wspólną aktywną firmę z zalogowanym (00058). */
