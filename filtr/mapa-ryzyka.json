@@ -126,6 +126,7 @@
         "lib/ksiegowosc/najem-powiazani.ts",
         "lib/ksiegowosc/najem-powiazani-dane.ts",
         "supabase/migrations/00265_*.sql",
+        "supabase/migrations/00283_*.sql",
         "supabase/migrations/00167_*.sql"
       ]
     },

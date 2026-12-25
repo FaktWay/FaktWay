@@ -203,6 +203,22 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
     expect((await czytajPodstawyOkresu(klienci.czlonek, FIRMA)).odpowiedzi.size).toBe(0);
   });
 
+  it('00283 (Z-132): odpowiedź o noclegi jest jedna na firmę, z dwóch dozwolonych, ze śladem, a program ją czyta', async () => {
+    const noclegi = { rodzaj: 'noclegi', dotyczy: 'firma', id: FIRMA };
+    for (const z of [{ odpowiedz: { doby: 'moze' } }, { odpowiedz: { doby: 'tak', x: 1 } }, { odpowiedz: {} }, { id: INNA, odpowiedz: { doby: 'tak' } }, { dotyczy: 'faktura', id: FAKTURA, odpowiedz: { doby: 'tak' } }]) {
+      await expect(zapisz('owner', { ...noclegi, ...z }), JSON.stringify(z)).rejects.toMatchObject({ code: '23514' });
+    }
+    expect(await zapisz('czlonek', { ...noclegi, odpowiedz: { doby: 'tak' } })).toEqual({ status: 'refused', code: 'role' });
+    const dodane = await noweSlady(async () => {
+      for (const doby of ['nie', 'tak']) expect(await zapisz('admin', { ...noclegi, odpowiedz: { doby } })).toEqual({ status: 'saved' });
+    });
+    expect(dodane).toMatchObject([{ rodzaj: 'noclegi', przed: null, po: { doby: 'nie' } }, { rodzaj: 'noclegi', przed: { doby: 'nie' }, po: { doby: 'tak' } }]);
+    expect(await wBazie()).toMatchObject([{ dotyczy: 'firma', dotyczy_id: FIRMA, odpowiedz: { doby: 'tak' } }]);
+    const podstawy = await czytajPodstawyOkresu(klienci.czlonek, FIRMA);
+    expect([podstawy.noclegi, podstawy.odpowiedzi.size]).toEqual([{ doby: 'tak' }, 0]);
+    expect((await czytajPodstawyOkresu(klienci.obcy, FIRMA)).noclegi).toBeNull();
+  });
+
   it('granica roku przy 29 lutego taka sama jak w aplikacji', async () => {
     for (const [od, doDnia, status] of [['2028-02-29', '2029-02-28', 'saved'], ['2028-02-29', '2029-03-01', 'refused'], ['2027-03-01', '2028-02-29', 'saved'], ['2027-02-28', '2028-02-28', 'refused']] as const) {
       const odpowiedz = { okres: 'inny', od, do: doDnia };

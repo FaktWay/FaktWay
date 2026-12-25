@@ -626,7 +626,7 @@ export async function czytajFakturyRoku(
       const wynik = await q.order('id', { ascending: true }).limit(limit);
       return { data: wynik.data as WierszFaktury[] | null, count: wynik.count, error: wynik.error };
     });
-    const [{ odpowiedzi, wzory }, wersje] = await Promise.all([
+    const [{ odpowiedzi, wzory, noclegi }, wersje] = await Promise.all([
       czytajPodstawyOkresu(client, tenantId),
       opcje.wersje ?? czytajWersjeProfilu(client, tenantId),
     ]);
@@ -647,7 +647,7 @@ export async function czytajFakturyRoku(
     const { okresy, pytania } = await okresyFaktur(
       tenantId,
       // Rok i jego brzegi (`fakturyZBrzegowRoku`); faktur z przyszłą datą wystawienia nie ma, więc koniec zakresu jest zawsze spełniony.
-      { rok, przeczytane: zakresFaktur(rok), uslugiZaOkres: bezFaktury.size > 0 && (await firmaMaUslugiZaOkres(client, tenantId, { odpowiedzi, wzory }, wersje)) },
+      { rok, przeczytane: zakresFaktur(rok), uslugiZaOkres: bezFaktury.size > 0 && (await firmaMaUslugiZaOkres(client, tenantId, { odpowiedzi, wzory }, wersje)), noclegi },
       wszystkie.map((w) => ({
         id: w.id,
         numer: numerFaktury(w),
