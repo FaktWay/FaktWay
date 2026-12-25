@@ -167,7 +167,11 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
   it('odpowiedź na inne pytanie albo innej firmy to brak odpowiedzi, a waluta obca przy braku nie pyta o kurs', async () => {
     const b = dane('nowa_okolicznosc', 'blad_rachunkowy');
     for (const z of [{ tenant_id: 'firma-2' }, { rodzaj: 'okres_uslugi', odpowiedz: { okres: 'nie' } }]) {
-      expect(await zEwidencji({ ...b, odpowiedzi: [{ ...b.odpowiedzi![0], ...z }] }, '2027-02'), JSON.stringify(z)).toBe('brak');
+      // Pominięta odpowiedź to nie spór: pytanie dalej czeka, a brak mówi o odpowiedzi, nie o niezgodności.
+      const w = await ewidencja({ ...b, odpowiedzi: [{ ...b.odpowiedzi![0], ...z }] });
+      expect(w.pytania, JSON.stringify(z)).toMatchObject([{ dotyczyId: 'kor-1', odpowiedz: null }]);
+      for (const x of w.ewidencja.braki) expect(x.komunikat).toMatch(/czeka na odpowiedź/);
+      expect(w.ewidencja.braki).toHaveLength(2);
     }
     const kurs = vi.fn();
     const w = await czytajEwidencje(klient(dane('nowa_okolicznosc', 'blad_rachunkowy', { currency: 'EUR' })), FIRMA, 2027, { kwotyDlaBiura: true, kurs });
@@ -379,6 +383,21 @@ describe('R-0031-v5: błędny NIP nabywcy niczego nie zmienia', () => {
   ])('%s: brak w obu miesiącach, nigdy kwota', async (_, faktury) => {
     const b = baza(...faktury);
     expect([await zKpir(b, '2027-01'), await zKpir(b, '2027-02'), await zEwidencji(b, '2027-01'), await zEwidencji(b, '2027-02')]).toEqual(['brak', 'brak', 'brak', 'brak']);
+  });
+
+  it('nowa faktura na te same sumy, ale z innymi stawkami ryczałtu albo bez kwoty VAT: brak z powodem, a przy innej przyczynie pytanie o tę fakturę', async () => {
+    const poz = (faktury: [string, [number, number | null][]][]) => faktury.flatMap(([id, l]) => l.map(([net_amount, ryczalt_rate], i) => ({ id: `${id}-${i}`, invoice_id: id, net_amount, ryczalt_rate })));
+    const fv2 = nowa('fv-2', '2027-02-10', 10_000, '2027-01-15');
+    const zeStawkami = (nowe: [number, number | null][]): Baza => ({ ...baza(fv2), pozycje: poz([['fv-1', [[4_000, 3], [6_000, 12]]], ['fv-2', nowe]]) as Wiersz[] });
+    expect(await zEwidencji(zeStawkami([[6_000, 12], [4_000, 3]]), '2027-01')).toBe(10_000);
+    const bezVat: Baza[] = [baza({ ...fv2, vat_total: null }), { ...baza(fv2), faktury: [{ ...styczen, vat_total: null }, inna, zerowanie, fv2] }];
+    for (const [b, powod] of [[zeStawkami([[6_000, 3], [4_000, 12]]), 'stawkach ryczałtu'], [zeStawkami([[10_000, 3]]), 'stawkach ryczałtu'], ...bezVat.map((x) => [x, 'nie ma zapisanej kwoty VAT'] as const)] as const) {
+      const { ewidencja: e } = await ewidencja(b);
+      expect(e.braki.filter((x) => x.dokument === 'KOR-1').map((x) => [x.dzien.slice(0, 7), x.komunikat.includes(powod)])).toEqual([['2027-01', true], ['2027-02', true]]);
+      // Klient wskazał inną przyczynę: ta sama nowa faktura może być drugim przychodem, więc program o nią pyta.
+      const inaczej: Baza = { ...b, faktury: b.faktury.map((f) => (f.id === 'kor-1' ? { ...f, correction_cause: 'nowa_okolicznosc' } : f)) };
+      expect((await ewidencja(inaczej)).pytania).toMatchObject([{ dotyczyId: 'kor-1', oNowa: 'FV-2' }]);
+    }
   });
 
   it('nowa faktura po błędnym NIP z własną korektą: pytanie o jej okres zostaje, bo korekta na nie czeka', async () => {

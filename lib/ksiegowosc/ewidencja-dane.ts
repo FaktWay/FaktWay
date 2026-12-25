@@ -316,7 +316,13 @@ const czyKorekta = (w: WierszFaktury) => rodzajFaktury(w.invoice_kind, w.invoice
 /** Dzień przychodu faktury z samych dat. */
 const dzienFaktury = (w: Pick<WierszFaktury, 'sale_date' | 'issue_date'>) => kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
 const walutaFaktury = (w: WierszFaktury) => (w.currency ?? 'PLN').trim().toUpperCase() || 'PLN';
-const kwotyFaktury = (w: WierszFaktury) => ({ netto: doGroszy(w.net_total), vat: doGroszy(w.vat_total), brutto: doGroszy(w.gross_total) });
+const kwotyFaktury = (w: WierszFaktury) => ({ netto: doGroszy(w.net_total), vat: doGroszy(w.vat_total), brutto: doGroszy(w.gross_total), niepelne: w.vat_total == null || w.gross_total == null });
+/** Netto pozycji według stawki ryczałtu, żeby porównać dwie faktury na te same sumy; bez własnych stawek pusty. */
+const podpisStawek = (pozycje: FakturaEwidencji['pozycje'] | undefined): string => {
+  const suma = new Map<string, number>();
+  for (const p of pozycje ?? []) suma.set(String(p.stawkaRyczaltu ?? ''), (suma.get(String(p.stawkaRyczaltu ?? '')) ?? 0) + p.nettoGr);
+  return [...suma].map(([stawka, gr]) => `${stawka}:${gr}`).sort().join('|');
+};
 const BEZ_ZALICZEK: ZaliczkiOkresowe = { rozliczenia: new Map(), rozliczonaDnia: new Map(), wykonanaDnia: new Map(), nieCalaCena: new Map(), przedWykonaniem: new Map() };
 
 interface WierszPozycji {
@@ -574,13 +580,14 @@ async function fakturyZBrzegowRoku(client: SupabaseClient, tenantId: string, sro
 async function czytajKorektyFirmy(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment): Promise<WierszFaktury[]> {
   const wiersze = await readCompletePagesByKey<WierszFaktury>('ewidencja: korekty sprzedaży', async ({ afterId, limit, count, head }) => {
     let q = przyjeteFaktury(client.from('invoices').select(KOLUMNY_KOREKTY, count ? { count: 'exact', head } : undefined), tenantId)
+      .or(`ksef_environment.eq.${srodowisko},ksef_environment.is.null`)
       .or(WARUNEK_KOREKTY);
     if (afterId !== null) q = q.gt('id', afterId);
     const w = await q.order('id', { ascending: true }).limit(limit);
     return { data: w.data as WierszFaktury[] | null, count: w.count, error: w.error };
   });
   // Bez środowiska: liczą się tylko jako wcześniejsze (`bezOceny`).
-  return wiersze.filter((w) => czyKorekta(w) && (!w.ksef_environment || w.ksef_environment === srodowisko));
+  return wiersze.filter(czyKorekta);
 }
 
 /** Faktury, które mogą zastępować wyzerowane z błędnym NIP: ten sam dzień sprzedaży, wystawione nie przed korektą. */
@@ -602,12 +609,13 @@ async function czytajNoweFaktury(client: SupabaseClient, tenantId: string, srodo
       wynik.set(w.id, {
         id: w.id, numer: numerFaktury(w), dataWystawienia: w.issue_date, sprzedaz: w.sale_date ?? w.issue_date, kwoty: kwotyFaktury(w), waluta: walutaFaktury(w),
         nip: kontrahentJpk(w.buyer_data).identyfikator,
-        // Bez kwoty VAT albo brutto nie wiadomo, czy to te same kwoty.
-        zwykla: w.vat_total != null && w.gross_total != null && rodzajFaktury(w.invoice_kind, w.invoice_type) === 'zwykla' && zaliczkaAlboRozliczenieZImportu(w) === null && !isReceiptInvoiceColumns(w.fp_paragon, w.fp) && niepewnyImport(w) === null,
+        stawki: '',
+        zwykla: rodzajFaktury(w.invoice_kind, w.invoice_type) === 'zwykla' && zaliczkaAlboRozliczenieZImportu(w) === null && !isReceiptInvoiceColumns(w.fp_paragon, w.fp) && niepewnyImport(w) === null,
       });
     }
   }
-  return [...wynik.values()];
+  const stawki = await pozycjeZeStawkami(client, [...wynik.keys()]);
+  return [...wynik.values()].map((n) => ({ ...n, stawki: podpisStawek(stawki.get(n.id)) }));
 }
 
 /** Własny, wąski typ zapytania: łańcuch typów supabase-js przekazywany przez funkcję przepełnia pamięć `tsc`. */
@@ -798,7 +806,7 @@ export async function czytajFakturyRoku(
         dniNieznanej: p || dane.bezPowiazania ? [] : dniNieznanejFaktury(w, uslugiZaOkres), dzien: dzienPrzychodu(dane),
         pierwotna: p && {
           id: p.id, numerKsef: p.ksef_number, nip: kontrahentJpk(p.buyer_data).identyfikator, numer: numerFaktury(p), dataWystawienia: p.issue_date, sprzedaz: p.sale_date ?? p.issue_date,
-          dzien: dzienPrzychodu(zWierszaFaktury(p, zaliczki, zeStawkami, pierwotne, okresPierwotnej)), kwoty: kwotyFaktury(p), waluta: walutaFaktury(p),
+          dzien: dzienPrzychodu(zWierszaFaktury(p, zaliczki, zeStawkami, pierwotne, okresPierwotnej)), kwoty: kwotyFaktury(p), waluta: walutaFaktury(p), stawki: podpisStawek(zeStawkami.get(p.id)),
           zaliczkowa: rodzajFaktury(p.invoice_kind, p.invoice_type) !== 'zwykla' || zaliczkaAlboRozliczenieZImportu(p) !== null,
           paragon: isReceiptInvoiceColumns(p.fp_paragon, p.fp), niepewna: niepewnyImport(p) !== null, najem: maNajem(p, wersje, zeStawkami.get(p.id)),
           // `ksiegowa`: według odpowiedzi to nie usługa za okres, tylko faktura sprzed miesiąca sprzedaży, i to jest powód braku.

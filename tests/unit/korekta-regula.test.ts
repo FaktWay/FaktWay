@@ -107,16 +107,16 @@ describe('pozycje korekty z koperty', () => {
 describe('korekty firmy', () => {
   const kor = (id: string, z: Partial<KorektaFirmy> = {}): KorektaFirmy => ({
     ...dane({ id, numer: id, kwoty: kwoty(-500_000), przyczyna: 'bledny_nip' }), przyjeta: '', zPliku: [], dniNieznanej: [], sporna: false, dzien: '2027-02-10', bezOceny: false,
-    pierwotna: { ...PIERWOTNA, id: 'fv-1', numerKsef: 'N-1', nip: '1' }, ...z,
+    pierwotna: { ...PIERWOTNA, id: 'fv-1', numerKsef: 'N-1', nip: '1', stawki: '' }, ...z,
   });
-  const nowa: NowaFaktura = { id: 'n', numer: 'FV/2', dataWystawienia: '2027-02-10', sprzedaz: '2027-01-15', kwoty: kwoty(500_000), waluta: 'PLN', nip: '2', zwykla: true };
+  const nowa: NowaFaktura = { id: 'n', numer: 'FV/2', dataWystawienia: '2027-02-10', sprzedaz: '2027-01-15', kwoty: kwoty(500_000), waluta: 'PLN', nip: '2', zwykla: true, stawki: '' };
   const klient = fakePostgrest({ sprzedaz_majatku: [] } as never) as unknown as SupabaseClient;
   const wersje = [{ validFrom: '2026-01-01', forma: 'skala' }] as never;
   const ocen = (k: KorektaFirmy[]) => ocenyKorekt(klient, 'f', k, new Map(k.map((x) => [x.id, { ...NIC, przyczyna: 'bledny_nip' as const }])), wersje, async () => [nowa]);
 
   it('jedna nowa faktura zastępuje jedną wyzerowaną, a przy dwóch nie wiadomo którą', async () => {
     expect([...(await ocen([kor('a')])).noweBezPrzychodu.keys()]).toEqual(['n']);
-    const dwie = await ocen([kor('a'), kor('b', { pierwotna: { ...PIERWOTNA, id: 'fv-2', numerKsef: 'N-2', nip: '1' } })]);
+    const dwie = await ocen([kor('a'), kor('b', { pierwotna: { ...PIERWOTNA, id: 'fv-2', numerKsef: 'N-2', nip: '1', stawki: '' } })]);
     expect([dwie.noweBezPrzychodu.size, dwie.oceny.get('a')?.wynik?.stan, dwie.oceny.get('b')?.wynik?.stan]).toEqual([0, 'brak', 'brak']);
   });
 

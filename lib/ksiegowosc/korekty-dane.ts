@@ -71,7 +71,7 @@ export interface KorektaFirmy {
   przyczyna: PrzyczynaKorekty | null;
   pozycje: DaneKorekty['pozycje'];
   /** Faktura pierwotna; `null`: nieznana albo korekta zbiorcza. */
-  pierwotna: (Omit<PierwotnaKorekty, 'majatek'> & { id: string; numerKsef: string | null; nip: string | null }) | null;
+  pierwotna: (Omit<PierwotnaKorekty, 'majatek'> & { id: string; numerKsef: string | null; nip: string | null; stawki: string }) | null;
   /** Faktury poprawiane według pliku KSeF. */
   zPliku: readonly { numerKsef: string | null }[];
   /** Gdy faktury nie znamy: dni z miesięcy, w których mógł powstać jej przychód. */
@@ -97,6 +97,8 @@ export interface NowaFaktura {
   waluta: string;
   nip: string | null;
   zwykla: boolean;
+  /** Netto według stawek ryczałtu z pozycji (`podpisStawek`); pusty: żadna pozycja nie ma własnej. */
+  stawki: string;
 }
 
 /** Nowa faktura: zwykła, dla innego nabywcy, wystawiona nie wcześniej niż korekta, na te same kwoty i z tym samym dniem sprzedaży. */
@@ -104,9 +106,15 @@ const zastepuje = (n: NowaFaktura, k: KorektaFirmy): boolean => {
   const p = k.pierwotna;
   return (
     p !== null && n.zwykla && n.id !== p.id && n.waluta === 'PLN' && n.nip !== p.nip && n.dataWystawienia >= k.dataWystawienia && n.sprzedaz === p.sprzedaz &&
-    n.kwoty.netto === p.kwoty.netto && n.kwoty.vat === p.kwoty.vat && n.kwoty.brutto === p.kwoty.brutto
+    n.kwoty.netto === p.kwoty.netto && (Boolean(n.kwoty.niepelne || p.kwoty.niepelne) || (n.kwoty.vat === p.kwoty.vat && n.kwoty.brutto === p.kwoty.brutto))
   );
 };
+
+/** Dlaczego pasująca nowa faktura nie dowodzi, że przychód się nie zmienił: przy błędnym NIP daje brak zamiast „nic nie zmienia”. */
+function roznica(n: NowaFaktura, p: NonNullable<KorektaFirmy['pierwotna']>): string | null {
+  if (n.kwoty.niepelne || p.kwoty.niepelne) return 'albo poprawiana nie ma zapisanej kwoty VAT lub brutto';
+  return n.stawki === p.stawki ? null : 'ma inne kwoty przy stawkach ryczałtu niż poprawiana';
+}
 
 function formaOdSprzedazy(wersje: readonly WersjaProfilu[], od: string, korekta: string): DaneKorekty['forma'] {
   const naPoczatku = wersjaNa(wersje, od);
@@ -140,7 +148,7 @@ export async function ocenyKorekt(
   // Każda korekta do zera, bo nowa faktura na te same kwoty przeczy też innej przyczynie niż błędny NIP.
   const zNip = oceniane.filter((k) => k.pierwotna && k.kwoty.netto !== 0 && k.kwoty.netto === -k.pierwotna.kwoty.netto);
   const [oznaczenia, kandydaci] = await Promise.all([czytajOznaczenia(client, tenantId), zNip.length > 0 ? noweFaktury(zNip) : []]);
-  const nowePo = new Map(zNip.map((k) => [k.id, kandydaci.filter((n) => zastepuje(n, k))]));
+  const nowePo = new Map(zNip.map((k) => [k.id, kandydaci.flatMap((n) => (zastepuje(n, k) ? [{ id: n.id, numer: n.numer, roznica: roznica(n, k.pierwotna!) }] : []))]));
   const uzycia = new Map<string, number>();
   const blednyNip = (k: KorektaFirmy) => (odpowiedzi.get(k.id)?.przyczyna ?? k.przyczyna) === 'bledny_nip';
   for (const k of zNip) for (const n of blednyNip(k) ? nowePo.get(k.id)! : []) uzycia.set(n.id, (uzycia.get(n.id) ?? 0) + 1);
