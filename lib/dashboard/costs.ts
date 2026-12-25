@@ -5,6 +5,7 @@ import { KSEF_INVOICE_CATEGORY, KSEF_INVOICE_COST_SOURCE } from '@/lib/dashboard
 import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-review';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
+import { kosztyZObcymVat } from '@/lib/expenses/zakup-z-zagranicy';
 import { sprawdzDubleKosztow, sprawdzPodejrzenia, type KosztZId } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { costDocumentType, documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
@@ -49,7 +50,8 @@ export interface CostEntry {
   /**
    * VAT do odliczenia: `vat_deductible_amount` tylko dla dokumentów, które
    * dają odliczenie (`documentAllowsVatDeduction`, ta sama reguła co
-   * JPK_V7M: rodzaj i data wystawienia), inaczej 0.
+   * JPK_V7M: rodzaj i data wystawienia), inaczej 0. Dokument z VAT innego
+   * kraju (odpowiedź przy koszcie, Z-101) też daje 0, jak w JPK_V7M (Z-142).
    */
   vatDeductible: number;
   /**
@@ -158,7 +160,11 @@ export async function getCosts(
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
 
   // Z-093: samochód z innego kraju UE to wydane pieniądze (`outflow`), ale nie koszt ani VAT do odliczenia.
-  const zUe = visible.length > 0 ? await stanyPojazdow(supabase, tenantId) : new Map<string, never>();
+  // Z-142: o odpowiedź „VAT innego kraju” pytamy tylko, gdy jest VAT do odliczenia; koszt w KPiR i wydatek od niej nie zależą.
+  const [zUe, obcyVat] = await Promise.all([
+    visible.length > 0 ? stanyPojazdow(supabase, tenantId) : new Map<string, never>(),
+    visible.some((row) => Number(row.vat_deductible_amount ?? 0) !== 0) ? kosztyZObcymVat(supabase, tenantId) : new Set<string>(),
+  ]);
 
   return visible.map((row) => ({
     id: row.id,
@@ -174,7 +180,7 @@ export async function getCosts(
     cost: zUe.has(row.id) ? 0 : kpirCostAmount(row),
     outflow: Number(row.gross_amount ?? 0),
     // Ta sama reguła co JPK_V7M: rodzaj (paragon z NIP ze zdjęcia z odczytu OCR) i data wystawienia.
-    vatDeductible: !zUe.has(row.id) && documentAllowsVatDeduction({ documentType: costDocumentType(row), issueDate: row.issue_date, grossAmount: row.gross_amount })
+    vatDeductible: !zUe.has(row.id) && !obcyVat.has(row.id) && documentAllowsVatDeduction({ documentType: costDocumentType(row), issueDate: row.issue_date, grossAmount: row.gross_amount })
       ? Number(row.vat_deductible_amount ?? 0)
       : 0,
     categoryLabel: typeof row.category_label === 'string' && row.category_label.trim()

@@ -76,7 +76,8 @@ const ZWERYFIKOWANA: Proof = { verifiedAt: '2026-10-12T08:00:00Z', verifiedEnvir
  * Z-093 świadomie +6: każdy z sześciu odczytów kosztów pyta o samochody z innego
  * kraju UE (`pojazdy_z_ue`), które nie są kosztem.
  */
-const READS_PRZEPLYWOW = 58;
+// Z-142 świadomie +6: każdy odczyt kosztów z VAT do odliczenia pyta też o odpowiedź „VAT innego kraju” (naraz z samochodami).
+const READS_PRZEPLYWOW = 64;
 
 /** Klasy dzisiejszych (sprzed E6) Przepływów Finory — zrzut z renderu 23.10.2026. */
 const KLASY_FINORY: string[] = JSON.parse(

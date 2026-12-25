@@ -27,7 +27,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { Database, Json } from '@/types/database';
 
-import { filtryOkresuVat, nalezyDoOkresuVat, okresVatSprzedazy, SpornaKorektaVatError, type OkresVatSprzedazy, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
+import { fakturaDoParagonu, filtryOkresuVat, nalezyDoOkresuVat, okresVatSprzedazy, SpornaKorektaVatError, type OkresVatSprzedazy, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
 import type { JpkFaInputData, JpkInvoice, JpkInvoiceLine } from './jpk-fa-generator';
 import { jpkAnnotationsFromJson, type Fa3Markers } from '@/lib/xml/fa3-annotations';
 import type { KsefLineFields } from '@/lib/import/fa3-line-amounts';
@@ -397,6 +397,18 @@ export function okresVatWiersza(row: WierszOkresuVat): OkresVatSprzedazy {
 /** Ten sam wybór dla odczytu, dla kontroli środowiska KSeF (Z-072) i dla Pulpitu (Z-089). */
 export function wierszWOkresieVat(row: WierszOkresuVat, periodStart: string, periodEnd: string): boolean {
   return nalezyDoOkresuVat(okresVatWejscieZWiersza(row), periodStart, periodEnd, zakresySprzedazyZFa3(row.fa3_data));
+}
+
+/**
+ * Dokument do paragonu na Pulpicie (Z-142): `bez_podatku` albo `bez_kwoty`, gdy miesiąc nie ma kwoty; `null`: bez oznaczenia FP.
+ * Brak kwoty dają też niejasne dni sprzedaży z importu oraz korekta, zaliczka i rozliczenie z oznaczeniem FP: strona VAT odmawia ich
+ * w `amountsOf`, a sama korekta bez kwoty faktury do paragonu dałaby na Pulpicie VAT ujemny. FaktWay sam takiej korekty nie wystawia:
+ * odmawia jej przed zapisem (`receiptCorrectionRefusal` w `lib/invoices/issue-correction.ts`), więc przychodzi tylko z importu.
+ */
+export function fakturaDoParagonuWiersza(row: WierszOkresuVat): 'bez_podatku' | 'bez_kwoty' | null {
+  const wejscie = okresVatWejscieZWiersza(row);
+  if (wejscie.ksefMarkers?.fp !== true) return null;
+  return fakturaDoParagonu(wejscie)?.bezPodatku === true && wejscie.importedSaleDateUnclear !== true ? 'bez_podatku' : 'bez_kwoty';
 }
 
 /** Dni sprzedaży z `fa3_data.saleDates` (import KSeF, `lib/import/fa3-content.ts`): pozycje i okres. */

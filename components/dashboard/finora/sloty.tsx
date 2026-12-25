@@ -159,7 +159,7 @@ async function FinanseKarta({ supabase, tenantId, nowIso, tryb, kosztyKsefOd, cl
     ]);
     const costs = sumCostsByMonth(koszty, months.map((m) => m.key));
     const series = bezVatOdZakupow(seria, zakupy);
-    // Bez `vatSeriesZwolnionej` każdy miesiąc `vatSeries` ma kwotę (oba pola powstają razem z `vatBezMiesiaca`).
+    // Bez `vatSeriesZwolnionej` każdy miesiąc `vatSeries` ma kwotę (z `vatBezMiesiaca` powstaje zawsze).
     const vat = (zwolniona && series.vatSeriesZwolnionej) || series.vatSeries;
     const dane = finanseProps({
       months,

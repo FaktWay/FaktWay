@@ -116,6 +116,16 @@ describe('korekta faktury do paragonu: odmowa przed zapisem', () => {
     expect(st.inserted).toHaveLength(0);
   });
 
+  it('Z-142: faktura z FaktWay (`receipt`) nie dostanie korekty, więc Pulpit, który nie liczy jej VAT, nie ma też ujemnej korekty z FaktWay', async () => {
+    st.parentExtra = { fp_paragon: { number: '7' }, fp_ksef: null };
+    expect(await saveCorrectionDraftAction(payload, TENANT)).toMatchObject({ success: false, error: expect.stringMatching(/do paragonu/) });
+    expect(st.inserted).toEqual([]);
+    // Ten sam zapis bez paragonu przechodzi, więc zatrzymuje go tylko paragon.
+    st.parentExtra = { fp_paragon: null, fp_ksef: null };
+    await saveCorrectionDraftAction(payload, TENANT);
+    expect(st.inserted).toHaveLength(1);
+  });
+
   it('zwykła faktura (bez paragonu): korekta działa jak dotąd', async () => {
     st.parentExtra = { fp_paragon: null, fp_ksef: null };
     const ctx = await getCorrectionParentContextAction(PARENT);
