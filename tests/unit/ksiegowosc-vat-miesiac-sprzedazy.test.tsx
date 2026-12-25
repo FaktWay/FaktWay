@@ -110,7 +110,7 @@ const stronaMiesiaca = async (miesiac: string) => renderToStaticMarkup(await Ten
 async function telefon(miesiac: string) {
   const caller = { headers: {}, org: { tenantId: T, role: 'owner' }, db: db(), user: { id: 'u-1', email: 'jan@example.test' } } as unknown as Caller;
   const r = await vatForMobile(caller, new Request(`https://app.example.test/api/mobile/v1/ksiegowosc/vat?miesiac=${miesiac}&nadwyzka=0`));
-  return (await r.json()) as { kwoty: { naleznyGr: number } | null; podpis: string | null; komunikat: string | null };
+  return (await r.json()) as { kwoty: { naleznyGr: number } | null; podpis: string | null; komunikat: string | null; plik: { mozna: boolean; powod: string | null } };
 }
 async function miesiacDane(miesiac: string) {
   const d = await czytajTenMiesiac(db(), T, miesiac, { nadwyzkaVat: 0 });
@@ -248,6 +248,11 @@ it('Z-131: dostawy z kilku dni listopada dają kwotę na stronie, w „Ten miesi
   expect(bezSpacji(await stronaVat('2026-11'))).toContain('6900,00zł');
   expect((await pozycjaVat('2026-11')).kwotaGr).toBe(690_000);
   expect((await telefon('2026-11')).kwoty?.naleznyGr).toBe(690_000);
+  // Odmowa stoi zamiast formularza, zanim klient wpisze dane osoby.
+  const odmowa = 'JPK przyjmuje jedną datę sprzedaży dla dokumentu';
+  expect(await stronaVat('2026-11')).toContain(odmowa);
+  expect(await stronaVat('2026-11')).not.toContain('plik do pobrania');
+  expect(await telefon('2026-11')).toMatchObject({ komunikat: null, plik: { mozna: false, powod: expect.stringContaining(odmowa) } });
 
   const modul = await plikModulu('2026-11');
   expect(modul).toEqual({ success: false, error: expect.stringMatching(/^JPK wstrzymany: faktura FV\/5\/11 .*jedną datę sprzedaży/) });

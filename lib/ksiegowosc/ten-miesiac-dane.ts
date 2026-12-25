@@ -376,7 +376,8 @@ async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaP
   // Z-018: sekcję z podpisem widzi tylko sprawdzony pracownik biura; dla każdego innego to brak jak przed podpisem.
   const pytanieOVat = vatMiesiaca(d.daneVat);
   const dlaBiura = odbiorca !== 'klient' && (podpisane.length > 0 || pytanieOVat !== null) && (await widziKwotyBiura(tenantId, odbiorca.biuro));
-  // Z-131: jedno pytanie o biuro dla zdania przy sekcjach i dla VAT, tylko gdy coś od niego zależy. Odbiorca `biuro` bez dostępu czyta w panelu biura, więc jego zdanie zostaje.
+  // Z-131: jedno pytanie o biuro dla zdania przy sekcjach i dla VAT, tylko gdy coś od niego zależy.
+  // Odbiorca `biuro` bez dostępu czyta w panelu biura, więc jego zdanie zostaje.
   const vatZaleznyOdBiura = pytanieOVat !== null && (pytanieOVat.ok || pytanieOVat.brak !== BLAD_ODCZYTU_VAT);
   const maBiuro = odbiorca === 'klient' && (podpisane.length > 0 || vatZaleznyOdBiura) ? await biuroKlienta(tenantId, miesiac) : null;
   if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja, odbiorca !== 'klient' || maBiuro === true));

@@ -562,6 +562,17 @@ export function summarizeJpkV7m(data: DeclarationInput): JpkV7mSummary {
   };
 }
 
+/** Z-131: odmowa pliku z numerem faktury, gdy `summarizeJpkV7m` ma kwotę, a plik nie powstanie; `null`: nic go nie zatrzymuje. */
+export function odmowaPlikuJpkV7m(data: DeclarationInput): string | null {
+  try {
+    declaration(data);
+    return null;
+  } catch (e) {
+    if (e instanceof JpkDocumentNotSupportedError) return e.message;
+    throw e;
+  }
+}
+
 /** Numer KSeF albo oznaczenie dokumentu spoza KSeF (JPK_V7(3)). */
 function ksefMarker(row: ReturnType<typeof create>, ksefNumber: string | null | undefined): void {
   const nr = ksefNumber?.trim();

@@ -118,12 +118,12 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
                 <div>
                   <h2 className="text-sm font-medium">Plik JPK_V7M</h2>
                   <p className="text-muted-foreground text-xs">
-                    {zakonczony
+                    {dane.odmowaPliku ? dane.odmowaPliku : zakonczony
                       ? 'Ewidencja sprzedaży i zakupów z deklaracją VAT-7, zgodna ze schematem JPK_V7M(3) Ministerstwa Finansów.'
                       : `Plik za ${tytul} powstaje po zakończeniu miesiąca.`}
                   </p>
                 </div>
-                {zakonczony ? <JpkV7mPobierz miesiac={miesiac} nadwyzka={dane.nadwyzka?.zrodlo === 'klient' ? dane.nadwyzka.zl : null} email={ctx.user.email ?? null} /> : null}
+                {zakonczony && !dane.odmowaPliku ? <JpkV7mPobierz miesiac={miesiac} nadwyzka={dane.nadwyzka?.zrodlo === 'klient' ? dane.nadwyzka.zl : null} email={ctx.user.email ?? null} /> : null}
               </CardContent>
             </Card>
           ) : null}
@@ -225,7 +225,7 @@ function Wysylki({
   // „wysylanie” starsze niż 15 minut to przerwana wysyłka: formularz wraca, a akcja zamknie wiersz przed nową.
   const wToku = dane.wysylki.some((w) => trwa(w));
   const korekta = dane.wysylki.some((w) => w.stan === 'przyjeta');
-  const moznaWyslac = wysylkaWlaczona && canEdit && zakonczony && dane.wynik?.ok === true && !wToku;
+  const moznaWyslac = wysylkaWlaczona && canEdit && zakonczony && dane.wynik?.ok === true && !dane.odmowaPliku && !wToku;
   if (!wysylkaWlaczona && dane.wysylki.length === 0) return null;
   return (
     <Card>
