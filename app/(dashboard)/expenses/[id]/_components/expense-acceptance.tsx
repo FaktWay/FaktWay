@@ -7,6 +7,13 @@ import { getPageContext } from '@/lib/supabase/page-context';
 
 import { ExpenseAcceptancePanel } from './expense-acceptance-panel';
 
+interface Koszt {
+  expenseId: string;
+  /** Firma kosztu, nie aktywna firma z ciasteczka. */
+  tenantId: string;
+  opisany: boolean;
+}
+
 /**
  * Akceptacja kosztu przez księgową (plan kompletnej aplikacji, krok 6.2,
  * część 5a, 00214) pod formularzem kosztu, przed wątkiem. Stan czyta się
@@ -24,13 +31,6 @@ import { ExpenseAcceptancePanel } from './expense-acceptance-panel';
  * Pracownik biura przy nieopisanym koszcie (Z-148): panel biura czeka na opis, który
  * zapisuje „Zaakceptuj” w formularzu, więc drugiego przycisku akceptacji tu nie ma.
  */
-interface Koszt {
-  expenseId: string;
-  /** Firma kosztu, nie aktywna firma z ciasteczka. */
-  tenantId: string;
-  opisany: boolean;
-}
-
 export function ExpenseAcceptance(koszt: Koszt) {
   return (
     <Suspense fallback={null}>
