@@ -161,33 +161,6 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
     expect(opis).not.toContain('ręcznie');
   });
 
-  it('rozliczenia sprzed przyjścia biura: przelew, który do nich nie pasuje, też ma zdanie o biurze', async () => {
-    db.rozliczenia = zapisane;
-    const niepasujace = [{ ...PRZELEWY[0], amount: -1999 }, { ...PRZELEWY[1], title: 'PODATEK' }];
-    m.rpc.mockResolvedValue({ data: { ...RPC, pending: niepasujace, decided: [], links: [], pending_total: 2 }, error: null });
-    flagaBiura(true);
-    for (const opis of Object.values(await opisy())) expect(opis).not.toContain('biuro');
-    zBiurem();
-    const teraz = await opisy();
-    expect(teraz[OP_ZUS]).toContain(BIURO_ZUS);
-    expect(teraz[OP_US]).toContain(BIURO_US);
-  });
-
-  it.each([
-    ['jeden taki miesiąc', ['2026-09-01']],
-    ['dwa takie miesiące', ['2026-08-01', '2026-09-01']],
-  ])('składki równe starym rozliczeniom, %s: w firmie z biurem bez gotowej propozycji, ze zdaniem o biurze', async (_opis, okresy) => {
-    db.rozliczenia = okresy.map((okres, i) => ({ ...zapisane[0]!, id: `stare-${i}`, okres, kwota_gr: 200000 }));
-    m.rpc.mockResolvedValue({ data: { ...RPC, pending: [{ ...PRZELEWY[0], booking_date: '2026-12-18' }], decided: [], links: [] }, error: null });
-    flagaBiura(true);
-    expect((await przelewy()).pending[0]!.propozycja!.przypisanie === null).toBe(okresy.length > 1);
-    zBiurem();
-    const [przelew] = (await przelewy()).pending;
-    expect(przelew!.propozycja).toMatchObject({ przypisanie: null });
-    expect(przelew!.propozycja!.opcje).toHaveLength(okresy.length);
-    expect(przelew!.opis).toContain(BIURO_ZUS);
-  });
-
   it.each([
     ['firma bez biura', () => flagaBiura(true)],
     ['wyłączona flaga', () => { flagaBiura(false); zBiurem(); }],

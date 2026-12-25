@@ -378,8 +378,6 @@ export function propozycjaZaplaty(
   maBiuro: boolean | null = false,
 ): PropozycjaZaplaty {
   const coDalej = maBiuro === null ? NIE_WIADOMO_CZY_BIURO : maBiuro ? kwotyOdBiura(op.rodzaj) : PO_ZATWIERDZENIU;
-  // Do wyboru są tylko rozliczenia sprzed biura, więc przy niepasującym przelewie też mówimy, kto podaje kwoty.
-  const obokWyboru = maBiuro ? ` ${kwotyOdBiura(op.rodzaj)}` : '';
   const kwotaGr = -op.amountGrosze;
   const miesiacPrzelewu = op.bookingDate.slice(0, 7);
   const wolne = (r: RozliczenieZaplaty) => {
@@ -404,15 +402,15 @@ export function propozycjaZaplaty(
     if (powod) {
       // Bez rozliczeń nie ma czego wybrać ręcznie, a w firmie z biurem moduł już ich nie doda (Z-114).
       if (maBiuro !== false && opcje.length === 0) return wynik(null, `Nie ma zatwierdzonych rozliczeń podatku za miesiące do dnia przelewu. ${coDalej}`, odczyt, opcje);
-      return wynik(null, `${powod}${obokWyboru}`, odczyt, opcje);
+      return wynik(null, powod, odczyt, opcje);
     }
     const miesiac = odczyt.okres!.miesiac!;
     const podatek = odczyt.podatek!;
     const cel = `${NAZWA[podatek]} za ${monthLabel(miesiac)}`;
     const r = najnowsze(rozliczenia).find((x) => x.miesiac === miesiac && x.rodzaj === podatek);
     if (!r) return wynik(null, `Rozliczenie „${cel}” z tytułu przelewu nie jest jeszcze zatwierdzone. ${coDalej}`, odczyt, opcje);
-    if (r.miesiac > miesiacPrzelewu) return wynik(null, `Przelew jest wcześniejszy niż ${monthLabel(miesiac)}, ${RECZNIE}${obokWyboru}`, odczyt, opcje);
-    if (!wolne(r)) return wynik(null, `${cel} ma już potwierdzoną zapłatę innym przelewem z wyciągu, ${RECZNIE}${obokWyboru}`, odczyt, opcje);
+    if (r.miesiac > miesiacPrzelewu) return wynik(null, `Przelew jest wcześniejszy niż ${monthLabel(miesiac)}, ${RECZNIE}`, odczyt, opcje);
+    if (!wolne(r)) return wynik(null, `${cel} ma już potwierdzoną zapłatę innym przelewem z wyciągu, ${RECZNIE}`, odczyt, opcje);
     return wynik({ opcja: opcja([r], false), sposob: 'tytul' }, null, odczyt, opcje);
   }
 
@@ -429,13 +427,9 @@ export function propozycjaZaplaty(
   const rowne = (lista: OpcjaZaplaty[]) => lista.filter((o) => o.wyliczoneGr === kwotaGr);
   let pasujace = rowne(opcje.filter((o) => !o.zaplacone));
   if (pasujace.length === 0) pasujace = rowne(opcje.filter((o) => o.zaplacone));
-  // Pełne składki bywają co miesiąc takie same, a nowych miesięcy w firmie z biurem tu nie ma: sama kwota wskazałaby stary.
-  if (pasujace.length === 1 && maBiuro) {
-    return wynik(null, `Kwota przelewu jest równa zatwierdzonym składkom za ${monthLabel(pasujace[0]!.miesiac)}, ale ta sama kwota może dotyczyć innego miesiąca, ${RECZNIE}${obokWyboru}`, null, opcje);
-  }
   if (pasujace.length === 1) return wynik({ opcja: pasujace[0]!, sposob: 'kwota' }, null, null, opcje);
-  if (pasujace.length > 1) return wynik(null, `Kwota przelewu jest równa składkom za kilka miesięcy, więc miesiąc wybiera się ręcznie.${obokWyboru}`, null, opcje);
-  return wynik(null, `Kwota przelewu nie jest równa składkom za żaden zatwierdzony miesiąc, więc miesiąc wybiera się ręcznie; przy wyborze widać różnicę.${obokWyboru}`, null, opcje);
+  if (pasujace.length > 1) return wynik(null, 'Kwota przelewu jest równa składkom za kilka miesięcy, więc miesiąc wybiera się ręcznie.', null, opcje);
+  return wynik(null, 'Kwota przelewu nie jest równa składkom za żaden zatwierdzony miesiąc, więc miesiąc wybiera się ręcznie; przy wyborze widać różnicę.', null, opcje);
 }
 
 // ─── Teksty ekranu ───────────────────────────────────────────────────────
