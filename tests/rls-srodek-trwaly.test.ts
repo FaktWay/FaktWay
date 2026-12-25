@@ -224,7 +224,10 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
   it('kategorię i kwoty kosztu powyżej 10 000 zł zmienia tylko osoba, która decyduje, także wprost w tabeli (00289)', async () => {
     const wprost = async (osoba: Osoba, firma: string, pola: Record<string, unknown>, zmiana: Record<string, unknown>) => {
       const k = await koszt(firma, { source: 'ocr_photo', category_label: 'Energia', kpir_column: 'col_13', categorization_method: 'ai_claude', ...pola });
-      return (await (await jako(osoba, firma)).from('expenses').update(zmiana).eq('id', k)).error?.message ?? 'zapisano';
+      const { error } = await (await jako(osoba, firma)).from('expenses').update(zmiana).eq('id', k);
+      // Po HINT program poznaje tę odmowę (`reviewExpense`).
+      if (error) expect(error).toMatchObject({ code: '42501', hint: 'koszt_powyzej_progu' });
+      return error?.message ?? 'zapisano';
     };
     const uslugi = { category_label: 'Usługi obce', categorization_method: 'manual' };
     const maly = { net_amount: 5_000, vat_amount: 1_150, gross_amount: 6_150 };
