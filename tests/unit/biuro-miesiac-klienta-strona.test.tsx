@@ -12,7 +12,7 @@ import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { dane, id, kontrola, ok, SKLADKI, WYNIK_RYCZALTU, wyliczenie, zapis } from './helpers/miesiac-klienta';
+import { dane, id, kontrola, ok, powiazanie, SKLADKI, WYNIK_RYCZALTU, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-031: „Miesiąc klienta” od wierszy bazy do ekranu. Atrapą jest baza, wynik modułu
@@ -109,6 +109,7 @@ interface Ustawienia {
 function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef = wygaslO === null, biura = ['biuro-1'], klienci = [T], pada = [] }: Ustawienia = {}) {
   const pamiec = memoryClient({
     tax_profiles: [profil()],
+    biuro_klienci: [powiazanie(id(3))],
     ...tabele,
   }, { maxRows: 1000 });
   const awaria = { data: null, error: { message: 'awaria' } };
@@ -746,6 +747,47 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     });
   });
 
+  describe('przychód od stycznia u nowego klienta biura (Z-121)', () => {
+    /** Biuro prowadzi firmę od 4 grudnia 2026, więc pierwszy miesiąc to listopad, a program zna tylko część roku. */
+    const nowy = (tabele: MemoryTables = {}) => gotowy({ biuro_klienci: [powiazanie(id(3), T, '2026-12-04T10:00:00Z')], tenants: [{ id: T, business_started_on: '2019-05-01' }], ...tabele });
+    const zdrowotna = () => sekcja('Kwoty')!.querySelectorAll('li')[1]!.textContent!;
+    const POWOD =
+      'Kwoty składki zdrowotnej nie pokazujemy, bo jej próg zależy od przychodu od 1 stycznia 2026, a biuro prowadzi firmę w FaktWay od rozliczenia za listopad 2026 i nie wiemy, czy jest tu cały wcześniejszy przychód.';
+
+    it('„brak” z powodem przy kwocie, na liście kontrolnej i w przeszkodach, a „Sprawdzone” zapisuje potwierdzenie', async () => {
+      await otworz({ tabele: nowy() });
+      expect(zdrowotna()).toContain(`Brak kwoty. ${POWOD}`);
+      expect(zdrowotna()).not.toContain('498,35');
+      expect(sekcja('Lista kontrolna')!.textContent).toContain(`Policzone składki: 1 z 2. ${POWOD}`);
+      expect(sekcjaZatwierdzenia().textContent).toContain(`Składka zdrowotna: brak kwoty. ${POWOD}`);
+      expect(sekcjaZatwierdzenia().textContent).toContain('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
+      expect((await zatwierdz()).success).toBe(false);
+
+      expect(wyjatkiNaEkranie()).toHaveLength(1);
+      const tresc = wyjatkiNaEkranie()[0]!.textContent!;
+      for (const co of ['sprzed współpracy', 'z kasy', 'z innego programu', 'z drugiej działalności na ryczałcie', 'wpisz przy składce zdrowotnej kwotę']) expect(tresc).toContain(co);
+      expect(przycisk('Otwórz ewidencję: Przychód od stycznia')).not.toBeNull();
+      m.zapisz.mockResolvedValue({ data: null, error: null });
+      await kliknij(przycisk('Sprawdzone: Przychód od stycznia'));
+      const klucz = `przychod-od-stycznia:2026:2026-11:${id(3)}`;
+      expect(m.zapisz).toHaveBeenCalledWith('biuro_sprawdz_wyjatek', { p_tenant: T, p_miesiac: '2026-11-01', p_klucz: klucz });
+
+      m.zapisz.mockResolvedValue({ data: 1, error: null });
+      await otworz({ tabele: nowy({ biuro_miesiace: [zapisMiesiaca({ miesiac: '2026-10-01', sprawdzone_wyjatki: [klucz] })] }) });
+      expect(zdrowotna()).toMatch(/498,35\szł/);
+      expect(wyjatkiNaEkranie()).toHaveLength(0);
+      expect(await zatwierdz()).toEqual({ success: true });
+    });
+
+    it('kwota z programu biura zastępuje potwierdzenie: wyjątku nie ma i miesiąc da się zatwierdzić', async () => {
+      const wpisana = { id: id(81), biuro_id: id(3), tenant_id: T, miesiac: '2026-11-01', rodzaj: 'zdrowotna', kwota_gr: 83_058, wpisal: null, wpisano_o: '2026-12-05T10:00:00Z', wycofal: null, wycofano_o: null };
+      await otworz({ tabele: nowy({ biuro_kwoty_wpisane: [wpisana] }) });
+      expect(wyjatkiNaEkranie()).toHaveLength(0);
+      expect(await zatwierdz()).toEqual({ success: true });
+      expect(zapisaneKwoty()[0]!.p_kwoty).toContainEqual({ rodzaj: 'zdrowotna', kwota_gr: 83_058, termin: '2026-12-21', zrodlo: 'biuro' });
+    });
+  });
+
   it.each<[string, Ustawienia]>([
     ['wygasły certyfikat i oznaczony komplet', { tabele: gotowy({ biuro_miesiace: [zapisMiesiaca({ dokumenty_komplet_o: '2026-12-02T10:00:00Z' })] }), wygaslO: WYGASL_O }],
     ['ważny certyfikat bez kompletu', { tabele: gotowy() }],
@@ -779,6 +821,15 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(wynik.success ? null : wynik.error).toContain(powod);
       expect(zapisaneKwoty()).toEqual([]);
       expect(m.dziennik).not.toHaveBeenCalled();
+    });
+
+    it('próg z przychodu poprzedniego roku jest w pytaniu o wyższe składki, a pytań jest dalej trzy (Z-121)', async () => {
+      await otworz({ tabele: gotowy() });
+      expect(sekcjaZatwierdzenia().textContent).toMatch(/Czy od 01\.01\.2026 do 30\.11\.2026 klient zapłacił więcej niż pełne składki społeczne za siebie .* albo wybrał na 2026 rok próg składki zdrowotnej z przychodu poprzedniego roku\?/);
+      expect(sekcjaZatwierdzenia().querySelectorAll('[role="radiogroup"]')).toHaveLength(3);
+      await zaznacz('Tak', 1);
+      expect(zatwierdzPrzycisk()!.disabled).toBe(true);
+      expect(sekcjaZatwierdzenia().textContent).toContain('a FaktWay liczy go tylko z przychodu tego roku');
     });
 
     it('„Tak” na ekranie blokuje przycisk i pokazuje, co zrobić; pytania mówią o miesiącach do końca listopada', async () => {

@@ -116,6 +116,21 @@ describe('powiadomienie o pytaniach', () => {
     expect(m.wpisy).toEqual(oczekiwane);
   });
 
+  it('błąd bazy po pierwszym pytaniu: klient dostaje powiadomienie o tym, które powstało (Z-135)', async () => {
+    const { client } = m as { client: { from: (nazwa: string) => unknown } };
+    let zapisane = 0;
+    m.client = { ...client, from: (nazwa: string) => {
+      const tabela = client.from(nazwa) as { insert: (row: unknown) => unknown };
+      if (nazwa !== 'flo_proposals') return tabela;
+      return { ...tabela, insert: (row: unknown) => {
+        if (++zapisane === 2) throw new Error('zerwane połączenie');
+        return tabela.insert(row);
+      } };
+    } };
+    await expect(zapytajKlienta(TENANT, [przelew(1), przelew(2)])).rejects.toThrow('zerwane połączenie');
+    expect(m.wpisy.map((w) => w.p_title)).toEqual([tytul(1)]);
+  });
+
   it('liczy wszystkie otwarte pytania do klienta, a nie tylko nowe', async () => {
     karta('stara');
     karta('zdjecie', { kind: 'expense.review', payload: { expenseId: RECZNY } });
@@ -136,7 +151,8 @@ describe('powiadomienie o pytaniach', () => {
   });
 
   it('więcej kart niż jedna strona odczytu: liczba jest pełna', async () => {
-    for (let i = 0; i < 230; i++) karta(`k-${String(i).padStart(3, '0')}`);
+    // Pytania o reguły: o przelew i auto czeka naraz najwyżej pięć (Z-135).
+    for (let i = 0; i < 230; i++) karta(`k-${String(i).padStart(3, '0')}`, { kind: 'expense.rule' });
     await zapytajKlienta(TENANT, [przelew(1)]);
     expect(wpisy('biuro_pytania').map((w) => w.p_title)).toEqual(['Biuro Wzorcowe: 231 krótkich pytań']);
   });

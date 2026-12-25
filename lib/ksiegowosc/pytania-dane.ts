@@ -10,16 +10,19 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { firmaMaBiuro } from '@/lib/biuro/widok-kwot';
 import {
   kluczOdpowiedzi,
+  odczytajOdpowiedzNoclegi,
   odczytajOdpowiedzOkres,
   okresFaktury,
   okresKorekty,
   pozaOknem,
   type Okno,
   type FakturaDoPytania,
+  type OdpowiedzNoclegi,
   type OdpowiedzOkres,
   type OkresFaktury,
   type PowodOkresu,
-  type PytanieOOkres,
+  type Pytanie,
+  type PytanieNoclegi,
 } from '@/lib/ksiegowosc/pytania';
 
 export type OdpowiedziOkresu = ReadonlyMap<string, OdpowiedzOkres>;
@@ -29,25 +32,31 @@ export type OdpowiedziOkresu = ReadonlyMap<string, OdpowiedzOkres>;
  * `dawneWzory`: faktury ze znacznikiem `czeka` (wyzwalacz z 00260: były wzorem szablonu, którego już nie ma)
  * i z zapisem nie do odczytania; pytają dalej jak faktury-wzory.
  */
-async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: string): Promise<{ odpowiedzi: OdpowiedziOkresu; dawneWzory: string[] }> {
+async function czytajOdpowiedziOkresu(client: SupabaseClient, tenantId: string): Promise<{ odpowiedzi: OdpowiedziOkresu; dawneWzory: string[]; noclegi: OdpowiedzNoclegi | null }> {
   // `odpowiedzi_ksiegowe` dojdzie do types/database.ts po wgraniu 00260 (typy z produkcji).
-  const wiersze = await readCompletePagesByKey<{ id: string; dotyczy: string; dotyczy_id: string; odpowiedz: unknown }>('odpowiedzi o okres faktur', ({ afterId, limit, count, head }) => {
+  const wiersze = await readCompletePagesByKey<{ id: string; rodzaj: string; dotyczy: string; dotyczy_id: string; odpowiedz: unknown }>('odpowiedzi o okres faktur', ({ afterId, limit, count, head }) => {
     let q = client
       .from('odpowiedzi_ksiegowe')
-      .select('id, dotyczy, dotyczy_id, odpowiedz', count ? { count: 'exact', head } : undefined)
+      .select('id, rodzaj, dotyczy, dotyczy_id, odpowiedz', count ? { count: 'exact', head } : undefined)
       .eq('tenant_id', tenantId)
-      .eq('rodzaj', 'okres_uslugi');
+      .in('rodzaj', ['okres_uslugi', 'noclegi']);
     if (afterId !== null) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
   const mapa = new Map<string, OdpowiedzOkres>();
   const dawneWzory: string[] = [];
+  let noclegi: OdpowiedzNoclegi | null = null;
   for (const w of wiersze) {
+    if (w.rodzaj === 'noclegi') {
+      const n = odczytajOdpowiedzNoclegi(w.dotyczy, w.odpowiedz);
+      if (n.ok && w.dotyczy_id === tenantId) noclegi = n.odpowiedz;
+      continue;
+    }
     const o = odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz);
     if (o.ok) mapa.set(kluczOdpowiedzi(w.dotyczy as 'faktura' | 'szablon', w.dotyczy_id), o.odpowiedz);
     else if (w.dotyczy === 'faktura') dawneWzory.push(w.dotyczy_id);
   }
-  return { odpowiedzi: mapa, dawneWzory };
+  return { odpowiedzi: mapa, dawneWzory, noclegi };
 }
 
 /** Faktury-wzory szablonów cyklicznych, obecne i dawne: też są cykliczne, choć powiązania z szablonem nie mają. */
@@ -64,9 +73,9 @@ async function czytajObecneWzory(client: SupabaseClient, tenantId: string): Prom
 }
 
 /** Podstawy okresu. Dawny wzór jest w tym samym zbiorze co obecne, więc wołający nie może go zgubić. */
-export async function czytajPodstawyOkresu(client: SupabaseClient, tenantId: string): Promise<{ odpowiedzi: OdpowiedziOkresu; wzory: Wzory }> {
-  const [{ odpowiedzi, dawneWzory }, obecne] = await Promise.all([czytajOdpowiedziOkresu(client, tenantId), czytajObecneWzory(client, tenantId)]);
-  return { odpowiedzi, wzory: new Set([...obecne, ...dawneWzory]) };
+export async function czytajPodstawyOkresu(client: SupabaseClient, tenantId: string): Promise<{ odpowiedzi: OdpowiedziOkresu; wzory: Wzory; noclegi: OdpowiedzNoclegi | null }> {
+  const [{ odpowiedzi, dawneWzory, noclegi }, obecne] = await Promise.all([czytajOdpowiedziOkresu(client, tenantId), czytajObecneWzory(client, tenantId)]);
+  return { odpowiedzi, wzory: new Set([...obecne, ...dawneWzory]), noclegi };
 }
 
 /**
@@ -144,7 +153,7 @@ export interface KorektaOkresu {
 export interface OkresyFaktur {
   /** Po `id` faktury albo korekty; bez wpisu dzień przychodu wynika z dat. */
   okresy: Map<string, OkresFaktury>;
-  pytania: PytanieOOkres[];
+  pytania: Pytanie[];
 }
 
 const BEZ_OKRESOW = (): OkresyFaktur => ({ okresy: new Map(), pytania: [] });
@@ -174,10 +183,13 @@ function powod(d: DokumentOkresu, wzory: Wzory): PowodOkresu | null {
  *
  * `przeczytane`: zakres, z którego wołający wziął faktury roku `rok`. Węższy niż `zakresFaktur` rzuca.  Tak samo faktura pierwotna,
  * której nie ma w `dokumenty` (także spoza zakresu) albo która sama jest korektą. `uslugiZaOkres`: `firmaMaUslugiZaOkres`.
+ *
+ * `noclegi` (Z-132): faktury, o które program pytałby tylko ze względu na stawkę najmu, mają najpierw jedno pytanie na
+ * firmę. Bez odpowiedzi mają brak, po „tak” dzień z dat, a po „nie” własne pytania. Własna odpowiedź faktury wygrywa.
  */
 export async function okresyFaktur(
   tenantId: string,
-  { rok, przeczytane, uslugiZaOkres }: { rok: number; przeczytane: ZakresFaktur; uslugiZaOkres: boolean },
+  { rok, przeczytane, uslugiZaOkres, noclegi = null }: { rok: number; przeczytane: ZakresFaktur; uslugiZaOkres: boolean; noclegi?: OdpowiedzNoclegi | null },
   dokumenty: readonly DokumentOkresu[],
   korekty: readonly KorektaOkresu[],
   odpowiedzi: OdpowiedziOkresu,
@@ -199,25 +211,44 @@ export async function okresyFaktur(
     if (d.rodzaj !== 'faktura') return [];
     const cel = czegoDotyczy(d, zapisana(d, 'faktura', d.id) !== null);
     const odpowiedz = zapisana(d, cel.dotyczy, cel.id);
-    const p = powod(d, wzory) ?? (odpowiedzi.has(kluczOdpowiedzi('faktura', d.id)) ? 'zapisana' : null);
-    return p ? [{ d, cel, odpowiedz, powod: p }] : [];
+    const bezNajmu = powod({ ...d, najem: false }, wzory) ?? (odpowiedzi.has(kluczOdpowiedzi('faktura', d.id)) ? 'zapisana' : null);
+    const p = powod(d, wzory) ?? bezNajmu;
+    return p ? [{ d, cel, odpowiedz, powod: p, samNajem: bezNajmu === null }] : [];
   });
   // Korekta nie wie, którą fakturę poprawia: gdy firma ma usługi za okres, to może być jedna z nich.
   const korektyBezFaktury = dokumenty.flatMap((d) =>
     d.rodzaj === 'korekta' && uslugiZaOkres
-      ? [{ d, cel: { dotyczy: 'faktura' as const, id: d.id }, odpowiedz: zapisana(d, 'faktura', d.id, 'korekta'), powod: 'korekta' as const }]
+      ? [{ d, cel: { dotyczy: 'faktura' as const, id: d.id }, odpowiedz: zapisana(d, 'faktura', d.id, 'korekta'), powod: 'korekta' as const, samNajem: false }]
       : [],
   );
   const doPytania = [...zPowodem, ...korektyBezFaktury];
   if (doPytania.length === 0 || (await firmaMaBiuro(tenantId))) return BEZ_OKRESOW();
 
   const wynik = BEZ_OKRESOW();
-  const pytania = new Map<string, PytanieOOkres>();
-  for (const { d, cel, odpowiedz, powod: p } of doPytania) {
+  // Faktury z pytaniem o noclegi wskazują jeden wspólny obiekt, więc korekta niżej dopisuje mu swój miesiąc.
+  const pytania = new Map<string, Pytanie>();
+  const oNoclegi = doPytania.filter((x) => x.samNajem).map((x) => x.d);
+  const pierwsza = oNoclegi.reduce<DokumentOkresu | null>((min, d) => (min && min.dataWystawienia <= d.dataWystawienia ? min : d), null);
+  const pytanieNoclegi: PytanieNoclegi | null = pierwsza && {
+    rodzaj: 'noclegi',
+    dotyczy: 'firma',
+    dotyczyId: tenantId,
+    faktura: { numer: pierwsza.numer, dataWystawienia: pierwsza.dataWystawienia, dataSprzedazy: pierwsza.dataSprzedazy },
+    odpowiedz: noclegi,
+    miesiace: [],
+  };
+  for (const { d, cel, odpowiedz, powod: p, samNajem } of doPytania) {
     const wedlugOkresu = okresFaktury(d.rodzaj === 'korekta' ? { ...d, dataSprzedazy: null } : d, p, odpowiedz, d.rodzaj === 'korekta' ? 'korekta' : cel.dotyczy);
     const okres = d.rodzaj === 'korekta' && wedlugOkresu?.stan === 'dzien' ? okresKorekty({ dataWystawienia: d.dataWystawienia, bladRachunkowy: false }, wedlugOkresu) : wedlugOkresu;
-    if (okres) wynik.okresy.set(d.id, okres);
+    const zNoclegow = samNajem ? pytanieNoclegi : null;
+    const poTak = zNoclegow?.odpowiedz?.doby === 'tak';
+    if (okres && !poTak) wynik.okresy.set(d.id, zNoclegow && !zNoclegow.odpowiedz && okres.stan === 'pytanie' ? { ...okres, powod: 'noclegi' } : okres);
     const zDat = (d.rodzaj !== 'korekta' && d.dataSprzedazy && d.dataSprzedazy < d.dataWystawienia ? d.dataSprzedazy : d.dataWystawienia).slice(0, 7);
+    zNoclegow?.miesiace.push(...(okres && okres.stan !== 'dzien' && !poTak ? okres.miesiace : [zDat]));
+    if (zNoclegow && zNoclegow.odpowiedz?.doby !== 'nie') {
+      pytania.set(d.id, zNoclegow);
+      continue;
+    }
     pytania.set(d.id, {
       rodzaj: 'okres_uslugi',
       dotyczy: cel.dotyczy,
@@ -235,6 +266,6 @@ export async function okresyFaktur(
     wynik.okresy.set(k.id, okres);
     if (okres.stan !== 'dzien') pytania.get(k.pierwotna)?.miesiace.push(...okres.miesiace);
   }
-  wynik.pytania = [...pytania.values()];
+  wynik.pytania = [...new Set([...pytania.values(), ...(pytanieNoclegi ? [pytanieNoclegi] : [])])].map((p) => ({ ...p, miesiace: [...new Set(p.miesiace)] }));
   return wynik;
 }

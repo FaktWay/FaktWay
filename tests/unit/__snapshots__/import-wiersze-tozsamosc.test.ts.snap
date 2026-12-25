@@ -6614,6 +6614,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
                 "ordinal": 3,
               },
             ],
+            "onlySeveralDays": true,
             "unclear": true,
           },
         },

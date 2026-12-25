@@ -12,7 +12,7 @@ import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-da
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { brakWOdpowiedzi, odczytajOdpowiedzKorekta, type OdpowiedzKorekta, type PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
-import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu, type OdpowiedzOkres, type Pytanie, type PytanieOOkres } from '@/lib/ksiegowosc/pytania';
+import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzNoclegi, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu, type OdpowiedzOkres, type Pytanie, type PytanieOkresu } from '@/lib/ksiegowosc/pytania';
 import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 import { czytajWersjeProfilu, NAZWY_FORM, wersjaNa } from '@/lib/ksiegowosc/profil';
 import { KOLUMNY_SPISU, spisSchema, zWierszaSpisu, type SpisWejscie } from '@/lib/ksiegowosc/spis-z-natury';
@@ -269,8 +269,9 @@ const RODZAJE = {
   okres_uslugi: {
     odczytaj: odczytajOdpowiedzOkres,
     odmowa: (p: Pytanie, o: unknown): OdmowaOdpowiedzi =>
-      pozaOknem(o as OdpowiedzOkres, p.faktura, oknoPytania(p as PytanieOOkres)) ? { komunikat: KOMUNIKAT_POZA_OKNEM, pole: 'do' } : null,
+      pozaOknem(o as OdpowiedzOkres, p.faktura, oknoPytania(p as PytanieOkresu)) ? { komunikat: KOMUNIKAT_POZA_OKNEM, pole: 'do' } : null,
   },
+  noclegi: { odczytaj: odczytajOdpowiedzNoclegi, odmowa: (): OdmowaOdpowiedzi => null },
   korekta: { odczytaj: odczytajOdpowiedzKorekta, odmowa: (p: Pytanie, o: unknown): OdmowaOdpowiedzi => brakWOdpowiedzi(p as PytanieOKorekte, o as OdpowiedzKorekta) },
 };
 
@@ -279,7 +280,7 @@ const RODZAJE = {
  * na pytanie o okres nie, a członek i inna firma na żadne. Każdy z tych przypadków sprawdza na bazie `rls-odpowiedzi-ksiegowe`.
  */
 export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie): Promise<WynikWpisu> {
-  if (w.rodzaj !== 'okres_uslugi' && w.rodzaj !== 'korekta') return { success: false, error: NIE_MA_PYTANIA };
+  if (!(w.rodzaj === 'okres_uslugi' || w.rodzaj === 'noclegi' || w.rodzaj === 'korekta')) return { success: false, error: NIE_MA_PYTANIA };
   const rodzaj = RODZAJE[w.rodzaj];
   const odczytana = rodzaj.odczytaj(w.dotyczy, w.odpowiedz);
   if (!odczytana.ok) return { success: false, error: odczytana.komunikat, pole: odczytana.pole };
@@ -298,7 +299,7 @@ export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie):
   if (stan !== 'wlaczony') return { success: false, error: odmowaWylacznika(stan, kpir ? KPIR_NIEDOSTEPNA : NIEDOSTEPNE) };
   try {
     // Od miesiąca korekty zależy składka zdrowotna, więc o nią pytamy także firmę z biurem (Z-076).
-    if (w.rodzaj === 'okres_uslugi' && (await firmaMaBiuro(ctx.tenantId))) return { success: false, error: FIRMA_Z_BIUREM };
+    if (w.rodzaj !== 'korekta' && (await firmaMaBiuro(ctx.tenantId))) return { success: false, error: FIRMA_Z_BIUREM };
   } catch {
     return { success: false, error: BLAD_ZAPISU };
   }

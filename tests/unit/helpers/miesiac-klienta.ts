@@ -1,6 +1,8 @@
 import type { BiuroKontrolaJpkRow } from '@/lib/biuro/kontrola-jpk-zapis';
 import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
+import type { WyliczenieKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import type { PrzychodOdStycznia } from '@/lib/biuro/przychod-od-stycznia';
 import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
 /** Dane ekranu „Miesiąc klienta” za listopad 2026 do testów listy kontrolnej i wyjątków (Z-029). */
@@ -14,6 +16,11 @@ export const zapis = (o: Partial<BiuroMiesiacRow> = {}): BiuroMiesiacRow => ({
   id: id(900), biuro_id: id(901), tenant_id: id(1), miesiac: '2026-11-01', dokumenty_komplet_o: null, dokumenty_komplet_kto: null,
   sprawdzone_wyjatki: [], zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null, created_at: '2026-12-01T10:00:00Z', ...o,
 });
+
+/** Wynik modułu z przychodem od stycznia (Z-121), domyślnie znanym: w tych testach biuro prowadzi firmę cały rok. */
+export const zeStanemPrzychodu = (dane: DaneMiesiaca, przychodOdStycznia: PrzychodOdStycznia = { stan: 'znany' }): WyliczenieKlienta => (dane.ok ? { ...dane, przychodOdStycznia } : dane);
+/** Wiersz `biuro_klienci` firmy, którą biuro prowadzi od dawna. */
+export const powiazanie = (biuro_id: string, tenant_id = id(1), created_at = '2025-06-01T10:00:00Z') => ({ id: `powiazanie-${tenant_id}`, biuro_id, tenant_id, rodzaj: 'dzialalnosc', created_at });
 
 /** Zapisana kontrola JPK bez różnic: 3 z 3 zgodne. */
 export const kontrola = (o: Partial<BiuroKontrolaJpkRow> = {}): BiuroKontrolaJpkRow => ({
@@ -29,7 +36,7 @@ export const SKLADKI = [
 /** Ryczałt z przychodem od stycznia pod pierwszym progiem: przy innym składka zdrowotna klienta biura ma „brak” (Z-102). */
 export const WYNIK_RYCZALTU = { miesiac: '2026-11', profil: { forma: 'ryczalt' }, zdrowotna: { przychodNarastajacoGr: 3_000_000 } };
 export const wyliczenie = (pozycje: unknown[] = SKLADKI, wynik: unknown = WYNIK_RYCZALTU) =>
-  ({ ok: true, wynik, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [] }) as unknown as DaneMiesiaca;
+  zeStanemPrzychodu({ ok: true, wynik, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [] } as unknown as DaneMiesiaca);
 
 export const ok = <T>(dane: T) => ({ ok: true as const, dane });
 export const blad = (komunikat: string) => ({ ok: false as const, komunikat });

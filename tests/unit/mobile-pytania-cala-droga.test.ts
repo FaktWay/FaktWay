@@ -83,4 +83,28 @@ describe('pytanie w księdze i odpowiedź z telefonu', () => {
     expect((await odpowiedz({ ...PYTANIE, miesiac: '2026-11', odpowiedz: { okres: 'wystawienia' } })).status).toBe(201);
     expect((await ksiega('2026-10')).sumy?.at(-1)?.kwotaGr).toBe(8_000_00);
   });
+
+  it('Z-132: jedno pytanie o noclegi, odpowiedź „tak” i kwoty w miesiącach sprzedaży; zapis tylko z listy i tylko dla swojej firmy', async () => {
+    const nocleg = (nr: number, dzien: string) => faktura({ id: `ffffffff-0000-4000-8000-0000000001${nr}`, internal_number: `N/${nr}`, ksef_number: `ksef-${nr}`, issue_date: dzien, sale_date: dzien, recurring_invoice_id: null, recurring_period: null });
+    tabele.invoices = [nocleg(10, '2026-10-05'), nocleg(11, '2026-10-20'), nocleg(12, '2026-11-03')];
+    Object.assign(tabele.tax_profiles![0]!, { najem: true, stawka_domyslna: 850 });
+    const pytanie = { miesiac: '2026-10', rodzaj: 'noclegi', dotyczy: 'firma', dotyczyId: FIRMA, odpowiedz: { doby: 'tak' } as Record<string, string> };
+    expect((await ksiega('2026-10')).pytania).toMatchObject([{ rodzaj: 'noclegi', dotyczy: 'firma', dotyczyId: FIRMA, odpowiedz: null }]);
+
+    for (const zla of [{ odpowiedz: { doby: 'moze' } }, { odpowiedz: { okres: 'nie' } }, { dotyczy: 'faktura' }, { dotyczyId: FAKTURA }, { rodzaj: 'okres_uslugi', odpowiedz: { okres: 'nie' } }]) {
+      expect((await odpowiedz({ ...pytanie, ...zla })).status, JSON.stringify(zla)).toBe(422);
+    }
+    expect(rpc).not.toHaveBeenCalled();
+
+    expect((await odpowiedz(pytanie)).status).toBe(201);
+    expect(rpc).toHaveBeenCalledWith('odpowiedz_ksiegowa_zapisz', { p_firma: FIRMA, p_rodzaj: 'noclegi', p_dotyczy: 'firma', p_dotyczy_id: FIRMA, p_odpowiedz: { doby: 'tak' } });
+    // Kwot najmu klient nie widzi (Z-018), więc zamiast sumy są zdania o zasłoniętych wierszach, już bez pytania o okres.
+    const po = await ksiega('2026-10');
+    expect(po.braki.join()).not.toContain('nie wiadomo, za jaki okres');
+    expect(po.pytania).toMatchObject([{ rodzaj: 'noclegi', odpowiedz: { doby: 'tak' }, odpowiedzTekst: 'Tak, tylko pobyty na doby' }]);
+
+    // „Nie” zostawia pytania przy fakturach, a to o noclegi stoi za nimi.
+    expect((await odpowiedz({ ...pytanie, odpowiedz: { doby: 'nie' } })).status).toBe(201);
+    expect((await ksiega('2026-10')).pytania!.map((x) => x.rodzaj)).toEqual(['okres_uslugi', 'okres_uslugi', 'okres_uslugi', 'noclegi']);
+  });
 });
