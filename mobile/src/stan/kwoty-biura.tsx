@@ -29,8 +29,9 @@ export function useKwotyBiura(miesiac?: string): { widok: WidokKwot; odswiez: ()
  * Czy moduł księgowości firmy jest włączony; do odpowiedzi i po błędzie `false`. Kwoty biura od niego
  * nie zależą (mają własną flagę): mówi tylko, które wejścia nie skończą się zdaniem o wyłączonym module.
  */
-export function useModulKsiegowosci(): boolean {
-  return useTenMiesiac()?.dane?.wlaczona === true;
+export function useModulKsiegowosci(): { wlaczony: boolean; odswiez: () => Promise<void> } {
+  const ten = useTenMiesiac();
+  return { wlaczony: ten?.dane?.wlaczona === true, odswiez: async () => ten?.odswiez() };
 }
 
 /** Bramka ekranu VAT: sam odczyt, czy firma ma biuro. */

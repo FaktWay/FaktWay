@@ -18,7 +18,7 @@ import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
 import type { PodatekPoliczyBiuro, ZaplataKwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
 import { dataPelna, kwota } from '@/lib/format';
-import { miesiaceKwot, nadchodzaceBiura, podpisZaplaty, poOdmowieZaplaty, skladkaZWidoku, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
+import { miesiaceKwot, nadchodzaceBiura, podpisZaplaty, poOdmowieZaplaty, skladkaZWidoku, wiadomoscPrzelewu, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
 import { kiedyTermin } from '@/lib/status-faktury';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
@@ -37,6 +37,7 @@ type PropsEkranu = { widok: WidokBiura; odswiez: () => Promise<void>; miesiac: s
 export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkranu) {
   const pasek = useKoloryPaska(true);
   const { dzis } = useStanFaktur();
+  const modul = useModulKsiegowosci();
   const otwarty = 'miesiac' in widok ? widok.miesiac : miesiac;
 
   // Spółka nie ma tu kwot za żaden miesiąc, więc nie ma czego wybierać.
@@ -74,7 +75,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
   return (
     <>
       {menu}
-      <EkranListy gradient onOdswiez={odswiez}>
+      <EkranListy gradient onOdswiez={async () => void (await Promise.all([odswiez(), modul.odswiez()]))}>
         {widok.rodzaj === 'kwoty' ? (
           <>
             <NaglowekKwoty podpis={`Rozliczenie za ${nazwaMiesiaca(widok.miesiac)}`} wartosc={kwota(widok.sumaGr)} styl="title1" status={widok.status} statusKolor={widok.statusKolor} />
@@ -117,7 +118,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
           </>
         )}
         {widok.blad ? <Nota>{`Nie udało się odświeżyć: ${widok.blad}`}</Nota> : null}
-        <RejestryFirmyZBiurem miesiac={otwarty} vat={widok.rodzaj === 'kwoty' && widok.dawne} />
+        <RejestryFirmyZBiurem modul={modul.wlaczony} miesiac={otwarty} vat={widok.rodzaj === 'kwoty' && widok.dawne} />
       </EkranListy>
     </>
   );
@@ -209,9 +210,8 @@ export function NadchodzaceOdBiura({ widok, odswiez }: { widok: WidokBiura; odsw
  * Wejścia bez kwot podatku. Ekran VAT pokazuje kwotę do wpłaty z pominięciem biura, więc ma go tylko firma bez biura.
  * Przy wyłączonym module (pierwsi klienci biur) ewidencja i ustawienia podatkowe odmawiają, więc ich tu nie ma.
  */
-function RejestryFirmyZBiurem({ miesiac, vat }: { miesiac: string | undefined; vat: boolean }) {
+function RejestryFirmyZBiurem({ modul, miesiac, vat }: { modul: boolean; miesiac: string | undefined; vat: boolean }) {
   const router = useRouter();
-  const modul = useModulKsiegowosci();
   const params = miesiac ? { miesiac } : {};
   return (
     <Sekcja naglowek="Rejestry i pliki" stopka={modul ? 'Wpisy ręczne, spis z natury i ustawienia podatkowe prowadzisz na faktway.pl.' : undefined}>
@@ -329,7 +329,7 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
           tytul="Udostępnij dane przelewu"
           ikona="share-forward-line"
           wariant="drugorzedny"
-          onPress={() => void Share.share({ message: `${s.nazwa}: ${kwota(s.kwotaGr)}, termin ${dataPelna(s.termin)}. ${s.przelew}` })}
+          onPress={() => void Share.share({ message: wiadomoscPrzelewu(s) })}
         />
         {przycisk ? (
           <PrzyciskGlowny

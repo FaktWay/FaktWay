@@ -41,12 +41,18 @@ export default function EkranKsiegowosci() {
 /** Kwoty od biura (Z-036) albo, tylko gdy serwer powie, że firma nie ma biura, własne wyliczenie. */
 function KsiegowoscKonta({ konto }: { konto: KontoFirmy }) {
   const [miesiac, setMiesiac] = useState<string>();
+  // P_39 wpisane przy pozycji VAT (pełne złote, same cyfry), jak `?nadwyzka=` strony. Tutaj, żeby przetrwało nieudany odczyt biura.
+  const [nadwyzka, setNadwyzka] = useState<string>();
   const { widok, odswiez } = useKwotyBiura(miesiac);
   const { dane } = useStanFaktur();
   // Biuro mogło w tym czasie wysłać kwoty albo dopiero zacząć prowadzić firmę.
   useSwiezyPoPowrocie(() => void odswiez(), dane.bezSieci);
-  if (widok.rodzaj === 'bez-biura') return <EkranKsiegowosciZBazy konto={konto} miesiac={miesiac} setMiesiac={setMiesiac} odswiezBiuro={odswiez} />;
-  return <EkranKwotBiura widok={widok} odswiez={odswiez} miesiac={miesiac} onMiesiac={setMiesiac} />;
+  if (widok.rodzaj === 'bez-biura') return <EkranKsiegowosciZBazy konto={konto} miesiac={miesiac} setMiesiac={setMiesiac} nadwyzka={nadwyzka} setNadwyzka={setNadwyzka} odswiezBiuro={odswiez} />;
+  const zmienMiesiac = (m: string) => {
+    setNadwyzka(undefined);
+    setMiesiac(m);
+  };
+  return <EkranKwotBiura widok={widok} odswiez={odswiez} miesiac={miesiac} onMiesiac={zmienMiesiac} />;
 }
 
 /** Podpis stanu pozycji jak `StatusRozliczenia` strony, krótko. */
@@ -58,7 +64,7 @@ function stanPozycji(p: PozycjaRozliczeniaTelefonu): { tekst: string; kolor: 'su
   return { tekst: 'Niezatwierdzone', kolor: 'etykietaDrugorzedna' };
 }
 
-type PropsWyliczenia = { konto: KontoFirmy; miesiac: string | undefined; setMiesiac: (m: string) => void; odswiezBiuro: () => Promise<void> };
+type PropsWyliczenia = { konto: KontoFirmy; miesiac: string | undefined; setMiesiac: (m: string) => void; nadwyzka: string | undefined; setNadwyzka: (n: string | undefined) => void; odswiezBiuro: () => Promise<void> };
 
 /**
  * „Ten miesiąc” na prawdziwym koncie (M10b): wyliczenie strony z serwera,
@@ -68,12 +74,10 @@ type PropsWyliczenia = { konto: KontoFirmy; miesiac: string | undefined; setMies
  * strony, zatwierdzenie niesie tę samą kwotę), zapłaty spoza wyliczenia i ekran
  * VAT z plikiem JPK_V7M w aplikacji. KPiR, ewidencja i eksport otwierają stronę.
  */
-function EkranKsiegowosciZBazy({ konto, miesiac, setMiesiac, odswiezBiuro }: PropsWyliczenia) {
+function EkranKsiegowosciZBazy({ konto, miesiac, setMiesiac, nadwyzka, setNadwyzka, odswiezBiuro }: PropsWyliczenia) {
   const pasek = useKoloryPaska(true);
   const router = useRouter();
-  // P_39 wpisane przy pozycji VAT (pełne złote, same cyfry), jak `?nadwyzka=` strony.
-  const [nadwyzka, setNadwyzka] = useState<string>();
-  const [poleNadwyzki, setPoleNadwyzki] = useState('');
+  const [poleNadwyzki, setPoleNadwyzki] = useState(nadwyzka ?? '');
   const [bladNadwyzki, setBladNadwyzki] = useState<string>();
   const ten = useTenMiesiac(miesiac, nadwyzka);
   const [trwa, setTrwa] = useState(false);

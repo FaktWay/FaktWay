@@ -76,6 +76,11 @@ export async function firmaMaBiuro(tenantId: string): Promise<boolean> {
   return (await biuroFirmy(tenantId)) !== null;
 }
 
+/** Rodzaj firmy u jej biura albo `null` bez biura. Spółka nie ma w FaktWay kwot od biura. Błąd odczytu rzuca. */
+export async function rodzajFirmyUBiura(tenantId: string): Promise<BiuroKlientRow['rodzaj'] | null> {
+  return (await powiazanie(tenantId, 'rodzaj'))?.rodzaj ?? null;
+}
+
 /** `VAT_Z_FAKTUR_PRZY_BIURZE` albo `null` w firmie bez biura. Kwoty z faktur nie zależą od biura, więc błąd odczytu ich nie zabiera: idzie do Sentry. */
 export async function zdanieOVatZFaktur(tenantId: string): Promise<string | null> {
   try {

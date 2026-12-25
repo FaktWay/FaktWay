@@ -14,7 +14,7 @@ import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
-import { firmaMaBiuro } from '@/lib/biuro/widok-kwot';
+import { rodzajFirmyUBiura } from '@/lib/biuro/widok-kwot';
 import { mikrorachunekZNip } from '@/lib/ksiegowosc/mikrorachunek';
 import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
@@ -27,6 +27,7 @@ import {
   propozycjaZaplaty,
   TAX_LOAD_FAILED,
   type KontaPodatkowe,
+  type KwotyOdBiura,
   type PrzelewyPodatkoweEkranu,
   type RozliczenieZaplaty,
 } from './podatki';
@@ -103,9 +104,10 @@ export async function czytajRozliczeniaZaplat(client: SupabaseClient, tenantId: 
 }
 
 /** Zależy od tego tylko tekst przy przelewie, więc błąd odczytu (`null`) nie zabiera sekcji. */
-async function czyKwotyPodajeBiuro(tenantId: string): Promise<boolean | null> {
+async function czyKwotyPodajeBiuro(tenantId: string): Promise<KwotyOdBiura> {
   try {
-    return await firmaMaBiuro(tenantId);
+    const rodzaj = await rodzajFirmyUBiura(tenantId);
+    return rodzaj === 'spolka' ? 'spolka' : rodzaj !== null;
   } catch (error) {
     Sentry.captureException(error, { tags: { area: 'bank.zaplaty-podatkow' }, extra: { tenantId, krok: 'biuro-firmy' } });
     return null;

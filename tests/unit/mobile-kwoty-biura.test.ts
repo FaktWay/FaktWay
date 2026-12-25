@@ -1,7 +1,7 @@
 /**
  * „Do zapłaty” z kwotami od biura w aplikacji (Z-036): decyzje ekranu z odpowiedzi
- * `GET /biuro/kwoty`. Podłączenie ekranów wchodzi
- * osobnym PR i ma własny test. Przed zmianą firma z biurem widziała tu własne wyliczenie aplikacji.
+ * `GET /biuro/kwoty`. Podłączenie ekranów sprawdza
+ * `mobile-kwoty-biura-ekrany.test.ts`. Przed zmianą firma z biurem widziała tu własne wyliczenie aplikacji.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,6 +19,7 @@ import {
   poprzedniMiesiac,
   sciezkaKwot,
   skladkaZWidoku,
+  wiadomoscPrzelewu,
   widokKwot,
   zeZmienionaZaplata,
   type KwotyMiesiaca,
@@ -124,6 +125,10 @@ describe('kwota zmieniona po zapłacie', () => {
     expect(s.zmiana?.poprzednia.replace(/\s/g, ' ')).toBe('Poprzednia: 1500,00 zł, zapłacona 12 grudnia 2026');
     expect(s.zmiana?.zdanie).toBe('Biuro zmieniło tę kwotę. O dopłatę albo zwrot zapytaj biuro.');
     expect(k.sumaGr).toBe(nowaGr + 49_835);
+    // Kto dostanie dane przelewu, nie zapłaci całej nowej kwoty drugi raz bez pytania.
+    const wiadomosc = wiadomoscPrzelewu(s);
+    for (const zdanie of [s.zmiana!.poprzednia, s.zmiana!.zdanie, s.przelew]) expect(wiadomosc).toContain(zdanie);
+    expect(wiadomoscPrzelewu(k.skladki[1]!)).not.toContain('Poprzednia');
     // Cała nowa kwota nie stoi pod „do zapłaty” ani „termin minął”, także po terminie.
     for (const dzis of [DZIS, '2026-12-28']) {
       const w = kwoty(wyslane([zus({ kwotaGr: nowaGr, poprzednia }), zdrowotna()]), dzis);

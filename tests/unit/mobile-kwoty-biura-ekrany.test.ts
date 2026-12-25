@@ -6,9 +6,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { kluczOdczytu, numerOdpowiedzi, pobierzOdczyt, wpisOdczytu, zmienOdczyt } from '../../mobile/src/lib/odczyty';
+import { kluczOdczytu, numerOdpowiedzi, oznaczNieaktualne, pobierzOdczyt, wpiszOdczyt, wpisOdczytu, zmienOdczyt } from '../../mobile/src/lib/odczyty';
 
 const plik = (sciezka: string) => readFileSync(join(__dirname, '../../mobile/src', sciezka), 'utf8');
 const INDEX = plik('app/(zakladki)/ksiegowosc/index.tsx');
@@ -32,6 +32,8 @@ describe('własne wyliczenie', () => {
     expect(INDEX).toContain("? 'Kwot nie pokazujemy'");
     expect(INDEX).toContain('naglowek={`Kwot za ${nazwaMiesiaca(d.miesiac)} nie pokazujemy`}');
     expect(INDEX).not.toMatch(/Kwot.*nie liczymy/);
+    // Wpisana nadwyżka VAT jest nad bramką, więc nie ginie, gdy odczyt biura raz się nie uda.
+    expect(INDEX.indexOf('const [nadwyzka, setNadwyzka]')).toBeLessThan(INDEX.indexOf('function EkranKsiegowosciZBazy'));
     // Ekran biura nie zna własnego wyliczenia.
     expect(KOMPONENT).not.toMatch(/useTenMiesiac|ksiegowosc\/zatwierdz|nadwyzka/i);
   });
@@ -64,7 +66,8 @@ describe('wyłączony moduł księgowości', () => {
 
   it('moduł decyduje tylko o wejściach, które bez niego odmawiają, a nie o kwotach', () => {
     expect(KOMPONENT.match(/useModulKsiegowosci\(\)/g)).toHaveLength(1);
-    expect(KOMPONENT.indexOf('useModulKsiegowosci()')).toBeGreaterThan(KOMPONENT.indexOf('function RejestryFirmyZBiurem'));
+    expect(KOMPONENT.match(/modul\.wlaczony/g)).toHaveLength(1);
+    expect(KOMPONENT).toContain('<RejestryFirmyZBiurem modul={modul.wlaczony} ');
     for (const tytul of ['Ewidencja i księga', 'Ustawienia podatkowe']) expect(KOMPONENT).toContain(`{modul ? <Wiersz tytul="${tytul}"`);
   });
 });
@@ -95,6 +98,8 @@ describe('odświeżanie', () => {
   it('zakładka pyta o biuro po powrocie i przy pociągnięciu w dół, także na własnym wyliczeniu', () => {
     expect(INDEX).toContain('useSwiezyPoPowrocie(() => void odswiez(), dane.bezSieci);');
     expect(INDEX).toContain('Promise.all([ten.odswiez(), odswiezBiuro()])');
+    // Po nieudanym odczycie modułu pociągnięcie przywraca „Ewidencję i księgę”.
+    expect(KOMPONENT).toContain('Promise.all([odswiez(), modul.odswiez()])');
   });
 
   it('arkusz z linku przy zimnym starcie zapamiętuje firmę, gdy ją pozna', () => {
@@ -106,7 +111,7 @@ describe('świeża odpowiedź (`swiezy` w useOdczyt)', () => {
   it('liczy się odpowiedź i odmowa serwera po otwarciu ekranu, a nie zapis w telefonie ani żądanie, które nie wyszło', async () => {
     const co = { konto: 'k', firma: 'f', sciezka: 'biuro/kwoty' };
     const numer = () => wpisOdczytu(kluczOdczytu(co.konto, co.firma, co.sciezka)).odebrano ?? 0;
-    await pobierzOdczyt(co, async () => ({ ok: true, dane: { biuro: null } }));
+    await pobierzOdczyt(co, async () => ({ ok: true, status: 200, dane: { biuro: null } }));
     const otwarto = numerOdpowiedzi();
     expect(numer()).toBe(otwarto);
 
@@ -116,5 +121,22 @@ describe('świeża odpowiedź (`swiezy` w useOdczyt)', () => {
 
     await pobierzOdczyt(co, async () => ({ ok: false, blad: { rodzaj: 'odmowa', status: 403, komunikat: 'Brak prawa.' } }));
     expect(numer()).toBeGreaterThan(otwarto);
+  });
+});
+
+describe('409 w trakcie wolnego odczytu', () => {
+  it('odświeżenie czeka na trwające pytanie i kończy się z nowymi kwotami, a nie ze starymi', async () => {
+    const co = { konto: 'k2', firma: 'f', sciezka: 'biuro/kwoty' };
+    const gotowe: ((dane: string) => void)[] = [];
+    const zapytaj = () => new Promise<{ ok: true; status: number; dane: unknown }>((r) => gotowe.push((dane) => r({ ok: true, status: 200, dane })));
+    const pierwsze = pobierzOdczyt(co, zapytaj);
+    oznaczNieaktualne(co.konto, co.firma, () => true);
+    const drugie = pobierzOdczyt(co, zapytaj).then(() => wpisOdczytu(kluczOdczytu(co.konto, co.firma, co.sciezka)).dane);
+    wpiszOdczyt(co.konto, co.firma, co.sciezka, 'stare');
+    gotowe[0]!('stare');
+    await vi.waitFor(() => expect(gotowe).toHaveLength(2));
+    gotowe[1]!('nowe');
+    expect(await drugie).toBe('nowe');
+    await pierwsze;
   });
 });

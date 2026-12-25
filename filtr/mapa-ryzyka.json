@@ -1001,6 +1001,7 @@
         "mobile/src/lib/api/kontrakt-kwoty-biura.ts",
         "mobile/src/lib/kwoty-biura.ts",
         "mobile/src/stan/kwoty-biura.tsx",
+        "mobile/src/{stan/odczyt.tsx,lib/odczyty.ts}",
         "mobile/src/komponenty/kwoty-biura.tsx",
         "mobile/src/lib/api/kontrakt-pulpit.ts",
         "mobile/src/lib/pulpit.ts",

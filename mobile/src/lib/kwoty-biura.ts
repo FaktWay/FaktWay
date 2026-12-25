@@ -1,6 +1,6 @@
 /**
  * „Do zapłaty” w firmie z biurem (Z-036): z odpowiedzi `GET /biuro/kwoty` robi to,
- * co rysują ekrany „Ten miesiąc”, przelew i Pulpit (podłącza je osobny PR). Kwoty, terminy i nazwy przepisuje
+ * co rysują ekrany „Ten miesiąc”, przelew i Pulpit. Kwoty, terminy i nazwy przepisuje
  * z serwera; sam liczy tylko sumę niezapłaconych. Różnicy po zmianie zapłaconej kwoty
  * nie liczy nigdzie: o dopłatę albo zwrot klient pyta biuro.
  *
@@ -272,6 +272,10 @@ export function nadchodzaceBiura(widok: Extract<WidokKwot, { rodzaj: 'spolka' | 
 
 /** Status w arkuszu i podpis wiersza: „Zapłacone 18 gru” albo nic. */
 export const podpisZaplaty = (s: Skladka) => (s.zaplacono ? `Zapłacone ${dataKrotka(s.zaplacono)}` : undefined);
+
+/** Treść „Udostępnij dane przelewu”: kto robi przelew, widzi też, że poprzednią kwotę już zapłacono. */
+export const wiadomoscPrzelewu = (s: Skladka) =>
+  [`${s.nazwa}: ${kwota(s.kwotaGr)}, termin ${dataPelna(s.termin)}.`, s.zmiana ? `${s.zmiana.poprzednia}. ${s.zmiana.zdanie}` : null, s.przelew].filter(Boolean).join(' ');
 
 /** Zapisana zapłata od razu na ekranie; dzień z telefonu zaraz zastąpi odpowiedź serwera. */
 export function zeZmienionaZaplata(d: KwotyBiuraOdpowiedz, id: string, zaplaconoO: string | null): KwotyBiuraOdpowiedz {
