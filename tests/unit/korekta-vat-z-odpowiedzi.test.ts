@@ -113,4 +113,15 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
     expect(await luty('nowa_okolicznosc', 'blad_rachunkowy', -100, {}, { vat: false })).toMatchObject({ spor: null, ile: 1 });
     expect(await luty('nowa_okolicznosc', null)).toMatchObject({ spor: null, plik: true, ile: 1 });
   });
+
+  it('miesiąc VAT poprawianej faktury inny niż miesiąc jej sprzedaży też jest zatrzymany', async () => {
+    const plik = async (miesiac: string, pierwotna: Record<string, unknown>, odpowiedz = 'blad_w_dniu_sprzedazy') => (await luty('nowa_okolicznosc', odpowiedz, 100, {}, { miesiac, pierwotna })).spor !== null;
+    // Zaliczka idzie do miesiąca wystawienia (`okres-vat.ts`), choć dzień sprzedaży ma z grudnia.
+    const zaliczka = { invoice_kind: 'advance', issue_date: '2027-01-10', sale_date: '2026-12-15' };
+    expect([await plik('2026-11', zaliczka), await plik('2026-12', zaliczka), await plik('2027-01', zaliczka), await plik('2027-02', zaliczka)]).toEqual([false, true, true, true]);
+    expect(await plik('2027-01', zaliczka, 'nowa_okolicznosc')).toBe(false);
+    // Faktura przed dostawą: miesiąca program nie rozstrzyga, więc spór dotyczy obu.
+    const przedDostawa = { issue_date: '2026-12-20', sale_date: '2027-01-15' };
+    expect([await plik('2026-12', przedDostawa), await plik('2027-01', przedDostawa)]).toEqual([true, true]);
+  });
 });

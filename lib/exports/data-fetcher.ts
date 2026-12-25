@@ -486,6 +486,9 @@ async function assertNoDisputedCorrections(
       // Poprawiana faktura jest nieznana albo sama jest korektą: dnia sprzedaży nie znamy.
       const parent = row.parent_invoice_id ? parents.get(row.parent_invoice_id) : undefined;
       const sprzedaz = parent && !isCorrectionRow(parent) ? (parent.sale_date ?? parent.issue_date) : null;
+      // Miesiąc VAT poprawianej faktury nie zawsze jest miesiącem sprzedaży (np. zaliczka, faktura przed dostawą): rozstrzyga ta sama
+      // funkcja, która przydziela faktury do pliku.
+      if (parent && wierszWOkresieVat(parent, periodStart, periodEnd)) return true;
       return miesiaceSporu({ dataWystawienia: row.issue_date, sprzedaz }, answers.get(row.id)!, from).some((m) => m >= from && m <= to);
     })
     .sort((a, b) => a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id))[0];

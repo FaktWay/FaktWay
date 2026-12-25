@@ -138,6 +138,12 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     expect([w.ok, kurs.mock.calls.length]).toEqual([true, 0]);
   });
 
+  it('odpowiedź zapisana bez przyczyny to brak odpowiedzi, a nie spór, tak samo jak w VAT', async () => {
+    // Na korekcie nie ma przyczyny, więc atrapa niczego do odpowiedzi nie dopisuje.
+    const b: Baza = { ...dane(null, null), odpowiedzi: [odp('kor-1')] };
+    expect(await miesiace(b)).toEqual([[10_000, -1_000, 3_000], [10_000, -1_000, 3_000]]);
+  });
+
   it('korekta z następnego roku: brak stoi też w miesiącu sprzedaży, w obu księgach, a pozostałe miesiące mają kwotę', async () => {
     const b: Baza = {
       faktury: [faktura('fv-1', '2026-12-15', 10_000), faktura('fv-2', '2026-11-05', 3_000), korekta('kor-1', '2027-02-10', -1_000, 'fv-1', 'nowa_okolicznosc')],
