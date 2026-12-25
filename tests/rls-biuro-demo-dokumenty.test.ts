@@ -27,7 +27,7 @@ import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
 import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
-import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
+import { dokumentyEkranu, klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
 
 /** Z-026 na prawdziwej bazie: dokumenty, pytania i stany miesiąca biura demo. Treść bez bazy: tests/unit/biuro-demo-dokumenty.test.ts. */
 
@@ -469,7 +469,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
         const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, TERAZ);
         if (!wynik.ok) throw new Error(`${f.nazwa}: ${wynik.powod}`);
         expect(przeszkody(wynik.dane, TERAZ), f.nazwa).toEqual([]);
-        expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane)), f.nazwa).toEqual({ ok: true, wersja: 1 });
+        expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane), dokumentyEkranu(wynik.dane)), f.nazwa).toEqual({ ok: true, wersja: 1 });
       }
       expect(await policz(MIESIAC)).toEqual({ 'dzialalnosc/do_wyslania': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3 });
     } finally {

@@ -648,7 +648,11 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
   /** Akcja wywołana wprost, z pominięciem ekranu. */
   const zatwierdz = async (o: Record<string, unknown> & { miesiac?: string } = {}) =>
     zatwierdzMiesiacAction({ tenantId: T, miesiac: '2026-11', skrot: await skrotEkranu(o.miesiac), odpowiedzi: NIE, ...o } as Parameters<typeof zatwierdzMiesiacAction>[0]);
-  const zapisaneKwoty = () => m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac').map(([, argumenty]) => argumenty as Row);
+  const zapisaneKwoty = () => m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_z_dokumentami').map(([, argumenty]) => {
+    // Listę dokumentów sprawdza osobny test niżej.
+    const { p_dokumenty: _dokumenty, ...kwoty } = argumenty as Row;
+    return kwoty;
+  });
   const sekcjaZatwierdzenia = () => sekcja('Zatwierdzenie miesiąca')!;
   const zaznacz = async (odpowiedz: 'Tak' | 'Nie', ktore = 0) => {
     const grupa = sekcjaZatwierdzenia().querySelectorAll('[role="radiogroup"]')[ktore]!;
@@ -677,6 +681,32 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     expect(m.blad).not.toHaveBeenCalled();
     expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
     expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
+  });
+
+  describe('dokumenty z ekranu (Z-149)', () => {
+    const faktura = (n: number, o: Row = {}) => korekta({ id: id(n), invoice_kind: 'regular', invoice_type: 'VAT', net_total: '1000.00', ...o });
+
+    it('razem z kwotami zapisuje się lista kosztów i przyjętych faktur miesiąca, a z innego miesiąca nic', async () => {
+      const euro = koszt(11, { is_reviewed: true, source: 'ocr', gross_amount: '50.00', ocr_extracted_data: { currency: 'EUR' } });
+      ustawBaze({ tabele: gotowy({
+        expenses: [koszt(10, { is_reviewed: true }), euro, koszt(12, { is_reviewed: true, issue_date: '2026-10-31' })],
+        invoices: [faktura(63), faktura(64, { currency: 'EUR' }), faktura(65, { issue_date: '2026-10-31' })],
+      }) });
+      expect(await zatwierdz()).toEqual({ success: true });
+      const [, argumenty] = m.zapisz.mock.calls.find(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_z_dokumentami')!;
+      expect((argumenty as Row).p_dokumenty).toEqual({
+        koszty: [{ id: id(10), kwota_gr: 12_300, waluta: 'PLN' }, { id: id(11), kwota_gr: 5_000, waluta: 'EUR' }],
+        sprzedaz: [{ id: id(63), kwota_gr: 100_000 }, { id: id(64), kwota_gr: null }],
+      });
+    });
+
+    it('inna faktura na tę samą kwotę po otwarciu strony zatrzymuje zatwierdzenie, bo lista byłaby inna niż na ekranie', async () => {
+      ustawBaze({ tabele: gotowy({ invoices: [faktura(63)] }) });
+      const skrot = await skrotEkranu();
+      ustawBaze({ tabele: gotowy({ invoices: [faktura(64)] }) });
+      expect(await zatwierdz({ skrot })).toEqual({ success: false, error: ZMIANA });
+      expect(zapisaneKwoty()).toEqual([]);
+    });
   });
 
   it('kwota podmieniona w żądaniu nie ma wpływu na zapis', async () => {

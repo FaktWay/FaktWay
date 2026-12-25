@@ -62,7 +62,7 @@ export function kwotyDoZapisu(dane: Skladki): KwotaDoZatwierdzenia[] {
 
 /**
  * Skrót kwot i dokumentów miesiąca, które widać na ekranie: składki programu i biura, koszty i sprzedaż. `null`, gdy
- * którejś części nie odczytano albo to spółka. Banku, pytań i sprawdzonych wyjątków w nim nie ma:
+ * którejś części nie odczytano albo to spółka. Żyje tylko od otwarcia strony do kliknięcia i nigdzie się nie zapisuje. Banku, pytań i sprawdzonych wyjątków w nim nie ma:
  * nie zmieniają kwot, a `przeszkody` czytają je przy zapisie jeszcze raz.
  */
 export function skrotMiesiaca(dane: DaneKlienta): string | null {
@@ -71,7 +71,7 @@ export function skrotMiesiaca(dane: DaneKlienta): string | null {
   const wejscia = wyliczenie.dane.ok ? wyliczenie.dane.pozycje.flatMap((p) => (p.ok && p.rodzaj in NAZWY_SKLADEK ? [[p.rodzaj, p.wejsciaHash]] : [])) : [];
   // Bez osoby i czasu wpisu: ta sama kwota wpisana jeszcze raz to nie zmiana.
   const skladki = skladkiZBiurem(dane).map(({ program, biuro }) => ({ program, biuroGr: biuro?.kwotaGr ?? null }));
-  return skrot(stabilnyJson({ miesiac, skladki, wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
+  return skrot(stabilnyJson({ miesiac, skladki, wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, faktury: sprzedaz.dane.faktury, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
 }
 
 // ─── Przeszkody ─────────────────────────────────────────────────
