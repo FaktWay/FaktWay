@@ -38,7 +38,8 @@ import { formatWarsawDateTime } from '@/lib/format/warsaw-date';
  */
 
 const TITLE = 'Akceptacja księgowej';
-export const NAJPIERW_OPIS = 'Najpierw zapisz opis kosztu w formularzu wyżej. Potem możesz zaakceptować koszt tutaj.';
+/** Zapis poza KPiR przy walucie bez kursu zostawia koszt do opisania (`lib/expenses/review.ts`), więc zdanie mówi o stanie kosztu, a nie o samym zapisie. */
+export const NAJPIERW_OPIS = 'Najpierw zapisz opis kosztu w formularzu wyżej. „Zaakceptuj koszt” pojawi się tutaj, gdy koszt nie będzie już do opisania.';
 const DESCRIPTION = 'Informacja od księgowej, czy koszt jest gotowy do ksiąg. Akceptacja nie zmienia KPiR ani VAT.';
 
 export function ExpenseAcceptancePanel({
