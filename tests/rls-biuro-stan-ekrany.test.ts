@@ -9,8 +9,8 @@ import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import { kwotyDoZapisu } from '@/lib/biuro/zatwierdzenie';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
-import { FIRMY_DEMO, KONTO_EMAIL } from '@/scripts/demo/biuro-demo-dane';
-import { stanDocelowy } from '@/scripts/demo/biuro-demo-dokumenty';
+import { FIRMY_DEMO, KONTO_EMAIL } from '@/lib/demo/biuro/dane';
+import { stanDocelowy } from '@/lib/demo/biuro/dokumenty';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 import { klientFirmyZSesji } from './helpers/stany-biura';

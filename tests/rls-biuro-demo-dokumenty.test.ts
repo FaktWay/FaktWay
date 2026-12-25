@@ -17,8 +17,8 @@ import {
 import { runKsefHistorySync } from '@/lib/jobs/runners/ksef-history-sync';
 import { runUpoRetryStale } from '@/lib/jobs/runners/upo-retry-stale';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
-import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
-import { KWOTA_BIURA_GR, NR_Z_KWOTA_BIURA, numerKsef, stanDocelowy } from '@/scripts/demo/biuro-demo-dokumenty';
+import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/lib/demo/biuro/dane';
+import { KWOTA_BIURA_GR, NR_Z_KWOTA_BIURA, numerKsef, stanDocelowy } from '@/lib/demo/biuro/dokumenty';
 
 import { shiftMonth } from '@/lib/expenses/month';
 import { terminDla } from '@/lib/ksiegowosc/kalendarz';

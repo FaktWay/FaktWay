@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
-import { FIRMY_DEMO, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
+import { FIRMY_DEMO, PREFIKS_NIP } from '@/lib/demo/biuro/dane';
 import { kluczLogo } from '@/scripts/demo/biuro-demo';
 import { odmowNaProdukcji } from '@/scripts/demo/straznik-produkcji';
 

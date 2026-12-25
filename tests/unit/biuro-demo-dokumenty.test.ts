@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import { brakujace } from '@/lib/ksiegowosc/parametry';
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
-import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
+import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP } from '@/lib/demo/biuro/dane';
 import {
   dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, stanDocelowy, type DokumentyFirmy,
-} from '@/scripts/demo/biuro-demo-dokumenty';
-import { PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
+} from '@/lib/demo/biuro/dokumenty';
+import { PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 /** Z-026: treść dokumentów demo bez bazy. Zapis i stany z bazy: tests/rls-biuro-demo-dokumenty.test.ts. */
 

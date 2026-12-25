@@ -1,6 +1,6 @@
 /**
  * Dokumenty biura demo (Z-026): faktury, koszty i stany miesiąca 60 firm, a przy
- * jednej działalności także wpłaty z wyciągu (Z-038). Pytania: `biuro-demo-pytania.ts`.
+ * jednej działalności także wpłaty z wyciągu (Z-038). Pytania: `pytania.ts`.
  *
  * Treść to czysta funkcja firmy i miesiąca (`dokumentyFirmy`): kwoty, liczby
  * i dni losuje stałe ziarno z numeru firmy, a miesiąc tylko przesuwa daty.
@@ -15,18 +15,18 @@ import { createHash } from 'node:crypto';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import type { RodzajKwoty } from '../../lib/biuro/kwoty-zapis';
-import { domyslnyMiesiacBiura, type StanKlienta } from '../../lib/biuro/stan-miesiaca';
-import { shiftMonth } from '../../lib/expenses/month';
-import { requireConfiguredKsefEnvironment } from '../../lib/ksef/claim-environment';
-import { brakujace, parametryRoku } from '../../lib/ksiegowosc/parametry';
-import { zWiersza } from '../../lib/ksiegowosc/profil';
-import { skladkiSpoleczne } from '../../lib/ksiegowosc/zus';
-import type { InvoiceAnnotations } from '../../types/invoice';
-import type { KsefEnvironment } from '../../types/ksef';
+import type { RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
+import { domyslnyMiesiacBiura, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
+import { shiftMonth } from '@/lib/expenses/month';
+import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { zWiersza } from '@/lib/ksiegowosc/profil';
+import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
+import type { InvoiceAnnotations } from '@/types/invoice';
+import type { KsefEnvironment } from '@/types/ksef';
 
-import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK, PROFIL_OD, pulaNip } from './biuro-demo-dane';
-import { PYTANIA_FIRM, zadajPytania, type PytanieDemo } from './biuro-demo-pytania';
+import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK, PROFIL_OD, pulaNip } from './dane';
+import { PYTANIA_FIRM, zadajPytania, type PytanieDemo } from './pytania';
 
 export const MIESIAC_DOMYSLNY = '2026-11';
 /** Tyle miesięcy przed miesiącem demo ma mniejszą historię. */

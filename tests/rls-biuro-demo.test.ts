@@ -7,8 +7,9 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-import { uruchom, usunBiuroDemo, zalozBiuroDemo } from '@/scripts/demo/biuro-demo';
-import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
+import { zalozBiuroDemo } from '@/lib/demo/biuro/zalozenie';
+import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
+import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/lib/demo/biuro/dane';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
