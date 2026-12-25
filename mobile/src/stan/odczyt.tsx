@@ -14,9 +14,9 @@
  * Na danych przykładowych `useOdczyt` zwraca `null`: ekran pokazuje wtedy swoją
  * wersję przykładową. Czyszczenie przy końcu sesji: `stan/czyszczenie.ts`.
  */
-import { useEffect, useEffectEvent, useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react';
 
-import { kluczOdczytu, pobierzOdczyt, subskrybujOdczyty, wpisOdczytu } from '@/lib/odczyty';
+import { kluczOdczytu, numerOdpowiedzi, pobierzOdczyt, subskrybujOdczyty, wpisOdczytu } from '@/lib/odczyty';
 import { useKontoFirmy } from '@/stan/dane';
 
 export { oznaczNieaktualne, wpiszOdczyt } from '@/lib/odczyty';
@@ -26,6 +26,8 @@ export type StanOdczytu<T> = {
   dane?: T;
   /** Zdanie dla klienta, gdy ostatnie pytanie się nie udało (przy starych danych też). */
   blad?: string;
+  /** Odpowiedź (także odmowa) przyszła już po otwarciu tego ekranu, a nie z poprzedniego. */
+  swiezy?: boolean;
   odswiez: () => Promise<void>;
 };
 
@@ -39,6 +41,7 @@ export function useOdczyt<T>(sciezka: string | null): StanOdczytu<T> | null {
   const firma = k?.firma?.id;
   const konto = k?.konto?.konto.id;
   const klucz = konto && firma && sciezka !== null ? kluczOdczytu(konto, firma, sciezka) : undefined;
+  const [otwarto] = useState(numerOdpowiedzi);
   const wpis = useSyncExternalStore(subskrybujOdczyty, () => wpisOdczytu(klucz));
 
   const pobierz = async (): Promise<void> => {
@@ -56,6 +59,7 @@ export function useOdczyt<T>(sciezka: string | null): StanOdczytu<T> | null {
     stan: wpis.stan,
     dane: wpis.dane as T | undefined,
     blad: wpis.blad,
+    swiezy: (wpis.odebrano ?? 0) > otwarto,
     odswiez: pobierz,
   };
 }

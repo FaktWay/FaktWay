@@ -8,6 +8,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { KartaWyniku } from '@/komponenty/karta-wyniku';
 import { KartyTerminow } from '@/komponenty/karty-terminow';
+import { NadchodzaceOdBiura } from '@/komponenty/kwoty-biura';
 import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { PasekMarki } from '@/komponenty/pasek-marki';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
@@ -22,6 +23,7 @@ import { brakTerminow, inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTermi
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur, type Stan } from '@/stan/faktury';
 import { useTenMiesiac } from '@/stan/ksiegowosc';
+import { useKwotyBiura } from '@/stan/kwoty-biura';
 import { useOdczyt, type StanOdczytu } from '@/stan/odczyt';
 import { usePytania } from '@/stan/pytania';
 import { useSwiezyPoPowrocie } from '@/stan/swiezy';
@@ -44,6 +46,8 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   // Magazyny odczytów mają w kluczu konto i firmę (`kluczOdczytu`), więc po zmianie firmy nie widać kwot poprzedniej.
   const pulpit = useOdczyt<PulpitOdpowiedz>('pulpit');
   const ten = useTenMiesiac();
+  // Kwoty od biura mają pierwszeństwo: własne terminy tylko, gdy serwer powie, że firma nie ma biura (Z-036).
+  const kwotyBiura = useKwotyBiura();
   // Czy firmę prowadzi biuro, ma znaczenie tylko, gdy nie ma żadnej kwoty do zapłaty.
   const biuro = useOdczyt<BiuroOdpowiedz>(brakTerminow(ten?.dane) === null ? null : 'biuro');
   const pytania = usePytania();
@@ -54,12 +58,13 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
     void pulpit?.odswiez();
     void ten?.odswiez();
     void biuro?.odswiez();
+    void kwotyBiura.odswiez();
   }, dane.bezSieci);
   // Pytania od biura przy każdym powrocie: powiadomień jeszcze nie ma (Z-049), więc klient dowiaduje się o nich tutaj.
   useSwiezyPoPowrocie(() => void pytania.odswiez(), dane.bezSieci, 0);
 
   const odswiez = async () => {
-    await Promise.all([pulpit?.odswiez(), ten?.odswiez(), biuro?.odswiez(), pytania.odswiez(), dane.odswiez()]);
+    await Promise.all([pulpit?.odswiez(), ten?.odswiez(), biuro?.odswiez(), kwotyBiura.odswiez(), pytania.odswiez(), dane.odswiez()]);
   };
 
   const pasek = (
@@ -99,7 +104,9 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
 
         <DoPrzejrzenia koszty={koszty} dane={dane} wierszPytan={<WierszPytan pytania={pytania} bezSieci={dane.bezSieci} />} />
 
-        {terminy.length > 0 ? (
+        {kwotyBiura.widok.rodzaj !== 'bez-biura' ? (
+          <NadchodzaceOdBiura widok={kwotyBiura.widok} odswiez={kwotyBiura.odswiez} />
+        ) : terminy.length > 0 ? (
           <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} stopka={stopkaTerminow(reszta, nieOdswiezono(bladTerminow))} bezKarty>
             <KartyTerminow
               dzis={dzis}
