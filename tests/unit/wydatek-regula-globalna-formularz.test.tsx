@@ -24,7 +24,7 @@ vi.mock('@/app/actions/expenses', () => ({
 
 import { ExpenseEditForm } from '@/components/expenses/expense-edit-form';
 import type { ExpenseRow } from '@/components/expenses/expenses-list';
-import { CATEGORIZATION_METHODS, isAutoCategorized } from '@/lib/categorization/methods';
+import { CATEGORIZATION_METHODS, isAutoCategorized, nazwaMetody } from '@/lib/categorization/methods';
 
 type Method = ExpenseRow['categorization_method'];
 
@@ -83,6 +83,30 @@ describe('formularz kosztu: kategoria z reguły globalnej', () => {
 
     expect(markup).toMatch(/Pewność: 74%\s*</);
     for (const nazwa of [...CATEGORIZATION_METHODS, 'metoda']) expect(markup).not.toContain(nazwa);
+  });
+
+  // Z-148: osiem wartości enum z 00034 i 00242.
+  const NAZWY: Record<(typeof CATEGORIZATION_METHODS)[number], string> = {
+    rule_nip: 'reguła po NIP',
+    rule_keyword: 'reguła po nazwie',
+    rule_global_nip: 'wspólna reguła FaktWay po NIP',
+    rule_global_keyword: 'wspólna reguła FaktWay po nazwie',
+    learned: 'reguła zapisana w tej firmie',
+    ml_heuristic: 'podpowiedź po słowach z dokumentu',
+    ai_claude: 'podpowiedź AI',
+    manual: 'bez reguły i podpowiedzi',
+  };
+  it.each(CATEGORIZATION_METHODS)('metoda %s ma polską nazwę, a ramka ją pokazuje', (method) => {
+    expect(nazwaMetody(method)).toBe(NAZWY[method]);
+    const markup = html(<ExpenseEditForm expense={expense(method)} photoUrl={null} ksefCurrency={null} />);
+    expect(markup.includes(`Skąd kategoria: ${NAZWY[method]}<`)).toBe(isAutoCategorized(method));
+  });
+
+  it.each(['nowa_metoda', 'toString', '', null, undefined])('nieznana wartość %s nie pokazuje niczego z bazy', (method) => {
+    expect(nazwaMetody(method)).toBeNull();
+    const markup = html(<ExpenseEditForm expense={expense(method as Method)} photoUrl={null} ksefCurrency={null} />);
+    expect(markup).not.toContain('Skąd kategoria');
+    if (method) expect(markup).not.toContain(method);
   });
 
   it('kategoria wpisana ręcznie nie udaje automatu', () => {

@@ -1,9 +1,12 @@
 import { zdanieOKwocieKlienta } from '@/app/(dashboard)/biuro/_components/co-ma-klient';
 import { dzienSlownie } from '@/app/(dashboard)/biuro/_components/dzien-slownie';
+import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import type { SkladkaMiesiaca } from '@/lib/biuro/kwota-biura';
 import { LICZY_PROGRAM } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { adresEwidencji } from '@/lib/biuro/powrot';
 import { NAZWY_SKLADEK, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
+import { monthLabel } from '@/lib/expenses/month';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -18,7 +21,7 @@ const doPola = (gr: number) => `${Math.floor(gr / 100)},${String(gr % 100).padSt
  * Kwoty działalności. Składki układa `skladkiZBiurem`, a kwoty podatku dochodowego i VAT
  * tu nie dochodzą. Błąd odczytu to powód przy obu składkach, nie pusta sekcja.
  */
-export function Kwoty({ tenantId, dane }: { tenantId: string; dane: Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'wyliczenie' | 'kwotyBiura' | 'wyslane'> }) {
+export function Kwoty({ tenantId, nazwa, dane }: { tenantId: string; nazwa: string; dane: Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'wyliczenie' | 'kwotyBiura' | 'wyslane'> }) {
   const skladki = skladkiZBiurem(dane);
   // Pusto jest tylko u spółki, a jej strona tej sekcji nie ma.
   if (skladki.length === 0) return null;
@@ -34,6 +37,15 @@ export function Kwoty({ tenantId, dane }: { tenantId: string; dane: Pick<DaneKli
             <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-1">
                 <Skladka skladka={s} />
+                {s.doZatwierdzenia.stan === 'brak' && s.doZatwierdzenia.miesiacBraku ? (
+                  <OtworzFirme
+                    organizationId={tenantId}
+                    nazwa={nazwa}
+                    cel={adresEwidencji(s.doZatwierdzenia.miesiacBraku, dane.miesiac)}
+                    tekst="Otwórz Ewidencję"
+                    etykieta={`Otwórz Ewidencję: ${nazwa}, ${monthLabel(s.doZatwierdzenia.miesiacBraku)}`}
+                  />
+                ) : null}
                 <p data-u-klienta>
                   {wyslane.ok
                     ? zdanieOKwocieKlienta(wyslane.dane.find((k) => k.rodzaj === s.rodzaj), s.doZatwierdzenia, dane.biuroId, dzis)

@@ -35,7 +35,7 @@ vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi
 import { POST as zaplataRoute } from '@/app/api/mobile/v1/biuro/kwoty/[id]/zaplata/route';
 import { GET as kwotyRoute } from '@/app/api/mobile/v1/biuro/kwoty/route';
 import type { KwotaOdBiura, KwotyBiuraWyslane } from '@/lib/api/mobile/kontrakt-kwoty-biura';
-import { widokKwot } from '../../mobile/src/lib/kwoty-biura';
+import { miesiaceKwot, widokKwot } from '../../mobile/src/lib/kwoty-biura';
 
 // ─── Konta i tokeny ───────────────────────────────────────────────────
 
@@ -68,6 +68,8 @@ let biura: unknown[];
 let rodzaj: unknown;
 let profile: Record<string, unknown>[];
 let poprzednie: unknown[];
+/** Którego miesiąca dotyczy `poprzednie`. */
+let miesiacPoprzednich: string;
 let pytanieOPoprzednie: unknown;
 let flagi: Record<string, boolean>;
 /** `ksiegowosc_enabled` firmy. */
@@ -107,7 +109,16 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     case 'rpc/moi_klienci_biura': return Response.json(KONTA[kto].zBiura ? [{ tenant_id: eq('tenant_id') }] : []);
     case 'rpc/moje_poprzednio_zaplacone':
       pytanieOPoprzednie = await request.json();
-      return Response.json(poprzednie);
+      return Response.json((pytanieOPoprzednie as { p_miesiac: string }).p_miesiac === miesiacPoprzednich ? poprzednie : []);
+    case 'rpc/moje_wczesniej_wyslane': {
+      // Jak 00288: ostatnia wcześniej wysłana inna kwota aktywnej firmy.
+      const { p_miesiac, p_wersja } = (await request.json()) as { p_miesiac: string; p_wersja: number };
+      const wyslaneFirmy = kwoty.filter((k) => k.tenant_id === request.headers.get('x-active-org') && k.miesiac === p_miesiac && k.wyslano_o);
+      return Response.json(wyslaneFirmy.filter((k) => k.wersja === p_wersja).flatMap((k) => wyslaneFirmy
+        .filter((w) => w.rodzaj === k.rodzaj && w.wersja < p_wersja && w.kwota_gr !== k.kwota_gr)
+        .sort((a, b) => b.wersja - a.wersja).slice(0, 1)
+        .map(({ rodzaj: r, kwota_gr, wyslano_o, zaplacono_o }) => ({ rodzaj: r, kwota_gr, wyslano_o, zaplacono_o }))));
+    }
     case 'tenant_feature_flags': return Response.json(jeden ? { ksiegowosc_enabled: modulFirmy } : [{ ksiegowosc_enabled: modulFirmy }]);
     case 'tax_profiles': {
       // Jak PostgREST: kolejność z zapytania, a nie z tablicy.
@@ -117,9 +128,13 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     case 'biuro_kwoty': {
       const wiersze = widoczne(kto, request.headers.get('x-active-org'))
         .filter((k) => k.tenant_id === eq('tenant_id'))
-        .filter((k) => ['id', 'miesiac'].every((pole) => !url.searchParams.has(pole) || k[pole as 'id'] === eq(pole)))
+        .filter((k) => url.searchParams.getAll('miesiac').concat(url.searchParams.getAll('id').map((w) => `id:${w}`)).every((w) => {
+          const [, naId, warunek, wartosc] = /^(id:)?(eq|gte|gt|lt)\.(.+)$/.exec(w)!;
+          const pole = naId ? k.id : k.miesiac;
+          return warunek === 'eq' ? pole === wartosc : warunek === 'gte' ? pole >= wartosc : warunek === 'gt' ? pole > wartosc : pole < wartosc;
+        }))
         .filter((k) => url.searchParams.get('wyslano_o') !== 'not.is.null' || k.wyslano_o)
-        .sort((a, b) => b.miesiac.localeCompare(a.miesiac) || b.wersja - a.wersja || b.rodzaj.localeCompare(a.rodzaj));
+        .sort((a, b) => (url.searchParams.get('order') === 'id.asc' ? a.id.localeCompare(b.id) : 0) || b.miesiac.localeCompare(a.miesiac) || b.wersja - a.wersja || b.rodzaj.localeCompare(a.rodzaj));
       return Response.json(wiersze.slice(0, Number(url.searchParams.get('limit') ?? 1000)));
     }
     case 'rpc/klient_oznacz_zaplacone': {
@@ -158,6 +173,7 @@ beforeEach(() => {
   rodzaj = 'dzialalnosc';
   profile = [{ id: 'p1', valid_from: '2026-01-01', forma: 'skala', stawka_domyslna: null, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: NRS, najem: false }];
   poprzednie = [];
+  miesiacPoprzednich = '2026-11-01';
   awarie = {};
   wywolania = [];
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -234,7 +250,7 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect((po.pozycje[0] as KwotaOdBiura).przelew).toContain('PUE ZUS');
     // Żadnych faktur, kosztów ani rozliczeń: nie ma z czego policzyć kwoty od nowa.
     expect(new Set(wywolania)).toEqual(new Set([
-      'memberships', 'rpc/biuro_klienta', 'rpc/biuro_rodzaj_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles',
+      'memberships', 'rpc/biuro_klienta', 'rpc/biuro_rodzaj_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'rpc/moje_wczesniej_wyslane', 'tenant_feature_flags', 'tax_profiles',
     ]));
   });
 
@@ -386,7 +402,7 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
   });
 
-  it.each(['rpc/biuro_rodzaj_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles'])('awaria odczytu %s to 503 bez kwot', async (sciezka) => {
+  it.each(['rpc/biuro_rodzaj_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'rpc/moje_wczesniej_wyslane', 'tenant_feature_flags', 'tax_profiles'])('awaria odczytu %s to 503 bez kwot', async (sciezka) => {
     awarie = { [sciezka]: awaria };
     expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
   });
@@ -394,6 +410,162 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
   it('poprzednia kwota w złym kształcie to 503', async () => {
     poprzednie = [{ rodzaj: 'zus_spoleczne', kwota_gr: '1', zaplacono_o: null }];
     expect((await pobierz()).status).toBe(503);
+  });
+});
+
+describe('poprawiona kwota bez oznaczonej zapłaty (Z-139)', () => {
+  const V1 = { kwota_gr: 112_274, wyslano_o: '2026-12-10T10:00:00+00:00' };
+  const V2 = { id: ZUS_V2, wersja: 2, kwota_gr: 122_274, wyslano_o: '2026-12-15T10:00:00+00:00' };
+
+  it('odpowiedź podaje obie kwoty, bez różnicy', async () => {
+    kwoty = [skladka(V1), skladka(V2)];
+    expect((await wyslane()).pozycje[0]).toMatchObject({
+      kwotaGr: 122_274, poprzednia: null, wczesniejsza: { kwotaGr: 112_274, wyslanoO: '2026-12-10T10:00:00+00:00', zaplaconoO: null },
+    });
+    expect(JSON.stringify(await wyslane())).not.toContain('10000');
+  });
+
+  it('pierwsza oznaczona jako zapłacona ma dzień zapłaty, a `poprzednia` zostaje', async () => {
+    kwoty = [skladka({ ...V1, zaplacono_o: '2026-12-11T08:00:00+00:00' }), skladka(V2)];
+    poprzednie = [{ rodzaj: 'zus_spoleczne', kwota_gr: 112_274, zaplacono_o: '2026-12-11T08:00:00+00:00' }];
+    expect((await wyslane()).pozycje[0]).toMatchObject({ poprzednia: { kwotaGr: 112_274 }, wczesniejsza: { kwotaGr: 112_274, zaplaconoO: '2026-12-11T08:00:00+00:00' } });
+  });
+
+  it('pierwsza wersja, ta sama kwota drugi raz i wersja niewysłana niczego nie dodają', async () => {
+    const pierwsza = skladka(V1);
+    for (const wBazie of [[pierwsza], [pierwsza, skladka({ ...V2, kwota_gr: V1.kwota_gr })], [pierwsza, skladka({ ...V2, wyslano_o: null })]]) {
+      kwoty = wBazie;
+      expect((await wyslane()).pozycje[0]).not.toHaveProperty('wczesniejsza');
+    }
+  });
+
+  it('zły kształt wcześniejszej kwoty to 503', async () => {
+    awarie = { 'rpc/moje_wczesniej_wyslane': () => Response.json([{ rodzaj: 'zus_spoleczne', kwota_gr: 1, wyslano_o: null, zaplacono_o: null }]) };
+    expect((await pobierz()).status).toBe(503);
+  });
+});
+
+describe('wcześniejsze miesiące (Z-139)', () => {
+  const ZAPLACONO = '2026-12-14T08:00:00+00:00';
+  /** Obie składki jednej wersji miesiąca. */
+  const miesiac = (m: string, wersja: number, kwotyGr: [number, number], pola: Record<string, unknown> = {}) => {
+    const n = `${m.slice(2, 4)}${m.slice(5)}${wersja}`;
+    return [
+      skladka({ id: `${n}a`, miesiac: `${m}-01`, wersja, kwota_gr: kwotyGr[0], ...pola }),
+      skladka({ id: `${n}b`, miesiac: `${m}-01`, wersja, rodzaj: 'zdrowotna', kwota_gr: kwotyGr[1], ...pola }),
+    ];
+  };
+  const LISTOPAD = miesiac('2026-11', 1, [43_258, 43_258], { zaplacono_o: ZAPLACONO });
+  const PAZDZIERNIK_V2 = miesiac('2026-10', 2, [90_000, 90_000], { termin: '2026-11-20', wyslano_o: '2026-12-28T10:00:00+00:00' });
+  const lista = async (kto: Kto = 'owner', zapytanie = '') => (await wyslane(kto, zapytanie)).wczesniejsze;
+  beforeEach(() => void vi.setSystemTime(new Date('2026-12-29T10:00:00Z')));
+
+  it('listopad zapłacony, a biuro wysłało poprawiony październik: u góry listopad, na liście październik', async () => {
+    kwoty = [...LISTOPAD, ...miesiac('2026-10', 1, [43_258, 43_258], { termin: '2026-11-20' }), ...PAZDZIERNIK_V2];
+    const o = await wyslane();
+    expect(o.miesiac).toBe('2026-11');
+    expect(o.wczesniejsze).toEqual([{ miesiac: '2026-10', doZaplatyGr: 180_000, termin: '2026-11-20', zmiana: 'bez_oznaczenia' }]);
+  });
+
+  it('kwota zmieniona po zapłacie: znacznik, bez różnicy; po zapłacie miesiąc znika', async () => {
+    kwoty = [...LISTOPAD, ...miesiac('2026-10', 1, [43_258, 43_258], { termin: '2026-11-20', zaplacono_o: ZAPLACONO }), ...PAZDZIERNIK_V2];
+    poprzednie = ['zus_spoleczne', 'zdrowotna'].map((r) => ({ rodzaj: r, kwota_gr: 43_258, zaplacono_o: ZAPLACONO }));
+    miesiacPoprzednich = '2026-10-01';
+    expect(await lista()).toMatchObject([{ miesiac: '2026-10', zmiana: 'po_zaplacie' }]);
+    // 900,00 zł bez 432,58 zł to 467,42 zł.
+    expect(JSON.stringify(await wyslane())).not.toMatch(/467|934/);
+
+    // Zmieniona społeczna jest już zapłacona, a zdrowotna, też zmieniona, nie: znacznik zostaje.
+    kwoty = kwoty.map((k) => (k.id === '26102a' ? { ...k, zaplacono_o: ZAPLACONO } : k));
+    expect(await lista()).toMatchObject([{ doZaplatyGr: 90_000, zmiana: 'po_zaplacie' }]);
+    kwoty = kwoty.map((k) => ({ ...k, zaplacono_o: ZAPLACONO }));
+    expect(await wyslane()).not.toHaveProperty('wczesniejsze');
+  });
+
+  it('zmiana, która nie dotyczy niezapłaconej kwoty, nie daje znacznika', async () => {
+    // Społeczna: zapłacona, zmieniona i nowa też zapłacona. Zdrowotna: ta sama w obu wersjach i dalej niezapłacona.
+    const [spoleczna1, zdrowotna1] = miesiac('2026-10', 1, [43_258, 43_258], { termin: '2026-11-20' });
+    const [spoleczna2, zdrowotna2] = miesiac('2026-10', 2, [90_000, 43_258], { termin: '2026-11-20' });
+    kwoty = [...LISTOPAD, { ...spoleczna1, zaplacono_o: ZAPLACONO }, zdrowotna1, { ...spoleczna2, zaplacono_o: ZAPLACONO }, zdrowotna2];
+    poprzednie = [{ rodzaj: 'zus_spoleczne', kwota_gr: 43_258, zaplacono_o: ZAPLACONO }];
+    miesiacPoprzednich = '2026-10-01';
+    expect(await lista()).toEqual([{ miesiac: '2026-10', doZaplatyGr: 43_258, termin: '2026-11-20', zmiana: null }]);
+  });
+
+  it('poprawka wysłana w trakcie odczytu nie daje połowy miesiąca: lista to jedno zapytanie, a pełna odpowiedź to 503', async () => {
+    kwoty = [...LISTOPAD, ...PAZDZIERNIK_V2];
+    await wyslane();
+    // Kwoty pokazanego miesiąca i lista.
+    expect(wywolania.filter((w) => w === 'biuro_kwoty')).toHaveLength(2);
+    kwoty = [...LISTOPAD, ...Array.from({ length: 500 }, (_, i) => miesiac('2026-10', i + 1, [1, 1])).flat()];
+    expect((await pobierz('pracownik')).status).toBe(503);
+  });
+
+  it('niezapłacone wrzesień i październik są oba, od najstarszego; zapłacony, zerowy i miesiąc u góry nie', async () => {
+    kwoty = [
+      ...miesiac('2026-11', 1, [1, 1]),
+      ...PAZDZIERNIK_V2,
+      // Zapłacona część miesiąca nie wchodzi do kwoty, a termin jest najbliższy z niezapłaconych.
+      ...miesiac('2026-09', 1, [50_000, 43_258], { termin: '2026-10-20' }).map((k, i) => (i === 0 ? { ...k, zaplacono_o: ZAPLACONO, termin: '2026-10-10' } : k)),
+      ...miesiac('2026-06', 1, [1, 2], { termin: '2026-07-20' }).map((k, i) => (i === 0 ? { ...k, termin: '2026-07-22' } : k)),
+      // Nowa wersja z tą samą kwotą ma przeniesioną zapłatę, a stara wersja bez zapłaty się nie liczy.
+      ...miesiac('2026-08', 1, [7, 7]), ...miesiac('2026-08', 2, [9, 9], { zaplacono_o: ZAPLACONO }),
+      ...miesiac('2026-07', 1, [0, 0]),
+    ];
+    expect((await lista())?.map((m) => [m.miesiac, m.doZaplatyGr, m.termin])).toEqual([['2026-06', 3, '2026-07-20'], ['2026-09', 43_258, '2026-10-20'], ['2026-10', 180_000, '2026-11-20']]);
+    // Otwarty październik: wcześniejszy od niego jest już tylko wrzesień.
+    expect((await lista('owner', '?miesiac=2026-10'))?.map((m) => m.miesiac)).toEqual(['2026-06', '2026-09']);
+    expect(await lista('owner', '?miesiac=2026-06')).toBeUndefined();
+  });
+
+  it('miesiąc starszy niż 12 ostatnich nie wchodzi: lista kończy się tam, gdzie menu aplikacji', async () => {
+    vi.setSystemTime(new Date('2027-06-10T10:00:00Z'));
+    const menu = miesiaceKwot('2027-06-10');
+    expect(menu.at(-1)).toBe('2026-07');
+    kwoty = ['2026-06', '2026-07', '2027-05'].flatMap((m) => miesiac(m, 1, [100, 100]));
+    expect((await lista())?.map((m) => m.miesiac)).toEqual(['2026-07']);
+    // U góry stoi miesiąc spoza menu: wcześniejszych nie ma czym otworzyć.
+    kwoty = ['2026-04', '2026-05'].flatMap((m) => miesiac(m, 1, [100, 100]));
+    expect(await lista()).toBeUndefined();
+  });
+
+  it('wersji zatwierdzonej i niewysłanej nie ma na liście, także gdy pyta pracownik biura, który w bazie widzi wszystkie', async () => {
+    kwoty = [
+      ...LISTOPAD,
+      // Pracownik biura widzi też wersję zastąpioną nowszą: liczy się ostatnia wysłana.
+      ...miesiac('2026-10', 1, [5, 6], { termin: '2026-11-20' }), ...miesiac('2026-10', 3, [777, 888], { wyslano_o: null }),
+      ...miesiac('2026-10', 2, [100, 200], { termin: '2026-11-20' }),
+      ...miesiac('2026-09', 1, [555, 666], { wyslano_o: null }),
+    ];
+    for (const kto of ['owner', 'pracownik'] as const) {
+      expect(await lista(kto), kto).toEqual([{ miesiac: '2026-10', doZaplatyGr: 300, termin: '2026-11-20', zmiana: 'bez_oznaczenia' }]);
+    }
+    kwoty.push(skladka({ id: 'cudza', tenant_id: ORG_B, miesiac: '2026-08-01' }));
+    expect((await lista('pracownik'))?.map((m) => m.miesiac)).toEqual(['2026-10']);
+  });
+
+  it.each([
+    ['listy', async (r: Request) => new URL(r.url).searchParams.getAll('miesiac').some((w) => w.startsWith('lt.'))] as const,
+    ...['moje_poprzednio_zaplacone', 'moje_wczesniej_wyslane'].map((f) => [f, async (r: Request) => r.url.includes(f) && ((await r.json()) as { p_miesiac: string }).p_miesiac === '2026-10-01'] as const),
+  ])('nieudany odczyt %s to 503, a nie pusta lista', async (_n, toTenOdczyt) => {
+    kwoty = [...LISTOPAD, ...PAZDZIERNIK_V2];
+    expect((await pobierz()).status).toBe(200);
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const kopia = new Request(input, init);
+      return (await toTenOdczyt(kopia.clone())) ? awaria() : fakeFetch(kopia);
+    }));
+    expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
+  });
+
+  it('firma bez wcześniejszych, spółka i firma bez biura mają odpowiedź bez nowego pola', async () => {
+    kwoty = LISTOPAD;
+    expect(await wyslane()).not.toHaveProperty('wczesniejsze');
+    kwoty = [...LISTOPAD, ...PAZDZIERNIK_V2];
+    rodzaj = 'spolka';
+    expect(await wyslane()).not.toHaveProperty('wczesniejsze');
+    biura = [];
+    kwoty.push(...miesiac('2026-11', 2, [77, 88]));
+    expect(await (await pobierz()).text()).not.toMatch(/wczesniejsz/);
   });
 });
 
@@ -455,11 +627,14 @@ it('kontrakt nie ma importów (czyta go Metro), a aplikacja bierze go prosto ze 
   expect(czytaj('mobile/src/lib/api/kontrakt-kwoty-biura.ts')).toContain("export * from '../../../../lib/api/mobile/kontrakt-kwoty-biura';");
 });
 
-it('00250: SECURITY DEFINER z pustym search_path, firma z aktywnego członkostwa, tylko dla zalogowanych', () => {
-  const plik = resolve(__dirname, '../../supabase/migrations/00250_biuro_poprzednia_zaplata.sql');
+it.each([
+  ['00250_biuro_poprzednia_zaplata', 'moje_poprzednio_zaplacone'],
+  ['00288_biuro_wczesniejsza_kwota', 'moje_wczesniej_wyslane'],
+])('%s: SECURITY DEFINER z pustym search_path, firma z aktywnego członkostwa, tylko dla zalogowanych', (nazwa, funkcja) => {
+  const plik = resolve(__dirname, `../../supabase/migrations/${nazwa}.sql`);
   const kod = existsSync(plik) ? readFileSync(plik, 'utf8').replace(/--.*$/gm, '') : '';
   expect(kod).toMatch(/SECURITY DEFINER\s+SET search_path = ''/);
   expect(kod).toContain('k.tenant_id = (SELECT public.get_current_tenant_id())');
-  expect(kod).toContain('REVOKE ALL ON FUNCTION public.moje_poprzednio_zaplacone(DATE, INTEGER) FROM PUBLIC, anon, authenticated, service_role;');
-  expect(kod.match(/GRANT [^;]+;/g)).toEqual(['GRANT EXECUTE ON FUNCTION public.moje_poprzednio_zaplacone(DATE, INTEGER) TO authenticated;']);
+  expect(kod).toContain(`REVOKE ALL ON FUNCTION public.${funkcja}(DATE, INTEGER) FROM PUBLIC, anon, authenticated, service_role;`);
+  expect(kod.match(/GRANT [^;]+;/g)).toEqual([`GRANT EXECUTE ON FUNCTION public.${funkcja}(DATE, INTEGER) TO authenticated;`]);
 });

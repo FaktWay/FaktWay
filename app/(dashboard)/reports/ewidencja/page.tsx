@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 
+import { PowrotDoMiesiaca } from '@/components/biuro/powrot-do-miesiaca';
 import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import MonthSelector from '@/components/expenses/finora/month-selector';
 import { JpkEwpPobierz } from '@/components/ksiegowosc/jpk-ewp-pobierz';
@@ -8,6 +9,7 @@ import { UsunWpisPrzycisk, WpisRecznyForm } from '@/components/ksiegowosc/wpis-r
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { powrotZListy } from '@/lib/biuro/powrot';
 import { zdanieZaslonietych } from '@/lib/biuro/widok-kwot';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
@@ -48,13 +50,15 @@ const PROFIL_TEKST = 'Ustawienia są w Księgowości, w zakładce „Ustawienia 
 export default async function EwidencjaPage({
   searchParams,
 }: {
-  searchParams: Promise<{ month?: string; year?: string }>;
+  searchParams: Promise<{ month?: string; year?: string; powrot?: string | string[] }>;
 }) {
   const ctx = await getPageContext();
   const werdykt = await czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'ewidencja');
   if (!werdykt.wlaczony) notFound();
 
-  const { month, year, periodStart, periodEnd } = resolveKpirPeriod(await searchParams);
+  const parametry = await searchParams;
+  const { month, year, periodStart, periodEnd } = resolveKpirPeriod(parametry);
+  const powrot = await powrotZListy(ctx.tenantId, parametry);
   const dzis = todayInWarsaw();
   const miesiac = `${year}-${String(month).padStart(2, '0')}`;
   const tytul = monthLabel(miesiac);
@@ -65,6 +69,8 @@ export default async function EwidencjaPage({
   const kpir = forma === 'skala' || forma === 'liniowy';
 
   const naglowek = (
+    <>
+    {powrot ? <PowrotDoMiesiaca href={powrot.href} /> : null}
     <Card>
       <CardContent className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -80,10 +86,12 @@ export default async function EwidencjaPage({
           currentMonth={dzis.slice(0, 7)}
           basePath="/reports/ewidencja"
           query="month-year"
+          dodatek={powrot?.parametr}
           ariaLabel="Miesiąc ewidencji"
         />
       </CardContent>
     </Card>
+    </>
   );
 
   if (periodEnd < PROFIL_OD_MIN) {

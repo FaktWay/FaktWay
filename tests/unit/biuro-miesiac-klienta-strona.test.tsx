@@ -90,7 +90,7 @@ const stan = (o: Partial<BiuroStanMiesiacaRow>): BiuroStanMiesiacaRow => ({
 });
 const koszt = (n: number, o: Row = {}): Row => ({
   id: id(n), tenant_id: T, issue_date: '2026-11-10', seller_name: `Dostawca ${n}`, seller_nip: '5252241585', gross_amount: '123.00', is_reviewed: false,
-  source: 'manual', ksef_invoice_id: null, ocr_extracted_data: null, faktura: null, ...o,
+  source: 'manual', ksef_invoice_id: null, ocr_extracted_data: null, faktura: null, created_at: '2026-11-10T10:00:00Z', ...o,
 });
 const profil = (o: Row = {}): Row => ({ id: id(50), tenant_id: T, valid_from: '2026-01-01', forma: 'liniowy', ...o });
 
@@ -342,7 +342,7 @@ describe('wyjątki', () => {
 
 describe('„Otwórz dokumenty klienta”', () => {
   describe.each<Rodzaj>(['dzialalnosc', 'spolka'])('%s bez wyjątków', (rodzaj) => {
-    it('przełącza firmę dopiero po kliknięciu i otwiera jej pulpit', async () => {
+    it('przełącza firmę dopiero po kliknięciu i otwiera jej wydatki za ten miesiąc (Z-148)', async () => {
       await otworz({ rodzaj });
       expect(przycisk('Otwórz dokument', sekcja('Do obejrzenia') ?? document.createElement('div'))).toBeNull();
       const otworzDokumenty = przycisk('Otwórz dokumenty klienta');
@@ -350,7 +350,7 @@ describe('„Otwórz dokumenty klienta”', () => {
       expect(m.przelacz).not.toHaveBeenCalled();
       await kliknij(otworzDokumenty);
       expect(m.przelacz).toHaveBeenCalledExactlyOnceWith(T);
-      expect(m.push).toHaveBeenCalledExactlyOnceWith('/dashboard');
+      expect(m.push).toHaveBeenCalledExactlyOnceWith('/expenses?miesiac=2026-11&powrot=2026-11');
     });
 
     it.each<[string, () => void, string]>([

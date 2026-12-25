@@ -41,6 +41,8 @@ type MonthSelectorProps = {
    * `'month-year'` → `?month=M&year=RRRR` (KPiR).
    */
   query?: 'miesiac' | 'month-year'
+  /** Parametr adresu, który zostaje po zmianie miesiąca, np. `powrot=2026-11` (Z-148). */
+  dodatek?: string
   /** Etykieta pola dla czytnika ekranu. */
   ariaLabel?: string
   className?: string
@@ -66,15 +68,17 @@ function capitalize(text: string): string {
   return text.charAt(0).toLocaleUpperCase('pl-PL') + text.slice(1)
 }
 
-/** Adres listy dla wybranego miesiąca RRRR-MM w postaci `query`. */
-function monthHref(basePath: string, value: string, query: 'miesiac' | 'month-year'): string {
+/** Adres listy dla wybranego miesiąca RRRR-MM w postaci `query`, z `dodatek` na końcu. */
+export function monthHref(basePath: string, value: string, query: 'miesiac' | 'month-year', dodatek?: string): string {
+  const koniec = dodatek ? `&${dodatek}` : ''
+
   if (query === 'month-year') {
     const [year, month] = value.split('-')
 
-    return `${basePath}?month=${Number(month)}&year=${year}`
+    return `${basePath}?month=${Number(month)}&year=${year}${koniec}`
   }
 
-  return `${basePath}?miesiac=${value}`
+  return `${basePath}?miesiac=${value}${koniec}`
 }
 
 const MonthSelector = ({
@@ -82,6 +86,7 @@ const MonthSelector = ({
   currentMonth,
   basePath,
   query = 'miesiac',
+  dodatek,
   ariaLabel = 'Miesiąc wydatków',
   className
 }: MonthSelectorProps) => {
@@ -95,7 +100,7 @@ const MonthSelector = ({
       value={month}
       disabled={isPending}
       onValueChange={value => {
-        if (value) startTransition(() => router.push(monthHref(basePath, value, query)))
+        if (value) startTransition(() => router.push(monthHref(basePath, value, query, dodatek)))
       }}
     >
       <SelectTrigger

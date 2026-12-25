@@ -11,6 +11,8 @@ import { EWIDENCJA_NIEDOSTEPNA, KPIR_NIEDOSTEPNA, stanEwidencji, stanKpir, type 
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
+import { RODZAJ_DUBLA } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { zapiszOdpowiedzDubla } from '@/lib/ksiegowosc/pytanie-dubla-zapis';
 import { brakWOdpowiedzi, odczytajOdpowiedzKorekta, type OdpowiedzKorekta, type PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
 import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzNoclegi, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu, type OdpowiedzOkres, type Pytanie, type PytanieOkresu } from '@/lib/ksiegowosc/pytania';
 import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
@@ -280,6 +282,8 @@ const RODZAJE = {
  * na pytanie o okres nie, a członek i inna firma na żadne. Każdy z tych przypadków sprawdza na bazie `rls-odpowiedzi-ksiegowe`.
  */
 export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie): Promise<WynikWpisu> {
+  // Z-077: bez okna okresu i bez odmowy przy biurze; powody w nagłówku `pytanie-dubla-zapis.ts`.
+  if (w.rodzaj === RODZAJ_DUBLA) return zapiszOdpowiedzDubla(ctx, w);
   if (!(w.rodzaj === 'okres_uslugi' || w.rodzaj === 'noclegi' || w.rodzaj === 'korekta')) return { success: false, error: NIE_MA_PYTANIA };
   const rodzaj = RODZAJE[w.rodzaj];
   const odczytana = rodzaj.odczytaj(w.dotyczy, w.odpowiedz);
