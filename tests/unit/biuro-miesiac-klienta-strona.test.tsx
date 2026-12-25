@@ -543,12 +543,27 @@ describe('„Sprawdzone” i „Cofnij” (Z-147)', () => {
       expect(tytuly(wyjatkiNaEkranie())).toEqual(['Nietypowa kwota: Dostawca 10']);
     });
 
+    it('koszt, który znowu wymaga opisu, wraca na listę przy tej samej kwocie, a „Sprawdzone” z przycisku zamyka go jak dotąd', async () => {
+      const { wydatek, u } = przygotuj(PRZYPADKI[0]![1]);
+      ustawBaze(u());
+      await reviewExpenseAction(id(10), { notes: 'Materiały' });
+      // Np. koszt walutowy z KSeF zapisany potem bez potwierdzenia kursu (`review.ts`, `is_reviewed: false`).
+      wydatek.is_reviewed = false;
+      await otworz(u());
+      expect(tytuly(wyjatkiNaEkranie())).toEqual(['Koszt do opisania, nietypowa kwota: Dostawca 10']);
+      expect(czesc()).toBeNull();
+      await kliknij(przycisk('Sprawdzone', wyjatkiNaEkranie()[0]));
+      await otworz(u());
+      expect(wyjatkiNaEkranie()).toHaveLength(0);
+      expect(sprawdzone()).toHaveLength(1);
+    });
+
     it('odpowiedź „Nie wiem” o tym koszcie zostaje na liście, bo opis kosztu jej nie wyjaśnia', async () => {
       const { u } = przygotuj(PRZYPADKI[0]![1]);
       const zNieWiem = { tabele: { ...u().tabele, ...odpowiedzNieWiem() } };
       ustawBaze(zNieWiem);
       await reviewExpenseAction(id(10), { notes: 'Materiały' });
-      expect(m.zapisz).toHaveBeenCalledWith('biuro_sprawdz_wyjatek', expect.objectContaining({ p_klucz: `koszt:${id(10)}:492000` }));
+      expect(m.zapisz).toHaveBeenCalledWith('biuro_sprawdz_wyjatek', expect.objectContaining({ p_klucz: `koszt:${id(10)}:492000:opis` }));
       await otworz(zNieWiem);
       expect(tytuly(wyjatkiNaEkranie())).toEqual(['Nietypowa kwota, klient nie zna odpowiedzi: Dostawca 10']);
       expect(czesc()).toBeNull();
@@ -558,7 +573,7 @@ describe('„Sprawdzone” i „Cofnij” (Z-147)', () => {
       const { u } = przygotuj(PRZYPADKI[0]![1]);
       ustawBaze(u());
       await reviewExpenseAction(id(10), { net_amount: 5000, vat_amount: 1150, gross_amount: 6150, issue_date: '2026-10-31' });
-      expect(m.zapisz).toHaveBeenCalledExactlyOnceWith('biuro_sprawdz_wyjatek', { p_tenant: T, p_miesiac: '2026-10-01', p_klucz: `koszt:${id(10)}:615000` });
+      expect(m.zapisz).toHaveBeenCalledExactlyOnceWith('biuro_sprawdz_wyjatek', { p_tenant: T, p_miesiac: '2026-10-01', p_klucz: `koszt:${id(10)}:615000:opis` });
     });
 
     it.each<[string, () => void, number]>([

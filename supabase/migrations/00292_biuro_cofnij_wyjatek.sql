@@ -7,7 +7,8 @@
 -- Odwrotność biuro_sprawdz_wyjatek (00244), z tym samym dostępem. Lista kluczy, a nie jeden, bo tę samą pozycję
 -- zamyka czasem kilka zapisanych kluczy (np. koszt sprawdzony drugi raz po odpowiedzi „nie wiem”), a zdjęcie
 -- tylko części zostawiłoby ją zamkniętą. Po zatwierdzeniu miesiąca odmawia: zatwierdzenie opiera się na tym,
--- co biuro sprawdziło.
+-- co biuro sprawdziło. Samo zatwierdzenie (00271) listy nie czyta, robi to aplikacja tuż przed nim, więc „Cofnij”
+-- kliknięte w tym ułamku sekundy przechodzi, a miesiąc i tak zostaje zatwierdzony. Kwot to nie zmienia.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE OR REPLACE FUNCTION public.biuro_cofnij_wyjatek(
@@ -41,7 +42,7 @@ BEGIN
     RAISE EXCEPTION 'invalid_month_or_value' USING ERRCODE = '22023';
   END IF;
 
-  -- Blokada wiersza ustawia w kolejce „Sprawdzone”, „Cofnij” i zatwierdzenie tego miesiąca.
+  -- Blokada wiersza: „Sprawdzone” i „Cofnij” idą po kolei, a zatwierdzenie zapisane wcześniej tu już widać.
   SELECT bm.zatwierdzono_o, bm.sprawdzone_wyjatki INTO v_zatwierdzono, v_zapisane
     FROM public.biuro_miesiace AS bm
    WHERE bm.tenant_id = p_tenant AND bm.miesiac = p_miesiac

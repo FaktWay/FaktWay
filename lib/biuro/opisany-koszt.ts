@@ -33,7 +33,8 @@ export async function oznaczOpisanyKoszt(
       p_miesiac: `${koszt.dataWystawienia.slice(0, 7)}-01`,
       p_klucz: kluczOpisanegoKosztu({ id: koszt.id, bruttoGr: groszeZBazy(koszt.brutto) }),
     });
-    if (error?.code === '42501') return;
+    // Sam kod mają też brakujące uprawnienia do funkcji, a to już błąd.
+    if (error?.code === '42501' && error.message === 'insufficient_role') return;
     if (error) throw new Error(`Nie można oznaczyć opisanego kosztu jako sprawdzonego: ${error.message}`);
     revalidatePath(`/biuro/klient/${tenantId}`);
   } catch (e) {

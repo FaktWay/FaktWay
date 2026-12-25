@@ -14,7 +14,8 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  * co po odczycie zdjęcia. Atrapy: baza w pamięci, sesja, Sentry i wynik klasyfikatora
  * kategorii (jego reguły sprawdza `wydatek-ocr-waluta-kategoria-po-zlotych.test.ts`).
  */
-const m = vi.hoisted(() => ({ klient: null as unknown, sentry: vi.fn(), kategoria: vi.fn() }));
+const m = vi.hoisted(() => ({ klient: null as unknown, sentry: vi.fn(), kategoria: vi.fn(), panelBiura: false }));
+vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({ ...(await oryginal<object>()), getGlobalFlag: async () => m.panelBiura }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn() }));
 vi.mock('@/lib/categorization', async (oryginal) => ({ ...(await oryginal<object>()), categorizeExpense: m.kategoria }));
@@ -97,6 +98,7 @@ const DROGI: Array<[string, (zmiany: Zmiany) => Promise<boolean>]> = [
 beforeEach(() => {
   m.sentry.mockReset();
   m.kategoria.mockReset();
+  m.panelBiura = false;
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => vi.restoreAllMocks());
@@ -120,6 +122,19 @@ describe.each(DROGI)('koszt opisany: %s', (_nazwa, opisz) => {
       expect.objectContaining({ message: expect.stringContaining('db down') }),
       expect.objectContaining({ tags: expect.objectContaining({ tenant_id: FIRMA }), extra: { expenseId: KOSZT } }),
     );
+  });
+
+  // Z-147. Koszt z KSeF zapisuje klucz serwisowy (`review_ksef_expense`), a oznacza go i tak sesja osoby.
+  const ZRODLA: [string, Row][] = [['zdjęcie', {}], ...(_nazwa === 'trasa telefonu' ? [] : [['KSeF', { source: 'ksef_inbox', ksef_invoice_id: 'f-1' }] as [string, Row]])];
+  it.each(ZRODLA)('pracownik biura od razu oznacza koszt jako sprawdzony: %s', async (_zrodlo, pola) => {
+    zacznij(koszt(pola), []);
+    tabele.invoices = [{ id: 'f-1', tenant_id: FIRMA, currency: 'PLN' }];
+    const rpc = vi.fn(async (nazwa: string) => ({ data: nazwa === 'moje_biura' ? ['biuro-1'] : nazwa === 'review_ksef_expense' ? KOSZT : null, error: null }));
+    m.klient = Object.assign(m.klient as object, { rpc });
+    m.panelBiura = true;
+    expect(await opisz({ notes: 'Paliwo do auta' })).toBe(true);
+    expect(rpc).toHaveBeenLastCalledWith('biuro_sprawdz_wyjatek', { p_tenant: FIRMA, p_miesiac: '2026-11-01', p_klucz: `koszt:${KOSZT}:12300:opis` });
+    expect(m.sentry).not.toHaveBeenCalled();
   });
 
   it('następny zapis tego kosztu gasi kartę, której wcześniej nie udało się zgasić', async () => {

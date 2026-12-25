@@ -128,7 +128,7 @@ describe('wyjatki', () => {
     expect(wynik([koszt(1, { opisany: false })]).otwarte).toEqual([
       {
         klucz: `koszt:${id(1)}:12300`, tytul: 'Koszt do opisania: Hurtownia Testowa',
-        powod: 'Koszt 123,00 zł brutto z 10.11.2026 nie jest opisany.', link: `/expenses/${id(1)}`,
+        powod: 'Koszt 123,00 zł brutto z 10.11.2026 nie jest opisany.', link: `/expenses/${id(1)}`, doOpisania: true,
       },
     ]);
   });

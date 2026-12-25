@@ -161,6 +161,7 @@ const zatwierdzenieSchema = z.object({
  * zatwierdzono: o tym mówi osobny wpis bazy (`biuro.month_approved`).
  * Kwotę wpisaną albo wycofaną między odczytem a zapisem baza zauważy i odmówi. Zmiana innych danych w tym ułamku
  * sekundy jest przyjętym ryzykiem: zapisują się kwoty z tego odczytu, a strona pokaże „Zatwierdź ponownie”, gdy są już inne.
+ * Tak samo pozycja cofnięta w tym ułamku sekundy (Z-147): miesiąc się zatwierdzi, a ona wróci na listę „Do obejrzenia”.
  * Razem z nimi zapisuje się lista dokumentów z tego samego odczytu, a dokumentu, który wpadł w trakcie, na niej nie ma (Z-149).
  */
 export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzenieSchema>): Promise<WynikSprawdzenia> {
