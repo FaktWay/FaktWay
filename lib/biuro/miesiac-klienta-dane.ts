@@ -498,20 +498,19 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
   if (wiersze.some((w) => w.ksef_status === 'accepted' && w.ksef_environment === null)) {
     return { ok: false, komunikat: 'Sprzedaży nie pokazujemy: przyjęta faktura nie ma ustalonego środowiska KSeF. Napisz do nas przez Pomoc.' };
   }
+  const zMiesiaca = (m: string) => wiersze.filter((w) => w.issue_date.slice(0, 7) === m);
+  const przyjete = (m: string) => zMiesiaca(m).filter((w) => w.ksef_status === 'accepted');
   const suma = (m: string): SumaSprzedazy => {
-    const wszystkie = wiersze.filter((w) => w.issue_date.slice(0, 7) === m);
-    const faktury = wszystkie.filter((w) => w.ksef_status === 'accepted');
+    const faktury = przyjete(m);
     const kwoty = faktury.map(kwota);
     return {
       liczba: faktury.length,
       nettoGr: kwoty.reduce<number>((razem, k) => razem + (k ?? 0), 0),
       bezKwoty: kwoty.filter((k) => k === null).length,
-      nieprzyjete: wszystkie.length - faktury.length,
+      nieprzyjete: zMiesiaca(m).length - faktury.length,
     };
   };
-  const faktury = wiersze
-    .filter((w) => w.ksef_status === 'accepted' && w.issue_date.slice(0, 7) === miesiac)
-    .map((w): FakturaMiesiaca => ({ id: w.id, nettoGr: kwota(w) }));
+  const faktury = przyjete(miesiac).map((w): FakturaMiesiaca => ({ id: w.id, nettoGr: kwota(w) }));
   return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), faktury, korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia, ({ szkic }) => ({ szkic })) } };
 }
 

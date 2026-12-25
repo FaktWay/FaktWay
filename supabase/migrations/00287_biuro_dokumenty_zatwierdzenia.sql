@@ -33,19 +33,33 @@ BEGIN
   -- Dostęp, warunki, blokada miesiąca i dziennik są w tej funkcji. Jej odmowa kończy także tę.
   v_wersja := public.biuro_zatwierdz_miesiac(p_tenant, p_miesiac, p_kwoty);
 
-  -- Zła lista cofa całe zatwierdzenie.
+  -- Zła lista cofa całe zatwierdzenie. Dwa osobne IF, bo SQL nie obiecuje kolejności warunków w OR.
   IF jsonb_typeof(p_dokumenty -> 'koszty') IS DISTINCT FROM 'array'
      OR jsonb_typeof(p_dokumenty -> 'sprzedaz') IS DISTINCT FROM 'array' THEN
     RAISE EXCEPTION 'invalid_documents' USING ERRCODE = '22023';
   END IF;
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements((p_dokumenty -> 'koszty') || (p_dokumenty -> 'sprzedaz')) AS e
+     WHERE jsonb_typeof(e.value -> 'id') IS DISTINCT FROM 'string'
+        OR COALESCE(jsonb_typeof(e.value -> 'kwota_gr'), '') NOT IN ('number', 'null')
+        OR COALESCE(jsonb_typeof(e.value -> 'waluta'), 'null') NOT IN ('string', 'null')
+  ) THEN
+    RAISE EXCEPTION 'invalid_documents' USING ERRCODE = '22023';
+  END IF;
 
+  -- Firma ma jeden wiersz na miesiąc (biuro_miesiace_tenant_miesiac_key, UNIQUE (tenant_id, miesiac) z 00244). Po zmianie
+  -- biura funkcja wyżej wpisała w nim obecne biuro, a poprzednie przestało go widzieć (biuro_miesiace_select), więc
+  -- lista zawsze należy do biura, które właśnie zatwierdziło. Warunek na zatwierdzil pilnuje, że to ten sam zapis.
   UPDATE public.biuro_miesiace AS bm
      SET zatwierdzone_dokumenty = jsonb_build_object(
            'zatwierdzono_o', bm.zatwierdzono_o,
            'koszty', p_dokumenty -> 'koszty',
            'sprzedaz', p_dokumenty -> 'sprzedaz'
          )
-   WHERE bm.tenant_id = p_tenant AND bm.miesiac = p_miesiac;
+   WHERE bm.tenant_id = p_tenant AND bm.miesiac = p_miesiac AND bm.zatwierdzil = auth.uid();
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'approval_not_saved' USING ERRCODE = 'P0001';
+  END IF;
   RETURN v_wersja;
 END;
 $$;
