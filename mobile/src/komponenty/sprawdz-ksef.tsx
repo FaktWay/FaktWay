@@ -12,16 +12,14 @@ import { Pressable, type StyleProp, type ViewStyle } from 'react-native';
 import { Tekst } from '@/komponenty/tekst';
 import type { SprawdzenieSkrzynkiOdpowiedz } from '@/lib/api/kontrakt';
 import { useKontoFirmy } from '@/stan/dane';
-import { useStanFaktur } from '@/stan/faktury';
 import { useKolory } from '@/wyglad/kolory';
 import { ODSTEP } from '@/wyglad/odstepy';
 
 /** Po zleceniu lista skrzynki odświeża się po tylu sekundach (pobranie z KSeF trwa chwilę). */
 const ODSWIEZ_PO_MS = 20_000;
 
-export function SprawdzKsefNaKoncie({ style }: { style?: StyleProp<ViewStyle> }) {
+export function SprawdzKsefNaKoncie({ style, odswiez }: { style?: StyleProp<ViewStyle>; odswiez: () => Promise<void> }) {
   const konto = useKontoFirmy();
-  const { dane } = useStanFaktur();
   const kolory = useKolory();
   const [trwa, setTrwa] = useState(false);
   const [komunikat, setKomunikat] = useState<string>();
@@ -41,7 +39,7 @@ export function SprawdzKsefNaKoncie({ style }: { style?: StyleProp<ViewStyle> })
     if (w.dane.stan === 'zlecone' || w.dane.stan === 'w_toku') {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       clearTimeout(zegar.current);
-      zegar.current = setTimeout(() => void dane.odswiez(), ODSWIEZ_PO_MS);
+      zegar.current = setTimeout(() => void odswiez(), ODSWIEZ_PO_MS);
     }
   };
 

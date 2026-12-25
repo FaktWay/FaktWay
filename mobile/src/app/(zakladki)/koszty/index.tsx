@@ -17,8 +17,11 @@ import { StanPusty } from '@/komponenty/stan-pusty';
 import { Tekst } from '@/komponenty/tekst';
 import { filtryListy } from '@/lib/filtry';
 import { dataKrotka, dzienTygodnia, kwota } from '@/lib/format';
+import { wMiesiacu } from '@/lib/pulpit';
+import { BRAK_KWOTY, type SumyMiesiaca } from '@/lib/wydatek/podsumowanie';
 import { vatKosztu } from '@/lib/wydatek/zatwierdzenie';
 import { useStanFaktur } from '@/stan/faktury';
+import { useSumyWydatkow } from '@/stan/sumy-wydatkow';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKolory } from '@/wyglad/kolory';
@@ -57,12 +60,13 @@ export default function EkranKosztow() {
   const [pobranie, setPobranie] = useState('dziś, 7:45');
   const [sprawdzam, setSprawdzam] = useState(false);
 
-  // Sumy w złotych: kwoty w walucie dokumentu bez kursu (do potwierdzenia) nie wchodzą.
-  const miesiac = koszty.filter((k) => k.data.startsWith(dzis.slice(0, 7)) && (k.walutaKwot ?? 'PLN') === 'PLN');
-  const wKpir = miesiac.filter((k) => k.wKpir);
   const doOpisania = koszty.filter((k) => k.doOpisania);
   const nowychWSkrzynce = wszystkieZKsef.filter((s) => s.status === 'nowa').length;
-  const vatDoOdliczenia = miesiac.filter((k) => k.dokument !== 'Paragon').reduce((s, k) => s + vatKosztu(k), 0);
+  // Prawdziwe konto: obie liczby miesiąca z serwera (Z-143). Na danych przykładowych `null` i sumy z przykładu.
+  const zSerwera = useSumyWydatkow();
+  const sumy = zSerwera?.sumy ?? sumyPrzykladu(koszty, dzis);
+  const odswiez = async () => void (await Promise.all([dane.odswiez(), zSerwera?.odswiez()]));
+  const laduje = sumy.rodzaj === 'ladowanie';
   const wczytujeWydatki = zBazy && dane.stan === 'ladowanie' && koszty.length === 0;
 
   const widoczne = useMemo(() => {
@@ -141,7 +145,7 @@ export default function EkranKosztow() {
         keyboardShouldPersistTaps="handled"
         onOdswiez={
           zBazy
-            ? dane.odswiez
+            ? odswiez
             : () =>
                 new Promise<void>((gotowe) => {
                   sprawdzTeraz();
@@ -154,8 +158,8 @@ export default function EkranKosztow() {
               <View style={styles.trescKarty}>
                 <RzadLiczb
                   liczby={[
-                    { wartosc: kwota(wKpir.reduce((s, k) => s + k.brutto, 0)), podpis: `wydatki w ${MIESIAC_MIEJSCOWNIK[Number(dzis.slice(5, 7)) - 1] ?? 'tym miesiącu'}` },
-                    { wartosc: kwota(vatDoOdliczenia), podpis: 'VAT do odliczenia' },
+                    { wartosc: sumy.rodzaj === 'kwoty' ? kwota(sumy.wydatkiGr) : BRAK_KWOTY, laduje, podpis: `wydatki ${wMiesiacu(sumy.miesiac)}` },
+                    { wartosc: sumy.rodzaj === 'kwoty' ? kwota(sumy.vatDoOdliczeniaGr) : BRAK_KWOTY, laduje, podpis: 'VAT do odliczenia' },
                     {
                       wartosc: String(doOpisania.length),
                       podpis: 'do opisania',
@@ -167,11 +171,12 @@ export default function EkranKosztow() {
                     },
                   ]}
                 />
+                {sumy.rodzaj === 'brak' ? <BrakKwot zdanie={sumy.zdanie} ponow={sumy.ponow ? odswiez : undefined} /> : null}
               </View>
             </Karta>
             {zBazy ? (
               // „Sprawdź teraz” zleca pobranie z KSeF na serwerze (M10a, `POST /skrzynka/sprawdz`).
-              <SprawdzKsefNaKoncie style={styles.ksef} />
+              <SprawdzKsefNaKoncie style={styles.ksef} odswiez={odswiez} />
             ) : (
               <Pressable
                 onPress={sprawdzam ? undefined : sprawdzTeraz}
@@ -256,8 +261,47 @@ export default function EkranKosztow() {
   );
 }
 
-/** Miesiąc w miejscowniku do podpisu „wydatki w listopadzie”. */
-const MIESIAC_MIEJSCOWNIK = ['styczniu', 'lutym', 'marcu', 'kwietniu', 'maju', 'czerwcu', 'lipcu', 'sierpniu', 'wrześniu', 'październiku', 'listopadzie', 'grudniu'];
+/** Sumy danych przykładowych: tylko one liczą się w telefonie, bo nie ma ich na serwerze. */
+function sumyPrzykladu(koszty: Koszt[], dzis: string): SumyMiesiaca {
+  const miesiac = dzis.slice(0, 7);
+  const wMies = koszty.filter((k) => k.data.startsWith(miesiac) && (k.walutaKwot ?? 'PLN') === 'PLN');
+  return {
+    miesiac,
+    rodzaj: 'kwoty',
+    wydatkiGr: wMies.filter((k) => k.wKpir).reduce((s, k) => s + k.brutto, 0),
+    vatDoOdliczeniaGr: wMies.filter((k) => k.dokument !== 'Paragon').reduce((s, k) => s + vatKosztu(k), 0),
+  };
+}
+
+/** Dlaczego w karcie jest „Brak kwoty”; ponowienie tylko, gdy odpowiedź nie doszła. */
+function BrakKwot({ zdanie, ponow }: { zdanie: string; ponow?: () => Promise<void> }) {
+  const [trwa, setTrwa] = useState(false);
+  const kolory = useKolory();
+  const tresc = (
+    <Tekst styl="footnote" kolor="etykietaDrugorzedna">
+      {zdanie}
+      {ponow ? (
+        <Tekst styl="footnote" kolor="akcent" waga="medium">
+          {trwa ? ' Sprawdzam…' : ' Spróbuj ponownie'}
+        </Tekst>
+      ) : null}
+    </Tekst>
+  );
+  if (!ponow) return <View style={styles.brakKwot}>{tresc}</View>;
+  const sprobuj = async () => {
+    setTrwa(true);
+    try {
+      await ponow();
+    } finally {
+      setTrwa(false);
+    }
+  };
+  return (
+    <Pressable onPress={trwa ? undefined : () => void sprobuj()} accessibilityRole="button" accessibilityLabel={`${zdanie} Spróbuj ponownie.`} hitSlop={ODSTEP.xs} android_ripple={{ color: kolory.fala }} style={styles.brakKwot}>
+      {tresc}
+    </Pressable>
+  );
+}
 
 /** Status jak na stronie: „Nowa”, „Opisana”; archiwum z historii KSeF bez kosztu ma własny podpis. */
 function podpisSkrzynki(s: FakturaKosztowa): { tekst?: string; kolor: 'akcent' | 'etykietaDrugorzedna' } {
@@ -295,6 +339,7 @@ function poDniach(koszty: Koszt[]): [string, Koszt[]][] {
 const styles = StyleSheet.create({
   karta: { marginTop: ODSTEP.s },
   trescKarty: { paddingVertical: ODSTEP.m, paddingHorizontal: ODSTEP.xs },
+  brakKwot: { marginTop: ODSTEP.s, paddingHorizontal: ODSTEP.xs },
   ksef: { marginHorizontal: MARGINES + ODSTEP.xxs, marginTop: ODSTEP.s },
   akcja: { marginHorizontal: MARGINES, marginTop: ODSTEP.m },
   dzien: { textTransform: 'uppercase', letterSpacing: 0.6, paddingHorizontal: MARGINES, paddingTop: ODSTEP.s, paddingBottom: ODSTEP.linia },
