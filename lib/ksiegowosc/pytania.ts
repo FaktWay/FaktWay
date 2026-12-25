@@ -249,7 +249,7 @@ export const oknoPytania = (p: PytanieOkresu): Okno => (p.korekta ? 'korekta' : 
 export function pytaniaMiesiaca(pytania: readonly Pytanie[], miesiac: string): Pytanie[] {
   const wynik = new Map<string, Pytanie>();
   for (const p of pytania) {
-    const klucz = `${p.rodzaj}:${kluczOdpowiedzi(p.dotyczy, p.dotyczyId)}`;
+    const klucz = kluczOdpowiedzi(p.dotyczy, p.dotyczyId);
     if (p.miesiace.includes(miesiac) && !wynik.has(klucz)) wynik.set(klucz, p);
   }
   return [...wynik.values()].sort((a, b) => Number(a.odpowiedz !== null) - Number(b.odpowiedz !== null) || a.faktura.dataWystawienia.localeCompare(b.faktura.dataWystawienia));

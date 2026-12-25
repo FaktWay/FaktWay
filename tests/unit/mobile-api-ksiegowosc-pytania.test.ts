@@ -181,6 +181,10 @@ describe('pytanie w księdze i odpowiedź z telefonu', () => {
     const pliki = readdirSync('app/(dashboard)', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(pliki.length).toBeGreaterThan(100);
     expect(pliki.filter((f) => /pytaniaMiesiaca|pytanieDlaTelefonu|pytanieOKorekteDlaTelefonu|zapiszOdpowiedz/.test(readFileSync(`app/(dashboard)/${f}`, 'utf8')))).toEqual(['invoices/[id]/page.tsx']);
+    const wolajace = ['app', 'components'].flatMap((k) =>
+      readdirSync(k, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f) && readFileSync(`${k}/${f}`, 'utf8').includes('odpowiedzOKorekteAction')).map((f) => `${k}/${f}`),
+    );
+    expect(wolajace.sort()).toEqual(['app/actions/ksiegowosc-ewidencja.ts', 'components/ksiegowosc/pytanie-o-korekte-form.tsx']);
     // Strona pokazuje tylko pytanie o korektę, a jej akcja nie przyjmuje innego rodzaju (`pytanie-o-korekte-strona`).
     expect(readFileSync('app/(dashboard)/invoices/[id]/page.tsx', 'utf8')).not.toMatch(/zapiszOdpowiedz|pytaniaMiesiaca|pytanieDlaTelefonu|okres_uslugi|noclegi/);
   });

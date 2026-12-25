@@ -399,7 +399,7 @@ export default async function InvoiceDetailPage({
   );
 }
 
-/** Pytanie programu o tę korektę (Z-076): odpowiada na nie właściciel, administrator i księgowa firmy, także z biura. */
+/** Pytanie programu o tę korektę (Z-076): odpowiada na nie właściciel, administrator i księgowa z członkostwem w tej firmie; pracownik biura ma u klienta właśnie rolę księgowej (00243). */
 async function loadPytanieOKorekte(
   supabase: Awaited<ReturnType<typeof createClient>>,
   invoice: { id: unknown; tenant_id: unknown; direction: unknown; ksef_status: unknown; invoice_kind: unknown; invoice_type: unknown; issue_date: unknown },
