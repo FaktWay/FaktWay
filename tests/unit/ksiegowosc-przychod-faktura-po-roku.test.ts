@@ -50,7 +50,7 @@ function atrapa(faktury: Wiersz[], wersje: Wiersz[]): SupabaseClient {
       }
       if (tabela === 'invoice_line_items') return { data: [], count: 0, error: null };
       if (tabela === 'tax_profiles') return { data: wersje, error: null };
-      if (tabela === 'odpowiedzi_ksiegowe' || tabela === 'recurring_invoices') return { data: [], count: 0, error: null };
+      if (['odpowiedzi_ksiegowe', 'recurring_invoices', 'zaliczki_wykonanie'].includes(tabela)) return { data: [], count: 0, error: null };
       if (tabela === 'ledger_manual_entries') return { data: [], count: 0, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };

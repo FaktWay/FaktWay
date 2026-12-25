@@ -91,6 +91,20 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
     <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
   );
 
+  const kontrolaJpk = (
+    <section aria-labelledby="kontrola-jpk" className="flex flex-col gap-2">
+      <h2 id="kontrola-jpk" className="text-sm font-medium">Kontrola JPK</h2>
+      <p className="bg-card border px-4 py-3 text-sm">
+        <Link href={`/biuro/klient/${tenantId}/kontrola-jpk?${PARAMETR_MIESIACA}=${miesiac}`} prefetch={false} className="underline underline-offset-4">
+          Porównaj plik JPK_V7M z fakturami z KSeF
+        </Link>
+      </p>
+    </section>
+  );
+
+  const doObejrzenia = wyjatki(dane);
+  const sekcjaWyjatkow = <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} />;
+
   return (
     <div className="flex flex-col gap-6">
       {powrot}
@@ -109,22 +123,22 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
         />
       </div>
       <Certyfikat firma={dane.firma} />
-      <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} nazwa={nazwa} sprawy={pojazdy} />
+      <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
       {spolka ? (
         <>
+          {/* Listy mają wtedy przy spółce „Do decyzji” (Z-117), więc tu musi być co obejrzeć i jak to zamknąć. */}
+          {doObejrzenia.otwarte.length > 0 || doObejrzenia.bledy.length > 0 ? sekcjaWyjatkow : null}
           <ListaKontrolna tytul="Dokumenty i pytania" wiersze={lista} />
           {pytaniaKlienta}
-          <section aria-labelledby="kontrola-jpk" className="flex flex-col gap-2">
-            <h2 id="kontrola-jpk" className="text-sm font-medium">Kontrola JPK</h2>
-            <p className="bg-card text-muted-foreground border px-4 py-3 text-sm">Pliku JPK_V7M z tego miesiąca nikt tu jeszcze nie sprawdził.</p>
-          </section>
+          {kontrolaJpk}
         </>
       ) : (
         <>
-          <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...wyjatki(dane)} />
+          {sekcjaWyjatkow}
           {pytaniaKlienta}
           <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} />
-          <Kwoty wyliczenie={dane.wyliczenie} />
+          {kontrolaJpk}
+          <Kwoty tenantId={tenantId} dane={dane} />
           {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie
             key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}

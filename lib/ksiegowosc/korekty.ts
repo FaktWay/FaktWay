@@ -1,6 +1,7 @@
 /**
  * Miesiąc przychodu z korekty sprzedaży (Z-076, reguły R-0031-v5, R-0075-v7 i R-0039-v4, decyzja D35).
- * Funkcje czyste; dane zbiera `korekty-dane.ts`, a wynik czytają `ewidencja.ts` i `kpir.ts`.
+ * Funkcje czyste; dane zbiera `korekty-dane.ts`, a wynik podłącza do `ewidencja.ts` i `kpir.ts` następna część Z-076;
+ * do tego czasu nowych przyczyn nie da się zapisać (`ISSUE_CORRECTION_CAUSES`).
  *
  * Art. 14 ust. 1m ustawy o PIT (ryczałt przez art. 6 ust. 1 ustawy o ryczałcie): korekta, której nie spowodował
  * „błąd rachunkowy” ani „inna oczywista omyłka”, zmienia przychód okresu, w którym wystawiono fakturę korygującą,
@@ -21,7 +22,7 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { CORRECTION_CAUSES, type CorrectionCause } from '@/lib/validators/invoice-validators';
 
-/** Przyczyna korekty (kolumna `invoices.correction_cause`, 00222 i 00267). */
+/** Przyczyna korekty (kolumna `invoices.correction_cause`, 00222 i 00285). */
 export type PrzyczynaKorekty = CorrectionCause;
 export const przyczynaKorekty = (v: unknown): PrzyczynaKorekty | null => CORRECTION_CAUSES.find((p) => p === v) ?? null;
 
@@ -48,6 +49,7 @@ export type OdpowiedzKorekta = z.infer<typeof schematOdpowiedzi>;
 export function odczytajOdpowiedzKorekta(dotyczy: string, odpowiedz: unknown): { ok: true; odpowiedz: OdpowiedzKorekta } | { ok: false; komunikat: string; pole?: string } {
   const wynik = schematOdpowiedzi.safeParse(odpowiedz);
   if (dotyczy === 'faktura' && wynik.success) return { ok: true, odpowiedz: wynik.data };
+  if (dotyczy !== 'faktura') return { ok: false, komunikat: 'Pytanie o korektę dotyczy faktury korygującej, a nie innego dokumentu.' };
   const pole = wynik.error?.issues[0]?.path.join('.') || 'okolicznosci';
   return { ok: false, komunikat: pole === 'przyczyna' ? 'Brak przyczyny korekty.' : pole === 'okolicznosci' ? 'Brak odpowiedzi o okoliczności sprzedaży.' : 'Takiej odpowiedzi nie ma na liście.', pole };
 }
@@ -222,6 +224,7 @@ export function ocenKorekte(k: DaneKorekty): OcenaKorekty {
   const cofa = cofaPoprzednia(k);
   const cofana = cofa ? k.wczesniejsze[0] : null;
   const dzienCofanej = cofana && cofana.dzien !== 'poza' ? cofana.dzien : null;
+  // Bez wcześniejszych korekt: faktura już raz poprawiona odpada wyżej w `przeszkoda` (`wczesniejsza`), więc zostaje brakiem.
   const zeruje = p !== null && zero(suma(k.kwoty, p.kwoty)) && !zero(k.kwoty);
   // Korekta samej daty przenosi przychód do miesiąca nowej daty.
   const nowaData = p && k.kwoty.netto === 0 && k.dataSprzedazy ? [k.dataSprzedazy] : [];

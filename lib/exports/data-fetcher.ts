@@ -21,6 +21,7 @@ import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environmen
 import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { bezPojazdowZUe } from '@/lib/expenses/pojazd-z-ue';
+import { odmowPrzyZakupieZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
 import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -218,12 +219,12 @@ async function fetchExpensesForExport(
   // Z-093: samochód z innego kraju UE nie wchodzi do KPiR ani do VAT. Czekający zatrzymuje okres, a VAT zatrzymuje też załatwiony:
   // `okresVat` podaje czytajVat i zadanie JPK_V7M, a drugi format z kosztami to KPiR (export-scope.ts).
   // Koszty wybiera wyżej zawsze `issue_date`, także przy `okresVat` (ten dotyczy tylko sprzedaży).
-  const eligible = await filterExpensesForKsefEnvironment(
-    supabase,
-    params.tenantId,
-    environment,
-    await bezPojazdowZUe(supabase, params.tenantId, { od: params.periodStart, doDnia: params.periodEnd, koszty: rows, vat: params.okresVat === true }),
-  );
+  const bezPojazdow = await bezPojazdowZUe(supabase, params.tenantId, { od: params.periodStart, doDnia: params.periodEnd, koszty: rows, vat: params.okresVat === true });
+  // Z-101: VAT od zakupu z zagranicy nalicza kupujący, a FaktWay go nie liczy, więc VAT i JPK_V7M odmawiają. KPiR bez zmian.
+  const obcyVat = params.okresVat === true ? await odmowPrzyZakupieZZagranicy(supabase, params.tenantId, params.periodStart, params.periodEnd) : null;
+  // Dokument z VAT innego kraju (odpowiedź przy koszcie) nie należy do ewidencji zakupu JPK_V7M: bez wiersza, netta i odliczenia.
+  const doRaportu = obcyVat ? bezPojazdow.filter((k) => !obcyVat.has(String(k.id))) : bezPojazdow;
+  const eligible = await filterExpensesForKsefEnvironment(supabase, params.tenantId, environment, doRaportu);
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
   // FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych zatrzymuje
@@ -433,7 +434,9 @@ async function mapRowsToJpkInvoices(
   const [parentById, linesByInvoiceId, answers] = await Promise.all([
     fetchParentInvoices(supabase, rows, tenantId, environment),
     resolveLinesForInvoices(supabase, rows),
-    // Z-076: przyczyna podana w odpowiedzi na pytanie programu ma pierwszeństwo przed zapisaną przy wystawieniu.
+    // Z-076: przyczyna z odpowiedzi ma pierwszeństwo przed każdą zapisaną przy wystawieniu, nie tylko przed pustą. To jeden fakt
+    // o korekcie, z którego wynika okres w VAT, PIT i ryczałcie (D35), a pole faktury po przyjęciu w KSeF jest zamknięte: odpowiedź
+    // to jedyna droga, żeby poprawić źle wybraną przyczynę. Inaczej VAT i PIT liczyłyby tę samą korektę z różnych przyczyn.
     rows.some((row) => row.invoice_kind === 'correction') ? correctionAnswers(supabase, tenantId) : null,
   ]);
 
@@ -443,7 +446,8 @@ async function mapRowsToJpkInvoices(
 }
 
 /**
- * Odpowiedzi o korekty tylko przy włączonym module (NZ-WYL-01): po jego wyłączeniu klient nie widzi pytania, więc liczy się
+ * Odpowiedzi o korekty tylko przy włączonym module (NZ-WYL-01). Obszar `ewidencja` to ekran księgi, na którym stoi pytanie, także
+ * przy skali i liniowym: `kpir` nie ma własnego ekranu (`wylacznik.ts`). Po wyłączeniu klient nie widzi pytania, więc liczy się
  * przyczyna z korekty. Błąd odczytu wyłącznika rzuca i zatrzymuje eksport: „nie wiem” to nie „bez odpowiedzi”.
  */
 async function correctionAnswers(supabase: ReturnType<typeof createAdminClient>, tenantId: string) {

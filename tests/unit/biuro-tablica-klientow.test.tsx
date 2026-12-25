@@ -7,6 +7,8 @@ import { etapy, stanKlienta, type StanKlienta } from '@/lib/biuro/stan-miesiaca'
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
+import { memoryClient, type Row } from './helpers/baza-w-pamieci';
+
 /**
  * Z-028: tablica miesiąca od wierszy `biuro_stan_miesiaca` do ekranu.
  * Atrapą jest baza, sesja i nawigacja; strona, akcja, filtry i adres są prawdziwe.
@@ -21,6 +23,9 @@ window.matchMedia ??= ((query: string) => ({
 const mocks = vi.hoisted(() => ({
   flaga: true,
   wiersze: [] as unknown[] | null,
+  /** Wiersze `biuro_kwoty`; `null`: odczyt się nie udaje. */
+  kwoty: [] as Record<string, unknown>[] | null,
+  odczyty: [] as string[],
   pominieci: { data: 0 as unknown, error: null as { message: string } | null },
   zapis: vi.fn(),
   sesja: vi.fn(),
@@ -65,6 +70,11 @@ const klient = {
     if (nazwa === 'biuro_stan_miesiaca') return { data: mocks.wiersze, error: mocks.wiersze ? null : { message: 'baza nie odpowiada' } };
     if (nazwa === 'biuro_klienci_bez_dostepu') return mocks.pominieci;
     return mocks.zapis(nazwa, argumenty);
+  },
+  from: (tabela: string) => {
+    mocks.odczyty.push(tabela);
+    if (mocks.kwoty === null) throw new Error('baza nie odpowiada');
+    return memoryClient({ biuro_kwoty: mocks.kwoty }, { maxRows: 1000 }).from(tabela);
   },
 };
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient, createAdminClient: () => klient }));
@@ -174,6 +184,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-23T12:00:00Z'), toFake: ['Date'] });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.flaga = true;
+  mocks.kwoty = [];
+  mocks.odczyty = [];
   mocks.pominieci = { data: 0, error: null };
   mocks.zapis.mockReset().mockResolvedValue({ data: null, error: null });
   mocks.sesja.mockReset().mockResolvedValue({ supabase: klient, user: { id: 'u-1', email: null } });
@@ -377,6 +389,79 @@ describe('klienci, do których pracownik nie ma dostępu (Z-080)', () => {
     await otworz([]);
     expect(host.textContent).toContain('Biuro nie ma jeszcze klientów');
     expect(host.textContent).toContain('Wszyscy klienci biura, listopad 2026.');
+  });
+});
+
+describe('kwoty, które ma klient (Z-126)', () => {
+  const WYSLANO = { zatwierdzono_o: CZAS, kwoty_wyslano_o: CZAS };
+  const ZAPLACONO = { zaplacono_o: CZAS };
+  /** Dwie składki firmy `i` w jednej wersji, wysłane 5 grudnia 2026; zegar testu stoi na 23 grudnia. */
+  const dwie = (i: number, zus: Row = {}, zdrowotna: Row = {}, wersja = 1): Row[] =>
+    [zus, zdrowotna].map((o, k) => ({
+      id: uuid(1000 + i * 10 + wersja * 2 + k), tenant_id: uuid(i), miesiac: '2026-11-01', wersja, rodzaj: k === 0 ? 'zus_spoleczne' : 'zdrowotna', kwota_gr: 42_086,
+      termin: '2026-12-31', wyslano_o: CZAS, zaplacono_o: null, ...o,
+    }));
+  const zdania = () => [wierszeTabeli()[0]!, karty()[0]!].map((e) => e.querySelector('[data-u-klienta]')?.textContent ?? null);
+  const otworzZ = async (kwoty: Row[] | null, z: Partial<BiuroStanMiesiacaRow> = WYSLANO) => {
+    mocks.kwoty = kwoty;
+    await otworz([wiersz(1, z)]);
+  };
+  const PO_TERMINIE = { termin: '2026-12-21' };
+
+  it.each<[string, Row[], string]>([
+    ['obie zapłacone', dwie(1, ZAPLACONO, ZAPLACONO), 'Kwoty wysłane 5 grudnia 2026, zapłacone.'],
+    ['jedna z dwóch', dwie(1, ZAPLACONO), 'Kwoty wysłane 5 grudnia 2026, zapłacone częściowo.'],
+    ['żadna', dwie(1), 'Kwoty wysłane 5 grudnia 2026, bez oznaczonej zapłaty.'],
+    ['żadna, po terminie', dwie(1, PO_TERMINIE, PO_TERMINIE), 'Kwoty wysłane 5 grudnia 2026, bez oznaczonej zapłaty, termin minął 21.12.2026.'],
+    ['jedna z dwóch, po terminie', dwie(1, { ...PO_TERMINIE, ...ZAPLACONO }, PO_TERMINIE), 'Kwoty wysłane 5 grudnia 2026, zapłacone częściowo, termin minął 21.12.2026.'],
+    ['obie zapłacone, po terminie', dwie(1, { ...PO_TERMINIE, ...ZAPLACONO }, { ...PO_TERMINIE, ...ZAPLACONO }), 'Kwoty wysłane 5 grudnia 2026, zapłacone.'],
+    ['0 zł i zapłacona', dwie(1, { kwota_gr: 0 }, ZAPLACONO), 'Kwoty wysłane 5 grudnia 2026, zapłacone.'],
+    ['0 zł i niezapłacona', dwie(1, { kwota_gr: 0 }), 'Kwoty wysłane 5 grudnia 2026, bez oznaczonej zapłaty.'],
+    ['obie 0 zł, po terminie', dwie(1, { ...PO_TERMINIE, kwota_gr: 0 }, { ...PO_TERMINIE, kwota_gr: 0 }), 'Kwoty wysłane 5 grudnia 2026, nic do zapłaty.'],
+  ])('%s', async (_opis, kwoty, zdanie) => {
+    await otworzZ(kwoty);
+    expect(zdania()).toEqual([zdanie, zdanie]);
+  });
+
+  it('liczy się ostatnia wysłana wersja, a nowsza bez wysłania nie udaje, że klient ją ma', async () => {
+    await otworzZ([...dwie(1, ZAPLACONO, ZAPLACONO), ...dwie(1, {}, ZAPLACONO, 2)]);
+    expect(zdania()[0]).toBe('Kwoty wysłane 5 grudnia 2026, zapłacone częściowo.');
+    const czeka = { wyslano_o: null };
+    await otworzZ([...dwie(1, ZAPLACONO, ZAPLACONO), ...dwie(1, czeka, czeka, 2)], { zatwierdzono_o: CZAS });
+    expect(zdania()[0]).toBe('Klient ma poprzednie kwoty, wysłane 5 grudnia 2026, zapłacone.');
+  });
+
+  it('przed wysłaniem zdania nie ma, a kwoty innego miesiąca się nie liczą', async () => {
+    await otworzZ(dwie(1, { miesiac: '2026-10-01' }, { miesiac: '2026-10-01' }), { zatwierdzono_o: CZAS });
+    expect(zdania()).toEqual([null, null]);
+  });
+
+  it('nieudany odczyt: lista zostaje i mówi, że nie wiadomo, co mają klienci', async () => {
+    await otworzZ(null);
+    expect(zdania()).toEqual([null, null]);
+    expect(nazwy()).toEqual(['Firma 01']);
+    expect(host.textContent).toContain('Nie udało się sprawdzić, jakie kwoty mają klienci i czy je zapłacili.');
+  });
+
+  it('spółka: ani zdania o kwotach, ani komunikatu o nieudanym odczycie', async () => {
+    const spolka: Partial<BiuroStanMiesiacaRow> = { rodzaj: 'spolka', dokumenty_komplet_o: CZAS };
+    await otworzZ(dwie(1), spolka);
+    expect(zdania()).toEqual([null, null]);
+    await otworzZ(null, spolka);
+    expect(host.textContent).not.toContain('Nie udało się sprawdzić, jakie kwoty');
+  });
+
+  it('45 działalności to jeden odczyt', async () => {
+    mocks.kwoty = Array.from({ length: 45 }, (_, i) => dwie(i, ZAPLACONO)).flat();
+    await otworz(Array.from({ length: 45 }, (_, i) => wiersz(i, WYSLANO)));
+    expect(wierszeTabeli().filter((w) => w.querySelector('[data-u-klienta]')?.textContent?.includes('zapłacone częściowo'))).toHaveLength(45);
+    expect(mocks.odczyty).toEqual(['biuro_kwoty']);
+  });
+
+  it('ponad stronę wierszy: żadna firma nie ginie', async () => {
+    mocks.kwoty = Array.from({ length: 300 }, (_, i) => dwie(i)).flat();
+    await otworz(Array.from({ length: 300 }, (_, i) => wiersz(i, WYSLANO)));
+    expect(wierszeTabeli().filter((w) => w.querySelector('[data-u-klienta]'))).toHaveLength(300);
   });
 });
 

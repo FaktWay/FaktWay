@@ -22,9 +22,11 @@ const WYBOR: { value: Odpowiedz; label: string }[] = [
  * Z-101: czy sprzedawca jest spoza Polski i dzień usługi. Zapisuje się osobno od formularza kosztu, jak „Samochód z UE”.
  * `odpowiedz` i `dzienUslugi`: zapisane przy koszcie albo wynikające z dokumentu. `blad`: nie wiadomo, więc karta to mówi.
  */
-export function ZakupZZagranicyKarta({ tenantId, expenseId, zapisane }: {
+export function ZakupZZagranicyKarta({ tenantId, expenseId, zapisane, pytanie = false }: {
   tenantId: string;
   expenseId: string;
+  /** Bez odpowiedzi ten koszt zatrzymuje kwoty VAT i plik JPK_V7M. */
+  pytanie?: boolean;
   zapisane: { odpowiedz: Odpowiedz | null; dzienUslugi: string | null } | 'blad';
 }) {
   const router = useRouter();
@@ -70,6 +72,7 @@ export function ZakupZZagranicyKarta({ tenantId, expenseId, zapisane }: {
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              {pytanie ? <p>Bez odpowiedzi czynny podatnik VAT nie ma kwot VAT ani pliku JPK_V7M za miesiąc faktury i miesiąc usługi.</p> : null}
               <p className="text-muted-foreground">Gdy firma z zagranicy nie doliczyła VAT, nalicza go kupujący, a rozlicza go księgowa.</p>
             </div>
             <div className="flex flex-col gap-2">

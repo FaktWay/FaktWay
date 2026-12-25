@@ -35,6 +35,7 @@ vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi
 import { POST as zaplataRoute } from '@/app/api/mobile/v1/biuro/kwoty/[id]/zaplata/route';
 import { GET as kwotyRoute } from '@/app/api/mobile/v1/biuro/kwoty/route';
 import type { KwotaOdBiura, KwotyBiuraWyslane } from '@/lib/api/mobile/kontrakt-kwoty-biura';
+import { widokKwot } from '../../mobile/src/lib/kwoty-biura';
 
 // ─── Konta i tokeny ───────────────────────────────────────────────────
 
@@ -55,12 +56,16 @@ const token = (kto: Kto) =>
 const skladka = (pola: Record<string, unknown>) => ({
   id: ZUS_V1, biuro_id: BIURO, tenant_id: ORG_A, miesiac: '2026-11-01', wersja: 1, rodzaj: 'zus_spoleczne', kwota_gr: 120_000,
   termin: '2026-12-21', zatwierdzil: PRACOWNIK, zatwierdzono_o: '2026-12-10T09:00:00+00:00',
-  wyslano_o: '2026-12-10T10:00:00+00:00' as string | null, zaplacono_o: null as string | null, zaplacil: null as string | null, ...pola,
+  wyslano_o: '2026-12-10T10:00:00+00:00' as string | null, zaplacono_o: null as string | null, zaplacil: null as string | null,
+  // 00271: odpowiedź dla klienta (pełne porównania niżej) tego pola nie ma.
+  zrodlo: 'biuro', ...pola,
 });
 type Kwota = ReturnType<typeof skladka>;
 
 let kwoty: Kwota[];
 let biura: unknown[];
+/** `biuro_rodzaj_klienta` (00273). */
+let rodzaj: unknown;
 let profile: Record<string, unknown>[];
 let poprzednie: unknown[];
 let pytanieOPoprzednie: unknown;
@@ -98,12 +103,17 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     case 'memberships':
       return eq('organization_id') === ORG_A ? Response.json(jeden ? { role: KONTA[kto].rola } : [{ role: KONTA[kto].rola }]) : Response.json([]);
     case 'rpc/biuro_klienta': return Response.json(biura);
+    case 'rpc/biuro_rodzaj_klienta': return Response.json(((await request.json()) as { p_tenant: string }).p_tenant === ORG_A ? rodzaj : null);
     case 'rpc/moi_klienci_biura': return Response.json(KONTA[kto].zBiura ? [{ tenant_id: eq('tenant_id') }] : []);
     case 'rpc/moje_poprzednio_zaplacone':
       pytanieOPoprzednie = await request.json();
       return Response.json(poprzednie);
     case 'tenant_feature_flags': return Response.json(jeden ? { ksiegowosc_enabled: modulFirmy } : [{ ksiegowosc_enabled: modulFirmy }]);
-    case 'tax_profiles': return Response.json(profile);
+    case 'tax_profiles': {
+      // Jak PostgREST: kolejność z zapytania, a nie z tablicy.
+      const [pole, kierunek] = (url.searchParams.get('order') ?? '').split('.');
+      return Response.json(pole ? [...profile].sort((a, b) => String(a[pole]).localeCompare(String(b[pole])) * (kierunek === 'desc' ? -1 : 1)) : profile);
+    }
     case 'biuro_kwoty': {
       const wiersze = widoczne(kto, request.headers.get('x-active-org'))
         .filter((k) => k.tenant_id === eq('tenant_id'))
@@ -145,6 +155,7 @@ beforeEach(() => {
   fake.flaga.mockReset().mockImplementation(async (nazwa) => flagi[nazwa] ?? false);
   kwoty = [skladka({}), skladka({ id: ZDROWOTNA_V1, rodzaj: 'zdrowotna', kwota_gr: 43_258 }), skladka({ id: CUDZA, tenant_id: ORG_B })];
   biura = [{ biuro_id: BIURO, nazwa: 'Biuro testowe', logo_storage_key: null }];
+  rodzaj = 'dzialalnosc';
   profile = [{ id: 'p1', valid_from: '2026-01-01', forma: 'skala', stawka_domyslna: null, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: NRS, najem: false }];
   poprzednie = [];
   awarie = {};
@@ -177,6 +188,25 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     }
   });
 
+  it('spółka z biurem: osobny stan ze zdaniem i żadnej liczby, także gdy w bazie są wysłane kwoty; zapłaty nie oznaczy (Z-109)', async () => {
+    rodzaj = 'spolka';
+    for (const wBazie of [[], kwoty]) {
+      kwoty = wBazie;
+      const r = await pobierz();
+      expect(r.status).toBe(200);
+      const tekst = await r.clone().text();
+      expect(await r.json()).toEqual({ biuro: { nazwa: 'Biuro testowe' }, stan: 'spolka', zdanie: 'Kwoty do zapłaty za spółkę biuro podaje poza aplikacją.' });
+      expect(tekst).not.toMatch(/\d/);
+    }
+    expect(await kodBledu(await zaplata(ZUS_V1))).toEqual([404, 'not_found']);
+    expect(wywolania).not.toContain('rpc/klient_oznacz_zaplacone');
+  });
+
+  it.each([[null], ['fundacja']])('rodzaj firmy %j to 503, a nie „czeka”', async (zly) => {
+    rodzaj = zly;
+    expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
+  });
+
   it('po wysłaniu: dwie kwoty z terminami i przelewem, podatki bez kwoty, bez danych pracownika', async () => {
     const r = await pobierz();
     const tekst = await r.clone().text();
@@ -204,13 +234,24 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect((po.pozycje[0] as KwotaOdBiura).przelew).toContain('PUE ZUS');
     // Żadnych faktur, kosztów ani rozliczeń: nie ma z czego policzyć kwoty od nowa.
     expect(new Set(wywolania)).toEqual(new Set([
-      'memberships', 'rpc/biuro_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles',
+      'memberships', 'rpc/biuro_klienta', 'rpc/biuro_rodzaj_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles',
     ]));
   });
 
   it('rachunek ZUS wpisany w ustawieniach od późniejszego miesiąca też jest w danych do przelewu', async () => {
     profile = [{ ...profile[0], nrs_zus: null }, { ...profile[0], id: 'p2', valid_from: '2026-12-01' }];
     expect(((await wyslane()).pozycje[0] as KwotaOdBiura).przelew).toContain('83 1010');
+  });
+
+  it('dwa różne rachunki ZUS w ustawieniach: w danych do przelewu jest nowszy, także przy kwotach za miesiąc starszej wersji (Z-119)', async () => {
+    const nowsza = { ...profile[0], id: 'p2', valid_from: '2026-12-01', nrs_zus: '78101010230000261395200000' };
+    // Kwoty są za listopad, więc na ich miesiąc przypada starsza wersja. Kolejność wierszy w bazie nie ma znaczenia.
+    for (const wBazie of [[profile[0], nowsza], [nowsza, profile[0]]]) {
+      profile = wBazie;
+      const o = await wyslane();
+      expect(o.miesiac).toBe('2026-11');
+      for (const p of o.pozycje.slice(0, 2)) expect((p as KwotaOdBiura).przelew).toBe('Rachunek składkowy ZUS 78 1010 1023 0000 2613 9520 0000.');
+    }
   });
 
   it.each(['globalny stop', 'firma poza modułem'])('%s księgowości: kwoty biura zostają, a ustawień podatkowych trasa nie czyta', async (powod) => {
@@ -227,6 +268,18 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect(pozycje[0]).toMatchObject({ id: ZUS_V2, kwotaGr: 90_000, zaplaconoO: null, poprzednia: { kwotaGr: 120_000, zaplaconoO: '2026-12-11T08:00:00+00:00' } });
     expect(pozycje[1]).toMatchObject({ rodzaj: 'zdrowotna', poprzednia: null });
     expect(pytanieOPoprzednie).toEqual({ p_miesiac: '2026-11-01', p_wersja: 2 });
+  });
+
+  it('ekran aplikacji z prawdziwej odpowiedzi trasy: zmieniona kwota jest niezapłacona i każe pytać biuro, a po oznaczeniu nowej schodzi z sumy (Z-036)', async () => {
+    kwoty.push(skladka({ id: ZUS_V2, wersja: 2, kwota_gr: 90_000 }), skladka({ id: 'z2', wersja: 2, rodzaj: 'zdrowotna', kwota_gr: 43_258 }));
+    poprzednie = [{ rodzaj: 'zus_spoleczne', kwota_gr: 120_000, zaplacono_o: '2026-12-11T08:00:00+00:00' }];
+    const ekran = async () => widokKwot({ stan: 'gotowe', dane: await wyslane(), swiezy: true }, null, undefined, '2026-12-15');
+    expect(await ekran()).toMatchObject({ rodzaj: 'kwoty', sumaGr: 133_258, status: 'Zmieniona kwota, zapytaj biuro' });
+    expect((await zaplata(ZUS_V2)).status).toBe(200);
+    // Teraz trasa podaje obie daty: zapłaty nowej kwoty i poprzedniej.
+    const po = await ekran();
+    expect(po).toMatchObject({ sumaGr: 43_258, zaplacono: 'Zapłacono 1 z 2', status: 'Do zapłaty, najbliższy termin za 6 dni' });
+    expect(po.rodzaj === 'kwoty' && po.skladki[0]?.zmiana?.poprzednia).toContain('zapłacona 11 grudnia 2026');
   });
 
   it('bez miesiąca w adresie: ostatni z wysłanymi kwotami, a nie ostatni zatwierdzony ani najstarszy', async () => {
@@ -257,13 +310,72 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect((await wyslane()).zatwierdzono.przezObecneBiuro).toBe(false);
   });
 
-  it('firma bez biura i wyłączona flaga: biuro null i nic więcej', async () => {
+  it('firma, która nigdy nie miała biura, i wyłączona flaga: biuro null i nic więcej', async () => {
+    const zBiura = kwoty;
+    kwoty = kwoty.filter((k) => k.tenant_id !== ORG_A);
     biura = [];
-    expect(await (await pobierz()).json()).toEqual({ biuro: null });
-    biura = [{ biuro_id: BIURO, nazwa: 'Biuro testowe', logo_storage_key: null }];
+    rodzaj = 'spolka';
+    for (const zapytanie of ['', '?miesiac=2026-11']) expect(await (await pobierz('owner', zapytanie)).text()).toBe('{"biuro":null}');
+    // Wyłączony panel biura: kwot nie widać, choć są w bazie, tak jak w firmie z biurem.
+    kwoty = zBiura;
     flagi.biuroEnabled = false;
-    expect(await (await pobierz()).json()).toEqual({ biuro: null });
+    wywolania = [];
+    for (const firmy of [[], [{ biuro_id: BIURO, nazwa: 'Biuro testowe', logo_storage_key: null }]]) {
+      biura = firmy;
+      expect(await (await pobierz()).text()).toBe('{"biuro":null}');
+    }
     expect(wywolania).not.toContain('biuro_kwoty');
+  });
+
+  describe('po odejściu biura (Z-119)', () => {
+    const ZAPLACONO = '2026-12-15T08:00:00+00:00';
+    beforeEach(() => {
+      biura = [];
+      // Po usunięciu biura 00245 zostawia kwoty z pustym `biuro_id`.
+      kwoty = kwoty.map((k) => ({ ...k, biuro_id: null as unknown as string, ...(k.id === ZUS_V1 && { zaplacono_o: ZAPLACONO }) }));
+    });
+
+    it('wysłane kwoty zostają do odczytu: kwoty, terminy, dzień zatwierdzenia i zapłaty, bez biura, podatków i prawa do oznaczania', async () => {
+      const wspolne = { stan: 'kwota', termin: '2026-12-21', przelew: 'Rachunek składkowy ZUS 83 1010 1023 0000 2613 9510 0000.', poprzednia: null };
+      for (const zapytanie of ['', '?miesiac=2026-11']) {
+        expect(await (await pobierz('owner', zapytanie)).json()).toEqual({
+          biuro: null,
+          wyslane: {
+            miesiac: '2026-11', zatwierdzonoO: '2026-12-10T09:00:00+00:00',
+            pozycje: [
+              { ...wspolne, id: ZUS_V1, rodzaj: 'zus_spoleczne', nazwa: 'Składki społeczne', kwotaGr: 120_000, zaplaconoO: ZAPLACONO },
+              { ...wspolne, id: ZDROWOTNA_V1, rodzaj: 'zdrowotna', nazwa: 'Składka zdrowotna', kwotaGr: 43_258, zaplaconoO: null },
+            ],
+          },
+        });
+      }
+    });
+
+    it('kwota zmieniona po zapłacie dalej ma obok poprzednią', async () => {
+      kwoty.push(skladka({ id: ZUS_V2, wersja: 2, kwota_gr: 90_000 }));
+      poprzednie = [{ rodzaj: 'zus_spoleczne', kwota_gr: 120_000, zaplacono_o: ZAPLACONO }];
+      expect((await (await pobierz()).json()).wyslane.pozycje).toEqual([
+        expect.objectContaining({ id: ZUS_V2, kwotaGr: 90_000, zaplaconoO: null, poprzednia: { kwotaGr: 120_000, zaplaconoO: ZAPLACONO } }),
+      ]);
+    });
+
+    it('miesiąc bez wysłanych kwot i kwoty niewysłane: odpowiedź jak w firmie bez biura', async () => {
+      expect(await (await pobierz('owner', '?miesiac=2026-10')).text()).toBe('{"biuro":null}');
+      kwoty = kwoty.map((k) => ({ ...k, wyslano_o: null }));
+      for (const zapytanie of ['', '?miesiac=2026-11']) expect(await (await pobierz('owner', zapytanie)).text()).toBe('{"biuro":null}');
+    });
+
+    it('oznaczenia zapłaty nie zmieni ani nie cofnie: 404 bez zapisu', async () => {
+      for (const [id, zaplacone] of [[ZDROWOTNA_V1, true], [ZUS_V1, false]] as const) {
+        expect(await kodBledu(await zaplata(id, { zaplacone }))).toEqual([404, 'not_found']);
+      }
+      expect(wywolania).not.toContain('rpc/klient_oznacz_zaplacone');
+    });
+
+    it.each(['biuro_kwoty', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles'])('awaria odczytu %s to 503, a nie „kwot nie ma”', async (sciezka) => {
+      awarie = { [sciezka]: awaria };
+      expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
+    });
   });
 
   it('błąd flagi albo biura to 503, a nie firma bez biura', async () => {
@@ -274,7 +386,7 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
   });
 
-  it.each(['biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles'])('awaria odczytu %s to 503 bez kwot', async (sciezka) => {
+  it.each(['rpc/biuro_rodzaj_klienta', 'biuro_kwoty', 'rpc/moi_klienci_biura', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles'])('awaria odczytu %s to 503 bez kwot', async (sciezka) => {
     awarie = { [sciezka]: awaria };
     expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
   });

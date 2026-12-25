@@ -90,9 +90,14 @@ const dateSchema = z
 // Pozycja faktury
 // ============================================================================
 
-/** D35: przyczyny korekty (kolumna `invoices.correction_cause`); dwie ostatnie z Z-076 (00267). */
+/** D35: przyczyny korekty (kolumna `invoices.correction_cause`); dwie ostatnie z Z-076 (00285). */
 export const CORRECTION_CAUSES = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc', 'bledny_nip', 'cofniecie_korekty'] as const;
 export type CorrectionCause = (typeof CORRECTION_CAUSES)[number];
+/**
+ * Przyczyny, które można zapisać przy wystawieniu. `bledny_nip` i `cofniecie_korekty` dojdą razem z formularzem, gdy ewidencja
+ * i KPiR będą liczyć według `lib/ksiegowosc/korekty.ts`: do tego czasu liczyłyby taką korektę w miesiącu jej wystawienia.
+ */
+export const ISSUE_CORRECTION_CAUSES = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc'] as const satisfies readonly CorrectionCause[];
 
 export const invoiceLineSchema = z.object({
   name: z
@@ -337,7 +342,7 @@ export const correctionInvoiceSchema = z
      * Formularz wymaga wyboru; brak (starsi klienci, aplikacja mobilna) zapisuje null,
      * a moduł księgowości pyta o przyczynę po wystawieniu (`lib/ksiegowosc/korekty.ts`).
      */
-    correctionCause: z.enum(CORRECTION_CAUSES).nullish(),
+    correctionCause: z.enum(ISSUE_CORRECTION_CAUSES).nullish(),
 
     /** MF `TTypKorekty`: 1 skutek okres pierwotny / 2 skutek data korekty / 3 inna. */
     typKorekty: z.enum(['1', '2', '3']).default('2'),

@@ -54,6 +54,8 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/profil')>()),
   czytajWersjeProfilu: async () => mocks.profil,
 }));
+// Firma bez biura; miesiąc, który prowadzi biuro, sprawdza tests/unit/biuro-widok-kwot.test.tsx (Z-112).
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()), miesiacProwadziBiuro: async () => false }));
 vi.mock('@/lib/push/sender', () => ({
   sendPushToTenant: async (tenantId: string, type: string, payload: Record<string, unknown>) => {
     if (mocks.bladPusha) throw mocks.bladPusha;
@@ -172,7 +174,7 @@ describe('F11-B1: składki społeczne po końcu ulgi na start', () => {
   it('lipiec po uldze: przypomnienie wymienia składki społeczne (bez kwoty), a nie tylko ryczałt i zdrowotną', async () => {
     mocks.dzis = '2026-08-15';
     mocks.profil = [{ ...PROFIL, zusEtap: 'ulga_na_start', zusOd: '2026-01-01' }];
-    mocks.dane = { ...POLICZONE, pozycje: [pozycja('ryczalt', 120_000), brak, pozycja('zdrowotna', 49_835)] };
+    mocks.dane = { ...POLICZONE, pozycje: [pozycja('ryczalt', 120_000), brak, pozycja('zdrowotna', 49_835)], brakSkladekSpolecznych: true };
     expect(await runKsiegowoscTerminy(ctx)).toMatchObject({ terminy: 1, wyslane: 1 });
     expect(mocks.pushe[0].payload.body).toContain('składki społeczne');
   });

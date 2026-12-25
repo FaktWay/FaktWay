@@ -14,6 +14,7 @@ import { correctionLinePairs, renamedAfter } from '@/lib/ksef/fa3-correction-gen
 import { ocenKorekte, odczytajOdpowiedzKorekta, type DaneKorekty, type Kwoty, type OcenaKorekty, type OdpowiedzKorekta, type PierwotnaKorekty, type PrzyczynaKorekty } from '@/lib/ksiegowosc/korekty';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajOznaczenia } from '@/lib/ksiegowosc/sprzedaz-majatku';
+import { toGrosze } from '@/lib/xml/invoice-calculator';
 import type { InvoiceLine } from '@/types/invoice-types';
 
 /** Odpowiedzi firmy na pytania o korekty, po `id` korekty. */
@@ -49,7 +50,8 @@ export function pozycjeKorekty(koperta: unknown): DaneKorekty['pozycje'] {
   const pary = correctionLinePairs(przed, po);
   const roznice = przed.map((_, i) => {
     const para = pary.pairOf.get(i) ?? null;
-    return (para === null ? 0 : kwoty.after[para].netAmount) - kwoty.before[i].netAmount;
+    // W groszach: reszta z dodawania ułamków nie jest zmianą pozycji.
+    return (para === null ? 0 : toGrosze(kwoty.after[para].netAmount)) - toGrosze(kwoty.before[i].netAmount);
   });
   const zmienioneNazwy = renamedAfter(przed, po, pary.pairOf);
   if (pary.usedAfter.size < po.length || przed.some((_, i) => roznice[i] !== 0 && zmienioneNazwy.has(pary.pairOf.get(i) ?? -1))) return 'nowa';

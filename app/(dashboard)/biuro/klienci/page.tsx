@@ -1,12 +1,17 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
+import { czytajWyslaneKlientow } from '@/lib/biuro/kwoty-zapis';
 import { miesiacBiura, miesiacTrwa } from '@/lib/biuro/stan-miesiaca';
 import { czytajKlientowBezDostepu, czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { monthLabel } from '@/lib/expenses/month';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { countLabel, plural } from '@/lib/i18n/plural';
 import { createClient } from '@/lib/supabase/server';
 
 import { BrakListy } from '../_components/brak-listy';
+import { zdanieOKwotachKlienta } from '../_components/co-ma-klient';
 import { TablicaKlientow } from './_components/tablica-klientow';
 
 export const dynamic = 'force-dynamic';
@@ -43,7 +48,22 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
   const teraz = new Date();
   const wybrany = miesiacBiura(miesiac, teraz);
   const klient = supabase as unknown as KlientRpc;
-  const [wynik, bezDostepu] = await Promise.all([czytajStanMiesiaca(klient, wybrany), czytajKlientowBezDostepu(klient)]);
+  const [wynik, bezDostepu, wyslane] = await Promise.all([
+    czytajStanMiesiaca(klient, wybrany),
+    czytajKlientowBezDostepu(klient),
+    czytajWyslaneKlientow(supabase as unknown as SupabaseClient, wybrany),
+  ]);
+  const wiersze = wynik.ok ? wynik.wiersze : [];
+  const dzis = todayInWarsaw(teraz);
+  // Zdania układa serwer: dzień w Polsce i jedna chwila na całą stronę. Spółce kwot się nie wysyła.
+  const uKlientow = wyslane.ok
+    ? Object.fromEntries(
+        wiersze.flatMap((w) => {
+          const zdanie = w.rodzaj === 'spolka' ? null : zdanieOKwotachKlienta(wyslane.firmy.get(w.tenant_id) ?? [], w.kwoty_wyslano_o === null, dzis);
+          return zdanie === null ? [] : [[w.tenant_id, zdanie]];
+        }),
+      )
+    : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -55,8 +75,8 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
         </div>
       </div>
       <BrakListy wynik={wynik} bezDostepu={bezDostepu} />
-      {wynik.ok && wynik.wiersze.length > 0 ? (
-        <TablicaKlientow wiersze={wynik.wiersze} miesiac={wybrany} trwa={miesiacTrwa(wybrany, teraz)} />
+      {wiersze.length > 0 ? (
+        <TablicaKlientow wiersze={wiersze} uKlientow={uKlientow} miesiac={wybrany} trwa={miesiacTrwa(wybrany, teraz)} />
       ) : null}
     </div>
   );

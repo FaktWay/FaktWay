@@ -2,15 +2,18 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
+import { JpkDocumentNotSupportedError } from '@/lib/exports/jpk-fa-generator';
+import { summarizeJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { brakWOdpowiedzi, ocenKorekte, odczytajOdpowiedzKorekta, pytanieOKorekteDlaTelefonu, type DaneKorekty, type PierwotnaKorekty } from '@/lib/ksiegowosc/korekty';
 import { ocenyKorekt, pozycjeKorekty, type KorektaFirmy, type NowaFaktura } from '@/lib/ksiegowosc/korekty-dane';
+import { CORRECTION_CAUSES } from '@/lib/validators/invoice-validators';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
 const m = vi.hoisted(() => ({ wylacznik: vi.fn() }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: m.wylacznik }));
 beforeEach(() => void m.wylacznik.mockResolvedValue({ wlaczony: true }));
 
-/** Z-076: sama reguła korekt (R-0031-v5, R-0075-v7, art. 14 ust. 1m ustawy o PIT). Kwoty w ewidencji i KPiR: `korekta-przyczyna-miesiac`. */
+/** Z-076: sama reguła korekt (R-0031-v5, R-0075-v7, art. 14 ust. 1m ustawy o PIT). Kwoty w ewidencji i KPiR sprawdza część, która ją do nich podłącza. */
 
 const kwoty = (netto: number) => ({ netto, vat: Math.round(netto * 0.23), brutto: netto + Math.round(netto * 0.23) });
 const PIERWOTNA: PierwotnaKorekty = {
@@ -77,7 +80,7 @@ describe('reguła korekt', () => {
 
   it('odpowiedź: przyczyna i okoliczności są wymagane, a o omyłkę i o fakturę innego nabywcy tylko wtedy, gdy zmienia to miesiąc', () => {
     expect(odczytajOdpowiedzKorekta('faktura', { okolicznosci: 'nie' })).toMatchObject({ ok: false, pole: 'przyczyna' });
-    expect(odczytajOdpowiedzKorekta('szablon', NIC).ok).toBe(false);
+    expect(odczytajOdpowiedzKorekta('szablon', NIC)).toMatchObject({ ok: false, komunikat: expect.stringContaining('faktury korygującej') });
     const cofniecie = ocenKorekte(dane({ odpowiedz: null, wczesniejsze: [wczesniejsza(100_000)] })).pytanie!;
     expect(brakWOdpowiedzi(cofniecie, { przyczyna: 'cofniecie_korekty', okolicznosci: 'nie' })?.pole).toBe('omylka');
     expect(pytanieOKorekteDlaTelefonu(cofniecie).pola.map((p) => p.klucz)).toEqual(['przyczyna', 'omylka', 'okolicznosci']);
@@ -120,28 +123,56 @@ describe('korekty firmy', () => {
 });
 
 describe('VAT bierze przyczynę z odpowiedzi', () => {
-  it('korekta z aplikacji bez przyczyny: po odpowiedzi eksport zna przyczynę, a bez niej nie', async () => {
+  /** Prawdziwy odczyt eksportu i podsumowanie VAT za luty, w którym wystawiono korektę: przyczyna i to, czy plik powstaje. */
+  const luty = async (zapisana: string | null, odpowiedz: string | null, netto = 100) => {
+    const vat = netto * 0.23;
     const korekta = {
-      id: 'k1', tenant_id: 'f', direction: 'outgoing', ksef_status: 'accepted', ksef_environment: process.env.KSEF_ENV, internal_number: 'KOR/1', ksef_number: 'N-2', issue_date: '2027-02-10', sale_date: null,
-      net_total: -100, vat_total: -23, gross_total: -123, invoice_kind: 'correction', invoice_type: 'KOR', correction_type: 'amount_change', correction_cause: null, parent_invoice_id: null, currency: 'PLN', fa3_data: {}, special_data: null,
+      id: 'k1', tenant_id: 'f', direction: 'outgoing', ksef_status: 'accepted', ksef_environment: process.env.KSEF_ENV, internal_number: 'KOR/1', ksef_number: 'N-2', issue_date: '2027-02-10', sale_date: '2027-01-15',
+      net_total: netto, vat_total: vat, gross_total: netto + vat, invoice_kind: 'correction', invoice_type: 'KOR', correction_type: 'amount_change', correction_cause: zapisana, parent_invoice_id: null, currency: 'PLN', fa3_data: {}, special_data: null,
+      buyer_data: { name: 'Klient', nip: '5252241585' }, seller_data: null,
     };
-    const przyczyna = async (odpowiedzi: object[]) => {
-      const baza = fakePostgrest({ invoices: [korekta], invoice_line_items: [], odpowiedzi_ksiegowe: odpowiedzi } as never) as unknown as { from(t: string): { lte: unknown; or(f: string): unknown } };
-      const firma = { select: () => firma, eq: () => firma, single: async () => ({ data: { nip: '5252241585', name: 'Firma', address_json: null }, error: null }) };
-      const from = (t: string) => {
-        const q = baza.from(t);
-        q.lte = (k: string, v: string) => q.or(`${k}.lte.${v}`);
-        return q;
-      };
-      const w = await fetchInvoicesForExport({ tenantId: 'f', periodStart: '2027-02-01', periodEnd: '2027-02-28', direction: 'issued' } as never, { from: (t: string) => (t === 'tenants' ? firma : from(t)) } as never);
-      return w.issuedInvoices[0].correctionCause;
+    const pozycja = { id: 'p1', invoice_id: 'k1', ordinal: 1, name: 'Usługa', unit: 'usł.', quantity: 1, unit_price_net: netto, net_amount: netto, vat_rate: '23', vat_amount: vat, gross_amount: netto + vat };
+    const odpowiedzi = odpowiedz ? [{ id: 'o', tenant_id: 'f', rodzaj: 'korekta', dotyczy: 'faktura', dotyczy_id: 'k1', odpowiedz: { ...NIC, przyczyna: odpowiedz } }] : [];
+    const baza = fakePostgrest({ invoices: [korekta], invoice_line_items: [pozycja], odpowiedzi_ksiegowe: odpowiedzi } as never) as unknown as { from(t: string): { lte: unknown; or(f: string): unknown } };
+    const firma = { select: () => firma, eq: () => firma, single: async () => ({ data: { nip: '5252241585', name: 'Firma', address_json: null }, error: null }) };
+    const from = (t: string) => {
+      const q = baza.from(t);
+      q.lte = (k: string, v: string) => q.or(`${k}.lte.${v}`);
+      return q;
     };
-    const odpowiedz = { id: 'o', tenant_id: 'f', rodzaj: 'korekta', dotyczy: 'faktura', dotyczy_id: 'k1', odpowiedz: { ...NIC, przyczyna: 'bledny_nip' } };
-    expect([await przyczyna([]), await przyczyna([odpowiedz])]).toEqual([null, 'bledny_nip']);
-    // Wyłączony moduł: klient nie widzi pytania, więc zostaje przyczyna z korekty. Nieznany stan wyłącznika zatrzymuje eksport.
+    const { issuedInvoices } = await fetchInvoicesForExport({ tenantId: 'f', periodStart: '2027-02-01', periodEnd: '2027-02-28', direction: 'issued' } as never, { from: (t: string) => (t === 'tenants' ? firma : from(t)) } as never);
+    let plik = true;
+    try {
+      summarizeJpkV7m({ issuedInvoices });
+    } catch (e) {
+      if (!(e instanceof JpkDocumentNotSupportedError)) throw e;
+      plik = false;
+    }
+    return { przyczyna: issuedInvoices[0]!.correctionCause, plik };
+  };
+  const BLEDY_SPRZEDAZY = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy'];
+  const BEZ_OKRESU = ['bledny_nip', 'cofniecie_korekty'];
+
+  it('każda odpowiedź przy każdej zapisanej przyczynie: liczy się odpowiedź, a korekta idzie do miesiąca wystawienia albo plik nie powstaje', async () => {
+    for (const zapisana of [null, 'blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc']) {
+      for (const odpowiedz of CORRECTION_CAUSES) {
+        const opis = `${zapisana} -> ${odpowiedz}`;
+        // W górę: błąd z dnia sprzedaży należy do miesiąca sprzedaży (art. 29a ust. 17), więc plik za luty go nie weźmie.
+        expect(await luty(zapisana, odpowiedz), opis).toEqual({ przyczyna: odpowiedz, plik: odpowiedz === 'nowa_okolicznosc' });
+        // W dół: miesiąc wystawienia (ust. 13), a dla dwóch nowych przyczyn okresu jeszcze nie ma.
+        expect(await luty(zapisana, odpowiedz, -100), opis).toEqual({ przyczyna: odpowiedz, plik: !BEZ_OKRESU.includes(odpowiedz) });
+      }
+      // Bez odpowiedzi zostaje przyczyna z korekty.
+      expect(await luty(zapisana, null)).toEqual({ przyczyna: zapisana, plik: !BLEDY_SPRZEDAZY.includes(zapisana ?? '') });
+    }
+  });
+
+  it('wyłącznik: obszar ekranu z pytaniem, po wyłączeniu przyczyna z korekty, a nieznany stan zatrzymuje eksport', async () => {
+    expect((await luty(null, 'bledny_nip')).przyczyna).toBe('bledny_nip');
+    expect(m.wylacznik).toHaveBeenLastCalledWith(expect.anything(), 'f', 'ewidencja');
     m.wylacznik.mockResolvedValue({ wlaczony: false });
-    expect(await przyczyna([odpowiedz])).toBeNull();
+    expect(await luty(null, 'bledny_nip')).toEqual({ przyczyna: null, plik: true });
     m.wylacznik.mockRejectedValue(new Error('awaria wyłącznika'));
-    await expect(przyczyna([odpowiedz])).rejects.toThrow('awaria wyłącznika');
+    await expect(luty(null, 'bledny_nip')).rejects.toThrow('awaria wyłącznika');
   });
 });
