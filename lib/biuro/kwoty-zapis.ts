@@ -11,7 +11,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { readAllById } from '@/lib/pagination/keyset';
+import type { DokumentyDoZapisu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
+import { POSTGREST_MAX_ROWS, readAllById } from '@/lib/pagination/keyset';
 
 /** Rodzaje z CHECK w 00245. Podatek dochodowy i VAT liczy biuro w swoim programie. */
 export const RODZAJE_KWOT = ['zus_spoleczne', 'zdrowotna'] as const;
@@ -47,6 +48,14 @@ export interface PoprzedniaZaplataRow {
   rodzaj: RodzajKwoty;
   kwota_gr: number;
   zaplacono_o: string;
+}
+
+/** Wynik `moje_wczesniej_wyslane` (00288). */
+export interface WczesniejWyslanaRow {
+  rodzaj: RodzajKwoty;
+  kwota_gr: number;
+  wyslano_o: string;
+  zaplacono_o: string | null;
 }
 
 /**
@@ -91,18 +100,21 @@ export function wyjatek(gdzie: string, e: unknown): Odmowa {
  * Zapisuje nową wersję obu składek zakończonego miesiąca `RRRR-MM` i zatwierdza go.
  * Zmienione kwoty to kolejna wersja, która czeka na wysłanie. Te same kwoty
  * (drugie kliknięcie, ponowienie) oddają numer dotychczasowej i nie cofają wysłania.
+ * Dokumenty z ekranu zapisują się w tej samej transakcji (00287).
  */
 export async function zatwierdzMiesiacKlienta(
   client: SupabaseClient,
   tenantId: string,
   miesiac: string,
   kwoty: readonly KwotaDoZatwierdzenia[],
+  dokumenty: DokumentyDoZapisu,
 ): Promise<{ ok: true; wersja: number } | Odmowa | KwotyZmienione> {
   try {
-    const { data, error } = await client.rpc('biuro_zatwierdz_miesiac', {
+    const { data, error } = await client.rpc('biuro_zatwierdz_miesiac_z_dokumentami', {
       p_tenant: tenantId,
       p_miesiac: `${miesiac}-01`,
       p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin, zrodlo }) => ({ rodzaj, kwota_gr, termin, ...(zrodlo && { zrodlo }) })),
+      p_dokumenty: dokumenty,
     });
     if (error?.message === 'amounts_changed') return { ok: false, powod: 'zmienione' };
     if (error) return odmowa('zatwierdzenie miesiąca', error);
@@ -180,11 +192,13 @@ async function najnowszaWersja(
   tenantId: string,
   miesiac: string | undefined,
   tylkoWyslane: boolean,
+  przedWersja?: number,
 ): Promise<WynikKwot> {
   try {
     let zapytanie = client.from('biuro_kwoty').select('*').eq('tenant_id', tenantId);
     if (miesiac !== undefined) zapytanie = zapytanie.eq('miesiac', `${miesiac}-01`);
     if (tylkoWyslane) zapytanie = zapytanie.not('wyslano_o', 'is', null);
+    if (przedWersja !== undefined) zapytanie = zapytanie.lt('wersja', przedWersja);
     // Wersja ma najwyżej jeden wiersz na rodzaj, więc pierwsze wiersze to cała najnowsza.
     const { data, error } = await zapytanie
       .order('miesiac', { ascending: false })
@@ -206,6 +220,60 @@ async function najnowszaWersja(
  */
 export function czytajWyslaneKwoty(client: SupabaseClient, tenantId: string, miesiac?: string): Promise<WynikKwot> {
   return najnowszaWersja(client, tenantId, miesiac, true);
+}
+
+/** Kwoty i terminy bez źródła i biura: po tym poznajemy, czy dla klienta coś się zmienia. */
+export const kluczKwot = (kwoty: readonly KwotaDoZatwierdzenia[]): string => kwoty.map((k) => `${k.rodzaj}:${k.kwota_gr}:${k.termin}`).sort().join();
+
+/**
+ * Czy ta wersja poprawia kwoty, które klient już dostał (Z-145): przed nią wysłano inną kwotę albo termin. Sam numer tego
+ * nie mówi: wersja 2 bywa pierwszą wysłaną, a nowe biuro wysyła czasem te same kwoty co poprzednie.
+ * Biuro widzi w RLS wszystkie wersje swojego klienta, także wysłane przez poprzednie biuro (00245). `null`: nie wiadomo.
+ */
+export async function czyPoprawka(client: SupabaseClient, kwoty: readonly BiuroKwotaRow[]): Promise<boolean | null> {
+  const [ta] = kwoty;
+  if (!ta) return null;
+  if (ta.wersja === 1) return false;
+  const wczesniej = await najnowszaWersja(client, ta.tenant_id, ta.miesiac.slice(0, 7), true, ta.wersja);
+  if (!wczesniej.ok) return null;
+  return wczesniej.kwoty.length > 0 && kluczKwot(wczesniej.kwoty) !== kluczKwot(kwoty);
+}
+
+/**
+ * Ostatnia wysłana wersja każdego miesiąca od `od` (włącznie) do `przed` (bez niego), od najstarszego.
+ * Pracownik biura widzi w bazie wszystkie wersje, więc wybór ostatniej wysłanej jest tutaj, a nie tylko w RLS.
+ */
+export async function czytajWyslaneMiesiace(
+  client: SupabaseClient,
+  tenantId: string,
+  od: string,
+  przed: string,
+): Promise<{ ok: true; miesiace: BiuroKwotaRow[][] } | Odmowa> {
+  try {
+    // Jedno zapytanie, nie strony: poprawka wysłana między stronami dałaby połowę wersji, czyli za małą kwotę.
+    const { data, error } = await client
+      .from('biuro_kwoty')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .gte('miesiac', `${od}-01`)
+      .lt('miesiac', `${przed}-01`)
+      .not('wyslano_o', 'is', null)
+      .limit(POSTGREST_MAX_ROWS);
+    if (error) return odmowa('wcześniejsze miesiące', error);
+    if (!Array.isArray(data) || !data.every(poprawnaKwota)) throw new Error('wiersz poza kształtem z 00245');
+    // Rok jednej firmy to kilkadziesiąt wierszy; pełna odpowiedź mogłaby być ucięta.
+    if (data.length >= POSTGREST_MAX_ROWS) throw new Error('za dużo wersji kwot na jedno zapytanie');
+    const miesiace = new Map<string, BiuroKwotaRow[]>();
+    for (const w of data) {
+      const dotad = miesiace.get(w.miesiac) ?? [];
+      const wersja = dotad[0]?.wersja ?? 0;
+      if (w.wersja > wersja) miesiace.set(w.miesiac, [w]);
+      else if (w.wersja === wersja) dotad.push(w);
+    }
+    return { ok: true, miesiace: [...miesiace].sort(([a], [b]) => a.localeCompare(b)).map(([, kwoty]) => kwoty) };
+  } catch (e) {
+    return wyjatek('wcześniejsze miesiące', e);
+  }
 }
 
 /** Jedna kwota firmy, jeśli ta osoba ją widzi (RLS): klient nie dostaje cudzej, niewysłanej ani zastąpionej nowszą. */
@@ -239,6 +307,28 @@ export async function czytajPoprzednioZaplacone(
     return { ok: true, zaplaty: data as PoprzedniaZaplataRow[] };
   } catch (e) {
     return wyjatek('poprzednie zapłaty', e);
+  }
+}
+
+/**
+ * Kwoty wysłane przed wersją `wersja` i od niej inne, także bez oznaczonej zapłaty (Z-139):
+ * najwyżej jedna, ostatnia, na rodzaj. Firma z nagłówka aktywnej firmy klienta bazy.
+ */
+export async function czytajWczesniejWyslane(
+  client: SupabaseClient,
+  miesiac: string,
+  wersja: number,
+): Promise<{ ok: true; kwoty: WczesniejWyslanaRow[] } | Odmowa> {
+  try {
+    const { data, error } = await client.rpc('moje_wczesniej_wyslane', { p_miesiac: `${miesiac}-01`, p_wersja: wersja });
+    if (error) return odmowa('wcześniej wysłane kwoty', error);
+    const poprawna = (w: Partial<WczesniejWyslanaRow> | null) =>
+      (RODZAJE_KWOT as readonly unknown[]).includes(w?.rodzaj) && Number.isSafeInteger(w?.kwota_gr) && typeof w?.wyslano_o === 'string' &&
+      (w.zaplacono_o === null || typeof w.zaplacono_o === 'string');
+    if (!Array.isArray(data) || !data.every(poprawna)) throw new Error('wiersz poza kształtem z 00288');
+    return { ok: true, kwoty: data as WczesniejWyslanaRow[] };
+  } catch (e) {
+    return wyjatek('wcześniej wysłane kwoty', e);
   }
 }
 

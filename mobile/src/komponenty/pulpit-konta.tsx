@@ -105,7 +105,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
         <DoPrzejrzenia koszty={koszty} dane={dane} wierszPytan={<WierszPytan pytania={pytania} bezSieci={dane.bezSieci} />} />
 
         {kwotyBiura.widok.rodzaj !== 'bez-biura' ? (
-          <NadchodzaceOdBiura widok={kwotyBiura.widok} odswiez={kwotyBiura.odswiez} />
+          <NadchodzaceOdBiura widok={kwotyBiura.widok} odswiez={kwotyBiura.odswiez} firma={konto.firma?.id} />
         ) : terminy.length > 0 ? (
           <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} stopka={stopkaTerminow(reszta, nieOdswiezono(bladTerminow))} bezKarty>
             <KartyTerminow

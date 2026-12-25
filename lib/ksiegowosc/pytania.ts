@@ -16,6 +16,7 @@
 import { z } from 'zod';
 
 import type { PytanieTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
+import { pytanieOKorekteDlaTelefonu, type PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
@@ -238,7 +239,8 @@ export interface PytanieNoclegi {
   miesiace: string[];
 }
 
-export type Pytanie = PytanieOkresu | PytanieNoclegi;
+/** Pytanie o okres (Z-074), o noclegi (Z-132) albo o korektę (Z-076, `korekty.ts`). */
+export type Pytanie = PytanieOkresu | PytanieNoclegi | PytanieOKorekte;
 
 /** Okno dozwolonych odpowiedzi na pytanie, dla `pozaOknem`. */
 export const oknoPytania = (p: PytanieOkresu): Okno => (p.korekta ? 'korekta' : p.dotyczy);
@@ -277,6 +279,7 @@ const pytanieNoclegiDlaTelefonu = (p: PytanieNoclegi): PytanieTelefonu => ({
 });
 
 export function pytanieDlaTelefonu(p: Pytanie): PytanieTelefonu {
+  if (p.rodzaj === 'korekta') return pytanieOKorekteDlaTelefonu(p);
   if (p.rodzaj === 'noclegi') return pytanieNoclegiDlaTelefonu(p);
   const szablon = p.dotyczy === 'szablon';
   const { numer, dataWystawienia } = p.faktura;

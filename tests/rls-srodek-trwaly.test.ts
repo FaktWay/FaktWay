@@ -198,25 +198,82 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await decyduj('administrator', SAMA, korekta, 'zwykly_koszt', -1_230)).toBe('bez_zmian');
   });
 
-  it('usunięcie kosztu z samą decyzją nie zostawia wpisu o samochodzie z UE, a po sprawie samochodu zostawia (00289)', async () => {
+  it('usunięcie kosztu z samą decyzją zostawia własny wpis, a po sprawie samochodu wpis o samochodzie (00289)', async () => {
     const u = await jako('wlasciciel', SAMA);
     const wpisyPoUsunieciu = async (sprawa: readonly string[]) => {
       const k = await koszt(SAMA, { source: 'ocr_photo' });
-      expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
+      // Druga decyzja nie rusza czasu sprawy samochodu, po którym rozpoznaje ją 00289.
+      for (const d of ['srodek_trwaly', 'zwykly_koszt']) expect(await decyduj('wlasciciel', SAMA, k, d)).toBe('zapisano');
       for (const p_stan of sprawa) expect((await u.rpc('pojazd_z_ue_zapisz', { p_expense_id: k, p_stan })).data).toBe('zapisano');
       const { error, count } = await u.from('expenses').delete({ count: 'exact' }).eq('id', k);
       expect([error, count]).toEqual([null, 1]);
-      const wpisy = await admin.from('audit_logs').select('metadata').eq('entity_id', k).eq('action', 'expense.eu_vehicle_deleted');
-      return wpisy.data?.map((w) => (w.metadata as { stan: string }).stan);
+      const wpisy = await admin.from('audit_logs').select('user_id, action, metadata').eq('entity_id', k).like('action', '%_deleted');
+      return wpisy.data?.map((w) => [w.user_id === id.wlasciciel, w.action, w.metadata.stan ?? w.metadata.decyzja]);
     };
-    expect(await wpisyPoUsunieciu([])).toEqual([]);
-    expect(await wpisyPoUsunieciu(['czeka'])).toEqual(['czeka']);
-    expect(await wpisyPoUsunieciu(['czeka', 'zwykly'])).toEqual(['zwykly']);
+    expect(await wpisyPoUsunieciu([])).toEqual([[true, 'expense.fixed_asset_deleted', 'zwykly_koszt']]);
+    expect(await wpisyPoUsunieciu(['czeka'])).toEqual([[true, 'expense.eu_vehicle_deleted', 'czeka']]);
+    expect(await wpisyPoUsunieciu(['czeka', 'zwykly'])).toEqual([[true, 'expense.eu_vehicle_deleted', 'zwykly']]);
     // Sprawa samochodu nie powstaje od razu jako „zwykly”: bez wiersza to już ten stan, więc nic się nie zapisuje.
     const bezSprawy = await koszt(SAMA, { source: 'ocr_photo' });
     expect((await u.rpc('pojazd_z_ue_zapisz', { p_expense_id: bezSprawy, p_stan: 'zwykly' })).data).toBe('bez_zmian');
     expect(await zapisane(bezSprawy)).toBeNull();
   });
+
+  it('kategorię i kwoty kosztu powyżej 10 000 zł zmienia tylko osoba, która decyduje, także wprost w tabeli (00289)', async () => {
+    const wprost = async (osoba: Osoba, firma: string, pola: Record<string, unknown>, zmiana: Record<string, unknown>) => {
+      const k = await koszt(firma, { source: 'ocr_photo', category_label: 'Energia', kpir_column: 'col_13', categorization_method: 'ai_claude', ...pola });
+      const { error } = await (await jako(osoba, firma)).from('expenses').update(zmiana).eq('id', k);
+      // Po HINT program poznaje tę odmowę (`reviewExpense`).
+      if (error) expect(error).toMatchObject({ code: '42501', hint: 'koszt_powyzej_progu' });
+      return error?.message ?? 'zapisano';
+    };
+    const uslugi = { category_label: 'Usługi obce', categorization_method: 'manual' };
+    const maly = { net_amount: 5_000, vat_amount: 1_150, gross_amount: 6_150 };
+    const klienta = async (pola: Record<string, unknown>, zmiana: Record<string, unknown>) => wprost('wlasciciel', KLIENT, pola, zmiana);
+    // Bez modułu i formy opodatkowania reguły nie ma.
+    expect(await klienta({}, uslugi)).toBe('zapisano');
+    for (const firma of [KLIENT, SAMA]) {
+      await admin.from('tenant_feature_flags').upsert({ tenant_id: firma, ksiegowosc_enabled: true });
+      await zapisz('tax_profiles', { tenant_id: firma, valid_from: '2026-01-01', forma: 'skala', zus_etap: 'pelny' });
+    }
+    try {
+      for (const osoba of ['wlasciciel', 'pracownik', 'ksiegowa'] as const) expect(await wprost(osoba, KLIENT, {}, uslugi)).toContain('zmienia biuro rachunkowe,');
+      for (const osoba of ['pracownik', 'ksiegowa'] as const) expect(await wprost(osoba, SAMA, {}, uslugi)).toContain('zmienia właściciel albo administrator firmy,');
+      expect([await wprost('biuro_a', KLIENT, {}, uslugi), await wprost('wlasciciel', SAMA, {}, uslugi)]).toEqual(['zapisano', 'zapisano']);
+      for (const [pola, zmiana] of [
+        [{ ...uslugi, ...maly }, { net_amount: 12_000, vat_amount: 2_760, gross_amount: 14_760 }],
+        [{ ...uslugi, issue_date: '2026-12-31' }, { issue_date: '2027-01-02' }],
+        [{ ...uslugi, is_deductible: false }, { is_deductible: true }],
+        [{ gross_amount: 9_999 }, uslugi],
+        [{}, { ...uslugi, categorization_method: null }],
+        [{ is_deductible: false }, uslugi],
+        [{ kpir_column: 'col_10', categorization_method: 'learned' }, { seller_name: 'Hurtownia X' }],
+        [{}, { issue_date: '2026-12-31' }],
+        [{ is_deductible: false }, { issue_date: '2026-12-31' }],
+        [{}, maly],
+        [{}, { net_amount: 9_900 }],
+        [{ ocr_extracted_data: { currency: 'AED', fx: { mid: 1 } } }, maly],
+        [{}, { kpir_column: 'col_10', categorization_method: 'learned' }],
+      ]) expect(await klienta(pola!, zmiana!)).toContain('zmienia biuro rachunkowe,');
+      for (const [pola, zmiana] of [
+        [{}, { notes: 'x', is_reviewed: true }], [uslugi, { notes: 'x' }], [uslugi, { is_deductible: false }], [maly, uslugi], [{ issue_date: '2026-12-31' }, uslugi],
+        [{}, { is_deductible: false }], [{}, { seller_name: 'Serwery S.A.' }], [{ is_deductible: false, ocr_extracted_data: { currency: 'AED', fx: null } }, { ...maly, is_deductible: true, ocr_extracted_data: { currency: 'AED', fx: null, pln_confirmation: { confirmed_by: 'x' } } }],
+      ]) expect(await klienta(pola!, zmiana!)).toBe('zapisano');
+      // Usunięcie: ten sam zakup wpisany od nowa ręcznie z inną kategorią też ominąłby decyzję.
+      const usun = async (osoba: Osoba, firma: string, pola: Record<string, unknown> = {}) => {
+        const { error, count } = await (await jako(osoba, firma)).from('expenses').delete({ count: 'exact' }).eq('id', await koszt(firma, { source: 'ocr_photo', ...pola }));
+        return error ? [error.code, error.hint, error.message] : count;
+      };
+      expect(await usun('wlasciciel', KLIENT)).toEqual(['P0001', 'koszt_powyzej_progu', 'Koszt powyżej 10 000 zł usuwa biuro rachunkowe, bo od tego może zależeć, czy to środek trwały.']);
+      expect(await usun('pracownik', SAMA)).toContain('koszt_powyzej_progu');
+      expect([await usun('biuro_a', KLIENT), await usun('wlasciciel', SAMA), await usun('wlasciciel', KLIENT, maly), await usun('wlasciciel', KLIENT, { issue_date: '2026-12-31' })]).toEqual([1, 1, 1, 1]);
+      await admin.from('tax_profiles').update({ forma: 'ryczalt', stawka_domyslna: 1200 }).eq('tenant_id', KLIENT);
+      expect(await klienta({}, uslugi)).toBe('zapisano');
+    } finally {
+      await admin.from('tax_profiles').delete().in('tenant_id', FIRMY);
+      await admin.from('tenant_feature_flags').delete().in('tenant_id', FIRMY);
+    }
+  }, 30_000);
 
   it('korekta z KSeF po „środek trwały”: czeka na własną decyzję, także ujemna i podnosząca cenę', async () => {
     const serwer = await koszt(SAMA, { source: 'ocr_photo' });
@@ -244,5 +301,5 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await odczyt()).toEqual([0, ['KOR/1', 'KOR/2']]);
     expect(await decyduj('administrator', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('zapisano');
     expect(await odczyt()).toEqual([1, ['KOR/2']]);
-  });
+  }, 30_000);
 });

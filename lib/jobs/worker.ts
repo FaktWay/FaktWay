@@ -47,6 +47,8 @@ import './handlers/ops-heartbeat';
 import './handlers/webhooks';
 // Dzwonek w aplikacji (plan kompletnej aplikacji, krok 8.1, część 2, 00188).
 import './handlers/app-notifications';
+// Reset danych biura demo (Z-041).
+import './handlers/biuro-demo';
 
 const log = createJobLogger('worker');
 

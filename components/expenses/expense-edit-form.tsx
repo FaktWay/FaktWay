@@ -45,7 +45,7 @@ import type { KsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import type { ReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
 import { costDocumentType, vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { ocrAmountsAwaitingPln, ocrDocumentGross } from '@/lib/expenses/ocr-currency-review';
-import { isAutoCategorized } from '@/lib/categorization/methods';
+import { isAutoCategorized, nazwaMetody } from '@/lib/categorization/methods';
 import { companyInitials, shortenLegalForm } from '@/lib/format/legal-form';
 import { formatPlMoney } from '@/lib/format/pl';
 import { cn } from '@/lib/utils';
@@ -380,6 +380,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
               </strong>
             </p>
             <p>Pewność: {Math.round(confidence * 100)}%</p>
+            <p>Skąd kategoria: {nazwaMetody(method)}</p>
             {confidence < 0.7 ? (
               <p className="text-foreground">
                 Uwaga: niska pewność — sprawdź szczególnie kategorię.

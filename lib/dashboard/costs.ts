@@ -6,7 +6,7 @@ import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-revi
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
 import { srodkiTrwale } from '@/lib/expenses/srodek-trwaly-dane';
-import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { sprawdzDubleKosztow, sprawdzPodejrzenia, type KosztZId } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { costDocumentType, documentAllowsVatDeduction } from '@/lib/expenses/vat-deduction-document';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
@@ -152,7 +152,8 @@ export async function getCosts(
 
   // FZ-022: ta sama faktura ze zdjęcia (albo ręczna) i ze Skrzynki KSeF to dwa
   // koszty; karta zatrzymuje się z numerem dokumentu zamiast liczyć go dwa razy.
-  assertJedenKosztNaDokument(visible);
+  // Z-077: tak samo przy podejrzeniu bez odpowiedzi klienta (numer zapisany inaczej, paragony z różną kwotą).
+  await sprawdzDubleKosztow(supabase, tenantId, visible);
 
   visible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
@@ -292,8 +293,9 @@ async function purchasesWithExpense(
   supabase: PageContext['supabase'],
   tenantId: string,
   purchases: readonly PurchaseRow[],
-): Promise<Set<string>> {
+): Promise<{ covered: Set<string>; koszty: KosztSprzedawcy[] }> {
   const covered = new Set<string>();
+  const koszty: KosztSprzedawcy[] = [];
   for (const purchase of purchases) {
     if ((purchase.linked_expenses?.length ?? 0) > 0) covered.add(purchase.id);
   }
@@ -313,13 +315,14 @@ async function purchasesWithExpense(
     const rows = await readCompletePages('Nie można odczytać kosztów', (from, to) =>
       supabase
         .from('expenses')
-        .select('id, seller_nip, document_number', { count: 'exact' })
+        .select('id, seller_nip, document_number, issue_date, source, ksef_invoice_id, document_type, gross_amount, vat_deductible_amount, kpir_column, ocr_extracted_data, is_deductible', { count: 'exact' })
         .eq('tenant_id', tenantId)
         .is('ksef_invoice_id', null)
         .in('seller_nip', chunk)
         .order('id', { ascending: true })
         .range(from, to),
     );
+    koszty.push(...(rows as KosztSprzedawcy[]));
     for (const row of rows) {
       const nip = nip10(row.seller_nip);
       const number = documentKey(row.document_number);
@@ -327,8 +330,22 @@ async function purchasesWithExpense(
       for (const id of byDocument.get(`${nip}|${number}`) ?? []) covered.add(id);
     }
   }
-  return covered;
+  return { covered, koszty };
 }
+
+/** Koszt spoza KSeF sprzedawcy, od którego jest faktura z KSeF bez wydatku. */
+type KosztSprzedawcy = KosztZId & { issue_date: string; is_deductible: boolean };
+
+/** Faktura z KSeF bez wydatku w postaci do porównania z kosztami (Z-077). */
+const jakKoszt = (row: PurchaseRow): KosztZId => ({
+  id: row.id,
+  source: 'ksef_inbox',
+  ksef_invoice_id: row.id,
+  seller_nip: row.seller_nip,
+  document_number: purchaseNumber(row),
+  issue_date: row.issue_date,
+  gross_amount: row.gross_total,
+});
 
 /**
  * Faktura zakupu jako koszt — tak, jak zaksięgowałaby ją Skrzynka
@@ -368,11 +385,13 @@ function purchaseCost(row: PurchaseRow, vatExempt: boolean): CostEntry {
  *
  * Posortowane po dacie dokumentu, potem `id`. Wyjątki kart jak w `getCosts`
  * oraz `KsefPurchaseCurrencyError` (faktura w walucie obcej bez wydatku).
+ * `czytajZwolnienie`: Pulpit podaje odczyt pamiętany na żądanie.
  */
 export async function getCostsWithKsefPurchases(
   supabase: PageContext['supabase'],
   tenantId: string,
   range: { from: string; toExclusive: string },
+  czytajZwolnienie: typeof readTenantVatExemption = readTenantVatExemption,
 ): Promise<CostEntry[]> {
   const environment = requireConfiguredKsefEnvironment();
   const [expenses, purchases] = await Promise.all([
@@ -394,7 +413,7 @@ export async function getCostsWithKsefPurchases(
   ]);
   if (purchases.length === 0) return expenses;
 
-  const covered = await purchasesWithExpense(supabase, tenantId, purchases);
+  const { covered, koszty } = await purchasesWithExpense(supabase, tenantId, purchases);
   const remaining = purchases.filter((purchase) => !covered.has(purchase.id));
   if (remaining.length === 0) return expenses;
 
@@ -407,7 +426,11 @@ export async function getCostsWithKsefPurchases(
     );
   }
 
-  const vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+  // Z-077: faktura z KSeF, która nie ma jeszcze wydatku, i podobny koszt z tego okresu (numer zapisany inaczej) policzyłyby się dwa razy.
+  const wOkresie = koszty.filter((k) => k.is_deductible && k.issue_date >= range.from && k.issue_date < range.toExclusive);
+  await sprawdzPodejrzenia(supabase, tenantId, [...remaining.map(jakKoszt), ...wOkresie]);
+
+  const vatExempt = isSubjectiveVatExemption(await czytajZwolnienie(supabase, tenantId));
   return [...expenses, ...remaining.map((purchase) => purchaseCost(purchase, vatExempt))]
     .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || a.id.localeCompare(b.id));
 }

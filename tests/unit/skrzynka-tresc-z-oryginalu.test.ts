@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JobContext } from '@/lib/jobs/registry';
 
 import { memoryClient, type Row } from './helpers/baza-w-pamieci';
-import { korygowana, plikFa3, type PlikFa3 } from './helpers/fa3-plik';
+import { korygowana, plikFa3, wierszKorekty, type PlikFa3 } from './helpers/fa3-plik';
 
 /**
  * Z-090: dane z oryginału KSeF (dzień dostawy, stawki, metoda kasowa, poprawiane faktury) przy fakturze ze
@@ -106,9 +106,14 @@ describe('zapis oryginału faktury otrzymanej', () => {
     expect(bezTresci()).toEqual([kolumny]);
   });
 
+  it('kwoty pozycji netto i brutto są zapisane tak, jak w pliku (próg 10 000 zł, Z-106)', async () => {
+    const dane = await odbierz({ kwoty: ['15000.00', '3450.00'], wiersze: wierszKorekty('Maszyna', '7500.00') + wierszKorekty('Druga maszyna', '9225.00', { pole: 'P_11A' }) });
+    expect(dane.inboxContent!.lines).toEqual([{ position: 1, vatRate: '23', net: '7500.00' }, { position: 1, vatRate: '23', gross: '9225.00' }]);
+  });
+
   it.each<[string, PlikFa3, unknown]>([
-    ['pozycje z różnymi dniami', { pozycje: [{ stawka: '23', dzien: '2027-01-28' }, { stawka: '23', dzien: '2027-01-29' }] }, { unclear: true, lines: [{ ordinal: 1, date: '2027-01-28' }, { ordinal: 2, date: '2027-01-29' }] }],
-    ['dzień wspólny i inny dzień pozycji', { dostawa: '<P_6>2027-01-29</P_6>', pozycje: [{ stawka: '23', dzien: '2027-01-28' }] }, { unclear: true, lines: [{ ordinal: 1, date: '2027-01-28' }] }],
+    ['pozycje z różnymi dniami', { pozycje: [{ stawka: '23', dzien: '2027-01-28' }, { stawka: '23', dzien: '2027-01-29' }] }, { unclear: true, onlySeveralDays: true, lines: [{ ordinal: 1, date: '2027-01-28' }, { ordinal: 2, date: '2027-01-29' }] }],
+    ['dzień wspólny i inny dzień pozycji', { dostawa: '<P_6>2027-01-29</P_6>', pozycje: [{ stawka: '23', dzien: '2027-01-28' }] }, { unclear: true, onlySeveralDays: true, lines: [{ ordinal: 1, date: '2027-01-28' }] }],
     ['okres zamiast dnia', { dostawa: '<OkresFa><P_6_Od>2027-01-01</P_6_Od><P_6_Do>2027-01-31</P_6_Do></OkresFa>' }, { unclear: true, period: { from: '2027-01-01', to: '2027-01-31' } }],
     ['nieczytelna data', { dostawa: '<P_6>2027-13-45</P_6>' }, { unclear: true }],
     ['ten sam dzień w każdej pozycji', { pozycje: [{ stawka: '23', dzien: '2027-01-29' }, { stawka: '8', dzien: '2027-01-29' }] }, { day: '2027-01-29', lines: [{ ordinal: 1, date: '2027-01-29' }, { ordinal: 2, date: '2027-01-29' }] }],

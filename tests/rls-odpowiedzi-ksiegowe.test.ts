@@ -160,7 +160,8 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
         bezBledu(await admin.from('odpowiedzi_ksiegowe').delete().eq('tenant_id', FIRMA));
       }
       for (const [osoba, z, code] of [
-        ['czlonek', kor(), 'role'], ['obcy', kor(), 'tenant'], ['obcy', kor({ firma: INNA }), 'not_found'], ['owner', kor({ id: FAKTURA }), 'not_found'], ['owner', kor({ dotyczy: 'szablon', id: SZABLON }), 'not_found'],
+        // Prawo księgowej kończy się na korekcie: pytania o okres tej samej firmy nadal nie zapisze.
+        ['ksiegowa', {}, 'role'], ['czlonek', kor(), 'role'], ['obcy', kor(), 'tenant'], ['obcy', kor({ firma: INNA }), 'not_found'], ['owner', kor({ id: FAKTURA }), 'not_found'], ['owner', kor({ dotyczy: 'szablon', id: SZABLON }), 'not_found'],
       ] as const) expect(await zapisz(osoba, z), JSON.stringify([osoba, z])).toEqual({ status: 'refused', code });
       const p = { przyczyna: 'bledny_nip' };
       for (const odpowiedz of [{}, { okolicznosci: 'nie' }, { ...p, okolicznosci: 'moze' }, { okolicznosci: 'nie', przyczyna: 'inna' }, { ...p, okolicznosci: 'nie', omylka: null }, { ...p, okolicznosci: 'nie', nowa: 'moze' }, { ...p, okolicznosci: 'nie', x: 1 }]) {

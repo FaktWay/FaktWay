@@ -42,8 +42,8 @@ const zPozycjami = (netto: number, brutto: number[], odczyt: Row = {}): Row => {
   return { ...k, ocr_extracted_data: { gross_amount: k.gross_amount, vat_rate: '23', line_items: brutto.map((gross) => ({ name: 'Pozycja', quantity: 1, unit_price: null, gross })), ...odczyt } };
 };
 /** Faktura ze Skrzynki; rodzaj („Vat”, „Kor”) jest tylko w metadanych, a `invoice_type` to zawsze VAT. */
-const fakturaKsef = (id: string, typ = 'Vat', srodowisko = 'test') => {
-  tabele.invoices = [{ id, tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: srodowisko, currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: typ } }];
+const fakturaKsef = (id: string, typ = 'Vat', srodowisko: string | null = 'test', tresc: Row = {}) => {
+  tabele.invoices = [{ id, tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: srodowisko, currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: typ }, ...tresc }];
 };
 const decyzja = (srodek_trwaly: string | null, brutto = 14_760): Row => ({ id: 's1', expense_id: 'serwer', tenant_id: FIRMA, stan: 'zwykly', srodek_trwaly, srodek_trwaly_brutto: brutto });
 
@@ -153,12 +153,45 @@ describe('próg 10 000 zł', () => {
     ['rabat jako ujemna pozycja', zPozycjami(15_000, [22_140, -3_690]), true],
     ['różne stawki VAT: ceny netto pozycji nie znamy', zPozycjami(15_000, [9_225, 9_225], { vat_rate: 'mixed' }), true],
     ['stawka nieodczytana: tak samo', zPozycjami(15_000, [9_225, 9_225], { vat_rate: null }), true],
-    ['faktura w euro: udział pozycji w kwocie złotowej', zPozycjami(15_000, [2_170, 2_170], { gross_amount: 4_340 }), false],
+    ['faktura w euro: udział pozycji w kwocie złotowej', zPozycjami(15_000, [2_250, 2_250], { gross_amount: 4_500, currency: 'EUR', fx: { mid: 4.1 } }), false],
+    ['faktura w euro bez kursu: złote wpisał klient', zPozycjami(15_000, [2_250, 2_250], { gross_amount: 4_500, currency: 'EUR', pln_confirmation: {} }), true],
+    ['koszt poprawiony na połowę faktury: jedna maszyna za 12 000 zł', zPozycjami(12_000, [14_760, 14_760], { gross_amount: 29_520 }), true],
+    ['10 000,00 zł netto i drobna pozycja w cenach brutto', zPozycjami(10_001.63, [12_300, 2], { gross_amount: 12_302 }), false],
   ])('cena jednej rzeczy: %s', async (_opis, k, wynik) => {
     expect(await czeka(k)).toBe(wynik);
   });
 
-  it('faktura ze Skrzynki KSeF: program ma z niej tylko sumy, więc liczy się cały dokument', async () => {
+  /** Faktura ze Skrzynki na 15 000 zł netto z pozycjami tak, jak zapisuje je `inbox-content.ts`. */
+  const zPliku = (lines: Row[]) => {
+    fakturaKsef('f1', 'Vat', 'test', { net_total: 15_000, gross_total: 18_450, fa3_data: { invoiceType: 'Vat', inboxContent: { lines } } });
+    return zakup(15_000, { source: 'ksef_inbox', ksef_invoice_id: 'f1' });
+  };
+  it.each<[string, Row[], boolean]>([
+    ['dwie rzeczy po 7 500 zł', [{ vatRate: '23', net: '7500.00' }, { vatRate: '23', net: '7500.00' }], false],
+    ['10 000,00 zł i 5 000,00 zł', [{ vatRate: '23', net: '10000.00' }, { vatRate: '23', net: '5000.00' }], false],
+    ['10 000,01 zł i 4 999,99 zł', [{ vatRate: '23', net: '10000.01' }, { vatRate: '23', net: '4999.99' }], true],
+    ['ceny brutto', [{ vatRate: '23', gross: '9225.00' }, { vatRate: '23', gross: '9225.00' }], false],
+    ['różne stawki, ale ceny netto jak w KPiR', [{ vatRate: '23', net: '7500.00' }, { vatRate: '8', net: '7500.00' }], false],
+    ['różne stawki i ceny brutto: netto pozycji nie znamy', [{ vatRate: '23', gross: '9225.00' }, { vatRate: '8', gross: '9225.00' }], true],
+    ['pozycje nie składają się na sumę', [{ vatRate: '23', net: '7500.00' }], true],
+    ['nieczytelna kwota', [{ vatRate: '23', net: '7500.00' }, { vatRate: '23', net: '?' }], true],
+    ['faktura zapisana bez kwot pozycji', [{ vatRate: '23' }, { vatRate: '23' }], true],
+  ])('faktura ze Skrzynki KSeF: %s', async (_opis, lines, wynik) => {
+    expect(await czeka(zPliku(lines))).toBe(wynik);
+  });
+
+  it('koszt z KSeF poprawiony na jedną z dwóch maszyn po 12 000 zł dalej czeka', async () => {
+    fakturaKsef('f1', 'Vat', 'test', { net_total: 24_000, gross_total: 29_520, fa3_data: { invoiceType: 'Vat', inboxContent: { lines: [{ vatRate: '23', net: '12000.00' }, { vatRate: '23', net: '12000.00' }] } } });
+    expect(await czeka(zakup(12_000, { source: 'ksef_inbox', ksef_invoice_id: 'f1' }))).toBe(true);
+  });
+
+  it('zwolniony z VAT: pozycje w cenach netto i jedna stawka, 6 000 zł netto to 7 380 zł brutto', async () => {
+    tabele.tenants![0]!.vat_exemption_basis = ZWOLNIONA;
+    fakturaKsef('f1', 'Vat', 'test', { net_total: 12_000, gross_total: 14_760, fa3_data: { invoiceType: 'Vat', inboxContent: { lines: [{ vatRate: '23', net: '6000.00' }, { vatRate: '23', net: '6000.00' }] } } });
+    expect(await czeka(zakup(12_000, { vat_deductible_amount: 0, source: 'ksef_inbox', ksef_invoice_id: 'f1' }))).toBe(false);
+  });
+
+  it('faktura ze Skrzynki KSeF, której pliku program jeszcze nie odczytał: liczy się cały dokument', async () => {
     fakturaKsef('f1');
     expect(await czeka(zakup(15_000, { source: 'ksef_inbox', ksef_invoice_id: 'f1' }))).toBe(true);
     expect(await czeka(zakup(10_000, { source: 'ksef_inbox', ksef_invoice_id: 'f1' }))).toBe(false);
@@ -241,9 +274,24 @@ describe('kategoria nadana przez automat', () => {
 
   it.each([
     ['klient sam zmienił kategorię', automat('Usługi obce', { categorization_method: 'manual', is_reviewed: true })],
-    ['reguła firmy: hurtownia towarów (kolumna 10)', automat('Zakup towarów', { categorization_method: 'learned', categorization_confidence: 0.98, kpir_column: 'col_10' })],
   ])('%s: nie czeka', async (_opis, k) => {
     expect(await czeka(k)).toBe(false);
+  });
+
+  it('reguła firmy „towary” zwalnia dostawę dopiero, gdy przy innej tego sprzedawcy zapadła decyzja „zwykły koszt”', async () => {
+    const dostawa = (id: string, pola: Row = {}) => ({ ...automat('Zakup towarów', { categorization_method: 'learned', categorization_confidence: 0.98, kpir_column: 'col_10', seller_nip: '5252241585', document_number: id, ...pola }), id });
+    const czekaja = async (...koszty: Row[]) => { tabele.expenses = koszty; return (await kpir()).braki.map((b) => b.dokument); };
+    expect(await czekaja(dostawa('serwer'), dostawa('druga'))).toEqual(['druga', 'serwer']);
+    tabele.pojazdy_z_ue = [decyzja('zwykly_koszt')];
+    expect(await czekaja(dostawa('serwer'), dostawa('druga'))).toEqual([]);
+    expect(await czekaja(dostawa('serwer'), dostawa('druga', { seller_nip: '1234563218', seller_name: 'Inny' }))).toEqual(['druga']);
+    expect(await czekaja(dostawa('serwer', { kpir_column: 'col_12' }), dostawa('druga'))).toEqual(['druga']);
+    // Przy kategorii od automatu sprzedawcę może zmienić każdy, więc taka decyzja reguły nie potwierdza.
+    expect(await czekaja(dostawa('serwer', { categorization_method: 'ai_claude' }), dostawa('druga'))).toEqual(['druga']);
+    // Decyzja przy samym koszcie obejmuje jego kwotę, a nie późniejszą zmianę.
+    expect(await czekaja(dostawa('serwer', { net_amount: 13_000, vat_amount: 2_990, gross_amount: 15_990, vat_deductible_amount: 2_990 }))).toEqual(['serwer']);
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect(await czekaja(dostawa('serwer'), dostawa('druga'))).toEqual(['druga']);
   });
 
   it('reprezentacji nie ma w KPiR przy żadnej decyzji, więc nie czeka i nie ma karty', async () => {
@@ -364,6 +412,16 @@ it('kopia środka trwałego: ten sam dokument drugi raz dalej zatrzymuje księg�
   expect(await czytajKpir(klient(), FIRMA, 2027, { wersje: [profil('skala')] })).toMatchObject({ ok: false, komunikat: expect.stringContaining('w kosztach 2 razy') });
 });
 
+it('kopia środka trwałego z numerem zapisanym inaczej też zatrzymuje księgę do odpowiedzi klienta (Z-077)', async () => {
+  tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+  tabele.odpowiedzi_ksiegowe = [];
+  tabele.expenses = [
+    zakup(12_000, { document_number: 'FV/12/2027', seller_nip: '5260001246' }),
+    zakup(12_000, { document_number: 'FV 12/2027', seller_nip: '5260001246', id: 'kopia', category_label: 'Usługi obce', source: 'ocr_photo' }),
+  ];
+  await expect(kpir()).rejects.toThrow('Dwa koszty wyglądają na ten sam dokument: ');
+});
+
 /** Psuje tylko odczyt decyzji, nie samochodów z UE z tej samej tabeli. */
 const bezDecyzji = () => {
   const dobry = klient();
@@ -404,6 +462,29 @@ describe('karta przy koszcie', () => {
     m.wlaczony = true;
     tabele.tax_profiles![0]!.forma = 'ryczalt';
     expect(await karta(zakup(12_000))).toBeNull();
+  });
+
+  it('bez modułu zostaje decyzja „środek trwały”, a korekta takiego zakupu bez własnej decyzji idzie za nim', async () => {
+    m.wlaczony = false;
+    const korekta = { ...zakup(-1_000, { issue_date: '2027-01-20' }), id: 'korekta' };
+    tabele.expenses = [zakup(12_000), korekta];
+    expect(await karta(korekta)).toBeNull();
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect([await karta(zakup(12_000)), await karta(korekta)]).toEqual([expect.objectContaining({ stan: 'srodek_trwaly' }), expect.objectContaining({ stan: 'srodek_trwaly', korekta: true })]);
+    tabele.pojazdy_z_ue.push({ ...decyzja('zwykly_koszt', -1_230), id: 's2', expense_id: 'korekta' });
+    expect(await karta(korekta)).toBeNull();
+  });
+
+  it('faktura innego sprzedawcy bez środowiska KSeF nie psuje odczytu, a gdy próg firmy nie dotyczy, to także tego samego', async () => {
+    fakturaKsef('f2', 'Vat', null);
+    const zKsef = { source: 'ksef_inbox', ksef_invoice_id: 'f1' };
+    const drogi = (seller_name: string) => ({ ...zakup(12_000, { source: 'ksef_inbox', ksef_invoice_id: 'f2', issue_date: '2027-01-10', seller_name }), id: 'inny' });
+    tabele.expenses = [drogi('Inny')];
+    expect(await karta(zakup(100, zKsef))).toBeNull();
+    tabele.expenses = [drogi('Dostawca')];
+    expect(await karta(zakup(100, zKsef))).toBe('blad');
+    tabele.tax_profiles![0]!.forma = 'ryczalt';
+    expect(await karta(zakup(100, zKsef))).toBeNull();
   });
 
   it('błąd odczytu decyzji albo prawa to „blad”, nie brak karty', async () => {
@@ -511,5 +592,10 @@ describe('raport KPiR, eksport KPiR i Pulpit mówią to samo co księga', () => 
     tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
     expect((await raport()).currencyBlocked).toContain('FV/12');
     await expect(eksport()).rejects.toThrow('FV/12');
+    // Z-077: numer zapisany inaczej to podejrzenie, też szukane wśród środków trwałych.
+    tabele.odpowiedzi_ksiegowe = [];
+    tabele.expenses[1]!.document_number = 'FV 12';
+    expect((await raport()).currencyBlocked).toContain('Dwa koszty wyglądają na ten sam dokument');
+    await expect(eksport()).rejects.toThrow('Dwa koszty wyglądają na ten sam dokument');
   });
 });

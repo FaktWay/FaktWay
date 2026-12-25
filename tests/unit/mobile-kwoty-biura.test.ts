@@ -8,13 +8,15 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import type { FirmaBezBiura, KwotaOdBiura, KwotyBiuraCzekaja, KwotyBiuraOdpowiedz, KwotyBiuraSpolki, KwotyBiuraWyslane, PodatekPoliczyBiuro } from '../../mobile/src/lib/api/kontrakt-kwoty-biura';
+import type { FirmaBezBiura, KwotaOdBiura, KwotyBiuraCzekaja, KwotyBiuraOdpowiedz, KwotyBiuraSpolki, KwotyBiuraWyslane, PodatekPoliczyBiuro, WczesniejszyMiesiac } from '../../mobile/src/lib/api/kontrakt-kwoty-biura';
 import {
   drogaVat,
   miesiacDoDopytania,
   miesiaceKwot,
+  miesiacPoLinku,
   nadchodzaceBiura,
   nazwaZBiurem,
+  numerDotkniecia,
   poOdmowieZaplaty,
   poprzedniMiesiac,
   przyciskZaplaty,
@@ -139,6 +141,149 @@ describe('kwota zmieniona po zapłacie', () => {
     const tresc = JSON.stringify(k);
     expect(tresc).not.toContain(roznica);
     expect(tresc).not.toContain(String(Math.abs(nowaGr - poprzednia.kwotaGr)));
+  });
+});
+
+describe('kwota poprawiona bez oznaczonej zapłaty (Z-139)', () => {
+  const wczesniejsza = { kwotaGr: 112_274, wyslanoO: '2026-12-10T10:00:00Z', zaplaconoO: null };
+  const zmieniona = (z: Partial<KwotaOdBiura> = {}) => zus({ kwotaGr: 122_274, wczesniejsza, ...z });
+  const zdania = (z: Partial<KwotaOdBiura>) => {
+    const { zmiana } = kwoty(wyslane([zmieniona(z)])).skladki[0]!;
+    return zmiana && [zmiana.poprzednia, zmiana.zdanie].map((t) => t.replace(/\s/g, ' '));
+  };
+
+  it('wiersz i dane do przelewu mają obie kwoty; termin i „do zapłaty” zostają, bo zapłaty nikt nie oznaczył', () => {
+    const k = kwoty(wyslane([zmieniona(), zdrowotna()]), '2026-12-28');
+    expect([k.status, k.skladki[0]?.poTerminie, k.sumaGr]).toEqual(['Termin minął 21 grudnia', true, 122_274 + 49_835]);
+    const wiadomosc = wiadomoscPrzelewu(k.skladki[0]!).replace(/\s/g, ' ');
+    expect(wiadomosc).toContain('Biuro zmieniło tę kwotę z 1122,74 zł na 1222,74 zł. Jeśli z banku wyszedł już przelew za tę składkę, o dopłatę albo zwrot zapytaj biuro.');
+    // Różnica to 100,00 zł.
+    expect(JSON.stringify(k)).not.toMatch(/10000|100,00/);
+  });
+
+  it('po zapłaceniu nowej kwoty pyta już tylko o drugi przelew', () => {
+    expect(zdania({ zaplaconoO: '2026-12-15T10:00:00Z' })?.[1]).toBe('Jeśli z banku wyszły dwa pełne przelewy, o zwrot zapytaj biuro.');
+    // Wcześniej było 0 zł: drugiego przelewu być nie mogło.
+    expect(zdania({ zaplaconoO: '2026-12-15T10:00:00Z', wczesniejsza: { ...wczesniejsza, kwotaGr: 0 } })).toBeNull();
+  });
+
+  it('obie kwoty oznaczone jako zapłacone, a obecną wysłano drugi raz: dzień zapłaty zamiast pytania o przelew', () => {
+    expect(zdania({ zaplaconoO: '2026-12-15T10:00:00Z', wczesniejsza: { ...wczesniejsza, zaplaconoO: '2026-12-11T10:00:00Z' } })).toEqual([
+      'Poprzednia: 1122,74 zł, zapłacona 11 grudnia 2026', 'Biuro zmieniło tę kwotę. O dopłatę albo zwrot zapytaj biuro.',
+    ]);
+  });
+
+  it('zmiana na 0 zł mówi tylko o zwrocie', () => {
+    expect(zdania({ kwotaGr: 0 })?.[1]).toBe('Jeśli z banku wyszedł już przelew za tę składkę, o zwrot zapytaj biuro.');
+  });
+
+  it('po zapłaconej kwocie biuro wysłało dwie następne: widać zapłaconą i zmianę ostatniej', () => {
+    expect(zdania({ poprzednia: { kwotaGr: 100_000, zaplaconoO: '2026-12-08T10:00:00Z' } })).toEqual([
+      'Poprzednia: 1000,00 zł, zapłacona 8 grudnia 2026', 'Biuro zmieniło tę kwotę z 1122,74 zł na 1222,74 zł. O dopłatę albo zwrot zapytaj biuro.',
+    ]);
+  });
+
+  it('po odejściu biura ekran jest jak dotąd', () => {
+    const poprzednia = { kwotaGr: 100_000, zaplaconoO: '2026-12-08T10:00:00Z' };
+    const dawna = (z: Partial<KwotaOdBiura>) => kwoty({ biuro: null, wyslane: { ...DAWNE.wyslane!, pozycje: [zus({ poprzednia, ...z })] } });
+    expect(dawna({ wczesniejsza })).toEqual(dawna({}));
+  });
+});
+
+describe('wcześniejsze miesiące (Z-139)', () => {
+  const zaplaconoO = '2026-12-14T10:00:00Z';
+  const ZAPLACONE = [zus({ zaplaconoO }), zdrowotna({ zaplaconoO })];
+  const m = (miesiac: string, termin: string, z: Partial<WczesniejszyMiesiac> = {}): WczesniejszyMiesiac => ({ miesiac, doZaplatyGr: 86_516, termin, zmiana: null, ...z });
+  const TRZY = [m('2026-08', '2026-09-21'), m('2026-09', '2026-10-20', { zmiana: 'po_zaplacie' }), m('2026-10', '2026-12-31')];
+  const pulpit = (w: KwotyMiesiaca) => nadchodzaceBiura(w) as Extract<ReturnType<typeof nadchodzaceBiura>, { rodzaj: 'terminy' }>;
+
+  it('każdy ma swoją kwotę i swoje zdanie, w kolejności serwera; sumy z różnych miesięcy nie ma nigdzie', () => {
+    const k = kwoty(wyslane(ZAPLACONE, { wczesniejsze: TRZY }));
+    expect(k.wczesniejsze.map((w) => [w.tytul, w.kwotaGr, w.opis])).toEqual([
+      ['Sierpień 2026', 86_516, 'Termin minął 21 września'],
+      ['Wrzesień 2026', 86_516, 'Biuro zmieniło kwotę po zapłacie. O dopłatę albo zwrot zapytaj biuro.'],
+      ['Październik 2026', 86_516, 'Termin 31 grudnia'],
+    ]);
+    expect([k.sumaGr, k.status]).toEqual([0, 'Składki za listopad 2026 zapłacone']);
+    for (const suma of [2 * 86_516, 3 * 86_516]) expect(JSON.stringify([k, pulpit(k)])).not.toContain(String(suma));
+    expect(kwoty(wyslane([zus({ kwotaGr: 0 })], { wczesniejsze: TRZY })).status).toBe('Bez składek do zapłaty za listopad 2026');
+    // Coś do zapłaty w pokazanym miesiącu: napis jak bez wcześniejszych.
+    expect(kwoty(wyslane(undefined, { wczesniejsze: TRZY })).status).toBe(kwoty(wyslane()).status);
+  });
+
+  it('Pulpit zaczyna od najstarszego i mówi, ile jeszcze czeka', () => {
+    const p = pulpit(kwoty(wyslane(undefined, { wczesniejsze: TRZY })));
+    expect(p.terminy.map((t) => [t.termin, t.pozycje.map((x) => [x.nazwa, x.miesiac])])).toEqual([
+      ['2026-09-21', [['Składki za sierpień 2026', '2026-08']]],
+      ['2026-12-21', [['Składki społeczne', undefined], ['Składka zdrowotna', undefined]]],
+    ]);
+    expect(p.zdanie).toBe('Czekają jeszcze 2 wcześniejsze miesiące z listy w „Ten miesiąc”. Podatek dochodowy i VAT policzy biuro.');
+    expect(pulpit(kwoty(wyslane(undefined, { wczesniejsze: TRZY.slice(1) }))).zdanie).toContain('Czeka jeszcze 1 wcześniejszy miesiąc z listy');
+  });
+
+  it('jeden miesiąc i zapłacony pokazany: Pulpit mówi, za który miesiąc składki są zapłacone, a o zmianie po zapłacie każe czytać dalej', () => {
+    const p = pulpit(kwoty(wyslane(ZAPLACONE, { wczesniejsze: [TRZY[1]!] })));
+    expect(p.terminy).toEqual([{ termin: '2026-10-20', pozycje: [{ rodzaj: '2026-09', nazwa: 'Składki za wrzesień 2026, kwota zmieniona', kwotaGr: 86_516, miesiac: '2026-09' }] }]);
+    expect(p.zdanie).toBe('Biuro zmieniło kwotę, którą oznaczono jako zapłaconą: szczegóły są w „Ten miesiąc”. Składki za listopad 2026 zapłacone. Podatek dochodowy i VAT policzy biuro.');
+  });
+
+  it('miesiąc poprawiony bez oznaczonej zapłaty mówi o zmianie obok terminu, w liście i na Pulpicie', () => {
+    const k = kwoty(wyslane(ZAPLACONE, { wczesniejsze: [m('2026-10', '2026-11-20', { zmiana: 'bez_oznaczenia' })] }));
+    expect(k.wczesniejsze[0]?.opis).toBe('Termin minął 20 listopada. Biuro zmieniło tę kwotę.');
+    expect(pulpit(k)).toMatchObject({ terminy: [{ pozycje: [{ nazwa: 'Składki za październik 2026, kwota zmieniona' }] }], zdanie: expect.stringContaining('Biuro zmieniło wysłaną wcześniej kwotę') });
+  });
+
+  it('odpowiedź bez nowego pola i pusta lista dają ekran jak dotąd', () => {
+    const bez = kwoty(wyslane(ZAPLACONE));
+    expect([bez.wczesniejsze, bez.status]).toEqual([[], 'Składki zapłacone']);
+    expect(kwoty(wyslane(ZAPLACONE, { wczesniejsze: [] }))).toEqual(bez);
+    expect(kwoty(DAWNE).wczesniejsze).toEqual([]);
+    expect(nadchodzaceBiura(bez)).toEqual({ rodzaj: 'zdanie', tytul: 'Składki zapłacone', opis: 'Podatek dochodowy i VAT policzy biuro.' });
+  });
+
+  it('nieudane pierwsze pytanie to błąd z ponowieniem, a po nieudanym odświeżeniu lista zostaje', () => {
+    expect(widokKwot({ stan: 'blad', blad: 'Awaria.' }, null, undefined, DZIS)).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
+    const w = widokKwot(gotowe(wyslane(ZAPLACONE, { wczesniejsze: TRZY }), 'Awaria.'), null, undefined, DZIS);
+    expect(w).toMatchObject({ rodzaj: 'kwoty', blad: 'Awaria.', wczesniejsze: [{}, {}, {}] });
+  });
+
+  it('termin mija dopiero dzień po nim', () => {
+    const opis = (dzis: string) => kwoty(wyslane(ZAPLACONE, { wczesniejsze: [m('2026-10', '2026-12-31')] }), dzis).wczesniejsze[0]?.opis;
+    expect([opis('2026-12-31'), opis('2027-01-01')]).toEqual(['Termin 31 grudnia', 'Termin minął 31 grudnia']);
+  });
+
+  it('otwarty i zapłacony wcześniejszy miesiąc mówi, który jest zapłacony: późniejszy może czekać', () => {
+    expect(widokKwot(gotowe(wyslane()), gotowe(wyslane(ZAPLACONE, { miesiac: '2026-09' })), '2026-09', DZIS)).toMatchObject({ status: 'Składki za wrzesień 2026 zapłacone' });
+  });
+
+  it('wejście z Pulpitu: karta otwiera swój miesiąc, zwykłe wejście ostatni, a po zmianie firmy stare dotknięcie się nie liczy', () => {
+    const karta = { miesiac: '2026-09', firma: 'A', klik: '1' };
+    let o = miesiacPoLinku(null, {}, 'A');
+    const wejdz = (link: Parameters<typeof miesiacPoLinku>[1], firma = 'A') => (o = miesiacPoLinku(o, link, firma)).miesiac;
+    expect(wejdz(karta)).toBe('2026-09');
+    // Karta bieżących kwot albo „Ten miesiąc” po karcie września, dwa razy.
+    expect(wejdz({ firma: 'A', klik: '2' })).toBeUndefined();
+    expect(wejdz({ firma: 'A', klik: '3' })).toBeUndefined();
+    // Router po nowych parametrach przywraca stare: spóźnione dotknięcie września niczego nie zmienia.
+    expect(wejdz(karta)).toBeUndefined();
+    expect(wejdz({ ...karta, klik: '4' })).toBe('2026-09');
+    // Miesiąc z menu zostaje przy ponownym rysowaniu i po powrocie bez parametrów (sam pasek zakładek).
+    o = { ...o, miesiac: '2026-07' };
+    expect(miesiacPoLinku(o, { ...karta, klik: '4' }, 'A')).toBe(o);
+    expect(wejdz({})).toBe('2026-07');
+    // Ta sama karta drugi raz otwiera znów swój miesiąc.
+    expect(wejdz({ ...karta, klik: '5' })).toBe('2026-09');
+    expect([wejdz({ ...karta, klik: '5' }, 'B'), wejdz({ ...karta, klik: '5' }, 'A')]).toEqual([undefined, undefined]);
+    expect(Number(numerDotkniecia())).toBeLessThan(Number(numerDotkniecia()));
+    // Zakładka otwarta pierwszy raz właśnie kartą.
+    expect(miesiacPoLinku(null, karta, 'A').miesiac).toBe('2026-09');
+  });
+
+  it('miesiąc z listy otwiera się z jego własnej odpowiedzi', () => {
+    const glowny = gotowe(wyslane(ZAPLACONE, { wczesniejsze: TRZY }));
+    expect(miesiacDoDopytania(glowny.dane, '2026-09', DZIS)).toBe('2026-09');
+    const w = widokKwot(glowny, gotowe(wyslane(undefined, { miesiac: '2026-09', wczesniejsze: TRZY.slice(0, 1) })), '2026-09', DZIS);
+    expect(w).toMatchObject({ rodzaj: 'kwoty', miesiac: '2026-09', wczesniejsze: [{ miesiac: '2026-08' }] });
   });
 });
 

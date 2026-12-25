@@ -3,19 +3,23 @@ import { notFound } from 'next/navigation';
 
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { czytajAutaKlienta } from '@/lib/biuro/auta-dane';
+import { granicaPorownania } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
+import { adresWydatkow } from '@/lib/biuro/powrot';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
-import { powodPonowienia, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
+import { ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
 import { monthLabel } from '@/lib/expenses/month';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 
 import { dzienSlownie } from '../../_components/dzien-slownie';
 import { PrzyciskPonow } from '../../_components/dzis-odswiezanie';
+import { AutaForm } from './_components/auta';
 import { Certyfikat } from './_components/certyfikat';
 import { Kwoty } from './_components/kwoty';
 import { ListaKontrolna } from './_components/lista-kontrolna';
@@ -23,6 +27,7 @@ import { Odpowiedzi } from './_components/odpowiedzi';
 import { PojazdyZUe } from './_components/pojazdy-z-ue';
 import { Wyjatki } from './_components/wyjatki';
 import { Zatwierdzenie } from './_components/zatwierdzenie';
+import { ZostawPrzyBledzie } from './_components/zostaw-przy-bledzie';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Miesiąc klienta' };
@@ -49,10 +54,11 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   await wymagajDostepuDoBiura();
   const [{ tenantId }, { miesiac: zAdresu }] = await Promise.all([params, searchParams]);
   const miesiac = miesiacBiura(zAdresu);
-  const [wynik, odpowiedzi, pojazdy] = await Promise.all([
+  const [wynik, odpowiedzi, pojazdy, auta] = await Promise.all([
     czytajMiesiacKlienta(tenantId, miesiac),
     czytajOdpowiedziKlienta(tenantId, miesiac),
     czytajSprawyPojazdow(tenantId, miesiac),
+    czytajAutaKlienta(tenantId),
   ]);
   if (!wynik.ok && wynik.powod === 'brak_dostepu') notFound();
 
@@ -92,6 +98,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   };
 
   const doObejrzenia = wyjatki(dane);
+  const doPonowienia = spolka ? null : ponowienie(dane);
 
   return (
     <div className="flex flex-col gap-6">
@@ -106,6 +113,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
         <OtworzFirme
           organizationId={tenantId}
           nazwa={nazwa}
+          cel={adresWydatkow(miesiac)}
           tekst="Otwórz dokumenty klienta"
           etykieta={`Otwórz dokumenty klienta: ${nazwa}`}
         />
@@ -114,22 +122,45 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
       {/* Spółka z wyjątkiem ma na listach „Do decyzji” (Z-117), więc tu musi być co obejrzeć i jak to zamknąć. */}
       {!spolka || doObejrzenia.otwarte.length > 0 || doObejrzenia.bledy.length > 0 ? (
-        <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} />
+        <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} zmienionePoZatwierdzeniu={(doPonowienia?.zmiany.length ?? 0) > 0} />
       ) : null}
       <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
+      <section aria-labelledby="auta-klienta" className="flex flex-col gap-2">
+        <h2 id="auta-klienta" className="text-sm font-medium">Auta klienta</h2>
+        <ZostawPrzyBledzie
+          key={`auta-${tenantId}`}
+          blad={auta === null && (
+            <Alert>
+              <AlertDescription className="text-foreground flex flex-col gap-3 text-sm">
+                Nie udało się odczytać aut klienta, więc nie wiadomo, czy są wpisane.
+                <PrzyciskPonow />
+              </AlertDescription>
+            </Alert>
+          )}
+        >
+          {auta === null ? null : <AutaForm tenantId={tenantId} auta={auta} spolka={spolka} />}
+        </ZostawPrzyBledzie>
+      </section>
       <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} linki={linki} />
       {spolka ? null : (
         <>
-          <Kwoty tenantId={tenantId} dane={dane} />
+          <Kwoty tenantId={tenantId} nazwa={nazwa} dane={dane} />
           {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie
             key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}
             tenantId={tenantId}
             miesiac={miesiac}
+            nazwa={nazwa}
             skrot={skrot}
             przeszkody={przeszkody(dane)}
             pytania={pytaniaDoBiura(dane)}
-            zatwierdzony={zatwierdzone && { kto: zatwierdzone.kto, kiedy: dzienSlownie(zatwierdzone.kiedy), powodPonowienia: powodPonowienia(dane) }}
+            zatwierdzony={zatwierdzone && {
+              kto: zatwierdzone.kto,
+              kiedy: dzienSlownie(zatwierdzone.kiedy),
+              ponowienie: doPonowienia,
+              granica: zdrowotnaZBiura(dane) ? granicaPorownania(miesiac) : null,
+              wyslany: zatwierdzone.kwoty.some((k) => k.wyslano_o !== null),
+            }}
           />
         </>
       )}

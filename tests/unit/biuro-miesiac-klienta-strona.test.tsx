@@ -71,8 +71,9 @@ vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => {
 });
 vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireVerifiedUser: m.sesja }));
 
+const { BEZ_KONTA } = await import('@/app/(dashboard)/biuro/_components/co-ma-klient');
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
-const { sprawdzWyjatekAction, wpiszKwoteBiuraAction, wycofajKwoteBiuraAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
+const { sprawdzWyjatekAction, wpiszKwoteBiuraAction, wycofajKwoteBiuraAction, zapiszAutaAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
 const { czytajMiesiacKlienta } = await import('@/lib/biuro/miesiac-klienta-dane');
 const { kwotyDoZapisu, przeszkody, skrotMiesiaca } = await import('@/lib/biuro/zatwierdzenie');
 const { odpowiedziKlientaAction } = await import('@/app/actions/biuro-odpowiedzi');
@@ -90,7 +91,7 @@ const stan = (o: Partial<BiuroStanMiesiacaRow>): BiuroStanMiesiacaRow => ({
 });
 const koszt = (n: number, o: Row = {}): Row => ({
   id: id(n), tenant_id: T, issue_date: '2026-11-10', seller_name: `Dostawca ${n}`, seller_nip: '5252241585', gross_amount: '123.00', is_reviewed: false,
-  source: 'manual', ksef_invoice_id: null, ocr_extracted_data: null, faktura: null, ...o,
+  source: 'manual', ksef_invoice_id: null, ocr_extracted_data: null, faktura: null, created_at: '2026-11-10T10:00:00Z', ...o,
 });
 const profil = (o: Row = {}): Row => ({ id: id(50), tenant_id: T, valid_from: '2026-01-01', forma: 'liniowy', ...o });
 
@@ -104,9 +105,11 @@ interface Ustawienia {
   /** Firmy, które oddaje `moi_klienci_biura` (z aktywnym membership). */
   klienci?: string[];
   pada?: string[];
+  /** Ktoś spoza biura ma dostęp do firmy (`biuro_firmy_z_odbiorca`, 00273). */
+  klientMaKonto?: boolean;
 }
 
-function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef = wygaslO === null, biura = ['biuro-1'], klienci = [T], pada = [] }: Ustawienia = {}) {
+function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef = wygaslO === null, biura = ['biuro-1'], klienci = [T], pada = [], klientMaKonto = true }: Ustawienia = {}) {
   const pamiec = memoryClient({
     tax_profiles: [profil()],
     biuro_klienci: [powiazanie(id(3))],
@@ -125,6 +128,7 @@ function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef =
       if (nazwa === 'moje_biura') return Promise.resolve({ data: biura, error: null });
       if (nazwa === 'moi_klienci_biura') return lista(klienci.map((tenant_id) => ({ tenant_id, biuro_id: id(3), rodzaj })));
       if (nazwa === 'biuro_stan_miesiaca') return Promise.resolve({ data: [stan({ tenant_id: id(77), nazwa: 'Inny klient' }), stan({ rodzaj, ksef_podlaczony: ksef, ksef_certyfikat_wygasl_o: wygaslO })], error: null });
+      if (nazwa === 'biuro_firmy_z_odbiorca') return Promise.resolve({ data: klientMaKonto ? argumenty!.p_tenants : [], error: null });
       if (nazwa === 'bank_operations') {
         return Promise.resolve({ data: { pending: [], decided: [], accounts: [], pending_total: 0, confirmed_total: 0, skipped_total: 0 }, error: null });
       }
@@ -360,7 +364,7 @@ describe('wyjątki', () => {
 
 describe('„Otwórz dokumenty klienta”', () => {
   describe.each<Rodzaj>(['dzialalnosc', 'spolka'])('%s bez wyjątków', (rodzaj) => {
-    it('przełącza firmę dopiero po kliknięciu i otwiera jej pulpit', async () => {
+    it('przełącza firmę dopiero po kliknięciu i otwiera jej wydatki za ten miesiąc (Z-148)', async () => {
       await otworz({ rodzaj });
       expect(przycisk('Otwórz dokument', sekcja('Do obejrzenia') ?? document.createElement('div'))).toBeNull();
       const otworzDokumenty = przycisk('Otwórz dokumenty klienta');
@@ -368,7 +372,7 @@ describe('„Otwórz dokumenty klienta”', () => {
       expect(m.przelacz).not.toHaveBeenCalled();
       await kliknij(otworzDokumenty);
       expect(m.przelacz).toHaveBeenCalledExactlyOnceWith(T);
-      expect(m.push).toHaveBeenCalledExactlyOnceWith('/dashboard');
+      expect(m.push).toHaveBeenCalledExactlyOnceWith('/expenses?miesiac=2026-11&powrot=2026-11');
     });
 
     it.each<[string, () => void, string]>([
@@ -382,6 +386,25 @@ describe('„Otwórz dokumenty klienta”', () => {
       expect(m.blad).toHaveBeenCalledExactlyOnceWith(komunikat);
       expect(host.querySelector('h1')?.textContent).toBe('Klient Testowy');
     });
+  });
+});
+
+describe('konto klienta przy kwotach (Z-145)', () => {
+  const NIE_SPRAWDZONO = 'Nie udało się sprawdzić, czy klient ma konto w FaktWay.';
+  const kwoty = () => sekcja('Kwoty')!.textContent!;
+
+  it('bez konta po stronie klienta to samo zdanie co w oknie wysyłki, a po założeniu konta znika', async () => {
+    await otworz({ klientMaKonto: false });
+    expect(kwoty()).toContain(BEZ_KONTA);
+    await otworz({ klientMaKonto: true });
+    expect(host.querySelector('[data-konto-klienta]')).toBeNull();
+    expect(kwoty()).not.toContain(NIE_SPRAWDZONO);
+  });
+
+  it('nieudane sprawdzenie nie udaje ani konta, ani jego braku', async () => {
+    await otworz({ pada: ['biuro_firmy_z_odbiorca'] });
+    expect(kwoty()).toContain(NIE_SPRAWDZONO);
+    expect(kwoty()).not.toContain(BEZ_KONTA);
   });
 });
 
@@ -532,7 +555,7 @@ describe('spółka', () => {
   // Koszt jest opisany; stronę spółki z nieopisanym sprawdza następny test.
   it('ma pytania i listę z kontrolą JPK, bez sekcji kwot i bez żadnej kwoty na stronie', async () => {
     await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10, { is_reviewed: true })] } });
-    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Odpowiedzi klienta', 'Lista kontrolna']);
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Odpowiedzi klienta', 'Auta klienta', 'Lista kontrolna']);
     expect([...sekcja('Lista kontrolna')!.querySelectorAll('li')].map((w) => w.getAttribute('data-wiersz'))).toEqual(['dokumenty', 'pytania', 'kontrola_jpk']);
     expect(sekcja('Kwoty')).toBeNull();
     expect(tekst()).not.toMatch(/\d\s?zł|ZUS|zatwierdz/);
@@ -543,7 +566,7 @@ describe('spółka', () => {
   it('nieopisany koszt stoi w „Do obejrzenia” z przyciskiem „Sprawdzone”', async () => {
     await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10)] } });
     expect(wyjatkiNaEkranie()).toHaveLength(1);
-    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Do obejrzenia (1)', 'Odpowiedzi klienta', 'Lista kontrolna']);
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Do obejrzenia (1)', 'Odpowiedzi klienta', 'Auta klienta', 'Lista kontrolna']);
     // Jedyna kwota na stronie to brutto tego kosztu: składek i podatku spółki dalej nie ma.
     expect(tekst().match(/[\d\s]+,\d\d\s?zł/g)?.map((k) => k.trim())).toEqual(['123,00 zł']);
     expect(tekst()).not.toMatch(/ZUS|składk|podat|zatwierdz/i);
@@ -643,7 +666,11 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
   /** Akcja wywołana wprost, z pominięciem ekranu. */
   const zatwierdz = async (o: Record<string, unknown> & { miesiac?: string } = {}) =>
     zatwierdzMiesiacAction({ tenantId: T, miesiac: '2026-11', skrot: await skrotEkranu(o.miesiac), odpowiedzi: NIE, ...o } as Parameters<typeof zatwierdzMiesiacAction>[0]);
-  const zapisaneKwoty = () => m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac').map(([, argumenty]) => argumenty as Row);
+  const zapisaneKwoty = () => m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_z_dokumentami').map(([, argumenty]) => {
+    // Listę dokumentów sprawdza osobny test niżej.
+    const { p_dokumenty: _dokumenty, ...kwoty } = argumenty as Row;
+    return kwoty;
+  });
   const sekcjaZatwierdzenia = () => sekcja('Zatwierdzenie miesiąca')!;
   const zaznacz = async (odpowiedz: 'Tak' | 'Nie', ktore = 0) => {
     const grupa = sekcjaZatwierdzenia().querySelectorAll('[role="radiogroup"]')[ktore]!;
@@ -672,6 +699,32 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     expect(m.blad).not.toHaveBeenCalled();
     expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
     expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
+  });
+
+  describe('dokumenty z ekranu (Z-149)', () => {
+    const faktura = (n: number, o: Row = {}) => korekta({ id: id(n), invoice_kind: 'regular', invoice_type: 'VAT', net_total: '1000.00', ...o });
+
+    it('razem z kwotami zapisuje się lista kosztów i przyjętych faktur miesiąca, a z innego miesiąca nic', async () => {
+      const euro = koszt(11, { is_reviewed: true, source: 'ocr', gross_amount: '50.00', ocr_extracted_data: { currency: 'EUR' } });
+      ustawBaze({ tabele: gotowy({
+        expenses: [koszt(10, { is_reviewed: true }), euro, koszt(12, { is_reviewed: true, issue_date: '2026-10-31' })],
+        invoices: [faktura(63), faktura(64, { currency: 'EUR' }), faktura(65, { issue_date: '2026-10-31' })],
+      }) });
+      expect(await zatwierdz()).toEqual({ success: true });
+      const [, argumenty] = m.zapisz.mock.calls.find(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_z_dokumentami')!;
+      expect((argumenty as Row).p_dokumenty).toEqual({
+        koszty: [{ id: id(10), kwota_gr: 12_300, waluta: 'PLN' }, { id: id(11), kwota_gr: 5_000, waluta: 'EUR' }],
+        sprzedaz: [{ id: id(63), kwota_gr: 100_000 }, { id: id(64), kwota_gr: null }],
+      });
+    });
+
+    it('inna faktura na tę samą kwotę po otwarciu strony zatrzymuje zatwierdzenie, bo lista byłaby inna niż na ekranie', async () => {
+      ustawBaze({ tabele: gotowy({ invoices: [faktura(63)] }) });
+      const skrot = await skrotEkranu();
+      ustawBaze({ tabele: gotowy({ invoices: [faktura(64)] }) });
+      expect(await zatwierdz({ skrot })).toEqual({ success: false, error: ZMIANA });
+      expect(zapisaneKwoty()).toEqual([]);
+    });
   });
 
   it('kwota podmieniona w żądaniu nie ma wpływu na zapis', async () => {
@@ -1356,6 +1409,85 @@ describe('samochód z innego kraju UE (Z-095)', () => {
     await otworz({ tabele: auto, pada: ['pojazdy_z_ue'] });
     expect(tekst()).toMatch(/Nie udało się sprawdzić, czy w tym miesiącu jest samochód z innego kraju UE\. Część terminów .* 14 dni/);
     expect(sekcja('Lista kontrolna')).not.toBeNull();
+  });
+});
+
+describe('„Auta klienta” (Z-137)', () => {
+  const zAutami = (auta: unknown) => ({ tabele: { biuro_klienci: [{ ...powiazanie(id(3)), auta }] } });
+  const pola = () => [...sekcja('Auta klienta')!.querySelectorAll('input')];
+  const wpisz = (nr: number, tekst: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pola()[nr], tekst);
+    pola()[nr]!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const wyslij = () => act(async () => sekcja('Auta klienta')!.querySelector('form')!.requestSubmit());
+  const zapisane = () => m.zapisz.mock.calls.filter(([f]) => f === 'biuro_zapisz_auta').map(([, a]) => a);
+
+  it('pięć pól z etykietami i przycisk formularza, więc działają z klawiatury; są też u spółki', async () => {
+    for (const rodzaj of ['dzialalnosc', 'spolka'] as const) {
+      await otworz({ ...zAutami(['Bus dostawczy', 'Auto osobowe']), rodzaj });
+      expect(pola().map((p) => [p.labels![0]!.textContent, p.value, p.tabIndex])).toEqual([
+        ['Auto 1', 'Bus dostawczy', 0], ['Auto 2', 'Auto osobowe', 0], ['Auto 3', '', 0], ['Auto 4', '', 0], ['Auto 5', '', 0],
+      ]);
+      expect(przycisk('Zapisz auta')!.getAttribute('type')).toBe('submit');
+    }
+  });
+
+  it('zapis: do bazy idą same nazwy, bez pustych pól i zbędnych odstępów', async () => {
+    await otworz(zAutami([]));
+    await wpisz(0, '  Bus   dostawczy ');
+    await wpisz(2, 'Auto osobowe');
+    expect(sekcja('Auta klienta')!.textContent).toContain('Zmiany nie są zapisane.');
+    await wyslij();
+    expect(zapisane()).toEqual([{ p_tenant: T, p_auta: ['Bus dostawczy', 'Auto osobowe'] }]);
+    expect(sekcja('Auta klienta')!.querySelector('[role=status]')!.textContent).toBe('Zapisane.');
+    // Na ekranie to, co w bazie, a nie to, co wpisano.
+    expect(pola().map((p) => p.value)).toEqual(['Bus dostawczy', 'Auto osobowe', '', '', '']);
+    expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
+  });
+
+  it.each<[string, () => void, string]>([
+    ['awaria bazy', () => m.zapisz.mockResolvedValue({ data: null, error: { message: 'awaria' } }), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
+    ['odebrany dostęp', () => m.zapisz.mockResolvedValue({ data: null, error: { code: '42501', message: 'insufficient_role' } }), 'Nie masz już dostępu do tej firmy. Odśwież stronę.'],
+    ['brak sieci', () => m.sesja.mockRejectedValue(new Error('sieć')), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
+  ])('nieudany zapis (%s) zostawia nazwy w polach i mówi dlaczego', async (_opis, zepsuj, error) => {
+    await otworz(zAutami(['Bus dostawczy']));
+    zepsuj();
+    await wpisz(1, 'Auto osobowe');
+    await wyslij();
+    expect(pola().slice(0, 2).map((p) => p.value)).toEqual(['Bus dostawczy', 'Auto osobowe']);
+    expect(sekcja('Auta klienta')!.querySelector('[role=alert]')!.textContent).toBe(error);
+    expect(sekcja('Auta klienta')!.textContent).toContain('Zmiany nie są zapisane.');
+  });
+
+  it.each<[string, string[], string]>([
+    ['sześć nazw', ['a', 'b', 'c', 'd', 'e', 'f'], 'najwyżej 5 aut'],
+    ['61 znaków', ['x'.repeat(61)], 'najwyżej 60 znaków'],
+    ['powtórzona, inną wielkością liter', ['Bus', ' bus '], 'jest wpisana dwa razy'],
+  ])('%s: odmowa przed zapisem', async (_opis, auta, zdanie) => {
+    ustawBaze();
+    const wynik = await zapiszAutaAction({ tenantId: T, auta });
+    expect(wynik).toMatchObject({ success: false, error: expect.stringContaining(zdanie) });
+    expect(zapisane()).toEqual([]);
+  });
+
+  it('60 znaków przechodzi, a same puste pola usuwają nazwy', async () => {
+    ustawBaze();
+    expect(await zapiszAutaAction({ tenantId: T, auta: ['x'.repeat(60)] })).toEqual({ success: true });
+    expect(await zapiszAutaAction({ tenantId: T, auta: ['', ' '] })).toEqual({ success: true });
+    expect(zapisane().map((a) => a.p_auta)).toEqual([['x'.repeat(60)], []]);
+  });
+
+  it('nieudany odczyt mówi to zamiast pustych pól, a przy odświeżeniu nie zabiera wpisanych nazw', async () => {
+    await otworz(zAutami(null));
+    expect(sekcja('Auta klienta')!.textContent).toContain('Nie udało się odczytać aut klienta');
+    expect(pola()).toEqual([]);
+    expect(sekcja('Lista kontrolna')).not.toBeNull();
+
+    await otworz(zAutami([]));
+    await wpisz(0, 'Bus dostawczy');
+    await otworz(zAutami(null));
+    expect(sekcja('Auta klienta')!.textContent).toContain('Nie udało się odczytać aut klienta');
+    expect(pola()[0]!.value).toBe('Bus dostawczy');
   });
 });
 

@@ -81,6 +81,18 @@ describe.skipIf(!hasDatabase)('Z-072: sprzedaż po okresie VAT na prawdziwym Pos
     expect([await grudzien(), await styczen(), await luty()]).toEqual([[], ['B-ZA-STYCZEN', 'C-NIEJASNA'], ['A-LUTY', 'C-NIEJASNA']]);
   });
 
+  it('Z-131: dostawy z kilku dni miesiąca wystawienia dają kwotę temu miesiącowi, a nieczytelna data ją zabiera', async () => {
+    const zDniami = (...dni: string[]) => ({ annotations: {}, saleDates: { unclear: true, onlySeveralDays: true, lines: dni.map((date, i) => ({ ordinal: i + 1, date })) } });
+    await insert('K-KILKA-DNI', '2027-01-31', null, { origin: 'ksef_import', fa3_data: zDniami('2027-01-04', '2027-01-11') });
+    await insert('L-NIECZYTELNA', '2026-12-31', null, {
+      origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { unclear: true, lines: [{ ordinal: 1, date: '2026-12-04' }, { ordinal: 2, date: '2026-12-11' }] } },
+    });
+    expect([await grudzien(), await styczen(), await luty()]).toEqual([['L-NIECZYTELNA'], ['K-KILKA-DNI'], []]);
+    const seria = await pulpitSalesSeries(admin as unknown as Parameters<typeof pulpitSalesSeries>[0], ORG, '2027-02-15T10:00:00.000Z', 3, false);
+    expect(seria.vatSeries).toEqual([null, 230, 0]);
+    expect(seria.vatBezMiesiaca).toEqual({ '2026-12': ['L-NIECZYTELNA'] });
+  });
+
   it('Pulpit (Z-089): te same miesiące bez kwoty, ze wspólnego odczytu i z osobnych odczytów', async () => {
     await insert('A-LUTY', '2027-02-10', '2027-02-10');
     await insert('B-ZA-STYCZEN', '2027-02-03', '2027-01-30');

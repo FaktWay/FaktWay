@@ -1,5 +1,6 @@
 import { logAuditSystem } from '@/lib/audit/log-system';
 import type { BiuroPracownikRow } from '@/lib/biuro/db-types';
+import type { BiuroPoKoncie } from '@/lib/gdpr/zapowiedz-biura';
 import { readAllById } from '@/lib/pagination/keyset';
 import { usunLogaBiura } from '@/lib/storage/logo-biura';
 import type { createAdminClient, createClient } from '@/lib/supabase/server';
@@ -80,6 +81,24 @@ export async function skutkiDlaBiur(klient: KlientBiur, userId: string): Promise
     }
   }
   return skutki;
+}
+
+/**
+ * Biura, z którymi usunięcie konta coś zrobi, z nazwami do zapowiedzi na stronie i w aplikacji (Z-059,
+ * Z-047). `null`: nie udało się sprawdzić; ekran mówi to wprost, bo usunięcie konta nie czeka na biuro.
+ */
+export async function biuraPoKoncie(klient: KlientBiur, userId: string): Promise<BiuroPoKoncie[] | null> {
+  try {
+    const skutki = await skutkiDlaBiur(klient, userId);
+    if (skutki.length === 0) return [];
+    const { data, error } = await klient.from('biura').select('id, nazwa').in('id', skutki.map((s) => s.biuroId));
+    if (error) throw new Error(error.message);
+    const nazwy = new Map((data as { id: string; nazwa: string }[]).map((b) => [b.id, b.nazwa]));
+    return skutki.map(({ biuroId, skutek }) => ({ nazwa: nazwy.get(biuroId) ?? 'bez nazwy', skutek }));
+  } catch (e) {
+    console.error('[ustawienia/konto] biura po usunięciu konta:', e instanceof Error ? e.message : 'nieznany błąd');
+    return null;
+  }
 }
 
 /**

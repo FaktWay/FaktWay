@@ -15,7 +15,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
-import { assertJedenKosztNaDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { sprawdzDubleKosztow, type ParaKosztow } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { bezPojazdowZUe } from '@/lib/expenses/pojazd-z-ue';
 import { kosztyBezSrodkow, SrodekTrwalyError, type KosztDoProgu } from '@/lib/expenses/srodek-trwaly-dane';
@@ -85,6 +85,8 @@ export interface FetchedInvoiceData {
   receivedInvoices: JpkInvoice[];
   /** Koszty do KPiR i JPK_V7M — tylko gdy eksport obejmuje stronę kosztów. */
   expenses: ExportExpense[];
+  /** Z-077: pary kosztów, na które klient odpowiedział „dwa różne dokumenty” (do zmiany odpowiedzi na ekranie VAT). */
+  paryKosztow?: ParaKosztow[];
 }
 
 export async function fetchInvoicesForExport(
@@ -169,12 +171,12 @@ export async function fetchInvoicesForExport(
 
   // Mapowanie rows → JpkInvoice też idzie równolegle dla obu kierunków
   // (każde robi swoje SELECT-y na liniach + parentach).
-  const [issuedInvoices, receivedInvoices, expenses, settledAdvances, advanceRows] = await Promise.all([
+  const [issuedInvoices, receivedInvoices, { koszty: expenses, pary }, settledAdvances, advanceRows] = await Promise.all([
     mapRowsToJpkInvoices(supabase, issuedRows, params.tenantId, environment),
     mapRowsToJpkInvoices(supabase, receivedRows, params.tenantId, environment),
     needExpenses
       ? fetchExpensesForExport(supabase, params, environment)
-      : Promise.resolve<ExportExpense[]>([]),
+      : { koszty: [], pary: [] },
     fetchSettledAdvancesNet(supabase, params.tenantId, issuedRows),
     fetchAdvanceSettlementRows(supabase, params.tenantId, issuedRows),
   ]);
@@ -189,7 +191,7 @@ export async function fetchInvoicesForExport(
     if (rows !== undefined) issuedInvoices[i].advanceSettlement = rows;
   });
 
-  return { issuer, issuedInvoices, receivedInvoices, expenses };
+  return { issuer, issuedInvoices, receivedInvoices, expenses, ...(pary.length > 0 ? { paryKosztow: pary } : {}) };
 }
 
 /**
@@ -201,7 +203,7 @@ async function fetchExpensesForExport(
   supabase: ReturnType<typeof createAdminClient>,
   params: FetchInvoicesParams,
   environment: KsefEnvironment,
-): Promise<ExportExpense[]> {
+): Promise<{ koszty: ExportExpense[]; pary: ParaKosztow[] }> {
   const rows = await readCompletePagesByKey('expenses', ({ afterId, limit, count, head }) => {
     let query = supabase
       .from('expenses')
@@ -239,8 +241,10 @@ async function fetchExpensesForExport(
   })));
   // FZ-022: ta sama faktura ze zdjęcia (albo ręczna) i ze Skrzynki KSeF to dwa
   // koszty; KPiR i JPK_V7M wpisałyby koszt i VAT do odliczenia podwójnie.
-  // Szukany także wśród środków trwałych (Z-106): ich kopia nie może wejść w koszty po cichu.
-  assertJedenKosztNaDokument(wSrodowisku.map((row) => ({
+  // Z-077: podejrzenie bez odpowiedzi klienta też zatrzymuje eksport.
+  // Szukane także wśród środków trwałych (Z-106): ich kopia nie może wejść w koszty po cichu.
+  const pary = await sprawdzDubleKosztow(supabase, params.tenantId, wSrodowisku.map((row) => ({
+    id: String(row.id),
     seller_nip: typeof row.seller_nip === 'string' ? row.seller_nip : null,
     document_number: typeof row.document_number === 'string' ? row.document_number : null,
     issue_date: String(row.issue_date),
@@ -250,6 +254,7 @@ async function fetchExpensesForExport(
     document_type: typeof row.document_type === 'string' ? row.document_type : null,
     ocr_extracted_data: row.ocr_extracted_data,
     gross_amount: Number(row.gross_amount ?? 0),
+    vat_deductible_amount: Number(row.vat_deductible_amount ?? 0),
     kpir_column: typeof row.kpir_column === 'string' ? row.kpir_column : null,
   })));
   const out = eligible.map((row) => ({
@@ -299,7 +304,7 @@ async function fetchExpensesForExport(
     return new Map((data ?? []).map((row) => [row.id, row.currency]));
   });
   await attachKsefNumbers(supabase, params.tenantId, out, linked);
-  return out;
+  return { koszty: out, pary };
 }
 
 async function bezSrodkowTrwalych<T extends object>(supabase: ReturnType<typeof createAdminClient>, tenantId: string, koszty: T[]): Promise<T[]> {
@@ -410,6 +415,16 @@ function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
   return isRecordJson(period) && dzien(period.from) && dzien(period.to) ? [...pozycje, { od: period.from, doDnia: period.to }] : pozycje;
 }
 
+/**
+ * Z-131: dni sprzedaży pozycji przy niejasnej dacie. `undefined`, gdy plik ma okres albo import nie potwierdził
+ * (`saleDates.onlySeveralDays`), że odczytał wszystkie daty, a faktura jest w złotych.
+ */
+function dniPozycji(daty: Record<string, unknown>): string[] | undefined {
+  if (daty.unclear !== true || daty.onlySeveralDays !== true || daty.period || !Array.isArray(daty.lines)) return undefined;
+  const dni = daty.lines.map((l: unknown) => (isRecordJson(l) && typeof l.date === 'string' ? l.date : ''));
+  return dni.length > 0 && dni.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) ? dni : undefined;
+}
+
 /** C6: pola wiersza `invoices`, z których `okres-vat.ts` wylicza okres (te same flagi co przy mapowaniu do JpkInvoice). */
 function okresVatWejscieZWiersza(row: WierszOkresuVat): OkresVatWejscie {
   const flags = importedContentFlags(row.origin, row.fa3_data);
@@ -420,6 +435,7 @@ function okresVatWejscieZWiersza(row: WierszOkresuVat): OkresVatWejscie {
     saleDate: row.sale_date ?? undefined,
     annotations: annotationsFromFa3(row.fa3_data),
     importedSaleDateUnclear: flags.importedSaleDateUnclear,
+    importedSaleDays: flags.importedSaleDays,
     ksefMarkers: flags.ksefMarkers,
   };
 }
@@ -829,7 +845,7 @@ export function importedContentFlags(
   origin: string | null | undefined,
   fa3: unknown,
 ): Pick<JpkInvoice,
-  'importedAnnotationsMissing' | 'importedAnnotationProblems' | 'importedSaleDateUnclear' | 'ksefMarkers' |
+  'importedAnnotationsMissing' | 'importedAnnotationProblems' | 'importedSaleDateUnclear' | 'importedSaleDays' | 'ksefMarkers' |
   'importedLineAmountProblems' | 'importedTotalsUnknown'> {
   const o = isRecordJson(fa3) ? fa3 : {};
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string') : []);
@@ -842,10 +858,12 @@ export function importedContentFlags(
   // a JPK_FA i CSV, które nie mają oznaczenia FP, odmawiają.
   const markers = isReceiptInvoiceFa3(o) ? { ...fileMarkers, fp: true as const } : fileMarkers;
   const saleDates = isRecordJson(o.saleDates) ? o.saleDates : undefined;
+  const saleDays = saleDates ? dniPozycji(saleDates) : undefined;
   return {
     ...(origin === 'ksef_import' && !isRecordJson(o.annotations) ? { importedAnnotationsMissing: true } : {}),
     ...(problems.length ? { importedAnnotationProblems: problems } : {}),
     ...(saleDates?.unclear === true ? { importedSaleDateUnclear: true } : {}),
+    ...(saleDays ? { importedSaleDays: saleDays } : {}),
     ...(markers ? { ksefMarkers: markers } : {}),
     // C5c: kwoty pozycji z pliku KSeF nieprzeniesione wiernie (ceny brutto, VAT od sumy stawki).
     ...(lineProblems.length ? { importedLineAmountProblems: lineProblems } : {}),

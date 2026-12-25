@@ -23,6 +23,24 @@ describe('kwota zmieniona po zapłacie', () => {
   });
 });
 
+describe('wcześniejsze miesiące (Z-139)', () => {
+  it('„Ten miesiąc” rysuje je pod kwotami, a dotknięcie otwiera tamten miesiąc', () => {
+    const lista = KOMPONENT.indexOf('<Sekcja naglowek="Wcześniejsze miesiące">');
+    expect(lista).toBeGreaterThan(KOMPONENT.indexOf('naglowek="Do zapłaty"'));
+    expect(KOMPONENT.slice(lista, lista + 900)).toMatch(/naPoczatek\(\);\s*onMiesiac\(m\.miesiac\);/);
+  });
+
+  it('każde dotknięcie w „Nadchodzących” niesie firmę i `klik`, a miesiąc wybiera `miesiacPoLinku`', () => {
+    expect(KOMPONENT).toContain("params: { ...(miesiac && { miesiac }), firma, klik: numerDotkniecia() }");
+    // „Nadchodzące” nie ma innej drogi do zakładki niż ta z `klik`.
+    expect(KOMPONENT.match(/pathname: '\/ksiegowosc'/g)).toHaveLength(1);
+    expect(KOMPONENT).not.toContain("push('/ksiegowosc')");
+    expect(plik('komponenty/pulpit-konta.tsx')).toContain('firma={konto.firma?.id}');
+    expect(INDEX).toContain('const otwarty = miesiacPoLinku(zapisany, link, firma);');
+    expect(plik('komponenty/karty-terminow.tsx')).toContain('onPress={() => onPress(p.klucz)}');
+  });
+});
+
 describe('własne wyliczenie', () => {
   it('ekrany wchodzą do własnego wyliczenia jedną drogą, a nagłówki mówią „nie pokazujemy”', () => {
     expect(INDEX).toContain("if (widok.rodzaj === 'bez-biura') return <EkranKsiegowosciZBazy ");

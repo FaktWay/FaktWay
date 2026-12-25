@@ -5,7 +5,7 @@ import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environmen
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { brakiPojazdow, czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
 import { kosztyBezSrodkow } from '@/lib/expenses/srodek-trwaly-dane';
-import { komunikatDublaKosztu, zdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { sprawdzDubleKosztow, ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { RECEIPT_REVENUE_COLUMNS, ReceiptInvoiceRevenueError, receiptInvoiceNumbers, receiptRevenueRow } from '@/lib/invoices/receipt-revenue-guard';
 import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
@@ -173,8 +173,14 @@ export async function getKpirData(
   const receiptError = receiptNumbers.length > 0 ? new ReceiptInvoiceRevenueError(receiptNumbers).message : null;
   // FZ-022: ten sam dokument wśród kosztów dwa razy (np. zdjęcie i ta sama
   // faktura ze Skrzynki KSeF) to podwójny koszt: raport wstrzymany z numerem.
-  const dubel = zdublowanyDokument(doKpir);
-  const duplicateError = dubel ? komunikatDublaKosztu(dubel) : null;
+  // Z-077: tak samo podejrzenie bez odpowiedzi klienta. Błąd odczytu odpowiedzi rzuca dalej.
+  const duplicateError = await sprawdzDubleKosztow(supabase, tenantId, doKpir).then(
+    () => null,
+    (error: unknown) => {
+      if (error instanceof ZdublowanyKosztError) return error.message;
+      throw error;
+    },
+  );
   const currencyBlocked = pojazdCzeka?.komunikat ?? drogiCzeka?.komunikat ?? currencyError ?? duplicateError ?? outgoingCurrencyError ?? receiptError;
 
   // ROZ niesie pełną wartość zamówienia — przychód liczy tylko resztę ponad

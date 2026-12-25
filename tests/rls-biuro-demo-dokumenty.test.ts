@@ -17,8 +17,8 @@ import {
 import { runKsefHistorySync } from '@/lib/jobs/runners/ksef-history-sync';
 import { runUpoRetryStale } from '@/lib/jobs/runners/upo-retry-stale';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
-import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
-import { KWOTA_BIURA_GR, NR_Z_KWOTA_BIURA, numerKsef, stanDocelowy } from '@/scripts/demo/biuro-demo-dokumenty';
+import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/lib/demo/biuro/dane';
+import { KWOTA_BIURA_GR, NR_Z_KWOTA_BIURA, numerKsef, stanDocelowy } from '@/lib/demo/biuro/dokumenty';
 
 import { shiftMonth } from '@/lib/expenses/month';
 import { terminDla } from '@/lib/ksiegowosc/kalendarz';
@@ -27,7 +27,7 @@ import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
 import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
-import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
+import { dokumentyEkranu, klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
 
 /** Z-026 na prawdziwej bazie: dokumenty, pytania i stany miesiąca biura demo. Treść bez bazy: tests/unit/biuro-demo-dokumenty.test.ts. */
 
@@ -117,7 +117,7 @@ async function policz(miesiac: string): Promise<Record<string, number>> {
   m.klient = await klientFirmyZSesji(sesja, environment!);
   return policzStany(await stanyBiura(sesja, miesiac, TERAZ));
 }
-/** `MIESIAC` jest tu stały i skrypt dostaje go też z domyślnej wartości (`MIESIAC_DOMYSLNY`); 23. dzień następnego miesiąca. */
+/** `MIESIAC` jest tu stały i skrypt dostaje go też z domyślnej wartości (`MIESIAC_DEMO_DOMYSLNY`); 23. dzień następnego miesiąca. */
 const TERAZ = new Date(`${shiftMonth(MIESIAC, 1)}-23T12:00:00Z`);
 const TERMIN = terminDla({ rodzaj: 'zus', rok: 2026, miesiac: 11 })!.faktyczny;
 const STANY = {
@@ -469,7 +469,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
         const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, TERAZ);
         if (!wynik.ok) throw new Error(`${f.nazwa}: ${wynik.powod}`);
         expect(przeszkody(wynik.dane, TERAZ), f.nazwa).toEqual([]);
-        expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane)), f.nazwa).toEqual({ ok: true, wersja: 1 });
+        expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane), dokumentyEkranu(wynik.dane)), f.nazwa).toEqual({ ok: true, wersja: 1 });
       }
       expect(await policz(MIESIAC)).toEqual({ 'dzialalnosc/do_wyslania': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3 });
     } finally {

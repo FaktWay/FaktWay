@@ -33,9 +33,9 @@ import { listOpen } from '@/lib/flo/proposals';
 import { parseJpkV7mXml } from '@/lib/import/jpk-v7m-parser';
 import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
-import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/scripts/demo/biuro-demo-dane';
-import { dokumentyFirmy } from '@/scripts/demo/biuro-demo-dokumenty';
-import { PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
+import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/lib/demo/biuro/dane';
+import { dokumentyFirmy } from '@/lib/demo/biuro/dokumenty';
+import { PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
@@ -255,7 +255,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
         { rodzaj: 'zus_spoleczne', kwota_gr: 42_086, termin: '2026-12-21' },
         { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21' },
       ]);
-      expect(await zatwierdzMiesiacKlienta(pracownik, KLIENT, MIESIAC, kwoty)).toEqual({ ok: true, wersja: 1 });
+      expect(await zatwierdzMiesiacKlienta(pracownik, KLIENT, MIESIAC, kwoty, { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 1 });
       expect(await wyslijKwotyKlientom(pracownik, [KLIENT], MIESIAC)).toEqual({ ok: true, wyniki: new Map([[KLIENT, 'wyslano']]) });
       expect(await czytajWyslaneKwoty(await sesja(KLIENT_EMAIL, KLIENT), KLIENT, MIESIAC)).toMatchObject({ ok: true, kwoty });
     } finally {

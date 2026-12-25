@@ -9,7 +9,9 @@ import { potwierdz } from '@/komponenty/potwierdz';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { SzkieletListy } from '@/komponenty/szkielet';
 import { StanPusty } from '@/komponenty/stan-pusty';
+import { Tekst } from '@/komponenty/tekst';
 import type { AnulowanieUsunieciaOdpowiedz, UsuniecieKontaOdpowiedz, UsuniecieZaplanowaneOdpowiedz } from '@/lib/api/kontrakt';
+import { oBiurzePrzedUsunieciem } from '@/lib/biuro-po-koncie';
 import { dzienWarszawa } from '@/lib/dane/mapowanie';
 import { dataPelna } from '@/lib/format';
 import { useKontoFirmy, type KontoFirmy } from '@/stan/dane';
@@ -143,12 +145,45 @@ function EkranKontaZBazy({ konto }: { konto: KontoFirmy }) {
           </View>
         </>
       ) : (
-        <Sekcja naglowek="Trwałe usunięcie konta" stopka={blad ?? 'Masz 14 dni na rezygnację. Faktury przechowujemy tyle, ile wymaga prawo podatkowe.'}>
-          {potwierdzenie}
-          {zHaslem || swiezeTeraz ? <Wiersz tytul={trwa ? 'Wysyłamy żądanie…' : 'Usuń moje konto'} niszczacy onPress={trwa ? undefined : () => void usun()} /> : null}
-        </Sekcja>
+        <>
+          <BiuroPoKoncie biura={stan.biura} blad={bladOdczytu} onSprawdz={() => setOdswiezenie((n) => n + 1)} />
+          <Sekcja naglowek="Trwałe usunięcie konta" stopka={blad ?? 'Masz 14 dni na rezygnację. Faktury przechowujemy tyle, ile wymaga prawo podatkowe.'}>
+            {potwierdzenie}
+            {zHaslem || swiezeTeraz ? <Wiersz tytul={trwa ? 'Wysyłamy żądanie…' : 'Usuń moje konto'} niszczacy onPress={trwa ? undefined : () => void usun()} /> : null}
+          </Sekcja>
+        </>
       )}
     </EkranListy>
+  );
+}
+
+/**
+ * Co usunięcie konta zrobi z biurem rachunkowym, w którym ta osoba pracuje (Z-047): zdania z serwera, te same
+ * co na stronie. Nieudane sprawdzenie widać, ale usunięcia nie blokuje. Bez biura nie rysuje nic.
+ */
+function BiuroPoKoncie({ biura, blad, onSprawdz }: { biura: UsuniecieKontaOdpowiedz['biura'] | undefined; blad: string | undefined; onSprawdz: () => void }) {
+  const o = oBiurzePrzedUsunieciem(biura, blad);
+  if (o.rodzaj === 'nic') return null;
+  if (o.rodzaj === 'nieudane') {
+    return (
+      <Sekcja naglowek="Biuro rachunkowe">
+        <View style={styles.nieudane}>
+          <Tekst styl="body">{o.zdanie}</Tekst>
+        </View>
+        <Wiersz tytul="Sprawdź ponownie" akcja onPress={onSprawdz} />
+      </Sekcja>
+    );
+  }
+  return (
+    <Sekcja naglowek="Biuro rachunkowe" swobodna>
+      <View style={styles.zdania}>
+        {o.zdania.map((zdanie) => (
+          <Tekst key={zdanie} styl="body">
+            {zdanie}
+          </Tekst>
+        ))}
+      </View>
+    </Sekcja>
   );
 }
 
@@ -213,5 +248,7 @@ function EkranKonta() {
 }
 
 const styles = StyleSheet.create({
+  zdania: { gap: ODSTEP.s },
+  nieudane: { paddingHorizontal: MARGINES, paddingTop: ODSTEP.s },
   akcja: { marginHorizontal: MARGINES, marginTop: ODSTEP.l },
 });

@@ -21,6 +21,7 @@ import {
   withPlnConfirmation,
   type PlnConfirmationCategoryBefore,
 } from '@/lib/expenses/ocr-currency-review';
+import { odmowaZmianyKosztu } from '@/lib/expenses/srodek-trwaly-dane';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { Constants, type Database, type Json } from '@/types/database';
@@ -317,7 +318,7 @@ export async function reviewExpense(
 ): Promise<ExpenseReviewResult> {
   const { data: existing, error: readError } = await supabase
     .from('expenses')
-    .select('seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, gross_amount, vat_deductible_amount, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
+    .select('seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
     .eq('id', expenseId)
     .eq('tenant_id', tenantId)
     .maybeSingle();
@@ -498,6 +499,11 @@ export async function reviewExpense(
       );
   }
 
+  // Z-106: kategoria nie może zastąpić decyzji o zakupie powyżej 10 000 zł.
+  const beforeSave = { ...existing, id: expenseId };
+  const refusal = await odmowaZmianyKosztu(supabase, tenantId, beforeSave, { ...beforeSave, ...patch });
+  if (refusal) return refuse('refused', refusal);
+
   if (isKsefExpense) {
     // The only privileged write path for a KSeF expense. The service-role-only
     // RPC repeats membership and tenant checks, compares updated_at, and writes
@@ -525,6 +531,7 @@ export async function reviewExpense(
       .maybeSingle();
 
     // Strona pokazuje treść błędu bazy jak dotąd; telefon dostaje z `reason` własne zdanie.
+    if (error?.hint === 'koszt_powyzej_progu') return refuse('refused', error.message); // 00289, zdanie dla klienta
     if (error) return refuse('write_failed', error.message);
     if (!updated) {
       return refuse('not_found', MISSING);

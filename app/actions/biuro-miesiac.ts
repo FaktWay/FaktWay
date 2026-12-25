@@ -5,6 +5,9 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { logAuditWithResult } from '@/lib/audit/log';
+import { nazwyAut } from '@/lib/biuro/auta';
+import { zapiszAutaKlienta } from '@/lib/biuro/auta-dane';
+import { dokumentyDoZapisu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import { kwotaZPola, wpiszKwoteBiura, wycofajKwoteBiura } from '@/lib/biuro/kwota-biura';
 import { RODZAJE_KWOT, zatwierdzMiesiacKlienta, type Odmowa } from '@/lib/biuro/kwoty-zapis';
@@ -69,10 +72,10 @@ const skladkaSchema = z.object({ ...firmaIMiesiac, rodzaj: z.enum(RODZAJE_KWOT) 
 const kwotaSchema = skladkaSchema.extend({ kwota: z.string().max(40) });
 
 /**
- * Wspólne dla zapisu i wycofania kwoty z programu biura (Z-103). O dostępie do firmy decyduje baza (00271),
- * która pisze też dziennik, bez kwoty. Ponowienie nic nie zmienia.
+ * Wspólne dla kwoty z programu biura (Z-103, 00271) i aut klienta (Z-137, 00290). O dostępie do firmy decyduje baza,
+ * która pisze też dziennik, bez kwoty i bez nazw. Ponowienie nic nie zmienia.
  */
-async function zmienKwoteBiura(tenantId: string, zapis: (client: SupabaseClient) => Promise<{ ok: true } | Odmowa>): Promise<WynikSprawdzenia> {
+async function zapiszJakoBiuro(co: string, tenantId: string, zapis: (client: SupabaseClient) => Promise<{ ok: true } | Odmowa>): Promise<WynikSprawdzenia> {
   try {
     const { supabase } = await requireVerifiedUser();
     if (!(await maDostepDoBiura())) return { success: false, error: 'Panel biura jest niedostępny. Odśwież stronę.' };
@@ -80,7 +83,7 @@ async function zmienKwoteBiura(tenantId: string, zapis: (client: SupabaseClient)
     if (!wynik.ok) return { success: false, error: wynik.powod === 'brak_dostepu' ? BRAK_DOSTEPU : BLAD_ZAPISU };
   } catch (e) {
     if (e instanceof ActionAuthError) return { success: false, error: e.message };
-    console.error('[biuro] kwota z programu biura:', e instanceof Error ? e.message : e);
+    console.error(`[biuro] ${co}:`, e instanceof Error ? e.message : e);
     return { success: false, error: BLAD_ZAPISU };
   }
   revalidatePath(`/biuro/klient/${tenantId}`);
@@ -93,14 +96,26 @@ export async function wpiszKwoteBiuraAction(wejscie: z.input<typeof kwotaSchema>
   if (!dane.success) return { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' };
   const kwotaGr = kwotaZPola(dane.data.kwota);
   if (kwotaGr === null) return { success: false, error: 'Wpisz kwotę w złotych od 0,00 zł, z najwyżej dwoma miejscami po przecinku.' };
-  return zmienKwoteBiura(dane.data.tenantId, (client) => wpiszKwoteBiura(client, dane.data, kwotaGr));
+  return zapiszJakoBiuro('kwota z programu biura', dane.data.tenantId, (client) => wpiszKwoteBiura(client, dane.data, kwotaGr));
 }
 
 /** Po wycofaniu wraca kwota albo „brak” programu. */
 export async function wycofajKwoteBiuraAction(wejscie: z.input<typeof skladkaSchema>): Promise<WynikSprawdzenia> {
   const dane = skladkaSchema.safeParse(wejscie);
   if (!dane.success) return { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' };
-  return zmienKwoteBiura(dane.data.tenantId, (client) => wycofajKwoteBiura(client, dane.data));
+  return zapiszJakoBiuro('kwota z programu biura', dane.data.tenantId, (client) => wycofajKwoteBiura(client, dane.data));
+}
+
+/** Pola z ekranu; limit chroni tylko przed ogromnym żądaniem, zdanie o złej nazwie daje `nazwyAut`. */
+const autaSchema = z.object({ tenantId: z.uuid(), auta: z.array(z.string().max(1000)).max(50) });
+
+/** Nazwy aut klienta (Z-137): zastępuje całą listę, a pusta ją usuwa. */
+export async function zapiszAutaAction(wejscie: z.input<typeof autaSchema>): Promise<WynikSprawdzenia> {
+  const dane = autaSchema.safeParse(wejscie);
+  if (!dane.success) return { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' };
+  const nazwy = nazwyAut(dane.data.auta);
+  if (!nazwy.ok) return { success: false, error: nazwy.error };
+  return zapiszJakoBiuro('auta klienta', dane.data.tenantId, (client) => zapiszAutaKlienta(client, dane.data.tenantId, nazwy.auta));
 }
 
 const odpowiedzSchema = z.enum(['tak', 'nie']).optional();
@@ -121,6 +136,7 @@ const zatwierdzenieSchema = z.object({
  * zatwierdzono: o tym mówi osobny wpis bazy (`biuro.month_approved`).
  * Kwotę wpisaną albo wycofaną między odczytem a zapisem baza zauważy i odmówi. Zmiana innych danych w tym ułamku
  * sekundy jest przyjętym ryzykiem: zapisują się kwoty z tego odczytu, a strona pokaże „Zatwierdź ponownie”, gdy są już inne.
+ * Razem z nimi zapisuje się lista dokumentów z tego samego odczytu, a dokumentu, który wpadł w trakcie, na niej nie ma (Z-149).
  */
 export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzenieSchema>): Promise<WynikSprawdzenia> {
   const parsed = zatwierdzenieSchema.safeParse(wejscie);
@@ -159,9 +175,12 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     }));
     if (!zapisano) return { success: false, error: BLAD_ZAPISU };
 
+    // Ze skrótem oba odczyty są udane; warunek jest dla typów.
+    if (!dane.koszty.ok || !dane.sprzedaz.ok) return { success: false, error: BLAD_ZAPISU };
+    const dokumenty = dokumentyDoZapisu({ koszty: dane.koszty.dane.miesiac, faktury: dane.sprzedaz.dane.faktury });
     // Kwoty swoich klientów ustala biuro, więc baza pilnuje tu granicy dostępu (przypisanie klienta i membership, 00245),
     // z firmy podanej w argumencie i osoby z sesji, nie z aktywnej firmy w nagłówku. Akcja chroni przed pomyłką.
-    const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane));
+    const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane), dokumenty);
     // Kwotę wpisano albo wycofano między odczytem a zapisem (00271).
     if (!zapis.ok && zapis.powod === 'zmienione') {
       revalidatePath(strona);

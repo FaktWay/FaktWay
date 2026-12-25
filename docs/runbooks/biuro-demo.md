@@ -114,6 +114,25 @@ pnpm tsx scripts/demo/biuro-demo.ts --reset
 Gdy ktoś dopisał do biura demo inne firmy, reset odmawia i podaje ich nazwy. Z `--takze-dopisane`
 usuwa też je, razem z ich danymi. Reset idzie w jednej transakcji: przy błędzie nic nie znika.
 
+## Reset w tle
+
+To samo przywracanie działa też jako zadanie workera (kolejka `biuro.demo-reset.requested`), bez terminala i bez
+haseł. Uruchamia je przycisk „Zresetuj dane demo” na ekranie „Dane demo” (właściciel biura demo). Zadanie usuwa i wpisuje to samo co polecenie bez opcji, a nazwa i logo
+biura oraz konta zostają, więc osoba prowadząca pokaz nie jest wylogowana. Biuro musi już istnieć: zakłada je skrypt.
+
+- **Działa tylko poza produkcją.** Aplikacja i worker potrzebują `APP_ENV` ze znacznikiem środowiska testowego
+  (`lib/security/environment.ts`). Serwer bez znacznika liczy się jak produkcja i zadanie odmawia. Worker potrzebuje też `KSEF_ENV`.
+- **Najwyżej jeden reset naraz.** Drugie zlecenie nie trafia do kolejki. Blokada nie obejmuje skryptu z terminala:
+  nie uruchamiaj go w trakcie resetu.
+- **Dawne logo.** Ekran „Dane demo” zapisuje każde logo pod nowym kluczem. Reset po przywróceniu danych usuwa z magazynu
+  wszystkie logo biura demo poza bieżącym. Gdy magazyn nie odpowiada, dane i tak wracają, a pliki usunie następny reset;
+  w logu workera jest wtedy „dawne logo demo zostało w magazynie”.
+- **„Trwa” od kilku minut** znaczy zwykle, że worker nie działa albo właśnie wstaje. Zadanie przerwane razem
+  z workerem wraca samo po 1 do 4 minut i zaczyna od zera.
+- **„Moduł zatrzymany globalnie (killKsiegowosc)”**: przy zatrzymanej księgowości stany firm byłyby inne. Reset odmawia
+  i niczego nie usuwa. Wyłącz stop na bazie testowej (`/admin/flags`) i uruchom go jeszcze raz.
+- **Błąd** ma powód z listy niżej, a inny tekst to błąd techniczny. Po błędzie w trakcie część dokumentów może zniknąć: uruchom reset jeszcze raz.
+
 ## Kiedy skrypt odmawia
 
 - **„Brakuje zmiennej …”**: ustaw zmienną z komunikatu. Przy brakującym haśle nic jeszcze nie zostało zapisane.

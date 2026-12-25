@@ -22,6 +22,10 @@
  * przez biuro i zapłata oznaczona w aplikacji (Z-112), także wtedy, gdy biuro
  * już odeszło (Z-132).
  *
+ * Do firm z modułem dochodzą działalności, które prowadzi biuro (Z-138). Gdy
+ * moduł nic u nich nie liczy (wyłączony albo bez ustawień podatkowych),
+ * przypomnienie dotyczy tylko niezapłaconych składek z wysłanych kwot.
+ *
  * Rejestracja pg-boss: lib/jobs/handlers/package-b.ts
  */
 
@@ -32,17 +36,17 @@ import { publishAppNotification } from '@/lib/app-notifications/publish';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { sprawdzPrzypomnienie } from '@/lib/bezpieczniki/przypomnienia';
 import { czytajWyslaneKwoty } from '@/lib/biuro/kwoty-zapis';
-import { miesiacProwadziBiuro } from '@/lib/biuro/widok-kwot';
+import { dzialalnosciZBiurem, dzialalnoscZBiurem, miesiacProwadziBiuro } from '@/lib/biuro/widok-kwot';
 import { taxDeadlineNotification } from '@/lib/app-notifications/texts';
 import { sendTerminRozliczeniaEmail } from '@/lib/email/send';
 import { monthRange } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import type { JobContext } from '@/lib/jobs/registry';
 import { firmyWPilotazu, wlasciciel, zajmij, zamknij } from '@/lib/ksiegowosc/powiadomienia';
-import { czytajWersjeProfilu, wersjaNa } from '@/lib/ksiegowosc/profil';
+import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
-import { grupyFormy, niezaplacone, terminyNaDzis, trescTerminu, type Grupa, type KwotyOdBiura, type PozycjaPrzypomnienia, type TerminNaDzis } from '@/lib/ksiegowosc/przypomnienia';
-import { BLAD_ODCZYTU_ROZLICZEN, czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
+import { grupyFormy, niezaplacone, RODZAJE_GRUPY, terminyNaDzis, trescTerminu, type Grupa, type KwotyOdBiura, type PozycjaPrzypomnienia, type TerminNaDzis } from '@/lib/ksiegowosc/przypomnienia';
+import { BLAD_ODCZYTU_ROZLICZEN, czytajRozliczenia, czytajTenMiesiac, type Rozliczenie } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
 import { czytajWysylki, nadwyzkaPrzyjetej } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
@@ -103,6 +107,50 @@ async function kwotyOdBiura(
   }
 }
 
+/**
+ * Z-138: klient biura, u którego moduł nic nie liczy (`modul`: czy jest włączony, a brakuje tylko ustawień). Wymienia same
+ * składki z ostatniej wysłanej wersji, bo bez wyliczenia nie wiadomo, czy firma ma do zapłaty coś jeszcze; przed wysłaniem
+ * milczy. Nieudany odczyt rzuca (kolejka ponawia). W ostatniej próbie idzie do Sentry i przypomnienie wychodzi bez zdania
+ * o zapłacie, a gdy nie wiadomo nawet, czy to działalność z biurem, nie wychodzi: firma mogłaby nie mieć tych składek.
+ *
+ * O to, czy miesiąc prowadzi biuro, nie pyta: wysłać można tylko kwoty miesiąca, który biuro zatwierdziło. Globalny stop
+ * modułu tej drogi nie zatrzymuje, bo to kwoty biura, a nie wyliczenie; zatrzymuje ją flaga `biuroEnabled`, którą sprawdza
+ * `dzialalnoscZBiurem`, zanim cokolwiek przeczyta.
+ */
+async function przypomnijOKwotachBiura(
+  admin: SupabaseClient,
+  tenantId: string,
+  t: TerminNaDzis,
+  { modul, ostatniaProba }: { modul: boolean; ostatniaProba: boolean },
+): Promise<WynikFirmy> {
+  if (!t.grupy.includes('zus')) return 'pominiete';
+  let zBiurem = false;
+  let pozycje: PozycjaPrzypomnienia[] = RODZAJE_GRUPY.zus.map((rodzaj) => ({ rodzaj, kwotaGr: null }));
+  try {
+    zBiurem = await dzialalnoscZBiurem(tenantId);
+    if (!zBiurem) return 'pominiete';
+    const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
+    if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);
+    const doZaplaty = (rozliczenia: readonly Rozliczenie[]) =>
+      niezaplacone({ grupy: ['zus'], rozliczenia, pozycje: null, profil: null, biuro: { wyslane: wynik.kwoty } });
+    pozycje = doZaplaty([]);
+    // Zapłata wpisana ręcznie w „Ten miesiąc” liczy się jak w Z-112; przy wyłączonym module jego danych się nie czyta (NZ-WYL-01).
+    if (modul && pozycje.length > 0) {
+      // Odczyt oddaje też zapłaty za wcześniejsze miesiące, a te nie spłacają bieżącej składki.
+      pozycje = doZaplaty((await czytajRozliczenia(admin, tenantId, t.miesiac)).filter((r) => r.miesiac === t.miesiac));
+    }
+  } catch (e) {
+    if (!ostatniaProba) throw e;
+    Sentry.captureException(e, {
+      tags: { area: 'ksiegowosc.terminy' },
+      extra: { tenantId, miesiac: t.miesiac, etap: t.etap, krok: 'kwoty-biura-ostatnia-proba' },
+    });
+    if (!zBiurem) return 'pominiete';
+    pozycje = pozycje.map((p) => ({ ...p, zdanie: 'biuro' }));
+  }
+  return wyslijPrzypomnienie(admin, tenantId, t, { pozycje, prowadziBiuro: true });
+}
+
 /** Ponowienia zadania (rejestracja w `lib/jobs/handlers/package-b.ts`); ostatnia próba ma `attempt` równe tej liczbie. */
 export const PONOWIENIA_TERMINOW = 4;
 
@@ -112,9 +160,9 @@ export async function przypomnijOTerminie(
   t: TerminNaDzis,
   opcje: { ostatniaProba?: boolean } = {},
 ): Promise<WynikFirmy> {
-  if (!(await czyKsiegowoscWlaczona(admin, tenantId, 'terminy')).wlaczony) return 'pominiete';
-  const profil = wersjaNa(await czytajWersjeProfilu(admin, tenantId), monthRange(t.miesiac).to);
-  if (!profil) return 'pominiete';
+  const modul = (await czyKsiegowoscWlaczona(admin, tenantId, 'terminy')).wlaczony;
+  const profil = modul ? wersjaNa(await czytajWersjeProfilu(admin, tenantId), monthRange(t.miesiac).to) : null;
+  if (!profil) return przypomnijOKwotachBiura(admin, tenantId, t, { modul, ostatniaProba: opcje.ostatniaProba === true });
   // Ryczałt albo zaliczka PIT (skala, liniowy, K7) według formy; składki zawsze;
   // VAT (K7.1) tylko płatnikowi VAT. Zwolnienie czytamy tylko w dniu przypomnienia o VAT.
   const wedlugFormy = grupyFormy(t.grupy, profil.forma);
@@ -183,19 +231,34 @@ export async function przypomnijOTerminie(
   }
   if (bladVat) pozycje = pozycje.filter((p) => !(p.rodzaj === 'vat' && p.poZaplacie));
   if (bladZdrowotnej) pozycje = pozycje.filter((p) => !(p.rodzaj === 'zdrowotna' && p.poZaplacie));
-  if (pozycje.length === 0) return 'pominiete';
+  return wyslijPrzypomnienie(admin, tenantId, t, {
+    pozycje,
+    forma: dane.ok ? dane.wynik.profil.forma : profil.forma,
+    // Po odejściu biura zapłaty nie oznacza się już na telefonie (Z-119), więc mail i push prowadzą do „Ten miesiąc” (Z-132).
+    prowadziBiuro: biuro === undefined ? false : biuro === 'nieznane' ? biuro : biuro.dawne ? 'dawne-biuro' : true,
+  });
+}
+
+/** Strażnik, wpis `tax_notifications`, mail, push i dzwonek: wspólne dla obu dróg, więc termin ma jedno przypomnienie. */
+async function wyslijPrzypomnienie(
+  admin: SupabaseClient,
+  tenantId: string,
+  t: TerminNaDzis,
+  w: { pozycje: PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma']; prowadziBiuro: boolean | 'dawne-biuro' | 'nieznane' },
+): Promise<WynikFirmy> {
+  if (w.pozycje.length === 0) return 'pominiete';
 
   // Strażnik przypomnień (żelazny filtr F13 część 5): kwota z zatwierdzonej wersji
   // i termin z kalendarza poza strażnikiem „Ten miesiąc”. Zła kwota: przypomnienie
   // bez niej; zły termin: bez przypomnienia. Alarm FILTR-RT-PRZ w Sentry, przed
   // wpisem `tax_notifications`, więc wstrzymane przypomnienie nie jest „sent”.
-  const kontrola = sprawdzPrzypomnienie({ miesiac: t.miesiac, termin: t.termin.faktyczny, pozycje });
+  const kontrola = sprawdzPrzypomnienie({ miesiac: t.miesiac, termin: t.termin.faktyczny, pozycje: w.pozycje });
   if (kontrola.alarmy.length > 0) zglosAlarmy(kontrola.alarmy, { tenantId, straznik: 'przypomnienia' });
   if (!kontrola.wyslac) return 'pominiete';
-  pozycje = kontrola.pozycje;
 
   if ((await zajmij(admin, tenantId, t.miesiac, t.etap)) === 'duplikat') return 'duplikaty';
-  const tresc = trescTerminu({ miesiac: t.miesiac, termin: t.termin, dni: t.dni, pozycje, forma: dane.ok ? dane.wynik.profil.forma : profil.forma });
+  const tresc = trescTerminu({ miesiac: t.miesiac, termin: t.termin, dni: t.dni, pozycje: kontrola.pozycje, forma: w.forma, miesiacBiura: w.prowadziBiuro === true });
+  const trescMaila = w.prowadziBiuro === true ? { miesiacBiura: true as const } : w.prowadziBiuro ? { bezZdaniaOZaplacie: true as const } : {};
   try {
     // Mail przed pushem: ma klucz idempotencji Resend, więc ponowienie po błędzie
     // pusha go nie zdubluje, a push wychodzi dopiero, gdy reszta się udała.
@@ -203,7 +266,7 @@ export async function przypomnijOTerminie(
     const mail = odbiorca
       ? await sendTerminRozliczeniaEmail(
           odbiorca.email,
-          { tytul: tytulZFirma(tresc.tytul, odbiorca.firma), tresc: tresc.tresc, adres: tresc.adres, ...(biuro === undefined ? {} : { bezZdaniaOZaplacie: true as const }) },
+          { tytul: tytulZFirma(tresc.tytul, odbiorca.firma), tresc: tresc.tresc, adres: tresc.adres, ...trescMaila },
           { userId: odbiorca.userId, idempotencyKey: `ksiegowosc/${tenantId}/${t.miesiac}/${t.etap}` },
         )
       : null;
@@ -240,9 +303,18 @@ export async function runKsiegowoscTerminy({ step, logger, attempt }: JobContext
   if (plan.length === 0) return { dzis, terminy: 0 };
 
   const admin = createAdminClient() as unknown as SupabaseClient;
-  const firmy = await step.run('firmy-w-pilotazu', () => firmyWPilotazu(admin));
+  let firmy = await step.run('firmy-w-pilotazu', () => firmyWPilotazu(admin));
   const licznik: Record<WynikFirmy, number> = { wyslane: 0, pominiete: 0, duplikaty: 0 };
   let doPonowienia = 0;
+  // Z-138: firma z obu list jest raz. Nieudany odczyt klientów biur nie zatrzymuje firm z modułem, tylko ponawia zadanie.
+  if (plan.some((t) => t.grupy.includes('zus'))) {
+    try {
+      firmy = [...new Set([...firmy, ...(await step.run('klienci-biur', () => dzialalnosciZBiurem()))])];
+    } catch (e) {
+      doPonowienia++;
+      Sentry.captureException(e, { tags: { area: 'ksiegowosc.terminy' }, extra: { krok: 'klienci-biur' } });
+    }
+  }
   for (const tenantId of firmy) {
     for (const t of plan) {
       try {

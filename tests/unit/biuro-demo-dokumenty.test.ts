@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { brakujace } from '@/lib/ksiegowosc/parametry';
+import { miesiaceDemo } from '@/lib/biuro/dane-demo';
+import { shiftMonth } from '@/lib/expenses/month';
+import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { zWiersza } from '@/lib/ksiegowosc/profil';
+import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
-import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
+import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP, PROFIL_OD } from '@/lib/demo/biuro/dane';
 import {
-  dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, stanDocelowy, type DokumentyFirmy,
-} from '@/scripts/demo/biuro-demo-dokumenty';
-import { PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
+  dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, profilZus, SPOLECZNE_DEMO, stanDocelowy, type DokumentyFirmy,
+} from '@/lib/demo/biuro/dokumenty';
+import { PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 /** Z-026: treść dokumentów demo bez bazy. Zapis i stany z bazy: tests/rls-biuro-demo-dokumenty.test.ts. */
 
@@ -38,6 +42,19 @@ describe('kwoty z programu biura (Z-117)', () => {
     expect(new Set(spoleczne)).toEqual(new Set([podpisane ? undefined : 42_086]));
   });
 
+  it('kwota społecznych to dokładnie wynik silnika dla ustawień firm demo, a miesiąc bez niej to miesiąc bez stawek', () => {
+    const miesiace = ['2026', '2027'].flatMap((rok) => Array.from({ length: 12 }, (_, i) => `${rok}-${String(i + 1).padStart(2, '0')}`)).slice(3);
+    const zSilnika = miesiace.map((miesiac) => {
+      const profil = zWiersza({
+        id: 'demo', valid_from: PROFIL_OD, forma: 'ryczalt', stawka_domyslna: null, chorobowe: false, nrs_zus: null, ...profilZus(miesiac),
+      });
+      const wynik = skladkiSpoleczne(miesiac, profil, parametryRoku(Number(miesiac.slice(0, 4)))!.zus.liczby);
+      return [miesiac, wynik.ok ? wynik.skladki.razemGr : undefined];
+    });
+    expect(miesiace.map((m) => [m, SPOLECZNE_DEMO.find((k) => k.od <= m && m <= k.do)?.kwotaGr])).toEqual(zSilnika);
+    expect(zSilnika.find(([m]) => m === '2027-01')).toEqual(['2027-01', 43_347]);
+  });
+
   it('rok bez stawek zatrzymuje skrypt z powodem', () => {
     expect(() => kwotyBiuraDemo(NR_Z_KWOTA_BIURA, '2031-05')).toThrow('Składek społecznych firm demo za 2031-05 nie da się policzyć');
   });
@@ -47,6 +64,20 @@ describe('miesiąc demo', () => {
   it('domyślnie 2026-11, przyjmuje zakończone miesiące od 2026-04', () => {
     expect(miesiacDemo(undefined, TERAZ)).toBe('2026-11');
     expect(miesiacDemo('2026-04', TERAZ)).toBe('2026-04');
+  });
+
+  it('ekran „Dane demo” podaje dokładnie te miesiące, które reset przyjmuje i dla których ma składki', () => {
+    expect(miesiaceDemo(TERAZ)).toEqual(['2026-11', '2026-10', '2026-09', '2026-08', '2026-07', '2026-06', '2026-05', '2026-04']);
+    // Za kilka lat ogranicza je już tylko tabela składek, a pierwszy miesiąc wynika z profilu firm.
+    const pozniej = new Date('2028-06-15T12:00:00Z');
+    const wszystkie = Array.from({ length: 36 }, (_, i) => shiftMonth('2025-06', i)).filter((m) => {
+      try {
+        return SPOLECZNE_DEMO.some((k) => k.od <= miesiacDemo(m, pozniej) && m <= k.do);
+      } catch {
+        return false;
+      }
+    });
+    expect(miesiaceDemo(pozniej).reverse()).toEqual(wszystkie);
   });
 
   it.each(['2026-03', '2026-12', '2027-01', '2026-13', '2026-1', '11-2026', ''])('odrzuca %j', (raw) => {

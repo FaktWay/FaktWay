@@ -230,7 +230,6 @@ async function dniPierwotne(
   zBrzegow: readonly WierszFaktury[],
 ): Promise<Pierwotne> {
   const wynik: Pierwotne = { faktury: new Map(), dni: new Map() };
-  const czyKorekta = (w: WierszFaktury) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta';
   const wszystkie = [...wiersze, ...zBrzegow].filter(czyKorekta);
   const znane = new Map([...wiersze, ...zBrzegow].map((w) => [w.id, w]));
   let kolejka = wszystkie.flatMap((w) => (w.parent_invoice_id ? [w.parent_invoice_id] : []));
@@ -267,7 +266,7 @@ async function dniPierwotne(
       throw new BrakFakturyPierwotnej(w.id, (numerDokumentu(w) ?? w.ksef_number ?? w.id).trim());
     }
     wynik.dni.set(w.id, {
-      dzien: kpirSaleEventDate({ saleDate: r.sale_date, issueDate: r.issue_date }),
+      dzien: dzienFaktury(r),
       zaliczka: r.invoice_kind === 'advance' ? 'wystawiona' : zaliczkaAlboRozliczenieZImportu(r) ? 'z_importu' : null,
     });
   }
@@ -286,6 +285,11 @@ function niepewnyImport(w: WierszFaktury): NiepewnyImport | null {
   if (prawda(w.import_sumy_nieznane)) return 'sumy';
   return null;
 }
+
+const czyKorekta = (w: WierszFaktury) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta';
+/** Dzień przychodu faktury z samych dat. */
+const dzienFaktury = (w: Pick<WierszFaktury, 'sale_date' | 'issue_date'>) => kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
+const walutaFaktury = (w: WierszFaktury) => (w.currency ?? 'PLN').trim().toUpperCase() || 'PLN';
 
 interface WierszPozycji {
   id: string;
@@ -397,6 +401,8 @@ export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {
     return { brak: `Brak progu najmu w parametrach na ${rok} r., więc stawki nie ustalimy.` };
   }
   // Po sprawdzeniu liczb: bez nich pliku też nie będzie, więc to brak, a nie zasłonięcie.
+  // Tego zdania nie czyta żadna firma: strona i telefon pomijają braki z `zasloniety` i piszą `zdanieZaslonietych`,
+  // takie samo z biurem i bez biura (Z-131 go nie zmienia). Dlatego jest neutralne i nie wymaga pytania o biuro.
   if (!jawny) return { brak: brakDlaKlienta('ryczalt'), zasloniety: true };
   return { progGr, stawkaNajmuPb, stawkaPonadProgPb };
 }
@@ -475,7 +481,7 @@ function zWierszaFaktury(
     przyczynaKorekty: przyczynaKorekty(w.correction_cause),
     dzienPierwotny: przyczynaKorekty(w.correction_cause) === 'blad_rachunkowy' ? (pierwotna?.dzien ?? null) : null,
     nettoGr: doGroszy(w.net_total),
-    waluta: (w.currency ?? 'PLN').trim().toUpperCase() || 'PLN',
+    waluta: walutaFaktury(w),
     numerKsef: w.ksef_number,
     fp,
     niepewnyImport: niepewnyImport(w),
@@ -636,7 +642,7 @@ export async function czytajFakturyRoku(
     const wykonaneWRoku = stareZaliczki.filter((w) => (zaliczki.wykonanaDnia.get(w.id) ?? zaliczki.nieCalaCena.get(w.id))?.startsWith(String(rok)));
     const zBrzegow = await fakturyZBrzegowRoku(client, tenantId, srodowisko, rok, new Set(wiersze.map((w) => w.id)));
     const pierwotne = await dniPierwotne(client, tenantId, srodowisko, wiersze, zBrzegow);
-    const korektyBezFaktury = [...wiersze, ...zBrzegow].filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta' && !pierwotne.faktury.has(w.id));
+    const korektyBezFaktury = [...wiersze, ...zBrzegow].filter((w) => czyKorekta(w) && !pierwotne.faktury.has(w.id));
     const zPliku = await fakturyZPlikuKorekty(client, tenantId, srodowisko, korektyBezFaktury, [...wiersze, ...zBrzegow]);
     const poprawiane = new Map([...pierwotne.faktury, ...zPliku]);
     // Korekta zaliczki i rozliczenia ma własne zasady (D36), a błąd rachunkowy bez faktury pierwotnej kończy odczyt wcześniej.

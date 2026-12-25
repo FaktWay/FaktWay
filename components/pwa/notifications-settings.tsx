@@ -68,6 +68,9 @@ const KSIEGOWOSC_TYPE = {
   desc: 'Wyliczone rozliczenie miesiąca i terminy ryczałtu oraz składek ZUS',
 };
 
+/** Firma z biurem bez modułu (Z-138): ta sama zgoda, ale przychodzi tylko przypomnienie o składkach z kwot od biura. */
+const KSIEGOWOSC_BIURA_TYPE = { ...KSIEGOWOSC_TYPE, desc: 'Terminy składek ZUS z kwot, które wysłało biuro' };
+
 type KluczZgody = (typeof NOTIFICATION_TYPES)[number]['key'] | typeof KSIEGOWOSC_TYPE.key;
 
 /** Zgoda z wiersza; kolumny `notify_ksiegowosc` nie ma w typach przed 00169, a jej brak to „włączone”. */
@@ -78,8 +81,8 @@ function zgoda(subscription: PushSubscription, key: KluczZgody): boolean {
 
 interface Props {
   subscriptions: PushSubscription[];
-  /** Firma w pilotażu księgowości: dochodzi przełącznik „Księgowość”. */
-  ksiegowosc?: boolean;
+  /** Firma w pilotażu księgowości albo (`biuro`) prowadzona przez biuro bez modułu: dochodzi przełącznik „Księgowość”. */
+  ksiegowosc?: boolean | 'biuro';
 }
 
 export function NotificationsSettings({ subscriptions, ksiegowosc = false }: Props) {
@@ -163,7 +166,7 @@ function DeviceRow({
   onUpdate,
 }: {
   subscription: PushSubscription;
-  ksiegowosc: boolean;
+  ksiegowosc: boolean | 'biuro';
   onUpdate: () => void;
 }) {
   const [isUpdating, startUpdate] = useTransition();
@@ -222,7 +225,7 @@ function DeviceRow({
       </div>
 
       <FieldGroup className="gap-3 border-t pt-3">
-        {[...NOTIFICATION_TYPES, ...(ksiegowosc ? [KSIEGOWOSC_TYPE] : [])].map((type) => {
+        {[...NOTIFICATION_TYPES, ...(ksiegowosc ? [ksiegowosc === 'biuro' ? KSIEGOWOSC_BIURA_TYPE : KSIEGOWOSC_TYPE] : [])].map((type) => {
           const enabled = zgoda(subscription, type.key);
           const id = `push-${subscription.id}-${type.key}`;
           return (

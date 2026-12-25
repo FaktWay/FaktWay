@@ -193,13 +193,15 @@ export function biuroPytaniaNotification(input: {
 /** Klucz powiadomienia o kwotach: jedno na wersję miesiąca `RRRR-MM`. */
 export const kluczKwotBiura = (miesiac: string, wersja: number): string => `${miesiac}:${wersja}`;
 
-/** Kwoty wysłane przez biuro (Z-033): jeden wpis na wersję miesiąca, bez samych kwot i bez linku. */
+/** Kwoty wysłane przez biuro (Z-033): jeden wpis na wersję miesiąca, bez samych kwot i bez linku. Poprawka ma własny tekst (Z-145). */
 export function biuroKwotyNotification(input: {
   tenantId: string;
   nazwaBiura: string;
   /** RRRR-MM. */
   miesiac: string;
   wersja: number;
+  /** Klient dostał już wcześniej inne kwoty za ten miesiąc (`czyPoprawka`). */
+  poprawka: boolean;
 }): AppNotificationInput {
   // „listopad 2026”: sama nazwa, bo biernik („za listopad”) ma tę samą formę.
   const [miesiac] = monthLabel(input.miesiac).split(' ');
@@ -207,8 +209,10 @@ export function biuroKwotyNotification(input: {
     tenantId: input.tenantId,
     kind: 'biuro_kwoty',
     objectKey: kluczKwotBiura(input.miesiac, input.wersja),
-    title: `${biuroLabel(input.nazwaBiura)}: kwoty do zapłaty za ${miesiac}`,
-    body: 'Kwoty i terminy są w aplikacji FaktWay na telefonie.',
+    title: `${biuroLabel(input.nazwaBiura)}: ${input.poprawka ? 'poprawione kwoty' : 'kwoty do zapłaty'} za ${miesiac}`,
+    body: input.poprawka
+      ? 'Zmieniły się kwoty albo terminy wysłane wcześniej. Aktualne są w aplikacji FaktWay na telefonie.'
+      : 'Kwoty i terminy są w aplikacji FaktWay na telefonie.',
     link: null,
   };
 }

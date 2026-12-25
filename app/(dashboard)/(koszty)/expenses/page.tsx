@@ -1,5 +1,6 @@
 import Link from 'next/link';
 
+import { PowrotDoMiesiaca } from '@/components/biuro/powrot-do-miesiaca';
 import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { CaptureButton } from '@/components/expenses/capture-button';
 import { KosztyDoZaplaty } from '@/components/expenses/do-zaplaty/koszty-do-zaplaty';
@@ -8,6 +9,7 @@ import MonthSelector from '@/components/expenses/finora/month-selector';
 import { ShareTargetNoticeAlert } from '@/components/expenses/share-target-notice';
 import { Alert, AlertTitle } from '@/components/ui/alert';
 import { buttonVariants } from '@/components/ui/button';
+import { adresWydatkow, powrotZListy, type PowrotZListy } from '@/lib/biuro/powrot';
 import { loadAcceptanceStatuses } from '@/lib/expenses/acceptance-list-load';
 import { listaDoZaplaty } from '@/lib/expenses/do-zaplaty';
 import { wczytajKosztyDoZaplaty } from '@/lib/expenses/do-zaplaty-dane';
@@ -42,6 +44,8 @@ export const dynamic = 'force-dynamic';
  *
  * `?udostepnienie=…` — odmowa udostępnienia pliku z telefonu (`/share-target`,
  * plan skalowania, sesja 31): komunikat nad tabelą, obok „Dodaj wydatek”.
+ *
+ * `?powrot=RRRR-MM`: biuro otworzyło listę z „Miesiąca klienta” (Z-148). Powrót zostaje przy zmianie miesiąca i widoku.
  */
 export default async function ExpensesPage({
   searchParams,
@@ -58,6 +62,7 @@ export default async function ExpensesPage({
   const shareNotice = parseShareTargetNotice(params);
 
   const { supabase, tenantId, role } = await getPageContext();
+  const powrot = await powrotZListy(tenantId, params);
 
   if (toPay) {
     const dzis = todayInWarsaw();
@@ -81,8 +86,9 @@ export default async function ExpensesPage({
     return (
       <div className="ff-tab-panel flex w-full flex-1 flex-col pt-2">
         <h1 className="sr-only">Wydatki do zapłaty</h1>
+        {powrot ? <div className="px-4 pb-2"><PowrotDoMiesiaca href={powrot.href} /></div> : null}
         <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
-          {expensesViewNav('do-zaplaty')}
+          {expensesViewNav('do-zaplaty', powrot)}
         </div>
         {'blad' in odczyt ? (
           <div className="px-4 pt-2">
@@ -146,12 +152,14 @@ export default async function ExpensesPage({
     <div className="ff-tab-panel flex w-full flex-1 flex-col pt-2"><FirmaKarty id={tenantId}>
       <h1 className="sr-only">Wydatki</h1>
 
+      {powrot ? <div className="px-4 pb-2"><PowrotDoMiesiaca href={powrot.href} /></div> : null}
+
       {/* Widok i miesiąc filtrują tylko tabelę — w jej pasku, w karcie. Linki bez
           przewijania: zmienia się lista, nie ekran. */}
       <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
-        {expensesViewNav(unreviewedOnly ? 'unreviewed' : 'month')}
+        {expensesViewNav(unreviewedOnly ? 'unreviewed' : 'month', powrot)}
         {!unreviewedOnly ? (
-          <MonthSelector month={month} currentMonth={currentMonth} basePath="/expenses" />
+          <MonthSelector month={month} currentMonth={currentMonth} basePath="/expenses" dodatek={powrot?.parametr} />
         ) : null}
       </div>
 
@@ -207,14 +215,17 @@ const VIEWS: ReadonlyArray<{ value: ExpensesView; href: string; label: string }>
 /**
  * Pasek widoków listy: te same linki co dotąd, trzeci dochodzi na końcu.
  * Zwykła funkcja, nie komponent: `<nav>` stoi w drzewie strony jak wcześniej.
+ * Z powrotem do „Miesiąca klienta” widok „Miesiąc” wraca do miesiąca klienta, a nie do bieżącego.
  */
-function expensesViewNav(active: ExpensesView) {
+function expensesViewNav(active: ExpensesView, powrot: PowrotZListy | null) {
+  const adres = ({ value, href }: (typeof VIEWS)[number]) =>
+    powrot === null ? href : value === 'month' ? adresWydatkow(powrot.miesiac) : `${href}&${powrot.parametr}`;
   return (
     <nav aria-label="Widok listy wydatków" className="flex">
       {VIEWS.map((view) => (
         <Link
           key={view.value}
-          href={view.href}
+          href={adres(view)}
           prefetch
           scroll={false}
           aria-current={active === view.value ? 'page' : undefined}

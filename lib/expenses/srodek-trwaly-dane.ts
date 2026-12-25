@@ -15,7 +15,9 @@ import { isAutoCategorized } from '@/lib/categorization/methods';
 import { DECYZJE, powodSrodkaTrwalego, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
+import { grosze } from '@/lib/import/fa3-line-amounts';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { przeliczNaPln } from '@/lib/ksiegowosc/ewidencja';
 import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
@@ -56,42 +58,94 @@ export interface KosztDoProgu {
 }
 
 const STAWKI = new Set(['23', '8', '5', '0', 'zw', 'oo', 'np']);
-/** Pozycje ze zdjęcia mają tylko brutto, więc bez jednej znanej stawki VAT nie wiadomo, ile z nich to netto. */
-function pozycjeZdjecia(odczyt: unknown, brutto: boolean): { pozycjeGr: (number | null)[]; sumaGr: number | null } {
+/** Pozycje dokumentu w jednej cenie (netto albo brutto) i jego suma w tej samej cenie i walucie. */
+interface Pozycje {
+  kwotyGr: (number | null)[];
+  sumaGr: number | null;
+  cena: 'netto' | 'brutto';
+  /** Wszystkie pozycje mają tę samą, znaną stawkę VAT. */
+  jednaStawka: boolean;
+}
+
+/** Zdjęcie ma tylko brutto pozycji i jedną stawkę dla całego dokumentu. */
+function pozycjeZdjecia(odczyt: unknown): Pozycje | null {
   const o = (typeof odczyt === 'object' && odczyt !== null ? odczyt : {}) as { line_items?: unknown; gross_amount?: unknown; vat_rate?: unknown };
-  if (!Array.isArray(o.line_items) || (!brutto && !STAWKI.has(String(o.vat_rate)))) return { pozycjeGr: [], sumaGr: null };
-  return { pozycjeGr: o.line_items.map((p: { gross?: unknown } | null) => groszeZBazy(p?.gross)), sumaGr: groszeZBazy(o.gross_amount) };
+  if (!Array.isArray(o.line_items)) return null;
+  return { kwotyGr: o.line_items.map((p: { gross?: unknown } | null) => groszeZBazy(p?.gross)), sumaGr: groszeZBazy(o.gross_amount), cena: 'brutto', jednaStawka: STAWKI.has(String(o.vat_rate)) };
+}
+
+interface FakturaZPozycjami { id: string; net_total: Kwota; gross_total: Kwota; lines: unknown }
+/** Pozycje z pliku FA(3): wartość netto (P_11) albo, przy cenach brutto, P_11A. Faktura zapisana bez kwot pozycji nie ma ich tu wcale. */
+function pozycjeFaktury(f: FakturaZPozycjami): Pozycje | null {
+  const wiersze = (Array.isArray(f.lines) ? f.lines : []) as { vatRate?: string; net?: string; gross?: string }[];
+  const cena = (['net', 'gross'] as const).find((c) => wiersze.length > 0 && wiersze.every((w) => typeof w?.[c] === 'string'));
+  if (!cena) return null;
+  return {
+    kwotyGr: wiersze.map((w) => grosze(w[cena]!)),
+    sumaGr: groszeZBazy(cena === 'net' ? f.net_total : f.gross_total),
+    cena: cena === 'net' ? 'netto' : 'brutto',
+    jednaStawka: STAWKI.has(String(wiersze[0]!.vatRate)) && wiersze.every((w) => w.vatRate === wiersze[0]!.vatRate),
+  };
+}
+
+/** Pozycje faktur zakupu z KSeF, które skrzynka zapisała z oryginału (`lib/ksef/inbox-content.ts`). */
+async function pozycjeKsef(client: SupabaseClient, tenantId: string, ids: readonly string[]): Promise<ReadonlyMap<string, Pozycje | null>> {
+  const wiersze = await readAllByIdInList<FakturaZPozycjami>('pozycje faktur zakupu z KSeF', ids, (paczka, afterId, limit) => {
+    let q = client.from('invoices').select('id, net_total, gross_total, lines:fa3_data->inboxContent->lines').eq('tenant_id', tenantId).in('id', paczka);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  return new Map(wiersze.map((w) => [w.id, pozycjeFaktury(w)]));
+}
+
+/**
+ * Czy koszt to dalej cały dokument. Kwoty kosztu można poprawić, np. gdy z dwóch maszyn na fakturze firmowa jest jedna:
+ * udział pozycji w całej fakturze nic wtedy nie mówi. Przy walucie sumę dokumentu przeliczamy zapisanym kursem; złote
+ * wpisane przez klienta bez kursu nie mają z czym się zgadzać.
+ */
+function calyDokument(k: KosztDoProgu, { sumaGr, cena }: Pozycje): boolean {
+  const slad = (k.ocr_extracted_data ?? {}) as { currency?: unknown; fx?: { mid?: unknown } | null };
+  const mid = slad.fx?.mid;
+  const wWalucie = typeof slad.currency === 'string' && slad.currency.trim().toUpperCase() !== 'PLN';
+  const kosztGr = groszeZBazy(cena === 'netto' ? k.net_amount : k.gross_amount);
+  if (sumaGr === null || kosztGr === null || (wWalucie && typeof mid !== 'number')) return false;
+  return Math.abs(kosztGr - (wWalucie ? przeliczNaPln(sumaGr, mid as number) : sumaGr)) <= 1;
 }
 
 /**
  * Czy cena najdroższej rzeczy przekracza próg. Kwota to ta, która weszłaby do KPiR (`kpirCostAmount`): netto u czynnego
  * podatnika VAT, brutto u zwolnionego, a VAT nieodliczony (np. połowa przy samochodzie) dolicza się do ceny. Liczy się
- * jedna rzecz, nie suma faktury: udział pozycji w sumie razy kwota kosztu w złotych. Cały dokument liczy się, gdy pozycje
- * nie składają się na jego sumę (do grosza na pozycję), jest wśród nich rabat albo pozycji nie ma: koszt wpisany ręcznie
- * i faktura ze Skrzynki KSeF, z której program zapisuje tylko sumy. Kilku tańszych pozycji, które razem są jedną rzeczą
+ * jedna rzecz, nie suma faktury: udział pozycji w sumie razy kwota kosztu w złotych, do grosza. Udział netto i brutto to
+ * ten sam ułamek tylko przy jednej stawce VAT, więc przy różnych stawkach cena pozycji musi być ta sama co w KPiR. Cały
+ * dokument liczy się, gdy kwotę kosztu zmieniono, pozycje nie składają się na sumę (do grosza na pozycję), jest wśród
+ * nich rabat albo pozycji nie ma: koszt wpisany ręcznie, zaliczka i faktura z KSeF bez zapisanych kwot pozycji.
+ * Pozycja „5 laptopów” to jedna kwota, więc też liczy się cała. Kilku tańszych pozycji, które razem są jedną rzeczą
  * (części jednego serwera), program nie rozpozna: dwie rzeczy po 7 500 zł w osobnych pozycjach według Z-106 nie czekają.
  */
-function ponadProg(k: KosztDoProgu): boolean {
+function ponadProg(k: KosztDoProgu, pozycje: Pozycje | null): boolean {
   const caloscGr = groszeZBazy(kpirCostAmount(k));
   if (caloscGr === null) return true;
   if (caloscGr <= PROG_GR) return false;
-  const { pozycjeGr, sumaGr } = pozycjeZdjecia(k.ocr_extracted_data, caloscGr === groszeZBazy(k.gross_amount));
-  const razem = pozycjeGr.reduce<number>((s, gr) => s + (gr ?? 0), 0);
-  if (pozycjeGr.length === 0 || sumaGr === null || pozycjeGr.some((gr) => gr === null || gr <= 0) || Math.abs(razem - sumaGr) > pozycjeGr.length) return true;
-  // BigInt, bo iloczyn dwóch kwot w groszach przekracza 2^53 już przy fakturze na ok. 1 mln zł.
-  return pozycjeGr.some((gr) => BigInt(caloscGr) * BigInt(gr!) > BigInt(PROG_GR) * BigInt(razem));
+  if (!pozycje || !calyDokument(k, pozycje) || (!pozycje.jednaStawka && caloscGr !== groszeZBazy(pozycje.cena === 'netto' ? k.net_amount : k.gross_amount))) return true;
+  const { kwotyGr, sumaGr } = pozycje;
+  const razem = kwotyGr.reduce<number>((s, gr) => s + (gr ?? 0), 0);
+  if (kwotyGr.length === 0 || sumaGr === null || kwotyGr.some((gr) => gr === null || gr <= 0) || Math.abs(razem - sumaGr) > kwotyGr.length) return true;
+  // BigInt, bo iloczyn dwóch kwot w groszach przekracza 2^53 już przy fakturze na ok. 1 mln zł. Zaokrąglenie do grosza, połówka w górę.
+  const mianownik = BigInt(razem) * BigInt(2);
+  return kwotyGr.some((gr) => (BigInt(caloscGr) * BigInt(gr!) * BigInt(2) + BigInt(razem)) / mianownik > BigInt(PROG_GR));
 }
 
 /**
  * Koszt, który rzeczą nie jest, nie czeka, ale tylko gdy kategorię wybrał człowiek. Automat bierze ją ze słów na
  * fakturze, więc panele fotowoltaiczne bywają „Energią”. „Zgadza się” i opisanie bez zmiany kategorii sprawy nie
  * zamykają (kryterium Z-106). `manual` to wpis ręczny albo zapis ze zmianą: formularz pokazuje i zapisuje kategorię razem
- * z kolumną, więc człowiek potwierdza obie. Reguła firmy (`learned`) jest po sprzedawcy, więc zwalnia tylko kolumny 10 i 12:
- * hurtownia nie pyta o każdą dostawę towaru, ale maszyny od sprzedawcy z regułą „towary” program nie złapie.
- * Kategoria od klienta zwalnia także w firmie z biurem: „usługi obce działają jak dziś” to kryterium Z-106 (pytanie 1 w postępie).
+ * z kolumną, więc człowiek potwierdza obie. Reguła firmy (`learned`) jest po sprzedawcy, a wyuczyć ją może każdy na małym koszcie,
+ * więc zwalnia tylko kolumny 10 i 12 i tylko po decyzji „zwykły koszt” przy innym zakupie powyżej progu z tej kolumny od tego
+ * sprzedawcy (`srodkiTrwale`): hurtownia pyta raz, a nie o każdą dostawę. Późniejszej maszyny od niej program nie złapie.
+ * Przy koszcie powyżej progu wybiera ją tylko osoba, która decyduje (`odmowaZmianyKosztu`), chyba że koszt od razu wpisano ręcznie.
  * Reprezentacji KPiR nie bierze w ogóle. Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
  */
-function czyRzecz(k: KosztDoProgu): boolean {
+function czyRzecz(k: Pick<KosztDoProgu, 'category_label' | 'categorization_method' | 'kpir_column' | 'ocr_extracted_data'>): boolean {
   if (czyReprezentacja(k.category_label)) return false;
   if (isAutoCategorized(k.categorization_method)) return true;
   if (KOLUMNY_BEZ_RZECZY.has(k.kpir_column ?? '')) return false;
@@ -122,12 +176,19 @@ type ZakupFirmy = KosztDoProgu & { is_deductible: boolean; source: string };
  * Zakupy firmy powyżej progu bez względu na okres: korekta bywa w innym miesiącu albo roku niż zakup. Są tu też samochody
  * z innego kraju UE: ceny takiego samochodu nie ma w KPiR, więc o korektę od jego sprzedawcy też trzeba zapytać.
  */
+// Połowa progu dla netta: VAT nie jest wyższy niż netto, więc nic powyżej progu nie wypadnie, a resztę odrzuca `drogi`.
 async function drogieZakupyFirmy(client: SupabaseClient, tenantId: string): Promise<ZakupFirmy[]> {
   return readAllById<ZakupFirmy>('zakupy powyżej 10 000 zł', (afterId, limit) => {
-    let q = client.from('expenses').select(KOLUMNY_ZAKUPU).eq('tenant_id', tenantId).gte('issue_date', OD_DNIA).gt('gross_amount', PROG_GR / 100);
+    let q = client.from('expenses').select(KOLUMNY_ZAKUPU).eq('tenant_id', tenantId).gte('issue_date', OD_DNIA).or(`gross_amount.gt.${PROG_GR / 100},net_amount.gt.${PROG_GR / 200}`);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<{ data: ZakupFirmy[] | null; error: { message: string } | null }>;
   });
+}
+
+/** Czy koszt w ogóle może przekroczyć próg. Większa z kwot, bo netto, VAT i brutto da się wpisać niezgodnie, a do KPiR idzie netto. */
+function kwotaPonadProg(k: KosztDoProgu): boolean {
+  const [netto, vat, brutto] = [k.net_amount, k.vat_amount ?? 0, k.gross_amount].map((x) => groszeZBazy(x));
+  return netto === null || vat === null || brutto === null || Math.max(brutto!, netto! + vat!) > PROG_GR;
 }
 
 /** Po czym poznać tego samego sprzedawcę: NIP albo nazwa, bo zdjęcie bywa bez NIP (inaczej zapisanej nazwy nie połączy). */
@@ -178,13 +239,24 @@ export async function srodkiTrwale(
     return q.order('id', { ascending: true }).limit(limit);
   });
   const decyzje = new Map(zapisane.map((d) => [d.expense_id, d]));
-  // Kategorię zmienia każdy, kto edytuje koszty, a decyzję tylko biuro albo właściciel, więc „środek trwały” od kategorii nie zależy.
-  const rzecz = (k: KosztDoProgu) => decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly' || czyRzecz(k);
-  const drogi = (k: KosztDoProgu) => rzecz(k) && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR;
+  // „Środek trwały” nie zależy od kategorii: zmiana kategorii po decyzji nie wpisuje ceny z powrotem w koszty.
+  const srodek = (k: KosztDoProgu) => decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly';
+  const zReguly = (k: KosztDoProgu) => k.categorization_method === 'learned' && KOLUMNY_BEZ_RZECZY.has(k.kpir_column ?? '') && !czyReprezentacja(k.category_label);
+  const mozeRzecz = (k: KosztDoProgu) => srodek(k) || czyRzecz(k) || zReguly(k);
+  const potrzebne = nowe.some((k) => mozeRzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null || (zReguly(k) && kwotaPonadProg(k))));
+  const zakupyFirmy = potrzebne ? await drogieZakupyFirmy(client, tenantId) : [];
+  // Bez kategorii od automatu, bo tylko przy pozostałych sprzedawcy pilnuje `odmowaZmianyKosztu`.
+  const zwykleZDecyzji = zakupyFirmy.filter((z) => decyzje.get(z.id)?.srodek_trwaly === 'zwykly_koszt' && kwotaPonadProg(z) && !isAutoCategorized(z.categorization_method));
+  const regulaPotwierdzona = (k: KosztDoProgu) => {
+    const tenSam = new Set(sprzedawca(k));
+    return zwykleZDecyzji.some((z) => z.id !== k.id && z.kpir_column === k.kpir_column && sprzedawca(z).some((s) => tenSam.has(s)));
+  };
+  const rzecz = (k: KosztDoProgu) => srodek(k) || czyRzecz(k) || (zReguly(k) && !regulaPotwierdzona(k));
+  const drogi = (k: KosztDoProgu) => rzecz(k) && kwotaPonadProg(k);
   const drogie = nowe.filter(drogi);
   const mozeKorekta = nowe.filter((k) => rzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null));
   const odKorekt = new Set(mozeKorekta.flatMap(sprzedawca));
-  const wszystkie = mozeKorekta.length === 0 ? [] : (await drogieZakupyFirmy(client, tenantId)).filter((k) => sprzedawca(k).some((s) => odKorekt.has(s)) && drogi(k) && (k.is_deductible || decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly'));
+  const wszystkie = zakupyFirmy.filter((k) => sprzedawca(k).some((s) => odKorekt.has(s)) && drogi(k) && (k.is_deductible || srodek(k)));
   if (drogie.length === 0 && wszystkie.length === 0) return new Map();
 
   const profil = wersje ?? (await wersjeFirmy(client, tenantId));
@@ -213,7 +285,9 @@ export async function srodkiTrwale(
     const d = decyzje.get(k.id);
     return d && !nieaktualna(k, d) && groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount) ? d.srodek_trwaly : 'czeka';
   };
-  const powyzejProgu = (k: KosztDoProgu) => rzecz(k) && ponadProg(k);
+  const zPozycjami = [...new Set([...drogie, ...zakupy].flatMap((k) => k.ksef_invoice_id ?? []))];
+  const pozycje = zPozycjami.length === 0 ? new Map<string, never>() : await pozycjeKsef(client, tenantId, zPozycjami);
+  const powyzejProgu = (k: KosztDoProgu) => rzecz(k) && ponadProg(k, k.ksef_invoice_id === null ? pozycjeZdjecia(k.ocr_extracted_data) : pozycje.get(k.ksef_invoice_id) ?? null);
   /**
    * Bez formy (moduł wyłączony, brak ustawień) nowego kosztu nie wstrzymujemy, ale zapisana decyzja „środek trwały” zostaje:
    * inaczej wyłączenie modułu po cichu wpisałoby cenę z powrotem w koszty. Korekta takiego zakupu bez własnej decyzji idzie za nim.
@@ -270,18 +344,61 @@ export async function kosztyBezSrodkow<T extends KosztDoProgu & { document_numbe
   };
 }
 
+/** Kto decyduje o tym koszcie: `srodek_trwaly_prawo` (00268), ta sama reguła co przy zapisie decyzji. */
+async function czytajPrawo(client: unknown, expenseId: string): Promise<{ ma_biuro: boolean; moze: boolean }> {
+  const { data, error } = await (client as { rpc(n: string, a: object): PromiseLike<{ data: unknown; error: { message: string } | null }> }).rpc('srodek_trwaly_prawo', { p_expense_id: expenseId });
+  const prawo = Array.isArray(data) ? (data[0] as { ma_biuro: boolean; moze: boolean } | undefined) : undefined;
+  if (error || !prawo) throw new Error(error?.message ?? 'zła odpowiedź');
+  return prawo;
+}
+
 /** Karta przy jednym koszcie; `null`: próg go nie dotyczy. `blad`: nie wiadomo, więc ekran to mówi. */
 export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string, koszt: KosztDoProgu & { is_deductible: boolean }): Promise<DecyzjaPrzyKoszcie | 'blad' | null> {
   if (!koszt.is_deductible) return null;
   try {
     const wynik = (await srodkiTrwale(client, tenantId, [koszt])).get(koszt.id);
     if (!wynik) return null;
-    const { data, error } = await (client as { rpc(n: string, a: object): PromiseLike<{ data: unknown; error: { message: string } | null }> }).rpc('srodek_trwaly_prawo', { p_expense_id: koszt.id });
-    const prawo = Array.isArray(data) ? (data[0] as { ma_biuro: boolean; moze: boolean } | undefined) : undefined;
-    if (error || !prawo) throw new Error(error?.message ?? 'zła odpowiedź');
+    const prawo = await czytajPrawo(client, koszt.id);
     return { ...wynik, brutto: Number(koszt.gross_amount), maBiuro: prawo.ma_biuro, moze: prawo.moze };
   } catch (e) {
     console.error('[koszty] środek trwały:', e instanceof Error ? e.message : e);
     return 'blad';
+  }
+}
+
+type KosztPrzyZapisie = KosztDoProgu & { is_deductible: boolean };
+const zmienionoKategorie = (a: KosztPrzyZapisie, b: KosztPrzyZapisie) => (['category_label', 'kpir_column', 'categorization_method'] as const).some((p) => a[p] !== b[p]) ||
+  (['seller_name', 'seller_nip'] as const).some((p) => (a[p] ?? '').trim() !== (b[p] ?? '').trim()); // reguła firmy jest po sprzedawcy
+const zmienionoKwoty = (a: KosztPrzyZapisie, b: KosztPrzyZapisie) =>
+  (['net_amount', 'vat_amount', 'gross_amount', 'vat_deductible_amount'] as const).some((p) => groszeZBazy(a[p]) !== groszeZBazy(b[p])) ||
+  a.document_type !== b.document_type || a.issue_date !== b.issue_date || JSON.stringify(a.ocr_extracted_data) !== JSON.stringify(b.ocr_extracted_data);
+
+/** Kwoty dalej w walucie dokumentu: bez kursu i bez złotych potwierdzonych przez klienta. */
+function bezZlotych(k: KosztDoProgu): boolean {
+  const slad = (k.ocr_extracted_data ?? {}) as { currency?: unknown; fx?: unknown; pln_confirmation?: unknown };
+  return typeof slad.currency === 'string' && slad.currency.trim().toUpperCase() !== 'PLN' && !slad.fx && !slad.pln_confirmation;
+}
+
+/**
+ * Kategoria wybrana przez człowieka zwalnia koszt z pytania, a niższa kwota albo data z 2026 r. wyprowadza go spod progu. Dlatego
+ * kategorię, datę i kwoty kosztu powyżej progu zmienia tylko osoba, która o nim decyduje; liczy się koszt przed zapisem i po nim.
+ * Oddaje zdanie odmowy albo `null`. Tę samą regułę ma baza (`guard_fixed_asset_expense`, 00289), ale koszt z KSeF zapisuje się
+ * kluczem serwera, więc baza nie widzi, kto go zmienia. Kategoria od automatu nikogo nie zwalnia. Usunięcia
+ * pilnuje sama baza, bo kosztu z KSeF nie usuwa nikt. Nieudany odczyt odmawia. Bez włączonego modułu reguły nie ma (tu i w bazie).
+ */
+export async function odmowaZmianyKosztu(baza: unknown, tenantId: string, przed: KosztPrzyZapisie, po: KosztPrzyZapisie): Promise<string | null> {
+  const powyzej = (k: KosztDoProgu) => k.issue_date >= OD_DNIA && kwotaPonadProg(k) && !bezZlotych(k);
+  const kwoty = powyzej(przed) && zmienionoKwoty(przed, po);
+  const kategoria =
+    powyzej(po) && !isAutoCategorized(po.categorization_method) && (zmienionoKategorie(przed, po) || zmienionoKwoty(przed, po) || (po.is_deductible && !przed.is_deductible));
+  if (!kwoty && !kategoria) return null;
+  try {
+    const profil = await wersjeFirmy(baza as SupabaseClient, tenantId);
+    if (![przed, po].some((k) => ['skala', 'liniowy'].includes(wersjaNa(profil, k.issue_date)?.forma ?? ''))) return null;
+    const { ma_biuro, moze } = await czytajPrawo(baza, po.id);
+    return moze ? null : `Kategorię, datę i kwoty kosztu powyżej 10 000 zł zmienia ${ma_biuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}, bo od tego może zależeć, czy to środek trwały.`;
+  } catch (e) {
+    console.error('[koszty] prawo do zmiany kosztu:', e instanceof Error ? e.message : e);
+    return 'Nie udało się sprawdzić, kto zmienia koszt powyżej 10 000 zł. Spróbuj ponownie za chwilę.';
   }
 }
