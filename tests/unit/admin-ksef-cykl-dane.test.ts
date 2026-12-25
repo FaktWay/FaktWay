@@ -377,6 +377,10 @@ describe('D-A4-1b-3 PR B: „Zapisz decyzję klienta” i „Przypomnij klientow
     const split = splitClientDecisionPending(rows);
     expect(split.violations.map((r: { invariant: string }) => r.invariant)).toEqual(['I1', 'I5']);
     expect(split.clientPending).toEqual([i5dTest, i5dProd]);
+    // 00286 (Z-011): I3W (świeża faktura czeka na UPO) też nie jest naruszeniem, a I3X jest.
+    const withUpo = splitClientDecisionPending([row('I3W', 'e'), row('I3X', 'f')]);
+    expect(withUpo.awaitingUpo.map((r: { invariant: string }) => r.invariant)).toEqual(['I3W']);
+    expect(withUpo.violations.map((r: { invariant: string }) => r.invariant)).toEqual(['I3X']);
     expect(summarizeViolations(split.violations).map((v) => v.invariant)).toEqual(['I1', 'I5']);
 
     expect(clientDecisionRows(split.clientPending, 'test')).toEqual([

@@ -143,6 +143,23 @@ export class JpkV7mCorrectionPeriodError extends JpkDocumentNotSupportedError {
 }
 
 /**
+ * Z-076: błędny NIP i cofnięcie wcześniejszej korekty. Okres VAT takiej korekty, w górę i w dół, ustali dopiero Z-091,
+ * więc do tego czasu odmowa z wyjściem, jak przy `JpkV7mCorrectionPeriodError`, zamiast kwoty w przypadkowym miesiącu.
+ */
+export class JpkV7mCorrectionCauseError extends JpkDocumentNotSupportedError {
+  constructor(inv: JpkInvoice) {
+    const przyczyna = inv.correctionCause === 'bledny_nip' ? 'błędny NIP nabywcy' : 'cofnięcie wcześniejszej korekty';
+    super(inv.invoiceNumber, inv.ksefNumber, `to korekta z przyczyną „${przyczyna}”.`);
+    this.message =
+      `${JPK_DOCUMENT_REFUSAL_PREFIX} faktura ${inv.invoiceNumber}${inv.ksefNumber ? ` (KSeF ${inv.ksefNumber})` : ''} jest korektą` +
+      `${inv.correctedInvoiceNumber ? ` faktury ${inv.correctedInvoiceNumber}` : ''}, a jako przyczynę wskazano ${przyczyna}. ` +
+      'Okresu VAT takiej korekty FaktWay jeszcze nie ustala, więc plik nie powstał, żeby korekta nie trafiła do złego miesiąca. ' +
+      'JPK_V7M za ten miesiąc trzeba przygotować poza FaktWay, np. z księgową (KPiR i CSV z FaktWay działają).';
+    this.name = 'JpkV7mCorrectionCauseError';
+  }
+}
+
+/**
  * Dlaczego FaktWay nie oznaczy korekty kodami GTU (krok 2.6, część 2b-3):
  * nie zna oznaczeń pozycji, których korekta dotyczy; korekta dopisuje pozycję
  * (bez pola GTU) do faktury z GTU; korekta kwotowa w stawce z różnymi
@@ -409,6 +426,7 @@ function rowAmounts(inv: JpkInvoice): RateBucket {
  */
 function addRowAmounts(b: RateBucket, inv: JpkInvoice): void {
   const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true, foreignToPln: true });
+  if (inv.invoiceType === 'correction' && (inv.correctionCause === 'bledny_nip' || inv.correctionCause === 'cofniecie_korekty')) throw new JpkV7mCorrectionCauseError(inv);
   if (
     inv.invoiceType === 'correction' &&
     (inv.correctionCause === 'blad_rachunkowy' || inv.correctionCause === 'blad_w_dniu_sprzedazy') &&

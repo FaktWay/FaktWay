@@ -18,7 +18,7 @@ vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: async (wpis: { action
 vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
   ...(await orig<typeof import('@/lib/feature-flags/global-flags')>()),
   getGlobalFlag: async () => false,
-  getGlobalFlagForExecution: async (nazwa: string) => nazwa === 'pytaniaKlientaEnabled',
+  getGlobalFlagForExecution: async (nazwa: string) => ['pytaniaKlientaEnabled', 'biuroEnabled'].includes(nazwa),
 }));
 vi.mock('@/lib/ksiegowosc/parametry', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/parametry')>()),
@@ -57,6 +57,7 @@ m.client = admin;
 const FIRMA = '05200520-0000-4000-8000-00000000000a';
 const CUDZA = '05200520-0000-4000-8000-00000000000b';
 const FIRMY = [FIRMA, CUDZA];
+const BIURO = '05200520-0000-4000-8000-0000000000b1';
 const MIESIAC = '2026-11';
 const EMAIL = 'rls-mobile-odpowiedz@ksef-saas.test';
 const PASS = 'RlsMobileOdpowiedz2026Aa!';
@@ -136,6 +137,8 @@ describe.skipIf(!hasDatabase)('Z-052: odpowiedź z aplikacji na prawdziwym Postg
     await ok(admin.from('users').upsert({ id: klient, name: 'klient' }, { onConflict: 'id' }));
     await ok(admin.from('tenants').upsert(FIRMY.map((id, i) => ({ id, nip: '1234567890', name: `Odpowiedzi ${i + 1}` }))));
     await ok(admin.from('memberships').upsert({ organization_id: FIRMA, user_id: klient, role: 'owner', status: 'active' }, { onConflict: 'organization_id,user_id' }));
+    await ok(admin.from('biura').upsert({ id: BIURO, nazwa: 'Wzorcowe' }));
+    await ok(admin.from('biuro_klienci').upsert({ biuro_id: BIURO, tenant_id: FIRMA, rodzaj: 'dzialalnosc' }, { onConflict: 'tenant_id' }));
     const sesja = await createClient(environment!.url, environment!.anonKey, BEZ_SESJI).auth.signInWithPassword({ email: EMAIL, password: PASS });
     if (sesja.error || !sesja.data.session) throw sesja.error ?? new Error('signIn');
     telefon = createMobileDbClient(sesja.data.session.access_token, { activeOrg: FIRMA, target: { url: environment!.url, anonKey: environment!.anonKey } });
@@ -150,6 +153,7 @@ describe.skipIf(!hasDatabase)('Z-052: odpowiedź z aplikacji na prawdziwym Postg
   afterAll(async () => {
     if (!hasDatabase) return;
     await wyczysc();
+    await admin.from('biura').delete().eq('id', BIURO);
     await admin.from('memberships').delete().in('organization_id', FIRMY);
     await usunKonto();
   }, 60_000);
@@ -233,6 +237,19 @@ describe.skipIf(!hasDatabase)('Z-052: odpowiedź z aplikacji na prawdziwym Postg
     }));
     expect(await odpowiedz(pytanie, 'zgadza_sie')).toBe(200);
     expect(await wiersze('expenses')).toMatchObject([{ id: expenseId, is_reviewed: true }]);
+  });
+
+  it('firma bez biura (Z-134): odmowa, a karta zostaje bez zmian; po powrocie biura ta sama odpowiedź przechodzi', async () => {
+    const pytanie = await karta(regula());
+    await ok(admin.from('biuro_klienci').delete().eq('tenant_id', FIRMA));
+    try {
+      expect(await odpowiedz(pytanie, 'zawsze_tak')).toBe(422);
+      expect(await wiersz(pytanie.id)).toEqual(pytanie);
+      expect(await decyzje()).toEqual([]);
+    } finally {
+      await ok(admin.from('biuro_klienci').insert({ biuro_id: BIURO, tenant_id: FIRMA, rodzaj: 'dzialalnosc' }));
+    }
+    expect(await odpowiedz(pytanie, 'zawsze_tak')).toBe(200);
   });
 
   it('pytanie cudzej firmy: 404 i zostaje otwarte', async () => {

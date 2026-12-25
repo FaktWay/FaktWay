@@ -219,7 +219,7 @@ export async function zapytajKlienta(
 const STRONA_PYTAN = 100;
 
 /** Wszystkie karty firmy, które czekają na odpowiedź klienta. */
-async function otwartePytania(tenantId: string, teraz: Date): Promise<FloProposalRow[]> {
+export async function otwartePytania(tenantId: string, teraz: Date): Promise<FloProposalRow[]> {
   const otwarte: FloProposalRow[] = [];
   for (let ostatnie: string | null = null; ; ) {
     let zapytanie = floDb()
