@@ -35,6 +35,8 @@ export interface BiuroKlientRow {
   tenant_id: string;
   rodzaj: 'dzialalnosc' | 'spolka';
   created_at: string;
+  /** Nazwy aut klienta, od 0 do 5 (00290). Zapisuje je tylko `biuro_zapisz_auta`. */
+  auta: string[];
 }
 
 /** Wynik `biuro_mojej_firmy()`: jeden wiersz albo pusta lista (firma bez biura). */

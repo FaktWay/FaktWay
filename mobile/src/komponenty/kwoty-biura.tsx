@@ -16,14 +16,18 @@ import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
+import { ZnakBiura } from '@/komponenty/znak-biura';
 import type { PodatekPoliczyBiuro, ZaplataKwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
 import { dataPelna, kwota } from '@/lib/format';
 import { miesiaceKwot, nadchodzaceBiura, numerDotkniecia, podpisZaplaty, poOdmowieZaplaty, przyciskZaplaty, skladkaZWidoku, wejscieVat, wiadomoscPrzelewu, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
 import { kiedyTermin } from '@/lib/status-faktury';
+import { znakPodKwotami } from '@/lib/znak-biura';
+import { useBiuro } from '@/stan/biuro';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
 import { nazwaMiesiaca } from '@/stan/ksiegowosc';
 import { oznaczKwotyNieaktualne, useModulKsiegowosci, zapiszZaplateKwoty } from '@/stan/kwoty-biura';
+import { useSwiezyPoPowrocie } from '@/stan/swiezy';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKoloryPaska } from '@/wyglad/naglowki';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
@@ -36,8 +40,11 @@ type PropsEkranu = { widok: WidokBiura; odswiez: () => Promise<void>; miesiac: s
 /** „Ten miesiąc” firmy z biurem oraz miesiąca, za który kwoty wysłało biuro, którego firma już nie ma. */
 export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac, klik }: PropsEkranu) {
   const pasek = useKoloryPaska(true);
-  const { dzis } = useStanFaktur();
+  const { dzis, dane } = useStanFaktur();
   const modul = useModulKsiegowosci();
+  const biuro = useBiuro();
+  // Kwoty po powrocie do aplikacji odświeża zakładka, a biuro mogło się w tym czasie zmienić.
+  useSwiezyPoPowrocie(() => void biuro.odswiez(), dane.bezSieci);
   const { lista, naPoczatek } = usePrzewijanie();
   const naPoczatekTeraz = useEffectEvent(naPoczatek);
   const pierwszyKlik = useRef(klik);
@@ -81,10 +88,11 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac, klik }: Pro
     );
   }
 
+  const znak = widok.rodzaj === 'kwoty' ? znakPodKwotami(biuro.znak, widok.odBiura) : null;
   return (
     <>
       {menu}
-      <EkranListy {...lista} gradient onOdswiez={async () => void (await Promise.all([odswiez(), modul.odswiez()]))}>
+      <EkranListy {...lista} gradient onOdswiez={async () => void (await Promise.all([odswiez(), modul.odswiez(), biuro.odswiez()]))}>
         {widok.rodzaj === 'kwoty' ? (
           <>
             <NaglowekKwoty podpis={`Rozliczenie za ${nazwaMiesiaca(widok.miesiac)}`} wartosc={kwota(widok.sumaGr)} styl="title1" status={widok.status} statusKolor={widok.statusKolor} />
@@ -101,6 +109,11 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac, klik }: Pro
               {widok.podatki.map((p) => (
                 <WierszPodatku key={p.rodzaj} podatek={p} />
               ))}
+              {znak ? (
+                <View key="biuro" style={styles.znak}>
+                  <ZnakBiura znak={znak} />
+                </View>
+              ) : null}
             </Sekcja>
             {widok.wczesniejsze.length > 0 ? (
               <Sekcja naglowek="Wcześniejsze miesiące">
@@ -377,6 +390,7 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
 const styles = StyleSheet.create({
   nota: { marginHorizontal: MARGINES, marginTop: ODSTEP.s },
   biuro: { marginBottom: ODSTEP.xxs },
+  znak: { paddingHorizontal: MARGINES, paddingTop: ODSTEP.s },
   dopisek: { marginTop: ODSTEP.xs },
   zmiana: { paddingHorizontal: MARGINES, paddingBottom: ODSTEP.s, gap: ODSTEP.linia },
   akcje: { marginHorizontal: MARGINES, marginTop: ODSTEP.l, gap: ODSTEP.s },

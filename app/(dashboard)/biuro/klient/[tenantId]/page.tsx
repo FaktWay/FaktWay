@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { czytajAutaKlienta } from '@/lib/biuro/auta-dane';
 import { granicaPorownania } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
@@ -18,6 +19,7 @@ import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 
 import { dzienSlownie } from '../../_components/dzien-slownie';
 import { PrzyciskPonow } from '../../_components/dzis-odswiezanie';
+import { AutaForm } from './_components/auta';
 import { Certyfikat } from './_components/certyfikat';
 import { Kwoty } from './_components/kwoty';
 import { ListaKontrolna } from './_components/lista-kontrolna';
@@ -25,6 +27,7 @@ import { Odpowiedzi } from './_components/odpowiedzi';
 import { PojazdyZUe } from './_components/pojazdy-z-ue';
 import { Wyjatki } from './_components/wyjatki';
 import { Zatwierdzenie } from './_components/zatwierdzenie';
+import { ZostawPrzyBledzie } from './_components/zostaw-przy-bledzie';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Miesiąc klienta' };
@@ -51,10 +54,11 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   await wymagajDostepuDoBiura();
   const [{ tenantId }, { miesiac: zAdresu }] = await Promise.all([params, searchParams]);
   const miesiac = miesiacBiura(zAdresu);
-  const [wynik, odpowiedzi, pojazdy] = await Promise.all([
+  const [wynik, odpowiedzi, pojazdy, auta] = await Promise.all([
     czytajMiesiacKlienta(tenantId, miesiac),
     czytajOdpowiedziKlienta(tenantId, miesiac),
     czytajSprawyPojazdow(tenantId, miesiac),
+    czytajAutaKlienta(tenantId),
   ]);
   if (!wynik.ok && wynik.powod === 'brak_dostepu') notFound();
 
@@ -121,6 +125,22 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
         <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} zmienionePoZatwierdzeniu={(doPonowienia?.zmiany.length ?? 0) > 0} />
       ) : null}
       <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
+      <section aria-labelledby="auta-klienta" className="flex flex-col gap-2">
+        <h2 id="auta-klienta" className="text-sm font-medium">Auta klienta</h2>
+        <ZostawPrzyBledzie
+          key={`auta-${tenantId}`}
+          blad={auta === null && (
+            <Alert>
+              <AlertDescription className="text-foreground flex flex-col gap-3 text-sm">
+                Nie udało się odczytać aut klienta, więc nie wiadomo, czy są wpisane.
+                <PrzyciskPonow />
+              </AlertDescription>
+            </Alert>
+          )}
+        >
+          {auta === null ? null : <AutaForm tenantId={tenantId} auta={auta} spolka={spolka} />}
+        </ZostawPrzyBledzie>
+      </section>
       <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} linki={linki} />
       {spolka ? null : (
         <>
