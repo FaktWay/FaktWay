@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { granicaPorownania } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
@@ -10,7 +11,7 @@ import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
-import { ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
+import { ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
 import { monthLabel } from '@/lib/expenses/month';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 
@@ -135,6 +136,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
               kto: zatwierdzone.kto,
               kiedy: dzienSlownie(zatwierdzone.kiedy),
               ponowienie: doPonowienia,
+              granica: zdrowotnaZBiura(dane) ? granicaPorownania(miesiac) : null,
               wyslany: zatwierdzone.kwoty.some((k) => k.wyslano_o !== null),
             }}
           />

@@ -26,7 +26,7 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
   skrot: string | null;
   przeszkody: readonly string[];
   pytania: readonly PytanieDoBiura[];
-  zatwierdzony: { kto: string; kiedy: string; ponowienie: Ponowienie | null; wyslany: boolean } | null;
+  zatwierdzony: { kto: string; kiedy: string; ponowienie: Ponowienie | null; granica: string | null; wyslany: boolean } | null;
 }) {
   const [odpowiedzi, setOdpowiedzi] = useState<OdpowiedziBiura>({});
   const [zapisuje, setZapisuje] = useState(false);
@@ -61,6 +61,7 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
         {zatwierdzony?.ponowienie && zatwierdzony.ponowienie.zmiany.length > 0 ? (
           <Zmiany tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} ponowienie={zatwierdzony.ponowienie} wyslany={zatwierdzony.wyslany} />
         ) : null}
+        {zatwierdzony?.granica ? <p className="text-muted-foreground">{zatwierdzony.granica}</p> : null}
         {doZatwierdzenia ? (
           <>
             {pytania.map((p) => (

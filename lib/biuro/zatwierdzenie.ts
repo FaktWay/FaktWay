@@ -223,11 +223,14 @@ export function ponowienie(dane: ZatwierdzonyMiesiac): Ponowienie | null {
   const inneKwoty = klucz(zatwierdzone.kwoty) !== klucz(teraz);
   // Kwota zdrowotnej z programu zmienia się razem z dokumentami, więc wystarczy porównanie kwot. Wpisana przez biuro nie
   // (Z-149). Składki społeczne od dokumentów nie zależą, więc sama wpisana składka społeczna nic tu nie daje.
-  const dokumenty = teraz.find((k) => k.rodzaj === 'zdrowotna')?.zrodlo === 'biuro' ? zmianyPo(dane, zatwierdzone) : { zmiany: [], powod: null };
+  const dokumenty = zdrowotnaZBiura(dane) ? zmianyPo(dane, zatwierdzone) : { zmiany: [], powod: null };
   // Oba powody naraz: poprawka jednej kwoty nie może schować dokumentu, bo ponowne zatwierdzenie zapisze go już na liście.
   const powody = [inneKwoty ? 'Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.' : null, dokumenty.powod].filter((p) => p !== null);
   return powody.length === 0 ? null : { powod: powody.join(' '), zmiany: dokumenty.zmiany, inneKwoty };
 }
+
+export const zdrowotnaZBiura = (dane: Skladki): boolean =>
+  kwotyDoZapisu(dane).some((k) => k.rodzaj === 'zdrowotna' && k.zrodlo === 'biuro');
 
 /** Nieudany odczyt to nie „nic nie doszło”. */
 function zmianyPo({ koszty, sprzedaz }: ZatwierdzonyMiesiac, { dokumenty, kiedy }: ZatwierdzoneKwoty): { zmiany: ZmianaDokumentu[]; powod: string | null } {

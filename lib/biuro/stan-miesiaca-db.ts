@@ -31,7 +31,7 @@ export interface BiuroMiesiacRow {
   zatwierdzono_o: string | null;
   zatwierdzil: string | null;
   kwoty_wyslano_o: string | null;
-  /** Dokumenty z ekranu w chwili zatwierdzenia (00287); czyta je `czytajZapisaneDokumenty`. */
+  /** Dokumenty z ekranu w chwili zatwierdzenia (00287). */
   zatwierdzone_dokumenty: unknown;
   created_at: string;
 }

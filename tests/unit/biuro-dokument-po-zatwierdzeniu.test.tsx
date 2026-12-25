@@ -38,6 +38,7 @@ const { podsumujWysylkeAction, wyslijKwotyAction } = await import('@/app/actions
 const { zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
 const { czytajMiesiacKlienta } = await import('@/lib/biuro/miesiac-klienta-dane');
 const { czytajStanyKlientow } = await import('@/lib/biuro/stany-klientow');
+const { granicaPorownania } = await import('@/lib/biuro/dokumenty-po-zatwierdzeniu');
 const { skrotMiesiaca } = await import('@/lib/biuro/zatwierdzenie');
 
 const [T, BIURO] = [id(1), id(3)];
@@ -356,6 +357,15 @@ describe('dokumenty, które doszły po zatwierdzeniu i wysłaniu', () => {
     expect(await powody()).toBeNull();
   });
 
+  // RP-ZDR-DOCHOD-01: przy skali i podatku liniowym liczy się dochód poprzedniego miesiąca, a za styczeń grudnia.
+  it('ekran od razu mówi, że dokumentów z innych miesięcy nie porównuje i którą składkę zdrowotną mogą zmienić', async () => {
+    await zatwierdzIWyslij();
+    await otworz();
+    expect(sekcja().textContent).toContain(granicaPorownania(MIESIAC));
+    expect(granicaPorownania(MIESIAC)).toContain('z poprzedniego miesiąca (październik 2026) może zmienić tę składkę, a zmiana w dokumentach z tego miesiąca składkę za następny (grudzień 2026).');
+    expect(granicaPorownania('2027-01')).toContain('(grudzień 2026) może zmienić tę składkę, a zmiana w dokumentach z tego miesiąca składkę za następny (luty 2027).');
+  });
+
   it('dwanaście nowych kosztów: w zdaniu trzy kwoty, na liście dziesięć, dalej sama liczba', async () => {
     await zatwierdzIWyslij();
     for (let n = 0; n < 12; n += 1) tabele.expenses!.push(nowy(200 + n, `${n + 1}.00`));
@@ -376,6 +386,7 @@ describe('kwota zdrowotnej z programu: porównujemy same kwoty, jak dotąd', () 
     dodajTrzy();
     await otworz();
     expect([przycisk(), naLiscie()]).toEqual([null, []]);
+    expect(sekcja().textContent).not.toContain('Po zatwierdzeniu porównujemy');
     m.tenMiesiac.mockResolvedValue(wyliczenie([SKLADKI[0], { ...SKLADKI[1], kwotaGr: 60_000 }]));
     await otworz();
     expect(sekcja().textContent).toContain('Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.');
@@ -389,9 +400,13 @@ describe('dokument w trakcie zatwierdzania', () => {
     return wynik.ok ? skrotMiesiaca(wynik.dane)! : '';
   };
 
-  it('doszedł po otwarciu strony: odmowa i nic się nie zapisuje', async () => {
+  it.each([
+    ['koszt', () => tabele.expenses!.push(nowy(20, '599.92'))],
+    ['faktura sprzedaży', () => tabele.invoices!.push(faktura(61, '1230.00'))],
+    ['faktura za tyle, o ile zmalała inna, więc suma jest ta sama', () => { zmien('invoices', 60, { net_total: '900.00' }); tabele.invoices!.push(faktura(61, '100.00')); }],
+  ])('doszedł po otwarciu strony: odmowa i nic się nie zapisuje (%s)', async (_opis, zmiana) => {
     const skrot = await skrotEkranu();
-    tabele.expenses!.push(nowy(20, '599.92'));
+    zmiana();
     expect(await zatwierdzMiesiacAction({ tenantId: T, miesiac: MIESIAC, skrot, odpowiedzi: {} })).toEqual({ success: false, error: 'Dane się zmieniły, sprawdź jeszcze raz.' });
     expect(tabele.biuro_kwoty).toEqual([]);
   });
@@ -465,6 +480,12 @@ describe('odczyty', () => {
     odczyty = [];
     await czytajStanyKlientow(m.baza as never, [wiersz()], MIESIAC, new Date());
     expect(odczyty.length).toBe(ODCZYTOW_NA_FIRME);
+    // Bez kwot biura dokumentów się nie porównuje, a czyta się je tyle samo razy.
+    const dokumentow = () => odczyty.filter((t) => ['expenses', 'invoices', 'expense_ksef_copies'].includes(t)).sort();
+    const zPorownaniem = dokumentow();
+    [tabele.biuro_kwoty_wpisane, odczyty] = [[], []];
+    await czytajStanyKlientow(m.baza as never, [wiersz()], MIESIAC, new Date());
+    expect(dokumentow()).toEqual(zPorownaniem);
   });
 });
 

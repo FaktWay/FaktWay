@@ -92,7 +92,7 @@ export function wyjatek(gdzie: string, e: unknown): Odmowa {
  * Zapisuje nową wersję obu składek zakończonego miesiąca `RRRR-MM` i zatwierdza go.
  * Zmienione kwoty to kolejna wersja, która czeka na wysłanie. Te same kwoty
  * (drugie kliknięcie, ponowienie) oddają numer dotychczasowej i nie cofają wysłania.
- * Dokumenty z ekranu zapisują się w tej samej transakcji (00287): porównuje je `powodPonowienia`.
+ * Dokumenty z ekranu zapisują się w tej samej transakcji (00287).
  */
 export async function zatwierdzMiesiacKlienta(
   client: SupabaseClient,

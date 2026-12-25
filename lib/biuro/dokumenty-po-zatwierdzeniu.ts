@@ -9,6 +9,7 @@
 import { z } from 'zod';
 
 import type { KosztKlienta, SprzedazMiesiaca } from '@/lib/biuro/miesiac-klienta-dane';
+import { monthLabel, shiftMonth } from '@/lib/expenses/month';
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { countLabel, plural, type PluralForms } from '@/lib/i18n/plural';
@@ -110,6 +111,18 @@ export function zmianyDokumentow({ koszty, faktury }: Dokumenty, zapisane: Dokum
     ...porownaj('faktura', terazFaktury, zapisane.sprzedaz.map((d) => ({ id: d.id, kwotaGr: d.kwota_gr, waluta: 'PLN' }))),
   ];
 }
+
+// ─── Granica porównania ─────────────────────────────────────────
+
+/**
+ * Dokument z innego miesiąca nie daje powodu (kryterium 3 zadania Z-149), a przy skali i podatku liniowym składkę zdrowotną
+ * liczy się od dochodu z poprzedniego miesiąca (RP-ZDR-DOCHOD-01). Formy firmy bez modułu nie znamy, więc zdanie stoi przy każdym
+ * zatwierdzonym miesiącu ze zdrowotną z programu biura, zanim jeszcze coś dojdzie.
+ */
+export const granicaPorownania = (miesiac: string): string =>
+  'Po zatwierdzeniu porównujemy tylko dokumenty z datą wystawienia w tym miesiącu. Przy skali i podatku liniowym składkę zdrowotną liczy się od dochodu z poprzedniego miesiąca. ' +
+  `Dlatego zmiana w dokumentach z poprzedniego miesiąca (${monthLabel(shiftMonth(miesiac, -1))}) może zmienić tę składkę, ` +
+  `a zmiana w dokumentach z tego miesiąca składkę za następny (${monthLabel(shiftMonth(miesiac, 1))}).`;
 
 // ─── Zdanie ─────────────────────────────────────────────────────
 
