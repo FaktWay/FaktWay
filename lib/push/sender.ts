@@ -1,10 +1,13 @@
 // lib/push/sender.ts
 // Wysyłka push notifications (Web Push Protocol + VAPID)
+import type { SupabaseClient } from '@supabase/supabase-js';
 import webPush from 'web-push';
 
+import { pracownicyBiuraFirmy } from '@/lib/biuro/widok-kwot';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 import { isAllowedPushEndpoint } from './endpoint';
+import { nazwaDlaOsobZWielomaFirmami, tytulZFirma } from './odbiorcy';
 
 /** RFC 8292: subject musi być URI typu mailto: lub https: */
 function normalizeVapidSubject(raw: string): string {
@@ -112,29 +115,40 @@ export async function sendPushToUser(
     .eq(notifyCol, true);
 
   if (error) throw new PushReadError(`Nie można odczytać subskrypcji push: ${error.message}`);
-  return deliver(supabase, subscriptions ?? [], payload);
+  return deliver(supabase, subscriptions ?? [], () => payload);
 }
 
+export interface OpcjePushaFirmy {
+  /** Tylko osoby z tą rolą w firmie; bez pola każdy aktywny członek. */
+  role?: readonly ('owner' | 'admin' | 'member' | 'accountant')[];
+  /** Osoba z więcej niż jedną aktywną firmą widzi w tytule nazwę tej firmy (Z-129). */
+  nazwaPrzyWieluFirmach?: true;
+}
+
+const komunikat = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 /**
- * Push do wszystkich aktywnych członków firmy. Subskrypcje całej firmy jednym
- * odczytem PRZED pierwszą wysyłką: błąd w połowie zostawiałby część wysłaną,
- * a ponowienie zadania dzwoniłoby jej odbiorcom drugi raz (`renotify`).
+ * Push do aktywnych członków firmy, bez pracowników biura, które ją prowadzi:
+ * są członkami każdej firmy klienta, a te sprawy mają w panelu (Z-129). Rola
+ * tego nie zmienia, jak w dzwonku (00273). Księgowy spoza tego biura dostaje push.
+ *
+ * Wszystkie odczyty są PRZED pierwszą wysyłką, a subskrypcje całej firmy jednym:
+ * błąd w połowie zostawiałby część wysłaną, a ponowienie zadania dzwoniłoby jej
+ * odbiorcom drugi raz (`renotify`).
  */
 export async function sendPushToTenant(
   tenantId: string,
   type: NotificationType,
   payload: PushPayload,
+  opcje: OpcjePushaFirmy = {},
 ): Promise<PushResult> {
   if (!configureVapidIfNeeded()) {
     return { sent: 0, failed: 0 };
   }
 
   const supabase = createAdminClient();
-  const { data: rows, error } = await supabase
-    .from('memberships')
-    .select('user_id')
-    .eq('organization_id', tenantId)
-    .eq('status', 'active');
+  const czlonkowie = supabase.from('memberships').select('user_id').eq('organization_id', tenantId).eq('status', 'active');
+  const { data: rows, error } = await (opcje.role ? czlonkowie.in('role', [...opcje.role]) : czlonkowie);
 
   if (error) throw new PushReadError(`Nie można odczytać członków firmy do pusha: ${error.message}`);
   const ids = [...new Set((rows ?? []).map((r) => r.user_id))];
@@ -142,7 +156,7 @@ export async function sendPushToTenant(
 
   const { data: subscriptions, error: subscriptionsError } = await supabase
     .from('push_subscriptions')
-    .select('id, endpoint, p256dh, auth')
+    .select('id, user_id, endpoint, p256dh, auth')
     .in('user_id', ids)
     .eq('is_active', true)
     .eq(NOTIFY_COLUMNS[type], true);
@@ -150,13 +164,30 @@ export async function sendPushToTenant(
   if (subscriptionsError) {
     throw new PushReadError(`Nie można odczytać subskrypcji push firmy: ${subscriptionsError.message}`);
   }
-  return deliver(supabase, subscriptions ?? [], payload);
+  if (!subscriptions || subscriptions.length === 0) return { sent: 0, failed: 0 };
+
+  let zBiura: ReadonlySet<string>;
+  try {
+    zBiura = await pracownicyBiuraFirmy(tenantId, ids);
+  } catch (e) {
+    throw new PushReadError(`Nie można odczytać pracowników biura do pusha: ${komunikat(e)}`);
+  }
+  const doWyslania = subscriptions.filter((s) => !zBiura.has(s.user_id));
+  let firma: ReadonlyMap<string, string> = new Map();
+  if (opcje.nazwaPrzyWieluFirmach) {
+    try {
+      firma = await nazwaDlaOsobZWielomaFirmami(supabase as unknown as SupabaseClient, tenantId, [...new Set(doWyslania.map((s) => s.user_id))]);
+    } catch (e) {
+      throw new PushReadError(komunikat(e));
+    }
+  }
+  return deliver(supabase, doWyslania, (s) => ({ ...payload, title: tytulZFirma(payload.title, firma.get(s.user_id)) }));
 }
 
-async function deliver(
+async function deliver<S extends SubscriptionRow>(
   supabase: AdminClient,
-  subscriptions: SubscriptionRow[],
-  payload: PushPayload,
+  subscriptions: S[],
+  payloadDla: (sub: S) => PushPayload,
 ): Promise<PushResult> {
   // AUD-61: wiersze sprzed walidacji w akcji — adres spoza usług push
   // przeglądarek nie dostaje żądania z serwera.
@@ -170,7 +201,7 @@ async function deliver(
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
-          JSON.stringify(payload),
+          JSON.stringify(payloadDla(sub)),
           {
             TTL: 24 * 60 * 60,
             urgency: 'normal',
