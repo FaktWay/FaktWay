@@ -114,14 +114,15 @@ export interface PozycjaPrzypomnienia {
    */
   poZaplacie?: true;
   /**
-   * Z-112: pozycja poza zdaniami o zapłacie, zawsze z `kwotaGr: null`. `biuro`: kwotę podaje biuro. `sam-termin`:
+   * Z-112: pozycja poza zdaniami o zapłacie, zawsze z `kwotaGr: null`. `biuro`: kwotę podaje biuro,
+   * a `dawne-biuro`: miesiąc rozliczyło biuro, które odeszło (Z-132). `sam-termin`:
    * nie wiadomo, czy miesiąc prowadzi biuro (nieudany odczyt), więc treść nie mówi ani o zapłacie, ani o biurze.
    */
-  zdanie?: 'biuro' | 'sam-termin';
+  zdanie?: 'biuro' | 'dawne-biuro' | 'sam-termin';
 }
 
-/** Co wiadomo o miesiącu, który prowadzi biuro: ostatnia wysłana wersja kwot (pusta: nic nie wysłano albo nie udało się odczytać). */
-export type KwotyOdBiura = { wyslane: readonly Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'zaplacono_o'>[] };
+/** Co wiadomo o miesiącu, który prowadzi biuro: ostatnia wysłana wersja kwot (pusta: nic nie wysłano albo nie udało się odczytać). `dawne`: biuro już odeszło. */
+export type KwotyOdBiura = { wyslane: readonly Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'zaplacono_o'>[]; dawne?: true };
 
 /**
  * Rozliczenia grup bez oznaczonej zapłaty, a z zapłatą przy D32 (`poZaplacie`). Etap ZUS bez składek społecznych
@@ -166,7 +167,7 @@ export function niezaplacone(w: {
           const zaplacona = kwota.zaplacono_o !== null || zaplacono(reczne, rodzaj) >= kwota.kwota_gr;
           return zaplacona ? [] : [{ rodzaj, kwotaGr: null }];
         }
-        return odModulu.filter((p) => p.rodzaj === rodzaj).map((p) => ({ ...p, kwotaGr: null, zdanie: 'biuro' }));
+        return odModulu.filter((p) => p.rodzaj === rodzaj).map((p) => ({ ...p, kwotaGr: null, zdanie: biuro.dawne ? 'dawne-biuro' : 'biuro' }));
       });
     });
   }
@@ -254,6 +255,7 @@ export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed
   const poZaplacie = w.pozycje.filter((p) => p.poZaplacie && !p.zdanie);
   const doZaplaty = w.pozycje.filter((p) => !jestVatZero(p) && !p.poZaplacie && !p.zdanie);
   const kwotaOdBiura = w.pozycje.filter((p) => p.zdanie === 'biuro');
+  const odDawnegoBiura = w.pozycje.filter((p) => p.zdanie === 'dawne-biuro');
   const samTermin = w.pozycje.filter((p) => p.zdanie === 'sam-termin');
   const zdania = [`${kiedy}, ${data}, mija termin za ${monthLabel(w.miesiac)}.`];
   if (doZaplaty.length > 0 || w.pozycje.length === 0) zdania.push(`Bez oznaczonej zapłaty: ${lista(doZaplaty)}.`);
@@ -262,6 +264,7 @@ export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed
     zdania.push(`Z oznaczoną zapłatą, ale bieżącej kwoty teraz nie liczymy, więc nie wiadomo, czy zostaje dopłata: ${lista(poZaplacie)}.`);
   }
   if (kwotaOdBiura.length > 0) zdania.push(`Kwotę podaje biuro: ${lista(kwotaOdBiura)}.`);
+  if (odDawnegoBiura.length > 0) zdania.push(`Rozliczenia za ten miesiąc przygotowało biuro, które prowadziło wtedy firmę: ${lista(odDawnegoBiura)}.`);
   if (samTermin.length > 0) zdania.push(`Rozliczenia z tym terminem: ${lista(samTermin)}.`);
   if (w.pozycje.some(jestVatZero)) {
     zdania.push(`VAT do zapłaty za ${monthLabel(w.miesiac)}: ${zl(0)}; JPK_V7M za ten miesiąc ma ten sam termin.`);

@@ -81,3 +81,16 @@ describe('JPK_V7M: okres korekty zwiększającej (D35, NZ-VAT-05)', () => {
     expect(generateJpkV7m(dane([korekta(1000, 230, { correctionCause: null })]))).toContain('FK/1/10');
   });
 });
+
+describe('JPK_V7M: przyczyny bez ustalonego okresu VAT (Z-076, okres ustali Z-091)', () => {
+  for (const przyczyna of ['bledny_nip', 'cofniecie_korekty'] as const) {
+    it(`${przyczyna}: odmowa w górę i w dół, z numerem i drogą do księgowej, także w podsumowaniu`, () => {
+      for (const [netto, vat] of [[1000, 230], [-1000, -230]] as const) {
+        const e = odmowa(korekta(netto, vat, { correctionCause: przyczyna }));
+        expect(e).toBeInstanceOf(JpkDocumentNotSupportedError);
+        for (const tekst of [JPK_DOCUMENT_REFUSAL_PREFIX, 'FK/1/10', 'FV/1/09', 'z księgową']) expect(e.message).toContain(tekst);
+        expect(() => summarizeJpkV7m(dane([korekta(netto, vat, { correctionCause: przyczyna })]))).toThrow(JpkDocumentNotSupportedError);
+      }
+    });
+  }
+});
