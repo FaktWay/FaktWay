@@ -6,7 +6,7 @@ import { getDashboardActiveOrgVerified } from '@/lib/dashboard-shell-data';
 import { getCosts, sumCostsByMonth } from '@/lib/dashboard/costs';
 import { customerErrorDetail } from '@/lib/dashboard/customer-error';
 import { getMonthlyFigures, getSalesSeries } from '@/lib/dashboard/monthly-figures';
-import { bezVatOdZakupow, czytajZakupyBezVat, zdaniaBezVat } from '@/lib/dashboard/vat-miesiecy';
+import { zdanieBezVat } from '@/lib/dashboard/vat-miesiecy';
 import { buildMonthReport } from '@/lib/dashboard/pulpit-report';
 import { PRODUCTS_NOTE, getTopClients, getTopProducts } from '@/lib/dashboard/rankings';
 import { getReceivables, RECEIVABLES_NOTE } from '@/lib/dashboard/receivables';
@@ -211,14 +211,13 @@ export async function VatSlotCard({ supabase, tenantId, nowIso, className }: Pul
       const overview = await getVatLimit(supabase, tenantId, new Date(nowIso));
       return <VatLimitCard {...overview} className={className} />;
     }
-    const sprzedaz = await loadSalesSeries(supabase, tenantId, nowIso);
-    const series = bezVatOdZakupow(sprzedaz, await czytajZakupyBezVat(supabase, tenantId, sprzedaz.months.map((m) => m.key)));
+    const series = await loadSalesSeries(supabase, tenantId, nowIso);
     const figures = await loadMonthlyFigures(supabase, tenantId, nowIso);
     return (
       <VatDueCard
         months={series.months.slice(-SHORT_MONTHS)}
         vat={series.vatSeries.slice(-SHORT_MONTHS)}
-        note={zdaniaBezVat(series, series.months.slice(-SHORT_MONTHS).map((m) => m.key))}
+        note={zdanieBezVat(series.vatBezMiesiaca, series.months.slice(-SHORT_MONTHS).map((m) => m.key))}
         net={series.netSeries.slice(-SHORT_MONTHS)}
         vatDueLabel={figures.vatDueLabel}
         daysToVatDue={figures.daysToVatDue}

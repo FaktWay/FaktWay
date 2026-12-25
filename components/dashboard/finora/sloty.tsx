@@ -146,7 +146,7 @@ async function slot(title: string, className: string | undefined, karta: () => P
 async function FinanseKarta({ supabase, tenantId, nowIso, tryb, kosztyKsefOd, className }: SlotProps) {
   return zaladujKarte('Finanse', className, async () => {
     // Strona VAT nie dotyczy firmy zwolnionej podmiotowo, więc nie ma u niej miesięcy bez kwoty ani zdania.
-    // Nieudany odczyt zwolnienia: karta działa dalej, a miesiące bez kwoty zostają bez kwoty.
+    // Nieudany odczyt zwolnienia: miesiące bez kwoty zostają bez kwoty, a kartę zatrzymuje dopiero koszt, który od niego zależy.
     const [seria, zwolniona] = await Promise.all([
       serieSprzedazy(supabase, tenantId, nowIso, SERIA_MIESIACE, false),
       zwolnienieFirmy(supabase, tenantId).then(isSubjectiveVatExemption, () => false),

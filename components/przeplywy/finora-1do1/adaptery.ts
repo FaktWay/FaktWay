@@ -267,6 +267,7 @@ export function odlozycProps(w: Odlozyc): PierscienDane {
     return {
       title: 'Odłóż na podatek',
       subtitle,
+      // Pusty łuk; napisy są w `lines`, także w aplikacji.
       pct: 0,
       lines: ['', 'Brak kwoty', 'bez szacunku'],
       caption: w.vatWstrzymany ?? (w.braki.some((b) => BEZ_PROFILU.test(b))

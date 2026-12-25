@@ -200,8 +200,8 @@ async function czytajOkres(client: unknown, tenantId: string, od: string, doDnia
     });
   // Dzień usługi sięga miesiąc wstecz: dostawa z poprzedniego miesiąca może dać VAT w tym (`miesiaceZakupu`).
   const poprzedni = `${shiftMonth(od.slice(0, 7), -1)}-01`;
-  // Jeden odczyt po obu datach (Z-122: Pulpit czyta to przy każdym wejściu). Oba warunki razem przepuszczają też koszt
-  // wystawiony przed okresem z usługą po nim; odrzuca go `miesiaceZakupu` niżej. Koszt z KSeF to nigdy nie jest zakup z zagranicy.
+  // Jeden odczyt po obu datach (Z-122: Pulpit czyta to przy każdym wejściu); bez dnia usługi zostaje sama data wystawienia. Koszt z datami
+  // po dwóch stronach okresu odrzuca `miesiaceZakupu` niżej, a kosztu z KSeF `rozpoznajZakupZZagranicy` nigdy nie uznaje za zakup z zagranicy.
   const [zOkresu, zapisy] = await Promise.all([
     czytaj<Wiersz>('expenses', KOLUMNY, (q) => q
       .is('ksef_invoice_id', null)

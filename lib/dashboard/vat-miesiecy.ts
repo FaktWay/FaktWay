@@ -1,6 +1,6 @@
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { monthLabel, monthRange } from '@/lib/expenses/month';
-import { miesiaceBezVatPojazdow, zamykaBiuro } from '@/lib/expenses/pojazd-z-ue';
+import { czytajPojazdyZUe, miesiaceBezVatPojazdow, zamykaBiuro } from '@/lib/expenses/pojazd-z-ue';
 import { czytajZakupyZZagranicy, miesiaceZakupu } from '@/lib/expenses/zakup-z-zagranicy';
 import { okresVatWiersza, wierszWOkresieVat, type WierszOkresuVat } from '@/lib/exports/data-fetcher';
 import { filtryOkresuVat } from '@/lib/exports/okres-vat';
@@ -154,18 +154,20 @@ export type ZakupyBezVat = 'blad' | { zBiurem: boolean; miesiace: Readonly<Recor
  */
 export async function czytajZakupyBezVat(supabase: unknown, tenantId: string, months: readonly string[]): Promise<ZakupyBezVat | null> {
   try {
-    const [pojazdy, zakupy] = await Promise.all([
-      miesiaceBezVatPojazdow(supabase, tenantId, months),
+    const samochody = czytajPojazdyZUe(supabase, tenantId, '0001-01-01', '9999-12-31');
+    const [auta, pojazdy, zakupy] = await Promise.all([
+      samochody.then((lista) => new Set(lista.map((p) => p.expenseId))),
+      samochody.then((lista) => miesiaceBezVatPojazdow(supabase, tenantId, months, lista)),
       czytajZakupyZZagranicy(supabase, tenantId, monthRange(months[0]!).from, monthRange(months.at(-1)!).to),
     ]);
     const miesiace: Record<string, ZakupBezVat[]> = {};
     for (const key of months) {
-      const samochody = (pojazdy.get(key) ?? []).map(({ pojazd: p }) => ({ id: p.expenseId, dokument: p.dokument, pytanie: false }));
-      // Samochód bywa na obu listach: liczy się raz, jako samochód.
+      const zSamochodem = (pojazdy.get(key) ?? []).map(({ pojazd: p }) => ({ id: p.expenseId, dokument: p.dokument, pytanie: false }));
+      // Samochód bywa na obu listach (dzień odbioru z odczytu) i nigdy nie jest pytaniem: pola o sprzedawcy przy nim nie ma.
       const inne = zakupy
-        .filter((z) => miesiaceZakupu(z).includes(key) && !samochody.some((s) => s.id === z.id))
-        .map((z) => ({ id: z.id, dokument: z.dokument, pytanie: z.rozpoznanie === 'pytanie' }));
-      if (samochody.length + inne.length > 0) miesiace[key] = [...samochody, ...inne];
+        .filter((z) => miesiaceZakupu(z).includes(key))
+        .map((z) => ({ id: z.id, dokument: z.dokument, pytanie: z.rozpoznanie === 'pytanie' && !auta.has(z.id) }));
+      if (zSamochodem.length + inne.length > 0) miesiace[key] = [...zSamochodem, ...inne];
     }
     return Object.keys(miesiace).length > 0 ? { zBiurem: await zamykaBiuro(supabase, tenantId), miesiace } : null;
   } catch (error) {
@@ -230,7 +232,7 @@ export function zdaniaBezVat(w: { vatBezMiesiaca?: VatBezMiesiaca; zakupyBezVat?
  * Jedno zdanie karty: za które miesiące nie ma VAT należnego, przez którą
  * fakturę i co zrobić. `keys` zawęża do miesięcy pokazanych na karcie.
  */
-function zdanieBezVat(bez: VatBezMiesiaca | undefined, keys?: readonly string[]): string | undefined {
+export function zdanieBezVat(bez: VatBezMiesiaca | undefined, keys?: readonly string[]): string | undefined {
   const months = Object.keys(bez ?? {}).filter((key) => !keys || keys.includes(key)).sort();
   if (!bez || months.length === 0) return undefined;
   const numery = [...new Set(months.flatMap((key) => bez[key] ?? []))];

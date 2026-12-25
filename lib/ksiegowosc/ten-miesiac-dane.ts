@@ -78,7 +78,7 @@ export type DaneMiesiaca = {
    */
   brakSkladekSpolecznych?: true;
   /**
-   * Tylko dla karty „Odłóż na podatek” (Z-122): VAT bez kwoty i powód, który widzi odbiorca, ten sam co na stronie VAT. Osobne pole,
+   * Tylko dla karty „Odłóż na podatek” (Z-122): VAT bez kwoty i powód, który widzi odbiorca: ze strony VAT, a w miesiącu biura zdanie o biurze. Osobne pole,
    * bo przy brakach wszystkich sekcji miesiąc kończy się bez pozycji VAT. Nieznanej nadwyżki tu nie ma: kwotę daje jej wpisanie.
    */
   vatWstrzymany?: string;

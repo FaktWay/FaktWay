@@ -72,7 +72,7 @@ function klient() {
     from: (t: string) => {
       odczyty.push(t);
       const q = baza.from(t);
-      if (t === awaria) Object.assign(q, { then: (ok: (w: unknown) => unknown) => Promise.resolve({ data: null, count: null, error: { message: 'timeout' } }).then(ok) });
+      if (t === awaria) Object.assign(q, { maybeSingle: () => q, then: (ok: (w: unknown) => unknown) => Promise.resolve({ data: null, count: null, error: { message: 'timeout' } }).then(ok) });
       return q;
     },
     rpc: async (nazwa: string) => {
@@ -126,6 +126,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const ODBIOR_WRZESIEN = { seller_country: null, currency: 'EUR', gross_amount: 9_000, fx: { currency: 'EUR', mid: 4.4 }, service_date: '2026-09-30' };
 const ZDANIE =
   'Nie pokazujemy VAT należnego za listopad 2026 i grudzień 2026, bo VAT od zakupu z zagranicy (koszt RE-18) nalicza kupujący, a FaktWay go nie liczy.';
 
@@ -146,6 +147,17 @@ describe('samochód z Niemiec z fakturą z 10.12.2026', () => {
     for (const el of [await kartaVat(), await finanse()]) expect(renderToStaticMarkup(el)).toContain(`${ZDANIE} Rozlicza go księgowa.`);
     zBiurem = true;
     for (const el of [await kartaVat(), await finanse()]) expect(renderToStaticMarkup(el)).toContain(`${ZDANIE} Rozlicza go biuro rachunkowe.`);
+  });
+
+  it('dzień odbioru z odczytu w innym miesiącu: jedno zdanie o samochodzie, bez odsyłania do pola, którego przy nim nie ma', async () => {
+    samochod('2026-12-10', 'czeka', null, ODBIOR_WRZESIEN);
+    expect((await kartaVat()).props.note).toBe(ZDANIE.replace('listopad 2026 i grudzień 2026', '4 miesiące (od: wrzesień 2026, do: grudzień 2026)') + ' Rozlicza go księgowa.');
+  });
+
+  it('nieudany odczyt zwolnienia z VAT: „Finanse” działają, a miesiące samochodu dalej nie mają kwoty', async () => {
+    samochod('2026-12-10', 'czeka');
+    awaria = 'tenants';
+    expect((await finanse()).props.months.slice(-4).map((m) => [m.revenue, m.vatDue])).toEqual([[500, 115], [1_000, null], [10_000, null], [2_000, 460]]);
   });
 
   it('bieżący miesiąc: „Brak kwoty” zamiast 460 zł, bez zmiany procentowej', async () => {
@@ -179,16 +191,16 @@ it('fakty „odbiór 10.01.2027, faktura 20.03.2027”: styczeń, luty i marzec 
 
 describe('miesiące bez kwoty na Pulpicie to te, w których odmawia strona VAT', () => {
   const FAKTY = { odbior: '2026-10-02', faktura: '2026-12-10' };
-  const bezRozpoznania = {};
   it.each<[string, () => void, string[]]>([
     ['samochód czeka', () => samochod('2026-12-10', 'czeka'), ['2026-11', '2026-12']],
     ['samochód załatwiony', () => samochod('2026-12-10', 'zalatwione'), ['2026-11', '2026-12']],
     ['samochód czeka, z faktami', () => samochod('2026-12-10', 'czeka', FAKTY), ['2026-10', '2026-11', '2026-12']],
     ['samochód załatwiony, z faktami', () => samochod('2026-12-10', 'zalatwione', FAKTY), ['2026-10', '2026-11', '2026-12']],
-    ['samochód oznaczony ręcznie, bez kraju w odczycie', () => { samochod('2026-12-10', 'czeka', null, bezRozpoznania); tables.expenses![0]!.vat_amount = 500; }, ['2026-11', '2026-12']],
+    ['samochód oznaczony ręcznie, bez kraju w odczycie', () => { samochod('2026-12-10', 'czeka', null, {}); tables.expenses![0]!.vat_amount = 500; }, ['2026-11', '2026-12']],
+    ['samochód bez kraju, z dniem odbioru w odczycie', () => samochod('2026-12-10', 'czeka', null, ODBIOR_WRZESIEN), ['2026-09', '2026-10', '2026-11', '2026-12']],
     ['samochód z fakturą z następnego miesiąca', () => samochod('2027-02-03', 'czeka'), ['2027-01']],
     ['samochód sprzed okna karty', () => samochod('2026-01-20', 'czeka'), []],
-    ['koszt oznaczony jako zwykły', () => { samochod('2026-12-10', 'zwykly', null, bezRozpoznania); tables.expenses![0]!.vat_amount = 500; }, []],
+    ['koszt oznaczony jako zwykły', () => { samochod('2026-12-10', 'zwykly', null, {}); tables.expenses![0]!.vat_amount = 500; }, []],
     ['reklamy z Irlandii', () => reklamy('2026-12-12'), ['2026-12']],
     ['reklamy z dniem usługi z innego miesiąca', () => reklamy('2026-12-12', { service_date: '2026-09-30' }), ['2026-09', '2026-10', '2026-12']],
     ['reklamy sprzed okna z dniem usługi w oknie', () => reklamy('2026-01-12', { service_date: '2026-02-03' }), ['2026-02']],
