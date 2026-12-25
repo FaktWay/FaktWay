@@ -364,6 +364,18 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
     }
   });
 
+  it.each<[string, Row]>([
+    ['przed terminem', { status: 'approved', expires_at: '2099-01-01T00:00:00Z' }],
+    ['po terminie, zanim poranny przebieg zmieni stan karty', { status: 'approved' }],
+    ['po terminie, gdy karta już wygasła', PO_TERMINIE],
+  ])('klient odpowiedział, ale zapis przepadł, %s: biuro nie czyta, że klient nie odpowiedział', async (_opis, o) => {
+    const { strona, dzis } = await ekrany(z([przelew({ approved_at: '2026-12-01T10:00:00Z', ...o })]));
+    expect(strona.doObejrzenia).toHaveLength(1);
+    expect(strona.doObejrzenia[0]).toContain('Odpowiedź klienta się nie zapisała');
+    expect(strona.doObejrzenia[0]).not.toContain('nie odpowiedział');
+    expect(dzis.grupa).toBe('Do decyzji');
+  });
+
   it('pytanie o auto dołącza do pozycji swojego kosztu', async () => {
     const auto = karta('expense.vehicle', { expenseId: id(10) }, { topic_key: `expense.vehicle:${id(10)}`, ...NIE_TERAZ });
     const { strona, dzis } = await ekrany(z([auto], { tabele: { expenses: [koszt()] } }));
@@ -387,6 +399,11 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
     expect(strona).toMatchObject({ doObejrzenia: [], przeszkody: [] });
     expect(dzis.grupa).toBeNull();
     expect(tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+  });
+
+  it('dwie karty tej samej sprawy z tą samą chwilą: jedna pozycja, bez względu na kolejność z bazy', async () => {
+    const para = [przelew(PO_TERMINIE), przelew({ id: id(21), ...PO_TERMINIE })];
+    for (const karty of [para, [...para].reverse()]) expect((await ekrany(z(karty))).strona.doObejrzenia).toHaveLength(1);
   });
 
   it('to samo pytanie zadane jeszcze raz znów czeka na klienta, a stara karta nie dokłada pozycji', async () => {

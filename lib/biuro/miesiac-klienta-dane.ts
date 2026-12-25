@@ -77,7 +77,7 @@ export interface PytanieKlienta {
   utworzono: string;
 }
 
-/** Pytanie z tego miesiąca, z którym zostaje biuro: odpowiedź „Nie wiem, zapytaj biuro” albo żadna. */
+/** Pytanie z tego miesiąca, z którym zostaje biuro: odpowiedź „Nie wiem, zapytaj biuro”, żadna albo niezapisana. */
 export interface NieWiem {
   kartaId: string;
   /** Tylko bez odpowiedzi (Z-124). */
@@ -705,7 +705,7 @@ async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: 
 
 /** Id kart, których sprawę prowadzi już nowsza karta: to samo pytanie zadane jeszcze raz. Klucz tematu jest w bazie NOT NULL (00061), więc różne sprawy się nie zleją. */
 function zastapione(karty: readonly Karta[]): Set<string> {
-  const odNajnowszej = [...karty].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const odNajnowszej = [...karty].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id));
   const sprawy = new Set<string>();
   return new Set(odNajnowszej.flatMap((k) => (sprawy.has(k.topic_key) ? [k.id] : (sprawy.add(k.topic_key), []))));
 }
@@ -715,7 +715,7 @@ function zastapione(karty: readonly Karta[]): Set<string> {
  * Pytanie bez odpowiedzi (Z-124) zostaje, dopóki biuro nie zada go jeszcze raz albo nie oznaczy jako sprawdzonego.
  */
 async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<NieWiem[]> {
-  // Bez granicy czasu, jak dotąd przy „nie wiem”: miesiąc pytania bywa dużo starszy niż karta, a kart przybywa najwyżej tyle, ile klient dostaje pytań (5 naraz).
+  // Bez granicy czasu, jak dotąd przy „nie wiem”: miesiąc pytania bywa dużo starszy niż karta, a naraz czeka ich najwyżej 5 (Z-135). Odczyt idzie stronami, więc nic się nie urywa.
   const wszystkie = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi));
   const stare = zastapione(wszystkie.map(({ karta }) => karta));
   const karty = wszystkie

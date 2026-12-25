@@ -196,7 +196,7 @@ describe('strony „Dziś” i „Klienci”', () => {
   it('„Dziś” po błędzie listy nie pyta o klientów bez dostępu', async () => {
     mocks.stan = { data: null, error: { message: 'baza nie odpowiada' } };
     await Dzis(adres());
-    expect(mocks.rpc).not.toHaveBeenCalledWith('biuro_klienci_bez_dostepu', expect.anything());
+    expect(mocks.rpc.mock.calls.map(([nazwa]) => nazwa)).not.toContain('biuro_klienci_bez_dostepu');
   });
 
   it('bez miesiąca w adresie czyta poprzedni miesiąc', async () => {

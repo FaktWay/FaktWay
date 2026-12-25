@@ -259,13 +259,14 @@ function obejmuje(zapisany: string, klucz: string): boolean {
 
 const wielka = (tekst: string) => `${tekst[0]!.toUpperCase()}${tekst.slice(1)}`;
 
-const etykietaNieWiem = (n: NieWiem) => (n.brak ? 'klient nie odpowiedział' : 'klient nie zna odpowiedzi');
+const etykietaNieWiem = (n: NieWiem) => (n.brak === 'niezapisana' ? 'odpowiedź klienta się nie zapisała' : n.brak ? 'klient nie odpowiedział' : 'klient nie zna odpowiedzi');
 
 const WYJASNIJ = 'Wyjaśnij to z klientem i oznacz jako sprawdzone.';
 
 /** Kwota i sprzedawca stoją w tytule karty (`lib/flo/copy.ts`). */
 function zdanieNieWiem(n: NieWiem): string {
   const pytanie = `pytanie „${n.tytul}”${n.data ? ` (${formatIsoDatePl(n.data)})` : ''}`;
+  if (n.brak === 'niezapisana') return `Klient odpowiedział na ${pytanie}, ale zapis się nie udał i odpowiedzi nie znamy. ${WYJASNIJ}`;
   if (n.brak === 'odlozone') return `Klient odłożył ${pytanie} bez odpowiedzi. ${WYJASNIJ}`;
   return n.brak ? `Na ${pytanie} klient nie odpowiedział w terminie. ${WYJASNIJ}` : `Na ${pytanie} klient odpowiedział „Nie wiem, zapytaj biuro”.`;
 }

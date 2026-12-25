@@ -145,25 +145,28 @@ export function czyPytanieDoKlienta(
   );
 }
 
-/** Dlaczego pytanie zostało bez odpowiedzi: minął termin albo klient je odłożył („Nie teraz”). */
-export type BrakOdpowiedzi = 'termin' | 'odlozone';
+/** Dlaczego biuro nie ma odpowiedzi: minął termin, klient odłożył pytanie („Nie teraz”) albo odpowiedział, a zapis przepadł. */
+export type BrakOdpowiedzi = 'termin' | 'odlozone' | 'niezapisana';
 
 /** Powody, które zapisuje odpowiedź klienta (`FloCardDecision` bez zgody). Inne odrzucenie nie znaczy, że klient odłożył pytanie. */
 const ODLOZONE_PRZEZ_KLIENTA: readonly (FloDismissedReason | null)[] = ['not_now', 'never', 'never_subject', 'silence_subject'];
 
 /**
- * Pytanie z wyborem, na które klient nie odpowiedział (Z-124); `null`: czeka, ma odpowiedź, właśnie ją zapisuje
+ * Pytanie z wyborem, na które biuro nie ma odpowiedzi (Z-124); `null`: czeka, ma odpowiedź, właśnie ją zapisuje
  * albo zgasło, bo sprawa sama zniknęła (`stale`). Karta po terminie liczy się od razu, zanim `flo.tick` zmieni jej stan.
+ * `approved_at` ma karta, na którą klient już odpowiadał. Po awarii takie pytanie wraca do `open` bez tej chwili (`losOdpowiedzi`,
+ * `flo.tick`), więc `niezapisana` to ostatnie zabezpieczenie: biuro nie czyta wtedy, że klient nie odpowiedział.
  * Czy tej samej sprawy nie prowadzi już nowsza karta, sprawdza wołający.
  */
 export function brakOdpowiedzi(
-  karta: Pick<FloProposalRow, 'status' | 'expires_at' | 'dismissed_reason'>,
+  karta: Pick<FloProposalRow, 'status' | 'expires_at' | 'dismissed_reason' | 'approved_at'>,
   teraz: Date,
 ): BrakOdpowiedzi | null {
   if (karta.dismissed_reason === 'stale') return null;
   if (karta.status === 'dismissed') return ODLOZONE_PRZEZ_KLIENTA.includes(karta.dismissed_reason) ? 'odlozone' : null;
-  if (karta.status === 'expired') return 'termin';
-  return (STANY_CZEKAJACE as readonly string[]).includes(karta.status) && !czeka(karta, teraz) ? 'termin' : null;
+  if (karta.status === 'approved') return 'niezapisana';
+  const poTerminie = karta.status === 'expired' || (karta.status === 'open' && !czeka(karta, teraz));
+  return poTerminie ? (karta.approved_at ? 'niezapisana' : 'termin') : null;
 }
 
 /** Zawsze ostatnia: klient ma wyjście, gdy nie zna odpowiedzi. */
