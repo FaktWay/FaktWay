@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { czytajEwidencje, czytajFakturyRoku, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, kontrahentJpk, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
+import { czytajEwidencje, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, kontrahentJpk, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { kwotaNaGrosze, wpisSchema } from '@/lib/ksiegowosc/wpisy-reczne';
 import { odpowiedziKorekt } from '../helpers/odpowiedzi-korekt';
 
@@ -289,18 +289,17 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
     ]);
   });
 
-  it('łańcuch dłuższy niż limit albo brak faktury pierwotnej: komunikat z numerem korekty i drogą do Pomocy, nie ogólny błąd', async () => {
+  it('łańcuch dłuższy niż limit albo brak faktury pierwotnej: brak przy tej korekcie w każdym możliwym miesiącu, z drogą do Pomocy, a nie odmowa całego roku', async () => {
     const lancuch = Array.from({ length: 8 }, (_, i) => korekta({ id: `c${i}`, internal_number: `KOR/C${i}`, correction_cause: null, parent_invoice_id: i === 7 ? 'p1' : `c${i + 1}` }));
     const dlugi = atrapa({ faktury: [korekta({ parent_invoice_id: 'c0' })], rodzice: [...lancuch, pierwotna()], wersje: [PROFIL] });
     const brak = atrapa({ faktury: [korekta()], rodzice: [], wersje: [PROFIL] });
     for (const { client } of [dlugi, brak]) {
-      const wynik = await czytajFakturyRoku(client, 'firma-1', 2026, { kurs: vi.fn() });
-      expect(wynik.ok).toBe(false);
-      if (wynik.ok) return;
-      expect(wynik.komunikat).not.toBe(KOMUNIKAT_ODCZYT);
-      expect(wynik.komunikat).toContain('KOR/1/2026');
-      expect(wynik.komunikat).toContain('Pomocy');
-      expect(wynik.komunikat).toContain('Nie pokazujemy niepełnych kwot');
+      const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
+      if (!wynik.ok) throw new Error(wynik.komunikat);
+      const braki = wynik.ewidencja.braki.filter((b) => b.dokument === 'KOR/1/2026');
+      expect(braki.map((b) => b.dzien.slice(0, 7))).toEqual(['2026-01', '2026-02', '2026-03', '2026-04', '2026-05']);
+      for (const b of braki) expect(b.komunikat).toMatch(/KOR\/1\/2026.*nie rozpoznaje.*Pomocy/);
+      expect(wynik.ewidencja.wiersze.map((w) => w.dowod)).not.toContain('KOR/1/2026');
     }
   });
 

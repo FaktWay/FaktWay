@@ -32,7 +32,7 @@ describe('pytanie na stronie korekty', () => {
   });
 
   it('nieudany odczyt: zdanie z rokiem, bez powodu z odczytu', async () => {
-    m.rok.mockResolvedValue({ ok: false, komunikat: 'Nie możemy ustalić okresu korekty KOR/9' });
+    m.rok.mockResolvedValue({ ok: false, komunikat: 'powód z numerem KOR/9' });
     expect(await strona('kor-1')).toEqual({ komunikat: 'Powód widać w Księgowości, w roku 2028.' });
   });
 });

@@ -119,7 +119,7 @@ export async function czytajVat(
         client as unknown as ReturnType<typeof createAdminClient>,
       ).catch((e: unknown) => {
         // Z-093 i Z-101: samochód z innego kraju UE albo zakup z zagranicy; najpierw jednak zwolnienie z VAT, które rozstrzyga niżej.
-        // Z-077 i Z-076: tak samo podejrzenie dubla i spór o przyczynę korekty, bo zwolnionej firmy o VAT nie pytamy.
+        // Z-077 i Z-076: tak samo podejrzenie dubla i korekta, której miesiąca VAT nie znamy, bo zwolnionej firmy o VAT nie pytamy.
         if (e instanceof PojazdZUeError || e instanceof ZakupZZagranicyError || e instanceof PodejrzanyDubelError || e instanceof SpornaKorektaVatError) return e;
         throw e;
       }),

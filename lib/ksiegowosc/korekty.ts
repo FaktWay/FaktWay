@@ -1,7 +1,7 @@
 /**
  * Miesiąc przychodu z korekty sprzedaży (Z-076, reguły R-0031-v5, R-0075-v7 i R-0039-v4, decyzja D35).
- * Funkcje czyste; dane zbiera `korekty-dane.ts`, a wynik podłącza do `ewidencja.ts` i `kpir.ts` następna część Z-076.
- * Do tego czasu kolumna `invoices.correction_cause` przyjmuje tylko trzy dawne przyczyny (CHECK z 00222 i `CORRECTION_CAUSES`).
+ * Funkcje czyste; dane zbiera `korekty-dane.ts`, a wynik czytają `ewidencja.ts` i `kpir.ts` (przez `ewidencja-dane.ts`) oraz VAT (`korekty-vat.ts`).
+ * Do zmiany formularza korekty kolumna `invoices.correction_cause` przyjmuje tylko trzy dawne przyczyny (CHECK z 00222 i `CORRECTION_CAUSES`).
  *
  * Art. 14 ust. 1m ustawy o PIT (ryczałt przez art. 6 ust. 1 ustawy o ryczałcie): korekta, której nie spowodował
  * „błąd rachunkowy” ani „inna oczywista omyłka”, zmienia przychód okresu, w którym wystawiono fakturę korygującą,
@@ -18,7 +18,7 @@
 import { z } from 'zod';
 
 import type { PytanieTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
-import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
+import { monthLabel, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { CORRECTION_CAUSES } from '@/lib/validators/invoice-validators';
 
@@ -225,17 +225,14 @@ const GDZIE_PYTANIE = 'Pytanie o tę korektę jest na jej stronie w FaktWay w pr
 const DO_KSIEGOWEJ = 'Miesiąc przychodu z takiej korekty ustala biuro rachunkowe albo księgowa, a FaktWay policzy go ręcznie po zgłoszeniu w Pomocy.';
 const ZMIANA = 'Odpowiedź można zmienić na stronie tej korekty.';
 
-/**
- * Odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta): nie wiadomo, która obowiązuje. Dopóki VAT nie
- * liczy według odpowiedzi, księgi dają wtedy brak, a VAT odmawia za te same miesiące (`korekta-przyczyna-miesiac`, `korekta-vat-z-odpowiedzi`).
- */
+/** Odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta). Obowiązuje odpowiedź, bo kolumny po przyjęciu w KSeF nie da się zmienić. */
 export const sporPrzyczyn = (naKorekcie: string | null | undefined, odpowiedz: OdpowiedzKorekta | undefined): boolean =>
   odpowiedz !== undefined && odpowiedz.przyczyna !== przyczynaKorekty(naKorekcie);
 
 /**
- * Miesiące, do których może należeć korekta ze sporną przyczyną: sprzedaży i wystawienia, a przy odpowiedzi „cofnięcie” także każdy
- * między nimi (miesiąc cofanej korekty). Gdy dnia sprzedaży nie znamy (`null`): każdy od `pierwszy`: w księgach to
- * początek pierwszego roku modułu, a w VAT pierwszy miesiąc pliku.
+ * Miesiące VAT, do których może należeć korekta z odpowiedzią inną niż na niej samej: sprzedaży i wystawienia, a przy odpowiedzi „cofnięcie” także każdy
+ * między nimi (miesiąc cofanej korekty). Gdy dnia sprzedaży nie znamy (`null`): każdy od `pierwszy`, czyli
+ * od pierwszego miesiąca pliku.
  */
 export function miesiaceSporu(k: { dataWystawienia: string; sprzedaz: string | null }, odpowiedz: OdpowiedzKorekta, pierwszy: string): string[] {
   const wystawienia = miesiac(k.dataWystawienia);
@@ -243,19 +240,6 @@ export function miesiaceSporu(k: { dataWystawienia: string; sprzedaz: string | n
   const wynik = new Set([wystawienia, ...(k.sprzedaz === null ? [] : [sprzedazy])]);
   if (k.sprzedaz === null || odpowiedz.przyczyna === 'cofniecie_korekty') for (let m = sprzedazy; m < wystawienia; m = shiftMonth(m, 1)) wynik.add(m);
   return [...wynik].sort();
-}
-
-/** Brak zamiast kwoty w każdym możliwym miesiącu korekty ze sporną przyczyną, tak jak JPK_V7M odmawia wtedy pliku (D35: jedna przyczyna dla VAT i podatku dochodowego). */
-export function brakPrzySporze(k: { numer: string; dataWystawienia: string }, miesiace: readonly string[]): RozstrzygnietaKorekta {
-  return {
-    stan: 'brak',
-    braki: [...new Set(miesiace)].sort().map((m) => ({
-      dzien: m === miesiac(k.dataWystawienia) ? k.dataWystawienia : monthRange(m).to,
-      komunikat:
-        `Korekta ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ma w Księgowości zapisaną przyczynę, która nie zgadza się z samą korektą (jest tam inna albo nie ma żadnej). ` +
-        `Tego miesiąca (${monthLabel(m)}) FaktWay nie liczy, żeby przychód nie wszedł do złego miesiąca. ${DO_KSIEGOWEJ}`,
-    })),
-  };
 }
 
 export function ocenKorekte(k: DaneKorekty): OcenaKorekty {
@@ -279,7 +263,7 @@ export function ocenKorekte(k: DaneKorekty): OcenaKorekty {
 
   if (k.niepewna) {
     const wyjscie = `Co dalej, mówi brak przy tej korekcie w miesiącu jej wystawienia (${monthLabel(miesiac(k.dataWystawienia))}).`;
-    return { wynik: brak('nie ma pewnych danych z importu, więc nie wiadomo, czy zmienia przychód tego miesiąca', wyjscie, true), pytanie: null };
+    return { wynik: brak('nie ma pewnych danych, więc nie wiadomo, czy zmienia przychód tego miesiąca', wyjscie, true), pytanie: null };
   }
   const zDanych = przeszkoda(k);
   // Korekta na 0 zł (np. nazwy nabywcy) nie zmienia przychodu; w miesiącu zostaje ślad tylko po dacie i pozycjach.

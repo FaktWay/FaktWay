@@ -117,6 +117,7 @@
         "lib/ksiegowosc/{ewidencja,ewidencja-dane,wpisy-reczne}.ts",
         "lib/ksiegowosc/{korekty,korekty-dane}.ts",
         "lib/ksiegowosc/pytanie-korekty.ts",
+        "lib/ksiegowosc/korekty-vat.ts",
         "components/ksiegowosc/pytanie-o-korekte-form.tsx",
         "supabase/migrations/00285_*.sql",
         "app/actions/ksiegowosc-ewidencja.ts",

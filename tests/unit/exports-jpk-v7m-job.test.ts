@@ -197,7 +197,7 @@ describe('job eksportu JPK_V7M(3)', () => {
   });
 
   it('spór o przyczynę korekty (Z-076): koniec bez ponawiania, a klient widzi powód', async () => {
-    db.bladDanych = new SpornaKorektaVatError({ numer: 'KOR/5', numerKsef: null, dataWystawienia: '2026-08-12' }, true);
+    db.bladDanych = new SpornaKorektaVatError({ numer: 'KOR/5', numerKsef: null, dataWystawienia: '2026-08-12' }, { rodzaj: 'okres', przyczyna: 'Błędny NIP nabywcy' });
     try {
       const blad = await runExportsGenerate({ exportJobId: 'job-1' }, ctx).catch((e: unknown) => e as Error);
       expect(blad).toMatchObject({ name: 'NonRetriableError', message: expect.stringContaining('KOR/5') });
