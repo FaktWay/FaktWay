@@ -29,7 +29,7 @@ import { daneDoPrzelewu } from '@/lib/ksiegowosc/przelew';
 import { NAZWY_ROZLICZEN } from '@/lib/ksiegowosc/ten-miesiac';
 import type { Rozliczenie } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { dodajZaplateReczna } from '@/lib/ksiegowosc/ten-miesiac-zapis';
-import { brakNadwyzki, czytajVat, nadwyzkaZAdresu, type ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
+import { brakNadwyzki, czytajVat, nadwyzkaZAdresu, type PowodNadwyzki, type ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
 import { pobierzJpkV7m } from '@/lib/ksiegowosc/vat-plik';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
@@ -109,6 +109,7 @@ export function poleNadwyzki(
   nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } | null,
   miesiac: string,
   ekran: 'vat' | 'ten_miesiac',
+  powod?: PowodNadwyzki,
 ): PoleNadwyzkiTelefonu {
   const poprzedni = monthLabel(shiftMonth(miesiac, -1));
   const wpisana = nadwyzka?.zrodlo === 'klient' ? nadwyzka.zl : null;
@@ -119,7 +120,7 @@ export function poleNadwyzki(
   else if (nadwyzka?.zrodlo === 'zatwierdzone') opis = `${kwota}, z rozliczenia VAT za ${poprzedni} zatwierdzonego w „Ten miesiąc”.${inna}`;
   else if (nadwyzka?.zrodlo === 'ten_miesiac') {
     opis = `${kwota}, z zatwierdzonego rozliczenia VAT za ${monthLabel(miesiac)}${ekran === 'vat' ? ' w „Ten miesiąc”' : ''}.${inna}`;
-  } else if (!nadwyzka && ekran === 'vat') opis = brakNadwyzki(miesiac);
+  } else if (!nadwyzka && ekran === 'vat') opis = brakNadwyzki(miesiac, powod);
   return { nadwyzka, opis, pole: nadwyzka?.zrodlo !== 'mf', poprzedni, wpisana };
 }
 
@@ -200,7 +201,7 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
     ...wspolne,
     pytania: pytaniaDubla(dane.dane.paryKosztow, miesiac),
     komunikat: wynik && !wynik.ok ? wynik.brak : null,
-    nadwyzka: poleNadwyzki(dane.nadwyzka, miesiac, 'vat'),
+    nadwyzka: poleNadwyzki(dane.nadwyzka, miesiac, 'vat', dane.powodNadwyzki),
     kwoty: policzony
       ? {
           naleznyGr: policzony.naleznyGr,
