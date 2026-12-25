@@ -174,7 +174,6 @@ describe('działa jak dotąd', () => {
   });
 });
 
-/** Kategoria od automatu: trafia obok (panele to „Energia”, centrala to „Telekomunikacja”), więc sama nie zwalnia z pytania. */
 describe('kategoria nadana przez automat', () => {
   const automat = (category_label: string, pola: Row = {}) => zakup(12_000, { source: 'ocr_photo', category_label, categorization_method: 'ml_heuristic', categorization_confidence: 0.75, is_reviewed: false, ...pola });
   beforeEach(() => {

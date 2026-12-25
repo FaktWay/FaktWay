@@ -83,12 +83,10 @@ function ponadProg(k: KosztDoProgu): boolean {
 }
 
 /**
- * Koszt, który rzeczą nie jest, nie czeka, ale tylko gdy powiedział to człowiek. Automat bierze kategorię ze słów na
- * fakturze, więc panele fotowoltaiczne bywają „Energią”, a sprzęt towarem. „Zgadza się” i opisanie kosztu bez zmiany
- * kategorii sprawy nie zamykają (kryterium Z-106), więc `is_reviewed` się nie liczy. Reguła firmy (`learned`) jest po
- * sprzedawcy, a nie po rzeczy, więc zwalnia tylko towary (kolumna 10, np. hurtownia) i wynagrodzenia (kolumna 12).
- * Reprezentacji KPiR nie bierze w ogóle, więc o nią nie pytamy.
- * Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
+ * Koszt, który rzeczą nie jest, nie czeka, ale tylko gdy kategorię wybrał człowiek. Automat bierze ją ze słów na
+ * fakturze, więc panele fotowoltaiczne bywają „Energią”. „Zgadza się” i opisanie bez zmiany kategorii sprawy nie
+ * zamykają (kryterium Z-106). Reguła firmy (`learned`) jest po sprzedawcy, więc zwalnia tylko kolumny 10 i 12.
+ * Reprezentacji KPiR nie bierze w ogóle. Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
  */
 function czyRzecz(k: KosztDoProgu): boolean {
   if (czyReprezentacja(k.category_label)) return false;
