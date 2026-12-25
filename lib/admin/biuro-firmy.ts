@@ -3,7 +3,7 @@
  * wyszukanie po NIP, podpięcie i odpięcie. Zasady jak w `biura.ts`: odczyt
  * strony sam sprawdza operatora, zapisy dostają klienta od akcji.
  *
- * Moduł składek włącza akcja przez przełącznik z `/admin/flags`, nie ten plik.
+ * Podpięcie nie rusza modułu składek. Przełącza go osobna akcja, zapisem z `/admin/flags`.
  */
 
 import 'server-only';
@@ -38,6 +38,21 @@ async function porcjami<T>(tabela: string, ids: string[], pytanie: (porcja: stri
   return wiersze;
 }
 
+/** Aktywne członkostwa: osoby porcjami, a w porcji strony, bo jedna osoba może mieć ich wiele. */
+async function czlonkostwaOsob(klient: KlientAdmina, osoby: string[]) {
+  const wiersze: { id: string; organization_id: string; user_id: string }[] = [];
+  for (let i = 0; i < osoby.length; i += PORCJA) {
+    const porcja = osoby.slice(i, i + PORCJA);
+    const strona = await readAllById<(typeof wiersze)[number]>('memberships: odczyt', (poId, limit) => {
+      let pytanie = klient.from('memberships').select('id, organization_id, user_id').in('user_id', porcja).eq('status', 'active');
+      if (poId) pytanie = pytanie.gt('id', poId);
+      return pytanie.order('id', { ascending: true }).limit(limit);
+    });
+    wiersze.push(...strona);
+  }
+  return wiersze;
+}
+
 // ─── Lista na stronie biura ─────────────────────────────────────
 
 export interface FirmaBiura {
@@ -46,7 +61,7 @@ export interface FirmaBiura {
   nip: string;
   rodzaj: RodzajFirmy;
   podpietaOd: string;
-  /** Ilu pracowników biura ma w firmie aktywne członkostwo. Zero: firmy nie ma w panelu biura (`moi_klienci_biura`, 00244). */
+  /** Ilu pracowników biura ma w firmie aktywne członkostwo, z dowolną rolą, bo dostęp daje każda. Zero: firmy nie ma w panelu biura (`moi_klienci_biura`, 00244). */
   zDostepem: number;
   modul: boolean;
   usunieta: boolean;
@@ -79,17 +94,7 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
     porcjami<{ tenant_id: string; ksiegowosc_enabled: boolean }>('tenant_feature_flags', ids, (porcja) =>
       klient.from('tenant_feature_flags').select('tenant_id, ksiegowosc_enabled').in('tenant_id', porcja),
     ),
-    osoby.length === 0
-      ? []
-      : readAllById<{ id: string; organization_id: string; user_id: string }>('memberships: odczyt', (poId, limit) => {
-          let pytanie = klient
-            .from('memberships')
-            .select('id, organization_id, user_id')
-            .in('user_id', osoby.map((o) => o.user_id))
-            .eq('status', 'active');
-          if (poId) pytanie = pytanie.gt('id', poId);
-          return pytanie.order('id', { ascending: true }).limit(limit);
-        }),
+    czlonkostwaOsob(klient, osoby.map((o) => o.user_id)),
   ]);
 
   const dane = new Map(firmy.map((f) => [f.id, f]));
@@ -180,8 +185,7 @@ export async function szukajFirm(
 
 // ─── Zapisy ─────────────────────────────────────────────────────
 
-/** `nowe: false`: działalność była już w tym biurze, więc akcja tylko sprawdza, czy ma włączony moduł. */
-export type WynikPodpiecia = { ok: true; nowe: boolean; slad: Slad } | Odmowa;
+export type WynikFirmy = { ok: true; slad: Slad } | Odmowa;
 
 const jestRodzaj = (r: unknown): r is RodzajFirmy => r === 'dzialalnosc' || r === 'spolka';
 const jestId = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
@@ -197,7 +201,7 @@ async function przeszkodaFirmy(klient: KlientAdmina, tenantId: string): Promise<
   return data.deleted_at === null ? null : odmowa('firmaUsunieta');
 }
 
-export async function podepnijFirme(klient: KlientAdmina, biuroId: string, tenantId: unknown, rodzaj: unknown): Promise<WynikPodpiecia> {
+export async function podepnijFirme(klient: KlientAdmina, biuroId: string, tenantId: unknown, rodzaj: unknown): Promise<WynikFirmy> {
   if (!jestRodzaj(rodzaj)) return odmowa('rodzaj');
   const przeszkoda = await przeszkodaZapisu(klient, biuroId);
   if (przeszkoda) return przeszkoda;
@@ -208,27 +212,23 @@ export async function podepnijFirme(klient: KlientAdmina, biuroId: string, tenan
   const slad: Slad = { biuroId, firmaId: tenantId, dane: { rodzaj } };
   const zastane = await powiazanieFirmy(klient, tenantId);
   if (zastane.error) return awaria('odczyt powiązania', zastane.error);
-  if (zastane.data) {
-    if (zastane.data.biuro_id !== biuroId) return odmowa('inneBiuro');
-    // Ponowienie po nieudanym włączeniu modułu.
-    return rodzaj === 'dzialalnosc' && zastane.data.rodzaj === rodzaj ? { ok: true, nowe: false, slad } : odmowa('juzPodpieta');
-  }
+  if (zastane.data) return odmowa(zastane.data.biuro_id === biuroId ? 'juzPodpieta' : 'inneBiuro');
 
   // Własny identyfikator: po zgubionej odpowiedzi wiadomo, czy wiersz jest z tego zapisu.
   const id = randomUUID();
   const { error } = await klient.from('biuro_klienci').insert({ id, biuro_id: biuroId, tenant_id: tenantId, rodzaj });
   if (error) {
     const po = await powiazanieFirmy(klient, tenantId);
-    if (po.data?.id === id) return { ok: true, nowe: true, slad };
+    if (po.data?.id === id) return { ok: true, slad };
     // Drugie podpięcie w tej samej chwili: rozstrzygnął UNIQUE (tenant_id).
     if (error.code === '23505' && !po.error) return odmowa(po.data?.biuro_id === biuroId ? 'juzPodpieta' : 'inneBiuro');
     return awaria('podpięcie firmy', error);
   }
-  return { ok: true, nowe: true, slad };
+  return { ok: true, slad };
 }
 
 /** Usuwa sam wiersz powiązania. `biuro_miesiace`, kwoty, członkostwa i flagi modułu zostają. */
-export async function odepnijFirme(klient: KlientAdmina, biuroId: string, tenantId: unknown): Promise<{ ok: true; slad: Slad } | Odmowa> {
+export async function odepnijFirme(klient: KlientAdmina, biuroId: string, tenantId: unknown): Promise<WynikFirmy> {
   const przeszkoda = await przeszkodaZapisu(klient, biuroId);
   if (przeszkoda) return przeszkoda;
   if (!jestId(tenantId)) return odmowa('niepodpieta');
@@ -249,7 +249,7 @@ export async function odepnijFirme(klient: KlientAdmina, biuroId: string, tenant
   return { ok: true, slad: { biuroId, firmaId: tenantId, dane: { rodzaj: wiersz.rodzaj, podpieta_od: wiersz.created_at } } };
 }
 
-/** Odmowa, gdy tej firmie w tym biurze nie wolno włączyć modułu składek; `null`, gdy wolno. */
+/** Odmowa, gdy tej firmie w tym biurze nie wolno przełączyć modułu składek; `null`, gdy wolno. */
 export async function przeszkodaModulu(klient: KlientAdmina, biuroId: string, tenantId: unknown): Promise<Odmowa | null> {
   const przeszkoda = await przeszkodaZapisu(klient, biuroId);
   if (przeszkoda) return przeszkoda;

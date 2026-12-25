@@ -9,7 +9,7 @@ import { requireAdmin } from '@/lib/auth/admin-guard';
 import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { monthLabel } from '@/lib/expenses/month';
 
-import { FirmaAkcje, PodepnijFirme } from '../_components/firmy';
+import { FirmaAkcje, PodepnijFirme, PrzelacznikModulu } from '../_components/firmy';
 import { DodajPracownika } from '../_components/formularze';
 import { PracownikAkcje } from '../_components/pracownik-akcje';
 
@@ -87,6 +87,14 @@ export default async function AdminBiuroPage(props: { params: Promise<{ id: stri
   );
 }
 
+/** Co stan modułu znaczy dla biura. Kwoty wpisane przez biuro: Z-103. */
+function opisModulu(f: FirmaBiura): string {
+  if (f.rodzaj === 'spolka') return f.modul ? 'włączony, choć składek spółki nie liczymy' : 'nie dotyczy spółki';
+  return f.modul
+    ? 'włączony: biuro widzi składki policzone przez FaktWay albo powód, gdy ich nie ma'
+    : 'wyłączony: biuro wpisuje kwoty samo, ze swojego programu';
+}
+
 function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; firmy: FirmaBiura[] }) {
   return (
     <>
@@ -115,16 +123,8 @@ function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; f
                 <td className="px-4 py-3">{f.podpietaOd}</td>
                 <td className="px-4 py-3">{f.zDostepem === 0 ? 'biuro nie ma jeszcze dostępu' : f.zDostepem}</td>
                 <td className="px-4 py-3">
-                  {f.rodzaj === 'spolka' && !f.modul ? (
-                    'nie dotyczy spółki'
-                  ) : f.usunieta ? (
-                    // `/admin/flags` nie pokazuje firm usuniętych.
-                    f.modul ? 'włączony' : 'wyłączony'
-                  ) : (
-                    <Link href={`/admin/flags?q=${f.nip}`} className="underline underline-offset-4">
-                      {f.modul ? 'włączony' : 'wyłączony'}
-                    </Link>
-                  )}
+                  {opisModulu(f)}
+                  {demo || f.usunieta || f.rodzaj === 'spolka' ? null : <PrzelacznikModulu biuroId={biuroId} firma={f} />}
                 </td>
                 {demo ? null : (
                   <td className="px-4 py-3">
@@ -142,7 +142,7 @@ function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; f
           „księgowy”. Bez tego firmy nie ma w panelu biura.
         </p>
         <p>
-          Odpięcie nie wyłącza modułu składek. Wyłączysz go w{' '}
+          Odpięcie nie wyłącza modułu składek. Wyłącz go przed odpięciem, a po nim w{' '}
           <Link href="/admin/flags" className="underline underline-offset-4">
             przełącznikach funkcji
           </Link>

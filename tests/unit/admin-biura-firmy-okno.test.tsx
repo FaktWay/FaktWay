@@ -5,20 +5,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Z-058: operator wybiera firmę z listy pasujących do NIP i widzi, co zostaje po odpięciu. Akcje sprawdza `admin-biura-firmy.test.ts`. */
 
-const m = vi.hoisted(() => ({ szukaj: vi.fn(), podepnij: vi.fn(), odepnij: vi.fn(), modul: vi.fn(), blad: vi.fn() }));
+const m = vi.hoisted(() => ({ szukaj: vi.fn(), podepnij: vi.fn(), odepnij: vi.fn(), modul: vi.fn() }));
 
 vi.mock('@/app/admin/biura/actions', () => ({
   szukajFirmyAction: m.szukaj,
   podepnijFirmeAction: m.podepnij,
   odepnijFirmeAction: m.odepnij,
-  wlaczModulAction: m.modul,
+  przelaczModulAction: m.modul,
   dodajPracownikaAction: vi.fn(),
   zalozBiuroAction: vi.fn(),
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: m.blad } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-import { FirmaAkcje, PodepnijFirme } from '@/app/admin/biura/_components/firmy';
+import { FirmaAkcje, PodepnijFirme, PrzelacznikModulu } from '@/app/admin/biura/_components/firmy';
 
 const BIURO = 'biuro-1';
 const NIP = '1234567890';
@@ -72,16 +72,6 @@ describe('podpięcie firmy', () => {
     expect(wybor()).toEqual([]);
   });
 
-  it('po niepełnym podpięciu wybór zostaje, więc drugie kliknięcie je kończy', async () => {
-    await kliknij(wybor()[0]!);
-    await wpisz(host.querySelector<HTMLSelectElement>('#firma-rodzaj')!, 'dzialalnosc');
-    m.podepnij.mockResolvedValue({ success: false, error: 'Podpięcie jest niepełne' });
-    await kliknij(przycisk('Podepnij'));
-    expect(m.blad).toHaveBeenCalledWith('Podpięcie jest niepełne');
-    await kliknij(przycisk('Podepnij'));
-    expect(m.podepnij.mock.calls).toEqual([[BIURO, 'a', 'dzialalnosc'], [BIURO, 'a', 'dzialalnosc']]);
-  });
-
   it('w trakcie szukania NIP jest zablokowany, więc lista zawsze dotyczy numeru w polu', async () => {
     let odpowiedz: (w: unknown) => void = () => {};
     m.szukaj.mockReturnValue(new Promise((r) => (odpowiedz = r)));
@@ -99,9 +89,10 @@ describe('podpięcie firmy', () => {
   });
 });
 
+const podpieta = { tenantId: 'a', nazwa: 'Pierwsza', nip: NIP, rodzaj: 'dzialalnosc' as const, podpietaOd: '1.12.2026', zDostepem: 1, modul: true, usunieta: false };
+
 it('okno odpięcia mówi, co zostaje, a rezygnacja niczego nie wywołuje', async () => {
   const okno = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  const podpieta = { tenantId: 'a', nazwa: 'Pierwsza', nip: NIP, rodzaj: 'dzialalnosc' as const, podpietaOd: '1.12.2026', zDostepem: 1, modul: true, usunieta: false };
   await act(async () => root.render(<FirmaAkcje biuroId={BIURO} firma={podpieta} />));
   await kliknij(przycisk('Odepnij'));
   const tekst = String(okno.mock.calls[0]![0]);
@@ -112,4 +103,35 @@ it('okno odpięcia mówi, co zostaje, a rezygnacja niczego nie wywołuje', async
   m.odepnij.mockResolvedValue({ success: true, message: 'Firma odpięta' });
   await kliknij(przycisk('Odepnij'));
   expect(m.odepnij.mock.calls).toEqual([[BIURO, 'a']]);
+});
+
+describe('przełącznik „Licz składki w FaktWay”', () => {
+  const przelacznik = () => host.querySelector<HTMLElement>('[role=switch]')!;
+
+  it('włączenie najpierw mówi o stronie VAT i czeka na zaznaczenie bramy', async () => {
+    m.modul.mockResolvedValue({ success: true, message: 'ok' });
+    await act(async () => root.render(<PrzelacznikModulu biuroId={BIURO} firma={{ ...podpieta, modul: false }} />));
+    await kliknij(przelacznik());
+    expect(m.modul).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('stronę VAT z kwotą z faktur');
+    expect(host.textContent).toContain('Brama z sekcji 11');
+    const wlacz = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Włącz')!;
+    expect(wlacz().disabled).toBe(true);
+    const brama = [...host.querySelectorAll('label')].find((l) => l.textContent!.includes('Brama z sekcji 11'))!.querySelector('input')!;
+    expect(brama.checked).toBe(false);
+    await kliknij(brama);
+    await kliknij(wlacz());
+    expect(m.modul.mock.calls).toEqual([[BIURO, 'a', true, true]]);
+  });
+
+  it('wyłączenie pyta o potwierdzenie, a rezygnacja niczego nie wywołuje', async () => {
+    const okno = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    m.modul.mockResolvedValue({ success: true, message: 'ok' });
+    await act(async () => root.render(<PrzelacznikModulu biuroId={BIURO} firma={podpieta} />));
+    await kliknij(przelacznik());
+    expect(m.modul).not.toHaveBeenCalled();
+    okno.mockReturnValue(true);
+    await kliknij(przelacznik());
+    expect(m.modul.mock.calls).toEqual([[BIURO, 'a', false, false]]);
+  });
 });

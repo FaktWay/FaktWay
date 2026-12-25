@@ -70,41 +70,11 @@ export async function szukajFirmyAction(biuroId: string, nip: string): Promise<W
   return wynik.ok ? { success: true, firmy: wynik.firmy } : { success: false, error: wynik.error };
 }
 
-/** Włącza moduł składek zapisem z `/admin/flags` (z jego wpisem w dzienniku); włączonego nie rusza. */
-async function wlaczModul(tenantId: string, biuroId: string): Promise<'byl' | 'wlaczony' | 'blad'> {
-  try {
-    const wlaczony = () => czytajFlageFirmy(createAdminClient() as unknown as SupabaseClient, tenantId);
-    if (await wlaczony()) return 'byl';
-    let zapis = await toggleTenantFlagAction(tenantId, 'ksiegowosc_enabled', true);
-    // Zapis wszedł, a zginęła odpowiedź: ten sam zapis drugi raz nic nie zmienia, a dopisuje dziennik i czyści pamięć podręczną.
-    if (!zapis.success && (await wlaczony())) zapis = await toggleTenantFlagAction(tenantId, 'ksiegowosc_enabled', true);
-    if (zapis.success) {
-      revalidatePath(`/admin/biura/${biuroId}`);
-      return 'wlaczony';
-    }
-    console.error('[admin/biura] moduł składek:', zapis.error);
-  } catch (e) {
-    console.error('[admin/biura] moduł składek:', e instanceof Error ? e.message : e);
-  }
-  return 'blad';
-}
-
-/**
- * Podpina firmę, a działalności włącza moduł składek. Ponowienie jest
- * bezpieczne: powiązanie jest jedno (UNIQUE), a gdy zabrakło modułu, druga
- * próba tylko go włącza.
- */
+/** Sam wiersz powiązania. Modułu składek podpięcie nie rusza: komu wolno go włączyć, mówi brama z sekcji 11 planu księgowości. */
 export async function podepnijFirmeAction(biuroId: string, tenantId: string, rodzaj: string): Promise<WynikAkcji> {
   const operator = await requireAdmin();
   const wynik = await podepnijFirme(createAdminClient(), biuroId, tenantId, rodzaj);
-  if (!wynik.ok) return { success: false, error: wynik.error };
-  if (wynik.nowe) await zakoncz(operator, 'admin.biuro.client_attached', wynik, '');
-  if (rodzaj === 'spolka') return { success: true, message: 'Firma podpięta' };
-
-  const modul = await wlaczModul(tenantId, biuroId);
-  if (modul === 'blad') return { success: false, error: odmowa('niepelne').error };
-  if (modul === 'byl' && !wynik.nowe) return { success: false, error: odmowa('juzPodpieta').error };
-  return { success: true, message: 'Firma podpięta, moduł składek włączony' };
+  return zakoncz(operator, 'admin.biuro.client_attached', wynik, 'Firma podpięta do biura');
 }
 
 export async function odepnijFirmeAction(biuroId: string, tenantId: string): Promise<WynikAkcji> {
@@ -113,11 +83,44 @@ export async function odepnijFirmeAction(biuroId: string, tenantId: string): Pro
   return zakoncz(operator, 'admin.biuro.client_detached', wynik, 'Firma odpięta od biura');
 }
 
-export async function wlaczModulAction(biuroId: string, tenantId: string): Promise<WynikAkcji> {
+/**
+ * Przełącznik „Licz składki w FaktWay”: zapis flagi z `/admin/flags`, razem z jego wpisem w dzienniku.
+ * `bramaSpelniona`: operator potwierdza, że brama z sekcji 11 docs/koordynacja/PLAN-KSIEGOWOSC-JDG.md jest
+ * spełniona dla tej firmy. Program jej nie ocenia. Wyłączenie potwierdzenia nie wymaga.
+ */
+export async function przelaczModulAction(
+  biuroId: string,
+  tenantId: string,
+  wlacz: boolean,
+  bramaSpelniona: boolean,
+): Promise<WynikAkcji> {
   await requireAdmin();
-  const przeszkoda = await przeszkodaModulu(createAdminClient(), biuroId, tenantId);
+  const blad = (powod: Parameters<typeof odmowa>[0]): WynikAkcji => ({ success: false, error: odmowa(powod).error });
+  // Akcję można wywołać z dowolną wartością, a tylko `false` ma wyłączać.
+  if (wlacz !== false && bramaSpelniona !== true) return blad('brama');
+  const nowy = wlacz !== false;
+
+  const klient = createAdminClient();
+  const przeszkoda = await przeszkodaModulu(klient, biuroId, tenantId);
   if (przeszkoda) return { success: false, error: przeszkoda.error };
-  const modul = await wlaczModul(tenantId, biuroId);
-  if (modul === 'wlaczony') return { success: true, message: 'Moduł składek włączony' };
-  return { success: false, error: odmowa(modul === 'byl' ? 'modulJuz' : 'modulBlad').error };
+  let powodBledu: 'modulBlad' | 'modulNieznany' = 'modulBlad';
+  try {
+    const stan = () => czytajFlageFirmy(klient as unknown as SupabaseClient, tenantId);
+    if ((await stan()) === nowy) return blad('modulBezZmiany');
+    let zapis = await toggleTenantFlagAction(tenantId, 'ksiegowosc_enabled', nowy);
+    // Zapis wszedł, a zginęła odpowiedź: ten sam zapis drugi raz nic nie zmienia, a dopisuje dziennik i czyści pamięć podręczną.
+    if (!zapis.success) {
+      powodBledu = 'modulNieznany';
+      if ((await stan()) === nowy) zapis = await toggleTenantFlagAction(tenantId, 'ksiegowosc_enabled', nowy);
+      else powodBledu = 'modulBlad';
+    }
+    if (zapis.success) {
+      revalidatePath(`/admin/biura/${biuroId}`);
+      return { success: true, message: nowy ? 'FaktWay liczy składki tej firmy' : 'Moduł składek wyłączony' };
+    }
+    console.error('[admin/biura] moduł składek:', zapis.error);
+  } catch (e) {
+    console.error('[admin/biura] moduł składek:', e instanceof Error ? e.message : e);
+  }
+  return blad(powodBledu);
 }

@@ -151,11 +151,11 @@ const ODMOWY = {
   inneBiuro: 'Ta firma ma już inne biuro. Najpierw odepnij ją na stronie tamtego biura.',
   juzPodpieta: 'Ta firma jest już w tym biurze. Żeby zmienić jej rodzaj, odepnij ją i podepnij ponownie.',
   niepodpieta: 'Tej firmy nie ma już w tym biurze. Odśwież stronę.',
-  modulSpolki: 'Składek spółki nie liczymy, więc modułu składek jej nie włączamy.',
-  modulJuz: 'Moduł składek jest już włączony tej firmie. Odśwież stronę.',
-  modulBlad: 'Nie udało się włączyć modułu składek. Spróbuj ponownie.',
-  niepelne:
-    'Podpięcie jest niepełne: firma jest już w biurze, ale moduł składek się nie włączył. Kliknij „Podepnij” jeszcze raz albo „Włącz moduł” na liście firm.',
+  modulSpolki: 'Składek spółki nie liczymy, więc nie ma ona przełącznika modułu.',
+  brama: 'Najpierw zaznacz, że brama z sekcji 11 planu księgowości jest spełniona dla tej firmy.',
+  modulBezZmiany: 'Moduł składek ma już ten stan. Odśwież stronę.',
+  modulBlad: 'Nie udało się zmienić modułu składek, został bez zmian. Odśwież stronę i spróbuj ponownie.',
+  modulNieznany: 'Nie wiemy, czy zmiana modułu składek się zapisała. Odśwież stronę i sprawdź jego stan na liście.',
   niesprawdzone: 'Zmiana się zapisała, ale nie udało się sprawdzić, czy biuro ma właściciela. Otwórz stronę biura i sprawdź.',
 } as const;
 

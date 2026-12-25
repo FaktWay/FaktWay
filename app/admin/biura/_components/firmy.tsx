@@ -5,9 +5,10 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import type { FirmaBiura, FirmaDoWyboru } from '@/lib/admin/biuro-firmy';
 
-import { odepnijFirmeAction, podepnijFirmeAction, szukajFirmyAction, wlaczModulAction } from '../actions';
+import { odepnijFirmeAction, podepnijFirmeAction, przelaczModulAction, szukajFirmyAction } from '../actions';
 import { RAMKA, useAkcja } from './formularze';
 
 const BIURO_FIRMY = { brak: 'bez biura', to: 'już w tym biurze', inne: 'ma inne biuro' } as const;
@@ -112,11 +113,11 @@ export function PodepnijFirme({ biuroId, odMiesiaca }: { biuroId: string; odMies
         <p>Co zmieni podpięcie:</p>
         <ul className="list-disc space-y-1 pl-5">
           <li>
-            Na „Ten miesiąc” i „Odłóż na podatek” klient przestaje widzieć kwotę VAT. Składki działalności zobaczy takie, jakie wyśle mu biuro.
-            Działa to przy włączonym panelu biura.
+            Kwoty składek działalności klient dostaje od biura. Kwoty VAT nie widzi na „Ten miesiąc” i „Odłóż na podatek”, a przy włączonym
+            module składek dalej widzi ją na stronie VAT. Działa to przy włączonym panelu biura.
           </li>
           <li>Biuro prowadzi firmę od miesiąca: {odMiesiaca}. Decyduje dzień podpięcia, także ponownego.</li>
-          <li>Działalności włącza się moduł składek, więc klient zobaczy też jego ekrany, w tym rozliczenie VAT z kwotą i plikiem JPK_V7M. Spółce się go nie włącza, bo jej składek nie liczymy.</li>
+          <li>Podpięcie nie włącza ani nie wyłącza modułu składek. Gdy jest wyłączony, biuro wpisuje kwoty samo.</li>
         </ul>
       </div>
     </div>
@@ -136,15 +137,53 @@ export function FirmaAkcje({ biuroId, firma }: { biuroId: string; firma: FirmaBi
   };
 
   return (
-    <div className="flex flex-wrap justify-end gap-2">
-      {firma.rodzaj === 'spolka' || firma.modul || firma.usunieta ? null : (
-        <Button variant="outline" size="sm" disabled={trwa} onClick={() => uruchom(() => wlaczModulAction(biuroId, firma.tenantId))}>
-          Włącz moduł
-        </Button>
-      )}
+    <div className="flex justify-end">
       <Button variant="outline" size="sm" disabled={trwa} onClick={odepnij}>
         Odepnij
       </Button>
+    </div>
+  );
+}
+
+/** Tylko działalność. Włączenie wymaga zaznaczenia bramy; sprawdza to też akcja. */
+export function PrzelacznikModulu({ biuroId, firma }: { biuroId: string; firma: FirmaBiura }) {
+  const { trwa, uruchom } = useAkcja();
+  const [pyta, setPyta] = useState(false);
+  const [brama, setBrama] = useState(false);
+
+  const zamknij = () => {
+    setPyta(false);
+    setBrama(false);
+  };
+  const przelacz = (wlacz: boolean) => {
+    if (wlacz) return setPyta(true);
+    if (!window.confirm(`Wyłączyć liczenie składek firmie ${firma.nazwa}? Klient straci ekrany księgowości, a biuro będzie wpisywać kwoty samo.`)) return;
+    uruchom(() => przelaczModulAction(biuroId, firma.tenantId, false, false));
+  };
+
+  return (
+    <div className="mt-2 space-y-2">
+      <label className="flex items-center gap-2">
+        <Switch checked={firma.modul} disabled={trwa || pyta} onCheckedChange={przelacz} />
+        Licz składki w FaktWay
+      </label>
+      {!pyta ? null : (
+        <div className="max-w-sm space-y-2">
+          <p>Klient zobaczy też ekrany księgowości, w tym stronę VAT z kwotą z faktur i plikiem JPK_V7M.</p>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1" checked={brama} onChange={(e) => setBrama(e.target.checked)} />
+            Brama z sekcji 11 planu księgowości (docs/koordynacja/PLAN-KSIEGOWOSC-JDG.md) jest spełniona dla tej firmy.
+          </label>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={trwa || !brama} onClick={() => uruchom(() => przelaczModulAction(biuroId, firma.tenantId, true, brama), zamknij)}>
+              Włącz
+            </Button>
+            <Button variant="outline" size="sm" disabled={trwa} onClick={zamknij}>
+              Anuluj
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeSupabase, memoryDb, type MemoryDb, type Row } from '../helpers/fake-supabase-memory';
 
 /**
- * Z-058: operator podpina firmy klientów do biura, odpina je i włącza im moduł
- * składek (`/admin/biura/[id]`). Prawdziwe akcje (także przełącznik flag),
+ * Z-058: operator podpina firmy klientów do biura, odpina je i osobno przełącza
+ * im moduł składek (`/admin/biura/[id]`). Prawdziwe akcje (także przełącznik flag),
  * odczyty, strona i „Miesiąc klienta”; atrapy dla bazy, dziennika, pamięci
  * podręcznej i sprawdzenia operatora (ono ma własne testy).
  */
@@ -28,7 +28,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 import BiuroPage from '@/app/admin/biura/[id]/page';
-import { odepnijFirmeAction, podepnijFirmeAction, szukajFirmyAction, wlaczModulAction } from '@/app/admin/biura/actions';
+import { odepnijFirmeAction, podepnijFirmeAction, przelaczModulAction, szukajFirmyAction } from '@/app/admin/biura/actions';
 import { ACTION_LABELS } from '@/lib/audit/labels';
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 
@@ -77,6 +77,7 @@ function klienciBiura() {
   });
 }
 
+let poUpsercie: () => void;
 const powiazania = () => db.tables.biuro_klienci!;
 const powiazaniaFirmy = (tenant: string) => powiazania().filter((p) => p.tenant_id === tenant);
 const modul = (tenant: string) => db.tables.tenant_feature_flags!.find((f) => f.tenant_id === tenant)?.ksiegowosc_enabled ?? false;
@@ -89,6 +90,7 @@ beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
   vi.spyOn(console, 'error').mockImplementation(() => {});
   zgubOdpowiedz = null;
+  poUpsercie = () => {};
   db = memoryDb({
     biura: [
       { id: BIURO, nazwa: 'Biuro Próbne', demo: false },
@@ -127,7 +129,10 @@ beforeEach(() => {
           const czekaj = wynik.then;
           const zgub = zgubOdpowiedz === 'flaga';
           zgubOdpowiedz = null;
-          wynik.then = (ok, zle) => czekaj((odp) => (zgub ? { data: null, error: AWARIA } : odp)).then(ok, zle);
+          wynik.then = (ok, zle) => czekaj((odp) => {
+            poUpsercie();
+            return zgub ? { data: null, error: AWARIA } : odp;
+          }).then(ok, zle);
           return wynik;
         };
       }
@@ -155,7 +160,7 @@ describe('podpięcie firmy', () => {
     expect(await podepnijFirmeAction(BIURO, tenant, rodzaj)).toMatchObject({ success: true });
     expect(powiazania()).toHaveLength(3);
     expect(powiazaniaFirmy(tenant)).toEqual([expect.objectContaining({ biuro_id: BIURO, tenant_id: tenant, rodzaj })]);
-    expect(wpisy().filter((w) => w.action === 'admin.biuro.client_attached')).toEqual([
+    expect(wpisy()).toEqual([
       { action: 'admin.biuro.client_attached', tenantId: tenant, userId: OPERATOR.userId, entityType: 'biuro', entityId: BIURO, metadata: { rodzaj } },
     ]);
   });
@@ -240,77 +245,76 @@ describe('moduł składek', () => {
     return wynik.dane;
   }
 
-  it('po podpięciu działalności jest włączony, a „Miesiąc klienta” nie pisze, że jest wyłączony', async () => {
-    // Sama linia w bazie, jak przed tym zadaniem: składek nie ma, bo nikt nie włączył modułu.
-    powiazania().push(powiazanie(33, BIURO, BLIZNIACZA, 'dzialalnosc'));
-    expect((await miesiacKlienta(BLIZNIACZA)).wyliczenie).toEqual({ ok: false, komunikat: expect.stringContaining('moduł księgowości jest wyłączony') });
-
-    expect(await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')).toMatchObject({ success: true });
-    expect(modul(NOWA)).toBe(true);
-    expect(m.cache).toHaveBeenCalledWith(NOWA);
-    const dane = await miesiacKlienta(NOWA);
-    expect(dane.wyliczenie).toEqual({ ok: true, dane: { ok: true } });
-    expect(JSON.stringify(dane)).not.toContain('jest wyłączony');
-    // Dwie zmiany w firmie, po jednym wpisie na każdą.
-    expect(wpisy().map((w) => [w.action, w.tenantId])).toEqual([['admin.biuro.client_attached', NOWA], ['admin.flag.toggled', NOWA]]);
-  });
-
-  it('spółce podpięcie go nie włącza', async () => {
-    await podepnijFirmeAction(BIURO, SPOLKA, 'spolka');
-    expect(modul(SPOLKA)).toBe(false);
-    expect(db.touched).not.toContain('tenant_feature_flags');
-  });
-
-  it('firmie, która go już ma, podpięcie niczego w funkcjach nie zmienia', async () => {
-    db.tables.tenant_feature_flags!.push({ tenant_id: NOWA, ksiegowosc_enabled: true, exports_enabled: true });
+  it.each([
+    ['wyłączonego', undefined],
+    ['wyłączonego wierszem', { tenant_id: NOWA, ksiegowosc_enabled: false, exports_enabled: true }],
+    ['włączonego wcześniej', { tenant_id: NOWA, ksiegowosc_enabled: true, exports_enabled: true }],
+  ])('podpięcie nie zmienia modułu %s', async (_opis, wiersz) => {
+    if (wiersz) db.tables.tenant_feature_flags!.push(wiersz);
     const przed = JSON.stringify(db.tables.tenant_feature_flags);
-    db.failures['tenant_feature_flags:upsert'] = AWARIA;
     expect(await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')).toMatchObject({ success: true });
     expect(JSON.stringify(db.tables.tenant_feature_flags)).toBe(przed);
+    expect(db.touched).not.toContain('tenant_feature_flags');
     expect(wpisy().map((w) => w.action)).toEqual(['admin.biuro.client_attached']);
   });
 
-  it.each(['tenant_feature_flags:upsert', 'tenant_feature_flags:select'])(
-    'błąd (%s) mówi, że podpięcie jest niepełne, a ponowienie je kończy bez drugiego powiązania',
-    async (co) => {
-      db.failures[co] = AWARIA;
-      expect(await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')).toEqual({ success: false, error: expect.stringMatching(/podpięcie jest niepełne/i) });
-      expect(modul(NOWA)).toBe(false);
-      expect(await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')).toEqual({ success: false, error: expect.stringMatching(/podpięcie jest niepełne/i) });
+  it('włączenie bez zaznaczonej bramy to odmowa bez zapisu, a z zaznaczoną włącza tylko tej firmie, z jednym wpisem', async () => {
+    powiazania().push(powiazanie(33, BIURO, NOWA, 'dzialalnosc'), powiazanie(34, BIURO, BLIZNIACZA, 'dzialalnosc'));
+    await expectOdmowa(() => przelaczModulAction(BIURO, NOWA, true, false), /zaznacz, że brama z sekcji 11/i);
+    // Akcję można wywołać z dowolną wartością.
+    await expectOdmowa(() => przelaczModulAction(BIURO, NOWA, true, 'tak' as unknown as boolean), /zaznacz, że brama/i);
+    await expectOdmowa(() => przelaczModulAction(BIURO, NOWA, undefined as unknown as boolean, false), /zaznacz, że brama/i);
+    expect((await miesiacKlienta(NOWA)).wyliczenie).toEqual({ ok: false, komunikat: expect.stringContaining('moduł księgowości jest wyłączony') });
 
-      db.failures = {};
-      expect(await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')).toMatchObject({ success: true });
-      expect(modul(NOWA)).toBe(true);
-      expect(powiazaniaFirmy(NOWA)).toHaveLength(1);
-      expect(wpisy().map((w) => w.action)).toEqual(['admin.biuro.client_attached', 'admin.flag.toggled']);
-    },
-  );
+    expect(await przelaczModulAction(BIURO, NOWA, true, true)).toMatchObject({ success: true });
+    expect([modul(NOWA), modul(BLIZNIACZA)]).toEqual([true, false]);
+    expect(m.cache.mock.calls).toEqual([[NOWA]]);
+    expect(wpisy()).toEqual([
+      expect.objectContaining({ action: 'admin.flag.toggled', tenantId: NOWA, metadata: expect.objectContaining({ flag: 'ksiegowosc_enabled', enabled: true }) }),
+    ]);
+    expect((await miesiacKlienta(NOWA)).wyliczenie).toEqual({ ok: true, dane: { ok: true } });
+  });
+
+  it('wyłączenie nie wymaga bramy, zostawia inne funkcje firmy i ma jeden wpis', async () => {
+    expect(await przelaczModulAction(BIURO, PODPIETA, false, false)).toMatchObject({ success: true });
+    expect(db.tables.tenant_feature_flags).toEqual([{ tenant_id: PODPIETA, ksiegowosc_enabled: false, exports_enabled: true }]);
+    expect(wpisy()).toEqual([expect.objectContaining({ action: 'admin.flag.toggled', tenantId: PODPIETA })]);
+  });
+
+  it('każda odmowa ma własne zdanie', async () => {
+    await expectOdmowa(() => przelaczModulAction(BIURO, PODPIETA, true, true), /ma już ten stan/i);
+    await expectOdmowa(() => przelaczModulAction(BIURO, ZAJETA, true, true), /nie ma już w tym biurze/i);
+    await expectOdmowa(() => przelaczModulAction(INNE_BIURO, ZAJETA, true, true), /składek spółki nie liczymy/i);
+    await expectOdmowa(() => przelaczModulAction(DEMO, PODPIETA, true, true), /biuro demo/i);
+    powiazania().push(powiazanie(33, BIURO, USUNIETA, 'dzialalnosc'));
+    await expectOdmowa(() => przelaczModulAction(BIURO, USUNIETA, true, true), /jest usunięta/i);
+  });
 
   it.each([
-    ['podpięcie', () => podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc'), NOWA],
-    ['„Włącz moduł”', () => wlaczModulAction(BIURO, PODPIETA), PODPIETA],
-  ])('zgubiona odpowiedź zapisu flagi (%s): zmiana jest udana, ma jeden wpis i czyści pamięć podręczną', async (_opis, akcja, tenant) => {
-    db.tables.tenant_feature_flags = [];
+    ['tenant_feature_flags:upsert', true],
+    ['tenant_feature_flags:select', true],
+    ['tenant_feature_flags:upsert', false],
+  ])('błąd (%s, włączenie: %s) zostawia stan bez zmian i mówi o tym, a ponowienie działa', async (co, wlacz) => {
+    db.tables.tenant_feature_flags![0]!.ksiegowosc_enabled = !wlacz;
+    db.failures[co] = AWARIA;
+    await expectOdmowa(() => przelaczModulAction(BIURO, PODPIETA, wlacz, true), /został bez zmian/i);
+    db.failures = {};
+    expect(await przelaczModulAction(BIURO, PODPIETA, wlacz, true)).toMatchObject({ success: true });
+    expect(modul(PODPIETA)).toBe(wlacz);
+  });
+
+  it('zgubiona odpowiedź zapisu: zmiana jest udana, ma jeden wpis i czyści pamięć podręczną', async () => {
     zgubOdpowiedz = 'flaga';
-    expect(await akcja()).toMatchObject({ success: true });
-    expect(modul(tenant)).toBe(true);
-    expect(wpisy().filter((w) => w.action === 'admin.flag.toggled')).toEqual([expect.objectContaining({ tenantId: tenant })]);
+    expect(await przelaczModulAction(BIURO, PODPIETA, false, false)).toMatchObject({ success: true });
+    expect(modul(PODPIETA)).toBe(false);
+    expect(wpisy()).toEqual([expect.objectContaining({ action: 'admin.flag.toggled', tenantId: PODPIETA })]);
     expect(m.cache).toHaveBeenCalledTimes(1);
   });
 
-  it('z listy włącza się go działalności tego biura, a każda odmowa ma własne zdanie', async () => {
-    await expectOdmowa(() => wlaczModulAction(BIURO, PODPIETA), /jest już włączony/i);
-    await expectOdmowa(() => wlaczModulAction(BIURO, ZAJETA), /nie ma już tej firmy w biurze|nie ma już w tym biurze/i);
-    await expectOdmowa(() => wlaczModulAction(INNE_BIURO, ZAJETA), /składek spółki nie liczymy/i);
-    await expectOdmowa(() => wlaczModulAction(DEMO, PODPIETA), /biuro demo/i);
-
-    db.tables.tenant_feature_flags = [];
-    db.failures['tenant_feature_flags:upsert'] = AWARIA;
-    await expectOdmowa(() => wlaczModulAction(BIURO, PODPIETA), /nie udało się włączyć/i);
-    db.failures = {};
-    expect(await wlaczModulAction(BIURO, PODPIETA)).toMatchObject({ success: true });
-    expect(modul(PODPIETA)).toBe(true);
-    expect(wpisy()).toEqual([expect.objectContaining({ action: 'admin.flag.toggled', tenantId: PODPIETA })]);
+  it('gdy po zgubionej odpowiedzi pada też odczyt, ekran nie obiecuje, że nic się nie zmieniło', async () => {
+    zgubOdpowiedz = 'flaga';
+    poUpsercie = () => (db.failures['tenant_feature_flags:select'] = AWARIA);
+    expect(await przelaczModulAction(BIURO, PODPIETA, false, false)).toEqual({ success: false, error: expect.stringMatching(/nie wiemy, czy/i) });
   });
 });
 
@@ -355,12 +359,15 @@ describe('lista firm na stronie biura', () => {
   it('pokazuje nazwę, NIP, rodzaj, dzień powiązania i stan modułu, tylko firm tego biura', async () => {
     powiazania().push(powiazanie(33, BIURO, SPOLKA, 'spolka'), powiazanie(34, BIURO, NOWA, 'dzialalnosc'));
     const wiersz = await wierszFirmy('Firma Podpięta');
-    for (const tekst of ['4444444444', 'Działalność', '1.12.2026', 'włączony']) expect(wiersz).toContain(tekst);
-    expect(wiersz).not.toContain('Włącz moduł');
-    expect(await wierszFirmy('Pracownia Testowa')).toContain('Włącz moduł');
+    for (const tekst of ['4444444444', 'Działalność', '1.12.2026', 'włączony: biuro widzi składki policzone przez FaktWay', 'Licz składki w FaktWay']) {
+      expect(wiersz).toContain(tekst);
+    }
+    const bezModulu = await wierszFirmy('Pracownia Testowa');
+    expect(bezModulu).toContain('wyłączony: biuro wpisuje kwoty samo');
+    expect(bezModulu).toContain('Licz składki w FaktWay');
     const spolka = await wierszFirmy('Spółka Testowa');
     expect(spolka).toContain('nie dotyczy spółki');
-    expect(spolka).not.toContain('Włącz moduł');
+    expect(spolka).not.toContain('Licz składki w FaktWay');
     expect(await strona()).not.toContain('Firma Zajęta');
   });
 
@@ -386,22 +393,24 @@ describe('lista firm na stronie biura', () => {
     vi.useFakeTimers({ now: new Date('2026-12-24T12:00:00Z'), toFake: ['Date'] });
     try {
       const html = await strona();
-      expect(html).toContain('klient przestaje widzieć kwotę VAT');
-      // Ekran VAT i plik zostają (Z-018 ich nie zmienia), a włączony moduł dopiero je otwiera.
-      expect(html).toContain('rozliczenie VAT z kwotą i plikiem JPK_V7M');
+      // Prawda przy włączonym i przy wyłączonym module: strona VAT zostaje tylko przy włączonym (Z-018 jej nie zmienia).
+      expect(html.replace(/\s+/g, ' ')).toContain('Kwoty VAT nie widzi na „Ten miesiąc” i „Odłóż na podatek”, a przy włączonym module składek dalej widzi ją na stronie VAT.');
+      expect(html).toContain('Podpięcie nie włącza ani nie wyłącza modułu składek');
       expect(html).toContain('od miesiąca: listopad 2026');
       expect(html).toContain('Odpięcie nie wyłącza modułu');
-      expect(html).toContain('href="/admin/flags?q=4444444444"');
+      expect(html).toContain('href="/admin/flags"');
     } finally {
       vi.useRealTimers();
     }
   });
 
   it('firma usunięta jest oznaczona, a biuro demo ma samą listę bez formularza i przycisków', async () => {
-    powiazania().push(powiazanie(33, BIURO, USUNIETA, 'spolka'), powiazanie(34, DEMO, SPOLKA, 'spolka'));
-    expect(await wierszFirmy('Firma Usunięta')).toContain('firma usunięta');
+    powiazania().push(powiazanie(33, BIURO, USUNIETA, 'dzialalnosc'), powiazanie(34, DEMO, NOWA, 'dzialalnosc'));
+    const usunieta = await wierszFirmy('Firma Usunięta');
+    expect(usunieta).toContain('firma usunięta');
+    expect(usunieta).not.toContain('Licz składki w FaktWay');
     const demo = await strona(DEMO);
-    expect(demo).toContain('Spółka Testowa');
+    expect(demo).toContain('Pracownia Testowa');
     expect(demo).not.toContain('<button');
     expect(demo).not.toContain('<form');
   });
@@ -416,7 +425,7 @@ it.each([
   ['wyszukanie', () => szukajFirmyAction(BIURO, NIP_PODWOJNY)],
   ['podpięcie', () => podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')],
   ['odpięcie', () => odepnijFirmeAction(BIURO, PODPIETA)],
-  ['włączenie modułu', () => wlaczModulAction(BIURO, PODPIETA)],
+  ['przełączenie modułu', () => przelaczModulAction(BIURO, PODPIETA, false, true)],
 ])('bez uprawnień operatora: %s kończy się przed otwarciem bazy', async (_opis, wywolaj) => {
   const brak = new Error('test-brak-uprawnien');
   m.guard.mockRejectedValue(brak);
