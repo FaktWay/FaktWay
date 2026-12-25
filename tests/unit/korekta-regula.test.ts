@@ -106,7 +106,7 @@ describe('pozycje korekty z koperty', () => {
 
 describe('korekty firmy', () => {
   const kor = (id: string, z: Partial<KorektaFirmy> = {}): KorektaFirmy => ({
-    ...dane({ id, numer: id, kwoty: kwoty(-500_000), przyczyna: 'bledny_nip' }), przyjeta: '', zPliku: [], dniNieznanej: [], sporna: false, dzien: '2027-02-10', bezOceny: false,
+    ...dane({ id, numer: id, kwoty: kwoty(-500_000), przyczyna: 'bledny_nip' }), przyjeta: '', zPliku: [], dniNieznanej: [], dzien: '2027-02-10', bezOceny: false,
     pierwotna: { ...PIERWOTNA, id: 'fv-1', numerKsef: 'N-1', nip: '1', stawki: '' }, ...z,
   });
   const nowa: NowaFaktura = { id: 'n', numer: 'FV/2', dataWystawienia: '2027-02-10', sprzedaz: '2027-01-15', kwoty: kwoty(500_000), waluta: 'PLN', nip: '2', zwykla: true, stawki: '' };

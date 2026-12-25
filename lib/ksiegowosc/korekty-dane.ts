@@ -78,8 +78,6 @@ export interface KorektaFirmy {
   dniNieznanej: readonly string[];
   /** Dzień przychodu, gdy nic go nie zatrzymuje (`dzienPrzychodu` z okresem). */
   dzien: string;
-  /** Odpowiedź podaje inną przyczynę niż korekta: ma brak, więc nie wiadomo, kiedy ją ujęto. Pytanie zostaje. */
-  sporna: boolean;
   /** Import bez pewnego dnia, kwoty albo rodzaju z pliku. */
   niepewna: boolean;
   /** Korekta ma własne zasady (zaliczka) albo nieznane środowisko KSeF: liczy się tylko jako wcześniejsza. */
@@ -182,14 +180,14 @@ export async function ocenyKorekt(
   };
   /** Dzień, w którym korektę ujęto w przychodzie; `null`: jeszcze nie wiadomo. */
   const dzienUjecia = (k: KorektaFirmy): string | 'poza' | null => {
-    if (k.bezOceny || k.niepewna || k.sporna) return null;
+    if (k.bezOceny || k.niepewna) return null;
     const w = ocen(k).wynik;
     return w === null ? k.dzien : w.stan === 'dzien' ? w.dzien : w.stan === 'poza' ? 'poza' : null;
   };
 
   for (const k of oceniane) {
     const { wynik: w } = ocen(k);
-    if (w?.stan === 'poza' && !k.sporna) wynik.noweBezPrzychodu.set(nowePo.get(k.id)![0].id, w.powod);
+    if (w?.stan === 'poza') wynik.noweBezPrzychodu.set(nowePo.get(k.id)![0].id, w.powod);
   }
   return wynik;
 }
