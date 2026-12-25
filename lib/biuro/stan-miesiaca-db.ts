@@ -9,7 +9,7 @@
  * Zapisują tylko `biuro_oznacz_dokumenty(p_tenant, p_miesiac, p_komplet)`,
  * `biuro_sprawdz_wyjatek(p_tenant, p_miesiac, p_klucz)` i
  * `biuro_cofnij_wyjatek(p_tenant, p_miesiac, p_klucze)` (00292): bez wyniku, odmowa to
- * błąd 42501 (`insufficient_role`), a cofnięcie po zatwierdzeniu to `month_approved` albo `income_approved`.
+ * błąd 42501 (`insufficient_role`), a cofnięcie po zatwierdzeniu to `month_approved`.
  *
  * Listę dokumentów z chwili zatwierdzenia zapisuje `biuro_zatwierdz_miesiac_z_dokumentami` (00287, Z-149).
  *

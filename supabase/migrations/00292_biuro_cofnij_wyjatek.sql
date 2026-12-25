@@ -67,7 +67,7 @@ BEGIN
         WHERE bm.tenant_id = p_tenant AND bm.zatwierdzono_o IS NOT NULL
           AND date_trunc('year', bm.miesiac) = date_trunc('year', p_miesiac)
      ) THEN
-    RAISE EXCEPTION 'income_approved' USING ERRCODE = 'P0001';
+    RAISE EXCEPTION 'month_approved' USING ERRCODE = 'P0001';
   END IF;
 
   UPDATE public.biuro_miesiace AS bm
@@ -84,7 +84,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[]) IS
-  '00292: zdejmuje klucze sprawdzonej pozycji, dopóki miesiąc nie jest zatwierdzony (month_approved), a przychód od stycznia, dopóki żaden miesiąc roku nie jest (income_approved); tylko pracownik biura z aktywnym membership w firmie.';
+  '00292: zdejmuje klucze sprawdzonej pozycji, dopóki miesiąc nie jest zatwierdzony, a przychód od stycznia, dopóki żaden miesiąc roku nie jest (month_approved); tylko pracownik biura z aktywnym membership w firmie.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[]) FROM PUBLIC, anon, authenticated, service_role;

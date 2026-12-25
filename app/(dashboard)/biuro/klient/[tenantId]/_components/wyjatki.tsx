@@ -107,7 +107,7 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, sprawdzone, bledy, 
           <ul aria-label="Sprawdzone" className="bg-card mt-2 divide-y border">
             {obejrzane.map((w) => (
               <Pozycja key={w.klucz} {...wspolne} w={w}>
-                {zatwierdzony ? null : <Guzik tekst="Cofnij" w={w} zapisywany={zapisywane.includes(w.klucz)} onClick={() => void cofnij(w)} />}
+                {zatwierdzony || ('bezCofania' in w && w.bezCofania) ? null : <Guzik tekst="Cofnij" w={w} zapisywany={zapisywane.includes(w.klucz)} onClick={() => void cofnij(w)} />}
               </Pozycja>
             ))}
           </ul>

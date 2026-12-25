@@ -468,7 +468,7 @@ describe('„Sprawdzone” i „Cofnij” (Z-147)', () => {
     expect(sprawdzone()).toHaveLength(1);
     expect(przycisk('Cofnij')).toBeNull();
     expect(await cofnijWyjatekAction({ tenantId: T, miesiac: '2026-11', klucze: [KLUCZ] })).toEqual({
-      success: false, error: 'Miesiąc jest już zatwierdzony, więc sprawdzenia nie można cofnąć. Odśwież stronę.',
+      success: false, error: 'Kwoty, które od tego zależą, są już zatwierdzone, więc sprawdzenia nie można cofnąć. Odśwież stronę.',
     });
     expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
     expect(miesiac.sprawdzone_wyjatki).toEqual([KLUCZ]);
@@ -505,13 +505,14 @@ describe('„Sprawdzone” i „Cofnij” (Z-147)', () => {
     expect(wyjatkiNaEkranie()).toHaveLength(0);
     await kliknij(przycisk('Cofnij', czesc()!));
     expect((m.zapisz.mock.calls[0]![1] as Row).p_klucze).toEqual([klucz]);
-    // Inny miesiąc roku jest już zatwierdzony (00292): pozycja zostaje, a komunikat mówi, co zrobić.
-    await otworz(u('2026-11-01'));
-    vi.setSystemTime(Date.now() + 1_000);
-    m.zapisz.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'income_approved' } });
-    await kliknij(przycisk('Cofnij', czesc()!));
-    expect(m.blad).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/działa w całym roku, więc nie można go cofnąć\..*wpisz przy składce zdrowotnej kwotę ze swojego programu\.$/));
-    expect(sprawdzone()).toHaveLength(1);
+    // Zatwierdzony inny miesiąc tego roku opiera się na potwierdzeniu: pozycja zostaje, przycisku nie ma. Zatwierdzony rok wcześniej nie przeszkadza.
+    for (const [zatwierdzony, jest] of [['2026-10-01', false], ['2025-12-01', true]] as const) {
+      const { tabele } = u('2026-11-01');
+      tabele!.biuro_miesiace!.push(wiersz({ id: id(902), miesiac: zatwierdzony, zatwierdzono_o: '2026-12-05T10:00:00Z' }));
+      await otworz({ tabele });
+      expect(tytuly(sprawdzone())).toEqual(['Przychód od stycznia']);
+      expect(przycisk('Cofnij') !== null, zatwierdzony).toBe(jest);
+    }
     await otworz(u('2026-12-01'));
     expect(czesc()).toBeNull();
   });

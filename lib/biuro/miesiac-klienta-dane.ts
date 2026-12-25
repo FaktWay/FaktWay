@@ -845,13 +845,14 @@ async function czytajPrzychodOdStycznia(client: SupabaseClient, tenantId: string
     // Bez filtra po biurze: jego identyfikator jest w kluczu, a `biuro_id` wiersza zmienia się przy przejęciu firmy.
     const { data, error } = await client
       .from('biuro_miesiace')
-      .select('sprawdzone_wyjatki')
+      .select('sprawdzone_wyjatki, zatwierdzono_o')
       .eq('tenant_id', tenantId)
       .gte('miesiac', `${stan.rok}-01-01`)
       .lte('miesiac', `${stan.rok}-12-01`);
     if (error) throw new Error(error.message);
-    const potwierdzony = (data as Pick<BiuroMiesiacRow, 'sprawdzone_wyjatki'>[]).some((w) => w.sprawdzone_wyjatki.includes(stan.klucz));
-    return potwierdzony ? ({ stan: 'znany', potwierdzony: stan } as const) : stan;
+    const wiersze = data as Pick<BiuroMiesiacRow, 'sprawdzone_wyjatki' | 'zatwierdzono_o'>[];
+    const potwierdzony = wiersze.some((w) => w.sprawdzone_wyjatki.includes(stan.klucz));
+    return potwierdzony ? ({ stan: 'znany', potwierdzony: stan, rokZatwierdzony: wiersze.some((w) => w.zatwierdzono_o !== null) } as const) : stan;
   });
   return odczyt.ok ? odczyt.dane : { stan: 'nieodczytany' };
 }

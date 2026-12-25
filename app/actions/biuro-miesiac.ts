@@ -73,9 +73,7 @@ const cofniecieSchema = z.object({
   klucze: z.array(z.string().max(200)).min(1).max(50),
 });
 
-const PO_ZATWIERDZENIU = 'Miesiąc jest już zatwierdzony, więc sprawdzenia nie można cofnąć. Odśwież stronę.';
-const PRZYCHOD_ZATWIERDZONY =
-  'W tym roku jest już zatwierdzony miesiąc, a potwierdzenie przychodu działa w całym roku, więc nie można go cofnąć. Jeśli w FaktWay nie ma całego przychodu, wpisz przy składce zdrowotnej kwotę ze swojego programu.';
+const PO_ZATWIERDZENIU = 'Kwoty, które od tego zależą, są już zatwierdzone, więc sprawdzenia nie można cofnąć. Odśwież stronę.';
 
 /** „Cofnij” przy sprawdzonej pozycji (Z-147): pozycja wraca na listę i znowu wstrzymuje zatwierdzenie. Ponowienie nic nie zmienia. */
 export async function cofnijWyjatekAction(wejscie: z.input<typeof cofniecieSchema>): Promise<WynikSprawdzenia> {
@@ -84,8 +82,7 @@ export async function cofnijWyjatekAction(wejscie: z.input<typeof cofniecieSchem
   const { tenantId, miesiac, klucze } = dane.data;
   return zapiszJakoBiuro('cofnięcie sprawdzenia', tenantId, async (client) => {
     const { error } = await client.rpc('biuro_cofnij_wyjatek', { p_tenant: tenantId, p_miesiac: `${miesiac}-01`, p_klucze: klucze });
-    if (error?.message === 'month_approved') return { ok: false, powod: 'zatwierdzony', zdanie: PO_ZATWIERDZENIU };
-    if (error?.message === 'income_approved') return { ok: false, powod: 'zatwierdzony', zdanie: PRZYCHOD_ZATWIERDZONY };
+    if (error?.message === 'month_approved') return { ok: false, powod: 'zatwierdzony' };
     return error ? odmowa('cofnięcie sprawdzenia', error) : { ok: true };
   });
 }
@@ -98,7 +95,7 @@ const kwotaSchema = skladkaSchema.extend({ kwota: z.string().max(40) });
  * Wspólne dla kwoty z programu biura (Z-103, 00271), aut klienta (Z-137, 00290) i cofnięcia sprawdzenia (Z-147, 00292). O dostępie do firmy decyduje baza,
  * która pisze też dziennik, bez składek i bez nazw. Klucz cofniętej pozycji ma w sobie kwotę dokumentu, jak przy „Sprawdzone” (00244). Ponowienie nic nie zmienia.
  */
-async function zapiszJakoBiuro(co: string, tenantId: string, zapis: (client: SupabaseClient) => Promise<{ ok: true } | Odmowa | { ok: false; powod: 'zatwierdzony'; zdanie: string }>): Promise<WynikSprawdzenia> {
+async function zapiszJakoBiuro(co: string, tenantId: string, zapis: (client: SupabaseClient) => Promise<{ ok: true } | Odmowa | { ok: false; powod: 'zatwierdzony' }>): Promise<WynikSprawdzenia> {
   try {
     const { supabase } = await requireVerifiedUser();
     if (!(await maDostepDoBiura())) return { success: false, error: 'Panel biura jest niedostępny. Odśwież stronę.' };
@@ -106,7 +103,7 @@ async function zapiszJakoBiuro(co: string, tenantId: string, zapis: (client: Sup
     if (!wynik.ok && wynik.powod === 'zatwierdzony') {
       // Ktoś zatwierdził miesiąc po otwarciu strony: odświeżenie zabiera przycisk.
       revalidatePath(`/biuro/klient/${tenantId}`);
-      return { success: false, error: wynik.zdanie };
+      return { success: false, error: PO_ZATWIERDZENIU };
     }
     if (!wynik.ok) return { success: false, error: wynik.powod === 'brak_dostepu' ? BRAK_DOSTEPU : BLAD_ZAPISU };
   } catch (e) {

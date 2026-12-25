@@ -711,7 +711,7 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       const przychod = `przychod-od-stycznia:2026:2026-10:${BIURO_A}`;
       const zatwierdzony = (miesiac: string) => ({ biuro_id: BIURO_A, tenant_id: A1, miesiac, sprawdzone_wyjatki: [], zatwierdzono_o: '2026-12-10T10:00:00Z' });
       await zapisz('biuro_miesiace', [{ biuro_id: BIURO_A, tenant_id: A1, miesiac: '2026-10-01', sprawdzone_wyjatki: ['k', przychod] }, zatwierdzony(MIESIAC), zatwierdzony('2025-12-01')]);
-      expect((await cofnij(c, A1, [przychod, 'k'], '2026-10-01')).error).toMatchObject({ code: 'P0001', message: 'income_approved' });
+      expect((await cofnij(c, A1, [przychod, 'k'], '2026-10-01')).error).toMatchObject({ code: 'P0001', message: 'month_approved' });
       const pazdziernik = async () => (await zapisane()).find((w) => w.miesiac === '2026-10-01')!.sprawdzone_wyjatki;
       expect(await pazdziernik()).toEqual(['k', przychod]);
       expect((await cofnij(c, A1, ['k'], '2026-10-01')).error).toBeNull();
@@ -719,6 +719,20 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       expect((await admin.from('biuro_miesiace').delete().eq('tenant_id', A1).eq('miesiac', MIESIAC)).error).toBeNull();
       expect((await cofnij(c, A1, [przychod], '2026-10-01')).error).toBeNull();
       expect(await pazdziernik()).toEqual([]);
+    });
+
+    it('zaliczkę i koszt blokuje tylko zatwierdzenie ich miesiąca, a inny zatwierdzony miesiąc tego roku nie', async () => {
+      const c = await zaloguj('pracownik-a');
+      const klucze = [`zaliczka:${uuid(50)}:4000000:${BIURO_A}`, `koszt:${uuid(51)}:12300`];
+      await zapisz('biuro_miesiace', [
+        { biuro_id: BIURO_A, tenant_id: A1, miesiac: '2026-10-01', sprawdzone_wyjatki: klucze, zatwierdzono_o: '2026-11-10T10:00:00Z' },
+        { biuro_id: BIURO_A, tenant_id: A1, miesiac: MIESIAC, sprawdzone_wyjatki: klucze },
+      ]);
+      for (const klucz of klucze) {
+        expect((await cofnij(c, A1, [klucz], '2026-10-01')).error, klucz).toMatchObject({ code: 'P0001', message: 'month_approved' });
+        expect((await cofnij(c, A1, [klucz])).error, klucz).toBeNull();
+      }
+      expect((await zapisane()).map((w) => w.sprawdzone_wyjatki)).toEqual([klucze, []]);
     });
 
     it('klient, osoba spoza biura, firma bez membership i firma innego biura: odmowa bez zmiany', async () => {

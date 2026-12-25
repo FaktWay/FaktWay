@@ -25,10 +25,11 @@ import { groszeZBazy } from '@/lib/import/bank/ekran';
  * W zatwierdzonym miesiącu działa jak przycisk: koszt, który doszedł po zatwierdzeniu, też trzeba obejrzeć.
  */
 export async function oznaczOpisanyKoszt(
-  supabase: unknown,
+  { supabase, userId }: { supabase: unknown; /** Bez osoby z sesji nie ma kogo sprawdzić w biurze. */ userId: string | null },
   tenantId: string,
   koszt: { id: string; dataWystawienia: string; brutto: unknown },
 ): Promise<void> {
+  if (!userId) return;
   try {
     if (!(await dostepDoBiura(supabase as Parameters<typeof dostepDoBiura>[0]))) return;
     const { error } = await (supabase as SupabaseClient).rpc('biuro_sprawdz_wyjatek', {

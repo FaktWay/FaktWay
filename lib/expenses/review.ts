@@ -543,7 +543,7 @@ export async function reviewExpense(
   if (patch.is_reviewed === true) {
     await closeReviewCard(tenantId, expenseId);
     // Tylko opis nieopisanego kosztu (Z-147): poprawka opisanego nie zastępuje kliknięcia „Sprawdzone” przy nietypowej kwocie.
-    if (existing.is_reviewed === false) await oznaczOpisanyKoszt(supabase, tenantId, {
+    if (existing.is_reviewed === false) await oznaczOpisanyKoszt({ supabase, userId }, tenantId, {
       id: expenseId,
       dataWystawienia: updates.issue_date ?? existing.issue_date,
       brutto: updates.gross_amount ?? existing.gross_amount,

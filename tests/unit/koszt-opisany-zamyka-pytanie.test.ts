@@ -26,6 +26,7 @@ vi.mock('@/lib/supabase/auth-context', async (oryginal) => ({
   requireUserAndActiveOrg: async () => ({ supabase: m.klient, user: { id: 'u-1' }, tenantId: FIRMA, role: 'owner' }),
 }));
 
+import { oznaczOpisanyKoszt } from '@/lib/biuro/opisany-koszt';
 import { reviewExpenseAction } from '@/app/actions/expenses';
 import { reviewExpenseFromMobile } from '@/lib/api/mobile/wydatki';
 import { buildExpenseReviewProposal } from '@/lib/flo/functions/expense-review';
@@ -162,6 +163,14 @@ describe.each(DROGI)('koszt opisany: %s', (_nazwa, opisz) => {
     expect(tabele.expenses![0]!.is_reviewed).toBe(opisany);
     expect(stanKart()).toEqual([stan]);
   });
+});
+
+it('bez osoby z sesji oznaczenie kończy się od razu, bez pytania bazy i bez wpisu w Sentry (Z-147)', async () => {
+  m.panelBiura = true;
+  const rpc = vi.fn();
+  await oznaczOpisanyKoszt({ supabase: { rpc }, userId: null }, FIRMA, { id: KOSZT, dataWystawienia: '2026-11-10', brutto: 123 });
+  expect(rpc).not.toHaveBeenCalled();
+  expect(m.sentry).not.toHaveBeenCalled();
 });
 
 describe('opisanie kosztu nie rusza innych kart', () => {
