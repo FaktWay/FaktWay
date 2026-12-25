@@ -531,6 +531,7 @@ export async function reviewExpense(
       .maybeSingle();
 
     // Strona pokazuje treść błędu bazy jak dotąd; telefon dostaje z `reason` własne zdanie.
+    if (error?.hint === 'koszt_powyzej_progu') return refuse('refused', error.message); // 00289, zdanie dla klienta
     if (error) return refuse('write_failed', error.message);
     if (!updated) {
       return refuse('not_found', MISSING);

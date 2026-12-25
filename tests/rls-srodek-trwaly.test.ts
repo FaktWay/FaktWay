@@ -244,6 +244,8 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
         [{ ...uslugi, issue_date: '2026-12-31' }, { issue_date: '2027-01-02' }],
         [{ ...uslugi, is_deductible: false }, { is_deductible: true }],
         [{ gross_amount: 9_999 }, uslugi],
+        [{}, { ...uslugi, categorization_method: null }],
+        [{}, { kpir_column: 'col_10', categorization_method: 'learned' }],
       ]) expect(await klienta(pola!, zmiana!)).toContain('zmienia biuro rachunkowe,');
       for (const [pola, zmiana] of [
         [{}, { notes: 'x', is_reviewed: true }], [uslugi, { notes: 'x' }], [uslugi, { is_deductible: false }], [maly, uslugi], [{ issue_date: '2026-12-31' }, uslugi],

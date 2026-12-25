@@ -352,15 +352,16 @@ type KosztPrzyZapisie = KosztDoProgu & { is_deductible: boolean };
  * Kategoria wybrana przez człowieka zwalnia koszt z pytania, więc kategorię i kwoty kosztu powyżej progu zmienia tylko osoba,
  * która o nim decyduje. Oddaje zdanie odmowy albo `null`. Tę samą regułę ma baza (`guard_fixed_asset_expense`, 00289), ale
  * koszt z KSeF zapisuje się kluczem serwera, więc baza nie widzi, kto go zmienia. Kategoria od automatu nikogo nie zwalnia,
- * a koszt poza KPiR sprawdza dopiero jego włączenie. Nieudany odczyt odmawia.
+ * a koszt poza KPiR sprawdza dopiero jego włączenie. Nieudany odczyt odmawia. Przełącznik funkcji tej reguły nie dotyczy, tak
+ * jak w bazie: kategoria zmieniona przed włączeniem zwalniałaby koszt także po nim.
  */
 export async function odmowaZmianyKosztu(baza: unknown, tenantId: string, przed: KosztPrzyZapisie, po: KosztPrzyZapisie): Promise<string | null> {
-  if (!SRODKI_TRWALE_WLACZONE || !po.is_deductible || po.categorization_method !== 'manual' || po.issue_date < OD_DNIA || !kwotaPonadProg(po)) return null;
+  if (!po.is_deductible || isAutoCategorized(po.categorization_method) || po.issue_date < OD_DNIA || !kwotaPonadProg(po)) return null;
   if (POLA_KOSZTU.every((p) => po[p] === przed[p])) return null;
   try {
     if (!['skala', 'liniowy'].includes(wersjaNa(await wersjeFirmy(baza as SupabaseClient, tenantId), po.issue_date)?.forma ?? '')) return null;
     const { ma_biuro, moze } = await czytajPrawo(baza, po.id);
-    return moze ? null : `Kategorię i kwoty kosztu powyżej 10 000 zł zmienia ${ma_biuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}, bo od nich zależy, czy to środek trwały.`;
+    return moze ? null : `Kategorię i kwoty kosztu powyżej 10 000 zł zmienia ${ma_biuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}, bo od nich może zależeć, czy to środek trwały.`;
   } catch (e) {
     console.error('[koszty] prawo do zmiany kosztu:', e instanceof Error ? e.message : e);
     return 'Nie udało się sprawdzić, kto zmienia koszt powyżej 10 000 zł. Spróbuj ponownie za chwilę.';

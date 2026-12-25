@@ -11,7 +11,8 @@
 -- 2. Zmiana. Kategoria wybrana przez człowieka zwalnia koszt z pytania, więc w firmie na skali albo podatku liniowym
 --    kategorię i kwoty kosztu powyżej 10 000 zł z 2027 r. zmienia tylko osoba, która o nim decyduje (00268). Reguła jest
 --    celowo szersza niż w programie: który koszt naprawdę czeka, zależy też od VAT, pozycji i kategorii.
--- Poprzednie wydanie działa: osoba z prawem do decyzji zapisuje jak dotąd, a pozostałym strona pokazuje zdanie z wyzwalacza.
+-- Poprzednie wydanie działa: osoba z prawem do decyzji zapisuje jak dotąd, a pozostałym strona pokazuje zdanie z wyzwalacza
+-- (telefon w tym wydaniu mówi tylko, że się nie udało).
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE OR REPLACE FUNCTION public.pojazd_z_ue_przed_usunieciem_kosztu()
@@ -86,9 +87,10 @@ DECLARE
 BEGIN
   IF current_user NOT IN ('authenticated', 'anon') THEN RETURN NEW; END IF;
 
-  -- Kategoria od automatu nikogo nie zwalnia, a koszt poza KPiR w nim nie jest: sprawdzi go włączenie do KPiR.
+  -- Kategoria od automatu nikogo nie zwalnia (te same metody co AUTO_METHODS w lib/categorization/methods.ts), a pusta metoda i reguła
+  -- firmy („learned”) mogą, więc sprawdzamy je jak ręczną. Kosztu poza KPiR nie ma w nim: sprawdzi go włączenie do KPiR.
   -- Do progu większa z kwot, bo netto, VAT i brutto da się wpisać niezgodnie.
-  IF NEW.is_deductible IS NOT TRUE OR NEW.categorization_method IS DISTINCT FROM 'manual'
+  IF NEW.is_deductible IS NOT TRUE OR COALESCE(NEW.categorization_method::text, '') IN ('rule_nip', 'rule_keyword', 'rule_global_nip', 'rule_global_keyword', 'ml_heuristic', 'ai_claude')
      OR NEW.issue_date < DATE '2027-01-01'
      OR GREATEST(NEW.gross_amount, NEW.net_amount + COALESCE(NEW.vat_amount, 0)) <= 10000
      OR ROW(NEW.category_label, NEW.kpir_column, NEW.categorization_method, NEW.is_deductible, NEW.net_amount, NEW.vat_amount, NEW.gross_amount,
@@ -111,7 +113,7 @@ BEGIN
   IF v_prawo.moze IS NOT TRUE THEN
     RAISE EXCEPTION '%', 'Kategorię i kwoty kosztu powyżej 10 000 zł zmienia '
       || CASE WHEN v_prawo.ma_biuro IS FALSE THEN 'właściciel albo administrator firmy' ELSE 'biuro rachunkowe' END
-      || ', bo od nich zależy, czy to środek trwały.'
+      || ', bo od nich może zależeć, czy to środek trwały.'
       USING ERRCODE = '42501', HINT = 'koszt_powyzej_progu';
   END IF;
   RETURN NEW;

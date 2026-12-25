@@ -11,7 +11,6 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  */
 const m = vi.hoisted(() => ({ prawo: {} as { ma_biuro: boolean; moze: boolean } | null, zapis: vi.fn(), regula: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
-vi.mock('@/lib/expenses/srodek-trwaly', async (orig) => ({ ...(await orig<object>()), SRODKI_TRWALE_WLACZONE: true }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: true }) }));
 vi.mock('@/lib/categorization', async (orig) => ({ ...(await orig<object>()), learnFromCorrection: m.regula }));
 vi.mock('@/lib/supabase/admin', () => ({
@@ -21,7 +20,9 @@ vi.mock('@/lib/supabase/admin', () => ({
   }),
 }));
 
+import { isAutoCategorized } from '@/lib/categorization/methods';
 import { reviewExpense, type ExpenseReviewContext } from '@/lib/expenses/review';
+import { Constants } from '@/types/database';
 
 const FIRMA = 'firma-a';
 const [KLIENT, BIURO, WLASCICIEL, PRACOWNIK] = [{ ma_biuro: true, moze: false }, { ma_biuro: true, moze: true }, { ma_biuro: false, moze: true }, { ma_biuro: false, moze: false }];
@@ -68,7 +69,7 @@ beforeEach(() => {
   };
 });
 
-const odmowa = (kto: string) => ({ success: false, reason: 'refused', error: `Kategorię i kwoty kosztu powyżej 10 000 zł zmienia ${kto}, bo od nich zależy, czy to środek trwały.` });
+const odmowa = (kto: string) => ({ success: false, reason: 'refused', error: `Kategorię i kwoty kosztu powyżej 10 000 zł zmienia ${kto}, bo od nich może zależeć, czy to środek trwały.` });
 
 it('klient firmy z biurem i pracownik firmy bez biura nie zmienią kategorii kosztu powyżej progu', async () => {
   for (const [prawo, kto] of [[KLIENT, 'biuro rachunkowe'], [PRACOWNIK, 'właściciel albo administrator firmy']] as const) {
@@ -128,6 +129,20 @@ it('ryczałt i firma bez formy opodatkowania bez zmian, a nieudany odczyt prawa 
   tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'liniowy' }];
   m.prawo = null;
   expect(await opisz(USLUGI)).toMatchObject({ success: false, reason: 'refused', error: expect.stringContaining('Spróbuj ponownie') });
+});
+
+it('odmowa z bazy (inna droga niż sprawdzenie w programie) to też „refused”, więc telefon pokazuje jej zdanie', async () => {
+  Object.assign(tabele.expenses![0]!, PARAGON);
+  const [dobra, zdanie] = [sesja() as unknown as { from(t: string): Row }, 'Zdanie z wyzwalacza.'];
+  const zapis = { eq: () => zapis, select: () => zapis, maybeSingle: async () => ({ data: null, error: { code: '42501', message: zdanie, hint: 'koszt_powyzej_progu' } }) };
+  const supabase = { ...dobra, from: (t: string) => ({ ...dobra.from(t), update: () => zapis }) } as unknown as ExpenseReviewContext['supabase'];
+  expect(await reviewExpense({ supabase, userId: 'u1', tenantId: FIRMA }, 'k1', { notes: 'x' })).toEqual({ success: false, reason: 'refused', error: zdanie });
+});
+
+it('baza pomija te same metody automatu co program', () => {
+  const sql = readFileSync('supabase/migrations/00289_srodek_trwaly_ochrona_decyzji.sql', 'utf8');
+  const lista = /categorization_method::text, ''\) IN \(([^)]+)\)/.exec(sql)![1]!.match(/\w+/g)!;
+  expect(lista.sort()).toEqual(Constants.public.Enums.categorization_method.filter((x) => isAutoCategorized(x)).sort());
 });
 
 it('00289 zmienia w wyzwalaczu usunięcia z 00282 tylko jeden warunek', () => {
