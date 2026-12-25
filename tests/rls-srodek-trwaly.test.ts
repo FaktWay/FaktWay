@@ -229,7 +229,7 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
       if (error) throw error;
       return zmianaKategoriiOmijaDecyzje(u, firma, data as KosztDoProgu, { category_label: 'Usługi obce', kpir_column: 'col_13' });
     };
-    for (const firma of [KLIENT, SAMA]) await zapisz('tax_profiles', { tenant_id: firma, valid_from: '2026-01-01', forma: 'skala' });
+    for (const firma of [KLIENT, SAMA]) await zapisz('tax_profiles', { tenant_id: firma, valid_from: '2026-01-01', forma: 'skala', zus_etap: 'pelny' });
     try {
       for (const osoba of ['wlasciciel', 'pracownik'] as const) expect(await odmowa(osoba, KLIENT)).toContain('zmienia biuro rachunkowe.');
       expect(await odmowa('biuro_a', KLIENT)).toBeNull();
