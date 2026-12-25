@@ -41,14 +41,14 @@ powiązań. JPK też ich odmawia z numerem dokumentu.
 | `OkresFa` (`P_6_Od`, `P_6_Do`) | `P_6_Do` (data zakończenia) | `period` | jak wyżej |
 | bez `P_6`, ta sama `P_6A` na każdej pozycji | ta data | `lines` | jak wyżej |
 | bez daty sprzedaży | NULL (sprzedaż = data wystawienia) | — | bez `P_6` |
-| kilka dat: `P_6`/`P_6_Do` i `P_6A` różne, `P_6A` poza `OkresFa`, część pozycji bez `P_6A` | `P_6` / `P_6_Do` albo NULL | `lines`, `unclear`, `allRead` (wszystkie daty odczytane) | **odmawia** z numerem (JPK ma jedną datę sprzedaży dokumentu) |
+| kilka dat: `P_6`/`P_6_Do` i `P_6A` różne, `P_6A` poza `OkresFa`, część pozycji bez `P_6A` | `P_6` / `P_6_Do` albo NULL | `lines`, `unclear`, `onlySeveralDays` (wszystkie daty odczytane, faktura w złotych) | **odmawia** z numerem (JPK ma jedną datę sprzedaży dokumentu) |
 | data nieczytelna (np. `2026-02-30`) | NULL | `unclear` | **odmawia** z numerem |
 | zaliczka, korekta | NULL zawsze (P_6 to tam data zaliczki / stan po korekcie) | jak wyżej | odmawia — rodzaj (C5a) |
 
 Kwota VAT na ekranach to co innego niż plik (Z-131): gdy wszystkie daty pozycji i dzień wystawienia są w jednym
 miesiącu, miesiąc VAT jest pewny, więc strona VAT, „Ten miesiąc” i Pulpit pokazują kwotę. Rozstrzyga to `kilkaDniWMiesiacu`
 w `lib/exports/okres-vat.ts`. Daty z dwóch miesięcy, okres i nieczytelna data dalej zabierają kwotę,
-tak samo zapis bez dowodu, że odczytano wszystkie daty (stary import z treścią uzupełnioną przed `allRead`).
+tak samo faktura w walucie obcej i zapis bez `onlySeveralDays` (import sprzed tego pola).
 
 ## Adnotacje i oznaczenia (C5b)
 

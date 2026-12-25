@@ -172,11 +172,11 @@ describe('C6: okresVatSprzedazy (czysta funkcja)', () => {
     expect(okresVatSprzedazy({ ...niejasna, importedSaleDays: dni, annotations: { cashMethod: true } })).toEqual({ odmowa: 'metoda_kasowa' });
   });
   it.each<[string, Row, string[] | undefined]>([
-    ['kilka dni', { saleDates: { unclear: true, allRead: true, lines: DWA_DNI } }, ['2026-11-03', '2026-11-10']],
-    ['okres', { saleDates: { unclear: true, allRead: true, period: { from: '2026-11-01', to: '2026-11-30' }, lines: [{ ordinal: 1, date: '2026-11-03' }] } }, undefined],
-    ['zły zapis pozycji', { saleDates: { unclear: true, allRead: true, lines: [{ ordinal: 1, date: '2026-11-03' }, { ordinal: 2, date: '3.11.2026' }] } }, undefined],
-    ['pusta pozycja', { saleDates: { unclear: true, allRead: true, lines: [{ ordinal: 1, date: '2026-11-03' }, null] } }, undefined],
-    ['bez dat pozycji', { saleDates: { unclear: true, allRead: true } }, undefined],
+    ['kilka dni', { saleDates: { unclear: true, onlySeveralDays: true, lines: DWA_DNI } }, ['2026-11-03', '2026-11-10']],
+    ['okres', { saleDates: { unclear: true, onlySeveralDays: true, period: { from: '2026-11-01', to: '2026-11-30' }, lines: [{ ordinal: 1, date: '2026-11-03' }] } }, undefined],
+    ['zły zapis pozycji', { saleDates: { unclear: true, onlySeveralDays: true, lines: [{ ordinal: 1, date: '2026-11-03' }, { ordinal: 2, date: '3.11.2026' }] } }, undefined],
+    ['pusta pozycja', { saleDates: { unclear: true, onlySeveralDays: true, lines: [{ ordinal: 1, date: '2026-11-03' }, null] } }, undefined],
+    ['bez dat pozycji', { saleDates: { unclear: true, onlySeveralDays: true } }, undefined],
   ])('Z-131: dni pozycji z zapisu faktury: %s', (_n, fa3, dni) => {
     expect(importedContentFlags('ksef_import', { annotations: {}, ...fa3 }).importedSaleDays).toEqual(dni);
   });

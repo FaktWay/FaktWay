@@ -107,8 +107,8 @@ describe('zapis oryginału faktury otrzymanej', () => {
   });
 
   it.each<[string, PlikFa3, unknown]>([
-    ['pozycje z różnymi dniami', { pozycje: [{ stawka: '23', dzien: '2027-01-28' }, { stawka: '23', dzien: '2027-01-29' }] }, { unclear: true, allRead: true, lines: [{ ordinal: 1, date: '2027-01-28' }, { ordinal: 2, date: '2027-01-29' }] }],
-    ['dzień wspólny i inny dzień pozycji', { dostawa: '<P_6>2027-01-29</P_6>', pozycje: [{ stawka: '23', dzien: '2027-01-28' }] }, { unclear: true, allRead: true, lines: [{ ordinal: 1, date: '2027-01-28' }] }],
+    ['pozycje z różnymi dniami', { pozycje: [{ stawka: '23', dzien: '2027-01-28' }, { stawka: '23', dzien: '2027-01-29' }] }, { unclear: true, onlySeveralDays: true, lines: [{ ordinal: 1, date: '2027-01-28' }, { ordinal: 2, date: '2027-01-29' }] }],
+    ['dzień wspólny i inny dzień pozycji', { dostawa: '<P_6>2027-01-29</P_6>', pozycje: [{ stawka: '23', dzien: '2027-01-28' }] }, { unclear: true, onlySeveralDays: true, lines: [{ ordinal: 1, date: '2027-01-28' }] }],
     ['okres zamiast dnia', { dostawa: '<OkresFa><P_6_Od>2027-01-01</P_6_Od><P_6_Do>2027-01-31</P_6_Do></OkresFa>' }, { unclear: true, period: { from: '2027-01-01', to: '2027-01-31' } }],
     ['nieczytelna data', { dostawa: '<P_6>2027-13-45</P_6>' }, { unclear: true }],
     ['ten sam dzień w każdej pozycji', { pozycje: [{ stawka: '23', dzien: '2027-01-29' }, { stawka: '8', dzien: '2027-01-29' }] }, { day: '2027-01-29', lines: [{ ordinal: 1, date: '2027-01-29' }, { ordinal: 2, date: '2027-01-29' }] }],

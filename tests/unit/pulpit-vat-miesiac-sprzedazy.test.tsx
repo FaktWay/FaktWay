@@ -307,6 +307,21 @@ describe('Z-131: faktura z KSeF z dostawami w kilku dniach', () => {
     expect(bezKwoty(await vatStrony())).toEqual(miesiace);
   });
 
+  it('faktura w euro i zapis sprzed `onlySeveralDays`: kwoty dalej nie ma, na Pulpicie i na stronie VAT', async () => {
+    const euro = zKsef(WYSTAWIONA, DNI, { currency: 'EUR', foreignCurrency: { code: 'EUR', lineRates: [], vatPln: {} } } as unknown as Partial<ParsedInvoice>);
+    faktura('FV/4/11', WYSTAWIONA, null, {
+      ...euro, currency: 'EUR', net_total: 100, vat_total: 23, gross_total: 123,
+      fa3_data: { ...(euro.fa3_data as Row), exchangeRate: { rate: 4.25 }, lines: [{ vatRate: '23', netAmount: 100, vatAmount: 23 }] },
+    });
+    expect([bezKwoty(await vatKarty()), bezKwoty(await vatStrony())]).toEqual([['2026-11'], ['2026-11']]);
+    tables.invoices = [];
+    const dawny = zKsef(WYSTAWIONA, DNI);
+    const { onlySeveralDays, ...saleDates } = (dawny.fa3_data as { saleDates: Row }).saleDates;
+    expect(onlySeveralDays).toBe(true);
+    faktura('FV/5/11', WYSTAWIONA, null, { ...dawny, fa3_data: { ...(dawny.fa3_data as Row), saleDates } });
+    expect([bezKwoty(await vatKarty()), bezKwoty(await vatStrony())]).toEqual([['2026-11'], ['2026-11']]);
+  });
+
   it('metoda kasowa i korekta z kilkoma dniami dostaw: jak dotąd', async () => {
     const zMetoda = zKsef(WYSTAWIONA, DNI);
     faktura('FV/3/11', WYSTAWIONA, null, { ...zMetoda, fa3_data: { ...(zMetoda.fa3_data as Row), annotations: { cashMethod: 1 } } });

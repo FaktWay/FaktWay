@@ -106,7 +106,7 @@ export interface JpkInvoice {
   importedAnnotationProblems?: string[];
   /** C5b: pozycje z różnymi datami sprzedaży (P_6A) albo data nieczytelna — JPK ma jedną datę dokumentu. */
   importedSaleDateUnclear?: boolean;
-  /** Z-131: przy niejasnej dacie dni sprzedaży pozycji (P_6A), gdy wszystkie są odczytane, a plik nie ma okresu. */
+  /** Z-131: przy niejasnej dacie dni sprzedaży pozycji (P_6A), gdy wszystkie są odczytane, plik nie ma okresu, a faktura jest w złotych. */
   importedSaleDays?: readonly string[];
   /** C5c: kwoty pozycji z pliku KSeF, których import nie przeniósł wiernie (`fa3_data.lineAmountProblems`). */
   importedLineAmountProblems?: string[];

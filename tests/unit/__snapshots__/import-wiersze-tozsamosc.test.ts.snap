@@ -6574,7 +6574,6 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
             },
           },
           "saleDates": {
-            "allRead": true,
             "lines": [
               {
                 "date": "2026-09-02",
@@ -6589,6 +6588,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
                 "ordinal": 3,
               },
             ],
+            "onlySeveralDays": true,
             "unclear": true,
           },
         },

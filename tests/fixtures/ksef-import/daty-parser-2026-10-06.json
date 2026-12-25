@@ -1,8 +1,0 @@
-[
-  {"nazwa":"kilka dni","naglowek":"","dni":["2026-11-03","2026-11-10","2026-11-17"],"saleDates":{"lines":[{"ordinal":1,"date":"2026-11-03"},{"ordinal":2,"date":"2026-11-10"},{"ordinal":3,"date":"2026-11-17"}],"unclear":true},"saleDateProblems":[]},
-  {"nazwa":"kilka dni i pozycja bez daty","naglowek":"","dni":["2026-11-03","2026-11-10",null],"saleDates":{"lines":[{"ordinal":1,"date":"2026-11-03"},{"ordinal":2,"date":"2026-11-10"}],"unclear":true},"saleDateProblems":[]},
-  {"nazwa":"nieczytelna P_6A","naglowek":"","dni":["2026-11-03","2026-11-10","2026-11-31"],"saleDates":{"lines":[{"ordinal":1,"date":"2026-11-03"},{"ordinal":2,"date":"2026-11-10"}],"unclear":true},"saleDateProblems":["P_6A (pozycja 3) „2026-11-31”"]},
-  {"nazwa":"nieczytelna P_6","naglowek":"<P_6>31.10.2026</P_6>","dni":["2026-11-03","2026-11-10","2026-11-17"],"saleDates":{"lines":[{"ordinal":1,"date":"2026-11-03"},{"ordinal":2,"date":"2026-11-10"},{"ordinal":3,"date":"2026-11-17"}],"unclear":true},"saleDateProblems":["P_6 „31.10.2026”"]},
-  {"nazwa":"odwrócony OkresFa","naglowek":"<OkresFa><P_6_Od>2026-11-30</P_6_Od><P_6_Do>2026-10-01</P_6_Do></OkresFa>","dni":["2026-11-03","2026-11-10","2026-11-17"],"saleDates":{"lines":[{"ordinal":1,"date":"2026-11-03"},{"ordinal":2,"date":"2026-11-10"},{"ordinal":3,"date":"2026-11-17"}],"unclear":true},"saleDateProblems":["OkresFa: P_6_Od 2026-11-30 po P_6_Do 2026-10-01"]},
-  {"nazwa":"OkresFa bez końca","naglowek":"<OkresFa><P_6_Od>2026-10-01</P_6_Od></OkresFa>","dni":["2026-11-03","2026-11-10","2026-11-17"],"saleDates":{"lines":[{"ordinal":1,"date":"2026-11-03"},{"ordinal":2,"date":"2026-11-10"},{"ordinal":3,"date":"2026-11-17"}],"unclear":true},"saleDateProblems":["OkresFa bez P_6_Od albo P_6_Do"]}
-]

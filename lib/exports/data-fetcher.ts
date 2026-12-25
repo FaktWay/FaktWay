@@ -400,16 +400,11 @@ function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
 }
 
 /**
- * Z-131: dni sprzedaży pozycji przy niejasnej dacie. `undefined`, gdy plik ma okres albo zapis nie dowodzi, że odczytano
- * wszystkie daty. Dowód to `saleDates.allRead`, a w imporcie sprzed niego `parsed.ksefAnnotations` bez `saleDateProblems`:
- * parser zapisuje oba pola od tego samego commita (`0bf825c84`, 6.10.2026), a odczytu dat od tamtej pory nie zmieniono.
- * Jego prawdziwe zapisy są w `tests/fixtures/ksef-import/daty-parser-2026-10-06.json`. Starszy import z treścią uzupełnioną
- * później nie ma żadnego dowodu i zostaje niejasny.
+ * Z-131: dni sprzedaży pozycji przy niejasnej dacie. `undefined`, gdy plik ma okres albo import nie potwierdził
+ * (`saleDates.onlySeveralDays`), że odczytał wszystkie daty, a faktura jest w złotych.
  */
-function dniPozycji(fa3: Record<string, unknown>, daty: Record<string, unknown>): string[] | undefined {
-  const parsed = isRecordJson(fa3.parsed) ? fa3.parsed : {};
-  const wszystkieOdczytane = daty.allRead === true || (isRecordJson(parsed.ksefAnnotations) && !parsed.saleDateProblems);
-  if (daty.unclear !== true || daty.period || !wszystkieOdczytane || !Array.isArray(daty.lines)) return undefined;
+function dniPozycji(daty: Record<string, unknown>): string[] | undefined {
+  if (daty.unclear !== true || daty.onlySeveralDays !== true || daty.period || !Array.isArray(daty.lines)) return undefined;
   const dni = daty.lines.map((l: unknown) => (isRecordJson(l) && typeof l.date === 'string' ? l.date : ''));
   return dni.length > 0 && dni.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) ? dni : undefined;
 }
@@ -847,7 +842,7 @@ export function importedContentFlags(
   // a JPK_FA i CSV, które nie mają oznaczenia FP, odmawiają.
   const markers = isReceiptInvoiceFa3(o) ? { ...fileMarkers, fp: true as const } : fileMarkers;
   const saleDates = isRecordJson(o.saleDates) ? o.saleDates : undefined;
-  const saleDays = saleDates ? dniPozycji(o, saleDates) : undefined;
+  const saleDays = saleDates ? dniPozycji(saleDates) : undefined;
   return {
     ...(origin === 'ksef_import' && !isRecordJson(o.annotations) ? { importedAnnotationsMissing: true } : {}),
     ...(problems.length ? { importedAnnotationProblems: problems } : {}),

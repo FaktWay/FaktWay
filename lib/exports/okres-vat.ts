@@ -50,7 +50,8 @@ const poDacieWystawienia = (inv: OkresVatWejscie) => inv.invoiceType !== 'regula
 
 /**
  * Z-131: niejasna data to tylko kilka dni sprzedaży w jednym miesiącu, tym samym co wystawienie, więc miesiąc jest pewny.
- * Pozycja bez P_6A ma datę z nagłówka albo wystawienia (`fa3ImportContent`), a obie są tu sprawdzone.
+ * Pozycja bez P_6A ma datę z nagłówka albo wystawienia (`fa3ImportContent`), a obie są tu sprawdzone (nagłówek P_6 to `saleDate`).
+ * Faktura w walucie obcej nie ma `importedSaleDays`, więc zostaje niejasna.
  */
 export function kilkaDniWMiesiacu(inv: OkresVatWejscie): boolean {
   if (poDacieWystawienia(inv) || inv.importedSaleDateUnclear !== true || !inv.importedSaleDays?.length) return false;
