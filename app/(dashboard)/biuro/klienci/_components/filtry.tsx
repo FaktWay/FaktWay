@@ -32,7 +32,7 @@ export const STANY: readonly Opcja<StanKlienta>[] = [
   { value: 'do_wyslania', label: 'Do wysłania' },
   { value: 'zatwierdzony', label: 'Zatwierdzony' },
   { value: 'trwa', label: 'Miesiąc trwa' },
-  { value: 'nieznany', label: 'Nie udało się sprawdzić' },
+  { value: 'nieznany', label: 'Bez sprawdzonego stanu' },
 ];
 
 /** Wartość filtra z adresu; nieznana to brak filtra. */
