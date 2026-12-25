@@ -18,7 +18,22 @@ const mocks = vi.hoisted(() => ({
   rola: 'owner',
   dane: null as unknown,
   nadwyzkaOdczytu: undefined as number | null | undefined,
+  tabele: {} as Record<string, Record<string, unknown>[]>,
+  bladBiura: false,
+  sentry: vi.fn(),
 }));
+
+// O biuro pyta prawdziwe `lib/biuro/widok-kwot.ts`; atrapą jest baza pod klientem serwisowym (Z-119).
+vi.mock('@sentry/nextjs', () => ({ captureException: mocks.sentry }));
+vi.mock('@/lib/supabase/admin', async () => {
+  const { memoryClient } = await import('./helpers/baza-w-pamieci');
+  return {
+    createAdminClient: () => {
+      if (mocks.bladBiura) throw new Error('baza nie odpowiada');
+      return memoryClient(mocks.tabele);
+    },
+  };
+});
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -91,6 +106,9 @@ beforeEach(() => {
   mocks.obszary = { vat: true, wysylka_jpk: false };
   mocks.rola = 'owner';
   mocks.dane = dane();
+  mocks.tabele = {};
+  mocks.bladBiura = false;
+  mocks.sentry.mockClear();
   vi.unstubAllEnvs();
 });
 
@@ -198,5 +216,38 @@ describe('ekran VAT', () => {
     const html = await strona();
     expect(html).toContain('art. 113');
     expect(html).not.toContain('P_38');
+  });
+});
+
+describe('Z-119: firma z biurem, VAT z faktur', () => {
+  const ZDANIE = 'Kwotę VAT do zapłaty podaje biuro.';
+  const zBiurem = (flaga = true, tenant = 'firma-1') => ({
+    global_feature_flags: [{ flag: 'biuroEnabled', enabled: flaga }],
+    biuro_klienci: [{ tenant_id: tenant, biuro_id: 'biuro-A', created_at: '2026-09-10T08:00:00Z' }],
+  });
+
+  it('firma z biurem ma zdanie o biurze, a poza nim ta sama strona co do znaku', async () => {
+    mocks.tabele = zBiurem(true, 'inna-firma');
+    const bezBiura = await strona();
+    expect(bezBiura).toContain('2000,00 zł');
+    expect(bezBiura).not.toContain('biuro');
+    mocks.tabele = zBiurem();
+    const html = await strona();
+    expect(html).toContain(ZDANIE);
+    const dom = new DOMParser().parseFromString(html, 'text/html');
+    [...dom.querySelectorAll('[role="alert"]')].find((e) => e.textContent?.includes(ZDANIE))!.remove();
+    expect(dom.body.innerHTML).toBe(new DOMParser().parseFromString(bezBiura, 'text/html').body.innerHTML);
+  });
+
+  it('wyłączona flaga i nieudany odczyt biura: kwoty są, zdania nie ma, a błąd idzie do Sentry', async () => {
+    mocks.tabele = zBiurem(false);
+    const wzor = await strona();
+    expect(wzor).toContain('2000,00 zł');
+    expect(wzor).not.toContain(ZDANIE);
+    expect(mocks.sentry).not.toHaveBeenCalled();
+    mocks.tabele = zBiurem();
+    mocks.bladBiura = true;
+    expect(await strona()).toBe(wzor);
+    expect(mocks.sentry).toHaveBeenCalled();
   });
 });

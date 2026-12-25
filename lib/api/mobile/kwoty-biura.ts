@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import type {
+  FirmaBezBiura,
   KwotaOdBiura,
   KwotyBiuraOdpowiedz,
   PodatekPoliczyBiuro,
@@ -19,9 +20,11 @@ import {
   czytajPoprzednioZaplacone,
   czytajWyslaneKwoty,
   oznaczKwoteZaplacona,
+  type BiuroKwotaRow,
   type Odmowa,
 } from '@/lib/biuro/kwoty-zapis';
 import { shiftMonth } from '@/lib/expenses/month';
+import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
 import { daneDoPrzelewu } from '@/lib/ksiegowosc/przelew';
@@ -69,6 +72,14 @@ async function biuroFirmy(caller: MobileCaller): Promise<BiuroKlienta | null> {
   }
 }
 
+async function panelBiuraWlaczony(): Promise<boolean> {
+  try {
+    return await getGlobalFlagForExecution('biuroEnabled');
+  } catch {
+    throw new MobileUpstreamError('biuro.flaga');
+  }
+}
+
 /** Spółce biuro kwot nie wysyła (`ulozPlan`), więc „czeka” nigdy by się nie skończyło (Z-109). */
 const ZDANIE_SPOLKI = 'Kwoty do zapłaty za spółkę biuro podaje poza aplikacją.';
 
@@ -101,6 +112,41 @@ async function przelewSkladek(caller: MobileCaller, miesiac: string): Promise<st
   }
 }
 
+/** Wysłane składki jednej wersji miesiąca, z danymi do przelewu i poprzednią zapłaconą kwotą. */
+async function skladkiOdBiura(caller: MobileCaller, kwoty: readonly BiuroKwotaRow[], miesiac: string): Promise<KwotaOdBiura[]> {
+  const [{ zaplaty }, przelew] = await Promise.all([
+    czytajPoprzednioZaplacone(caller.db, miesiac, kwoty[0].wersja).then((w) => udany(w, 'biuro.kwoty.poprzednie')),
+    przelewSkladek(caller, miesiac),
+  ]);
+  return kwoty.map((k): KwotaOdBiura => {
+    const poprzednia = zaplaty.find((z) => z.rodzaj === k.rodzaj);
+    return {
+      stan: 'kwota',
+      id: k.id,
+      rodzaj: k.rodzaj,
+      nazwa: NAZWY_ROZLICZEN[k.rodzaj],
+      kwotaGr: k.kwota_gr,
+      termin: k.termin,
+      zaplaconoO: k.zaplacono_o,
+      przelew,
+      poprzednia: poprzednia ? { kwotaGr: poprzednia.kwota_gr, zaplaconoO: poprzednia.zaplacono_o } : null,
+    };
+  });
+}
+
+/**
+ * Firma bez biura (Z-119). Kwoty wysłane, zanim biuro odeszło, zostają w `biuro_kwoty`, a RLS dalej je
+ * pokazuje, więc klient widzi je do odczytu. Przy wyłączonym panelu biura nie widać ich tak jak w firmie z biurem.
+ */
+async function firmaBezBiura(caller: MobileCaller, wybrany: string | null): Promise<FirmaBezBiura> {
+  if (!(await panelBiuraWlaczony())) return { biuro: null };
+  const { kwoty } = udany(await czytajWyslaneKwoty(caller.db, orgOf(caller).tenantId, wybrany ?? undefined), 'biuro.kwoty.dawne');
+  const pierwsza = kwoty[0];
+  if (!pierwsza) return { biuro: null };
+  const miesiac = pierwsza.miesiac.slice(0, 7);
+  return { biuro: null, wyslane: { miesiac, zatwierdzonoO: pierwsza.zatwierdzono_o, pozycje: await skladkiOdBiura(caller, kwoty, miesiac) } };
+}
+
 /** `GET /api/mobile/v1/biuro/kwoty?miesiac=RRRR-MM`. */
 export async function officeAmountsForMobile(caller: MobileCaller, request: Request): Promise<NextResponse> {
   const { db, headers } = caller;
@@ -112,7 +158,7 @@ export async function officeAmountsForMobile(caller: MobileCaller, request: Requ
 
   const odpowiedz = (tresc: KwotyBiuraOdpowiedz) => mobileJson(tresc, 200, headers);
   const biuro = await biuroFirmy(caller);
-  if (!biuro) return odpowiedz({ biuro: null });
+  if (!biuro) return odpowiedz(await firmaBezBiura(caller, wybrany));
   if (await czySpolka(caller)) return odpowiedz({ biuro: { nazwa: biuro.nazwa }, stan: 'spolka', zdanie: ZDANIE_SPOLKI });
 
   const [{ kwoty }, { moze }] = await Promise.all([
@@ -128,24 +174,7 @@ export async function officeAmountsForMobile(caller: MobileCaller, request: Requ
   }
 
   const miesiac = pierwsza.miesiac.slice(0, 7);
-  const [{ zaplaty }, przelew] = await Promise.all([
-    czytajPoprzednioZaplacone(db, miesiac, pierwsza.wersja).then((w) => udany(w, 'biuro.kwoty.poprzednie')),
-    przelewSkladek(caller, miesiac),
-  ]);
-  const skladki = kwoty.map((k): KwotaOdBiura => {
-    const poprzednia = zaplaty.find((z) => z.rodzaj === k.rodzaj);
-    return {
-      stan: 'kwota',
-      id: k.id,
-      rodzaj: k.rodzaj,
-      nazwa: NAZWY_ROZLICZEN[k.rodzaj],
-      kwotaGr: k.kwota_gr,
-      termin: k.termin,
-      zaplaconoO: k.zaplacono_o,
-      przelew,
-      poprzednia: poprzednia ? { kwotaGr: poprzednia.kwota_gr, zaplaconoO: poprzednia.zaplacono_o } : null,
-    };
-  });
+  const skladki = await skladkiOdBiura(caller, kwoty, miesiac);
   return odpowiedz({
     ...wspolne,
     miesiac,
@@ -167,7 +196,7 @@ export async function officeAmountPaymentFromMobile(caller: MobileCaller, id: st
   const parsed = zaplataSchema.safeParse(raw.value);
   if (!parsed.success) return mobileError(400, 'invalid_request', 'Treść żądania nie pasuje do kontraktu. Zaktualizuj aplikację FaktWay.', headers);
 
-  // Bez biura i dla spółki GET nie pokazuje żadnej kwoty, więc nie ma też czego oznaczyć.
+  // Po odejściu biura kwoty są tylko do odczytu (Z-119), a dla spółki GET nie pokazuje żadnej.
   if (!(await biuroFirmy(caller)) || (await czySpolka(caller))) return nieMa();
   // Funkcja bazy przy braku kwoty i przy braku prawa oddaje ten sam kod, więc najpierw odczyt przez RLS.
   const { kwota } = udany(await czytajKwote(db, orgOf(caller).tenantId, id), 'biuro.kwota');

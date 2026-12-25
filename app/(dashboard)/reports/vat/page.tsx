@@ -8,6 +8,7 @@ import { JpkV7mPobierz, JpkV7mWyslij, NadwyzkaPoprzednia, PobierzUpo, SprawdzSta
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { zdanieOVatZFaktur } from '@/lib/biuro/widok-kwot';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl, formatTimestampDatePl } from '@/lib/format/iso-date';
 import { formatPlMoney } from '@/lib/format/pl';
@@ -53,10 +54,11 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
   const srodowisko = srodowiskoMf();
 
-  const [dane, firma, wysylka] = await Promise.all([
+  const [dane, firma, wysylka, zdanieBiura] = await Promise.all([
     czytajVat(ctx.supabase, ctx.tenantId, miesiac, nadwyzkaKlienta),
     ctx.supabase.from('tenants').select('nip').eq('id', ctx.tenantId).maybeSingle(),
     srodowisko ? czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'wysylka_jpk').catch(() => ({ wlaczony: false })) : { wlaczony: false },
+    zdanieOVatZFaktur(ctx.tenantId),
   ]);
   const nip = firma.error ? null : String(firma.data?.nip ?? '').replace(/\D/g, '');
   const termin = terminDla({ rodzaj: 'vatJpk', rok: Number(miesiac.slice(0, 4)), miesiac: Number(miesiac.slice(5, 7)) });
@@ -77,6 +79,12 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
           <MonthSelector month={miesiac} currentMonth={dzis.slice(0, 7)} basePath="/reports/vat" query="month-year" ariaLabel="Miesiąc rozliczenia VAT" />
         </CardContent>
       </Card>
+
+      {zdanieBiura ? (
+        <Alert>
+          <AlertDescription>{zdanieBiura}</AlertDescription>
+        </Alert>
+      ) : null}
 
       {!dane.ok ? (
         <Alert variant="destructive">

@@ -246,6 +246,10 @@ const firmaZBiurem = (powiazanoO: unknown = '2026-09-10T08:00:00Z') => {
   m.tabele.global_feature_flags = [{ flag: 'biuroEnabled', enabled: true }];
   m.tabele.biuro_klienci = [{ biuro_id: 'biuro-A', tenant_id: FIRMA, created_at: powiazanoO }];
 };
+/** Wiersz `biuro_miesiace` (00244); bez zmian taki, jaki zostaje po „Sprawdzone” przy jednym wyjątku. */
+const miesiacBiura = (miesiac: string, zmiany: Wiersz = {}): Wiersz => ({
+  id: `bm-${miesiac}`, tenant_id: FIRMA, miesiac: `${miesiac}-01`, sprawdzone_wyjatki: [], dokumenty_komplet_o: null, zatwierdzono_o: null, kwoty_wyslano_o: null, ...zmiany,
+});
 const firmaBezBiura = () => {
   m.tabele.global_feature_flags = [{ flag: 'biuroEnabled', enabled: true }];
   m.tabele.biuro_klienci = [{ biuro_id: 'biuro-A', tenant_id: 'inna-firma', created_at: '2026-09-10T08:00:00Z' }];
@@ -1093,13 +1097,24 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
       { id: 'bm2', tenant_id: FIRMA, miesiac: '2026-09-01' },
     ];
     expect(await dawnaKwota(MIESIAC)).toEqual(jakDzis(MIESIAC));
-    m.tabele.biuro_miesiace.push({ id: 'bm3', tenant_id: FIRMA, miesiac: `${MIESIAC}-01` });
+    m.tabele.biuro_miesiace.push(miesiacBiura(MIESIAC, { zatwierdzono_o: '2026-12-11T10:00:00Z' }));
     expect(await dawnaKwota(MIESIAC)).toEqual(UKRYTA);
+  });
+
+  // Z-119: „Sprawdzone” zakłada wiersz (`biuro_sprawdz_wyjatek`, 00244), a biuro niczego jeszcze nie rozliczyło.
+  it.each(['zatwierdzono_o', 'dokumenty_komplet_o'])('„Sprawdzone” przy jednym koszcie z października zostawia własny zapłacony VAT, a chowa go dopiero %s', async (kolumna) => {
+    m.tabele.biuro_miesiace = [miesiacBiura(MIESIAC, { sprawdzone_wyjatki: ['koszt:x:12300'] })];
+    expect(await dawnaKwota(MIESIAC)).toEqual(jakDzis(MIESIAC));
+    m.tabele.biuro_miesiace[0][kolumna] = '2026-12-11T10:00:00Z';
+    expect(await dawnaKwota(MIESIAC)).toEqual(UKRYTA);
+    // Cofnięty komplet zostawia wiersz z pustą datą.
+    m.tabele.biuro_miesiace[0][kolumna] = null;
+    expect(await dawnaKwota(MIESIAC)).toEqual(jakDzis(MIESIAC));
   });
 
   it.each([['firma bez biura', firmaBezBiura], ['wyłączona flaga', biuroPrzyWylaczonejFladze]])('%s: oba miesiące jak dziś, także z wierszem w biuro_miesiace', async (_n, ustaw) => {
     ustaw();
-    m.tabele.biuro_miesiace = [MIESIAC, LISTOPAD].map((miesiac) => ({ id: miesiac, tenant_id: FIRMA, miesiac: `${miesiac}-01` }));
+    m.tabele.biuro_miesiace = [MIESIAC, LISTOPAD].map((miesiac) => miesiacBiura(miesiac, { zatwierdzono_o: '2026-12-11T10:00:00Z' }));
     expect(await dawnaKwota(MIESIAC)).toEqual(jakDzis(MIESIAC));
     expect(await dawnaKwota(LISTOPAD)).toEqual(jakDzis(LISTOPAD));
   });
@@ -1156,7 +1171,7 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
   it('przypomnienie o VAT wychodzi z datą i bez kwoty, gdy ekran ukrywa dawną wersję i gdy ją pokazuje', async () => {
     m.tabele.tax_settlements = [wiersz(MIESIAC, { status: 'zatwierdzone', zaplacone_o: null })];
     const tresci: string[][] = [];
-    for (const miesiaceBiura of [[], [{ id: 'bm1', tenant_id: FIRMA, miesiac: `${MIESIAC}-01` }]]) {
+    for (const miesiaceBiura of [[], [miesiacBiura(MIESIAC, { zatwierdzono_o: '2026-12-11T10:00:00Z' })]]) {
       m.tabele.biuro_miesiace = miesiaceBiura;
       m.dzis = '2026-12-12';
       expect((await telefon()).historia).toHaveLength(miesiaceBiura.length === 0 ? 1 : 0);
@@ -1164,7 +1179,7 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
       expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe('wyslane');
       tresci.push(kanaly.map(([, tresc]) => tresc()));
     }
-    // Z-112: październik z wierszem w biuro_miesiace prowadzi biuro, więc zmienia się samo zdanie o VAT.
+    // Z-112: październik zatwierdzony przez biuro prowadzi biuro, więc zmienia się samo zdanie o VAT.
     // Mail niesie też znak, że stałego zdania o oznaczaniu zapłaty w nim nie ma.
     expect(tresci[1].map((t) => t.replace(',"bezZdaniaOZaplacie":true', ''))).toEqual(tresci[0].map((t) => t.replace('Bez oznaczonej zapłaty: VAT.', 'Kwotę podaje biuro: VAT.')));
     expect(tresci[1]).not.toEqual(tresci[0]);
@@ -1318,7 +1333,7 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
 
   it('o miesiąc biura pyta klientem serwisowym, bo zadanie w tle nie ma sesji, a RLS nie pokazuje klientowi tych tabel', async () => {
     firmaZBiurem('2027-01-10T09:00:00Z');
-    m.tabele.biuro_miesiace = [{ id: 'bm1', tenant_id: FIRMA, miesiac: `${LISTOPAD}-01` }];
+    m.tabele.biuro_miesiace = [miesiacBiura(LISTOPAD, { dokumenty_komplet_o: '2027-01-11T10:00:00Z' })];
     m.odczyty = [];
     m.odczytySerwisowe = [];
     expect(await tresc()).toContain('Kwotę podaje biuro');
