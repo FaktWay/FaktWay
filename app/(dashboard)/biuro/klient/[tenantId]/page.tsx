@@ -102,6 +102,9 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
     </section>
   );
 
+  const doObejrzenia = wyjatki(dane);
+  const sekcjaWyjatkow = <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} />;
+
   return (
     <div className="flex flex-col gap-6">
       {powrot}
@@ -123,17 +126,19 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
       {spolka ? (
         <>
+          {/* Listy mają wtedy przy spółce „Do decyzji” (Z-117), więc tu musi być co obejrzeć i jak to zamknąć. */}
+          {doObejrzenia.otwarte.length > 0 || doObejrzenia.bledy.length > 0 ? sekcjaWyjatkow : null}
           <ListaKontrolna tytul="Dokumenty i pytania" wiersze={lista} />
           {pytaniaKlienta}
           {kontrolaJpk}
         </>
       ) : (
         <>
-          <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...wyjatki(dane)} />
+          {sekcjaWyjatkow}
           {pytaniaKlienta}
           <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} />
           {kontrolaJpk}
-          <Kwoty wyliczenie={dane.wyliczenie} />
+          <Kwoty tenantId={tenantId} dane={dane} />
           {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie
             key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}

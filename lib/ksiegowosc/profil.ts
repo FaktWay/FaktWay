@@ -22,7 +22,7 @@ import { z } from 'zod';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isMissingColumnError } from '@/lib/invoices/business-start';
 import { czyRachunekNrb } from '@/lib/ksiegowosc/mikrorachunek';
-import { bezOdpowiedzi, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
+import { bezOdpowiedzi, ODPOWIEDZI, pytaniaUstawien, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 export const FORMY = ['ryczalt', 'skala', 'liniowy'] as const;
 export type Forma = (typeof FORMY)[number];
@@ -116,9 +116,11 @@ export const profilSchema = z
     zusEtap: z.enum(ETAPY_ZUS, { message: 'Brak rodzaju składek ZUS.' }),
     zusOd: data.nullable(),
     chorobowe: z.boolean(),
-    /** Odpowiedzi na pytania przy składkach (Z-099, `skladki-pytania.ts`); `null` to brak odpowiedzi. */
+    /** Odpowiedzi na pytania przy składkach (Z-099, Z-111, `skladki-pytania.ts`); `null` to brak odpowiedzi. */
     inneOsoby: z.enum(ODPOWIEDZI).nullish(),
     wylaczenieUlg: z.enum(ODPOWIEDZI).nullish(),
+    wyzszaPodstawa: z.enum(ODPOWIEDZI).nullish(),
+    najnizszaPensja: z.enum(ODPOWIEDZI).nullish(),
     /** Przychody 8,5 % z progiem (najem, dzierżawa, zakwaterowanie, B+R): ponad 100 tys. zł w roku 12,5 % (00168, K4). */
     najem: z.boolean().default(false),
     nrsZus: z
@@ -139,7 +141,7 @@ export const profilSchema = z
     if ((p.zusEtap === 'ulga_na_start' || p.zusEtap === 'preferencyjny') && p.zusOd === null) {
       ctx.addIssue({ code: 'custom', path: ['zusOd'], message: 'Ulga na start i składki preferencyjne biegną od daty, która jest potrzebna.' });
     }
-    for (const pytanie of pytaniaEtapu(p.zusEtap)) {
+    for (const pytanie of pytaniaUstawien(p.zusEtap, p.forma)) {
       if (!p[pytanie.pole]) ctx.addIssue({ code: 'custom', path: [pytanie.pole], message: bezOdpowiedzi(pytanie) });
     }
     if (p.najem && p.forma !== 'ryczalt') {
@@ -188,9 +190,14 @@ interface WierszProfilu {
   najem?: boolean | null;
   zus_inne_osoby?: Odpowiedz | null;
   zus_wylaczenie_ulg?: Odpowiedz | null;
+  zus_wyzsza_podstawa?: Odpowiedz | null;
+  zus_najnizsza_pensja?: Odpowiedz | null;
 }
 
 export const KOLUMNY_PROFILU =
+  'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus, najem, zus_inne_osoby, zus_wylaczenie_ulg, zus_wyzsza_podstawa, zus_najnizsza_pensja';
+/** Przed wgraniem 00272 nie ma odpowiedzi o podstawie i o pensji: odczyt bez nich, czyli „bez odpowiedzi”. */
+const KOLUMNY_PROFILU_PRZED_00272 =
   'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus, najem, zus_inne_osoby, zus_wylaczenie_ulg';
 /** Przed wgraniem 00253 nie ma odpowiedzi przy składkach: odczyt bez nich, czyli „bez odpowiedzi”. */
 const KOLUMNY_PROFILU_PRZED_00253 = 'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus, najem';
@@ -212,11 +219,16 @@ export function zWiersza(w: WierszProfilu): WersjaZBazy {
     najem: w.najem === true,
     inneOsoby: w.zus_inne_osoby ?? null,
     wylaczenieUlg: w.zus_wylaczenie_ulg ?? null,
+    wyzszaPodstawa: w.zus_wyzsza_podstawa ?? null,
+    najnizszaPensja: w.zus_najnizsza_pensja ?? null,
     nrsZus: w.nrs_zus,
   };
 }
 
 export function doWiersza(tenantId: string, p: Profil) {
+  // Pytanie, które nie stoi przy etapie i formie, nie ma odpowiedzi.
+  const pytania = pytaniaUstawien(p.zusEtap, p.forma);
+  const odpowiedz = (pole: PoleZus) => (pytania.some((q) => q.pole === pole) ? (p[pole] ?? null) : null);
   return {
     tenant_id: tenantId,
     valid_from: p.validFrom,
@@ -226,9 +238,10 @@ export function doWiersza(tenantId: string, p: Profil) {
     zus_od: p.zusOd,
     chorobowe: p.chorobowe,
     najem: p.najem,
-    zus_inne_osoby: p.inneOsoby ?? null,
-    // Pytanie, które nie stoi przy etapie, nie ma odpowiedzi.
-    zus_wylaczenie_ulg: pytaniaEtapu(p.zusEtap).some((q) => q.pole === 'wylaczenieUlg') ? (p.wylaczenieUlg ?? null) : null,
+    zus_inne_osoby: odpowiedz('inneOsoby'),
+    zus_wylaczenie_ulg: odpowiedz('wylaczenieUlg'),
+    zus_wyzsza_podstawa: odpowiedz('wyzszaPodstawa'),
+    zus_najnizsza_pensja: odpowiedz('najnizszaPensja'),
     nrs_zus: p.nrsZus,
   };
 }
@@ -327,9 +340,10 @@ export async function czytajWersjeProfilu(client: SupabaseClient, tenantId: stri
   const czytaj = (kolumny: string) =>
     client.from('tax_profiles').select(kolumny).eq('tenant_id', tenantId).order('valid_from', { ascending: true });
   let { data: wiersze, error } = await czytaj(KOLUMNY_PROFILU);
-  // Odczyt przed migracjami 00253 (odpowiedzi) i 00168 (najem); zapis i tak ich wymaga (migracja przed wdrożeniem).
-  if (error && isMissingColumnError(error.code)) ({ data: wiersze, error } = await czytaj(KOLUMNY_PROFILU_PRZED_00253));
-  if (error && isMissingColumnError(error.code)) ({ data: wiersze, error } = await czytaj(KOLUMNY_PROFILU_PRZED_00168));
+  // Odczyt przed migracjami 00272 i 00253 (odpowiedzi) oraz 00168 (najem); zapis i tak ich wymaga (migracja przed wdrożeniem).
+  for (const kolumny of [KOLUMNY_PROFILU_PRZED_00272, KOLUMNY_PROFILU_PRZED_00253, KOLUMNY_PROFILU_PRZED_00168]) {
+    if (error && isMissingColumnError(error.code)) ({ data: wiersze, error } = await czytaj(kolumny));
+  }
   if (error) {
     if (czyBrakTabeli(error.code)) return [];
     throw new Error(`Nie można odczytać ustawień podatkowych: ${error.message}`);

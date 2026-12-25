@@ -7,15 +7,17 @@ const m = vi.hoisted(() => ({
   suggest: vi.fn(),
   saveDraft: vi.fn(),
   send: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: m.toastError } }));
 vi.mock('@/components/invoices/actions', () => ({
   saveDraftAction: m.saveDraft,
   saveAndSendInvoiceAction: m.send,
   lookupBuyerAction: vi.fn(),
   prefillFromLastInvoiceAction: vi.fn(),
+  previewInvoiceRateAction: async () => ({ ok: false, error: 'kurs' }),
 }));
 vi.mock('@/components/invoices/buyer-lookup', () => ({
   BuyerLookup: (p: { inputId?: string; nip: string }) => <input id={p.inputId} defaultValue={p.nip} />,
@@ -448,5 +450,140 @@ describe('cennik kontrahenta w podpowiedzi (krok 2.6, 00227)', () => {
       opcje()[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(container.textContent).toContain('Cennik tego kontrahenta nie ma ceny netto');
+  });
+});
+
+describe('faktura w walucie obcej: cena z katalogu jest w złotych (Z-109)', () => {
+  const ZA_TYSIAC: ProductSuggestion = { ...SZKOLENIE_Z_KODAMI, priceNet: 1000, priceGross: 1230 };
+  const ZDANIE = 'Ceny w katalogu są w złotych, a faktura jest w EUR, więc cenę pozycji wpiszesz albo sprawdzisz w polu ceny.';
+
+  async function pokazZWalutami(siatka = false) {
+    ustawUklad(siatka);
+    await act(async () => {
+      root.render(<InvoiceForm tenantId={TENANT} initialValues={{}} foreignCurrencyAvailable grossPricesAvailable />);
+    });
+  }
+  const pole = <T extends Element>(sel: string) => {
+    const el = container.querySelector<T>(sel);
+    if (!el) throw new Error(`brak pola ${sel}`);
+    return el;
+  };
+  const waluta = (kod: string) => wybierz(pole<HTMLSelectElement>('#invoice-currency'), kod);
+  async function wybierzProdukt(nazwa: HTMLInputElement) {
+    await wpisz(nazwa, 'Szk');
+    klawisz(nazwa, 'ArrowDown');
+    klawisz(nazwa, 'Enter');
+    await czekaj(10);
+  }
+
+  beforeEach(() => {
+    m.suggest.mockResolvedValue({ ok: true, items: [ZA_TYSIAC] });
+  });
+
+  it.each([['karty', false], ['siatka', true]])('%s: produkt za 1 000 zł w fakturze w euro zostawia pustą cenę i mówi dlaczego; nazwa, jednostka, stawka i kody są z katalogu', async (_uklad, siatka) => {
+    await pokazZWalutami(siatka);
+    await waluta('EUR');
+    const p = pola(siatka);
+    await wpisz(p.nazwa, 'Szk');
+    klawisz(p.nazwa, 'ArrowDown');
+    klawisz(p.nazwa, 'Enter');
+    await czekaj(10);
+    expect([p.nazwa.value, p.jednostka.value, p.stawka.value]).toEqual(['Szkolenie z kodami', 'godz.', '23']);
+    expect(p.cena.value).toBe('');
+    expect(container.textContent).toContain(ZDANIE);
+    expect(pole<HTMLSelectElement>('#line-0-gtu').value).toBe('GTU_12');
+  });
+
+  it.each([
+    ['netto', ['netto'], 'Podaj cenę netto pozycji'],
+    ['brutto', ['brutto'], 'Podaj cenę brutto pozycji'],
+    ['brutto i z powrotem netto', ['brutto', 'netto'], 'Podaj cenę netto pozycji'],
+    ['brutto, netto, brutto i netto', ['brutto', 'netto', 'brutto', 'netto'], 'Podaj cenę netto pozycji'],
+  ])('produkt w euro bez wpisanej ceny, ceny %s: szkic i wysyłka stają, nic nie idzie za 0 EUR', async (_opis, metody, komunikat) => {
+    ustawUklad(false);
+    await act(async () => {
+      root.render(<InvoiceForm tenantId={TENANT} foreignCurrencyAvailable grossPricesAvailable initialValues={{
+        internalNumber: 'FV/9/11/2026', buyerNip: '5252241585', buyerName: 'Klient Sp. z o.o.', buyerAddressLine1: 'ul. B 2', buyerAddressLine2: '00-002 Warszawa',
+        paymentMethod: 'transfer', bankAccount: 'PL61109010140000071219812874',
+      }} />);
+    });
+    await waluta('EUR');
+    const [pierwsza, ...kolejne] = metody;
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), pierwsza!);
+    await wybierzProdukt(pole<HTMLInputElement>('#line-0-name'));
+    for (const metoda of kolejne) await wybierz(pole<HTMLSelectElement>('#prices-mode'), metoda);
+    for (const przycisk of [/^Szkic$/, /Wystaw i wyślij/]) {
+      m.toastError.mockClear();
+      const el = [...container.querySelectorAll('button')].find((b) => przycisk.test(b.textContent?.trim() ?? ''));
+      if (!el) throw new Error(`brak przycisku ${przycisk}`);
+      await act(async () => {
+        el.click();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(m.toastError, String(przycisk)).toHaveBeenCalledWith(komunikat, expect.anything());
+    }
+    expect(m.saveDraft).not.toHaveBeenCalled();
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it('cena wpisana wcześniej w euro zostaje', async () => {
+    await pokazZWalutami();
+    await waluta('EUR');
+    const p = pola(false);
+    await wpisz(p.cena, '250', 0);
+    await wybierzProdukt(p.nazwa);
+    expect(p.cena.value).toBe('250');
+    expect(container.textContent).toContain(ZDANIE);
+  });
+
+  it('waluta zmieniona po wyborze produktu: cena z katalogu znika od razu, wpisana ręcznie zostaje, a zdanie jest tylko w walucie obcej', async () => {
+    await pokazZWalutami();
+    const p = pola(false);
+    await wybierzProdukt(p.nazwa);
+    expect(p.cena.value).toBe('1000');
+    await waluta('EUR');
+    expect(p.cena.value).toBe('');
+    expect(container.textContent).toContain(ZDANIE);
+    await waluta('PLN');
+    expect(container.textContent).not.toContain('Ceny w katalogu są w złotych');
+
+    await wybierzProdukt(p.nazwa);
+    await wpisz(p.cena, '250', 0);
+    await waluta('EUR');
+    expect(p.cena.value).toBe('250');
+  });
+
+  it('waluta zmieniona po wyborze w cenach brutto: znika cena brutto, a po powrocie na netto pole jest puste', async () => {
+    await pokazZWalutami();
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'brutto');
+    await wybierzProdukt(pole<HTMLInputElement>('#line-0-name'));
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('1230');
+    await waluta('EUR');
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('');
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'netto');
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('');
+  });
+
+  it('ceny brutto w euro: cena brutto pusta, a po powrocie na netto pole też jest puste; cennik kontrahenta też jest w złotych', async () => {
+    m.suggest.mockResolvedValue({ ok: true, items: [{ ...ZA_TYSIAC, contractorPrice: true }] });
+    await pokazZWalutami();
+    await waluta('EUR');
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'brutto');
+    await wybierzProdukt(pole<HTMLInputElement>('#line-0-name'));
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('');
+    expect(container.textContent).toContain(ZDANIE);
+    expect(container.textContent).not.toContain('Cena z cennika tego kontrahenta');
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'netto');
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('');
+  });
+
+  it('faktura w złotych przy włączonych walutach: cena netto i brutto z katalogu jak dotąd, bez zdania', async () => {
+    await pokazZWalutami();
+    await wybierzProdukt(pola(false).nazwa);
+    expect(pola(false).cena.value).toBe('1000');
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'brutto');
+    await wybierzProdukt(pole<HTMLInputElement>('#line-0-name'));
+    expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('1230');
+    expect(container.textContent).not.toContain('Ceny w katalogu są w złotych');
   });
 });

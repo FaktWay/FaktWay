@@ -128,6 +128,12 @@ beforeEach(() => {
 });
 
 describe('strona „Ten miesiąc”', () => {
+  it('D36: przy kwotach stoi zdanie o zaliczkach, które czekają na fakturę rozliczającą', async () => {
+    const d = dane();
+    mocks.dane = { ...d, wynik: { ...d.wynik, czekajaceZaliczki: 'Poza przychodem są zaliczki: ZAL/7.' } };
+    expect(tekst(await strona())).toContain('Poza przychodem są zaliczki: ZAL/7.');
+  });
+
   it.each([
     ['zasłonięta zasadą biura, także gdy najem włączono w połowie miesiąca', brakDlaKlienta('ryczalt'), 'Przychodu tutaj nie podajemy; powód jest w zakładce „Ewidencja”.', 'lista jest w zakładce'],
     ['bez podpisu sekcji, jak przed Z-018', 'Liczby na 2026 r. (ryczałt) czekają na sprawdzenie przez księgową.', 'Ewidencja ma w tym miesiącu braki; lista jest w zakładce „Ewidencja”.', 'nie podajemy'],

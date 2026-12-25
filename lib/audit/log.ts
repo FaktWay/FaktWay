@@ -110,6 +110,9 @@ export type AuditAction =
   | 'invoice.xml_downloaded'
   | 'invoice.batch_pdf_downloaded'
   // Panel operatora /admin/ksef (cykl życia faktury, PR 3c) — aktor = operator.
+  // Z-108: numer faktury z dawnego importu poprawiony w bazie albo zostawiony do decyzji operatora (`metadata.reason`).
+  | 'invoice.import_number_corrected'
+  | 'invoice.import_number_left'
   | 'invoice.operator_requeue'
   | 'invoice.operator_reconcile'
   | 'invoice.operator_reset'
@@ -390,6 +393,9 @@ export type AuditAction =
   // Sprzedaż rzeczy używanej w firmie (00252, Z-087): wpisuje baza razem z oznaczeniem.
   | 'asset_sale.marked'
   | 'asset_sale.unmarked'
+  // Z-107: zapisuje `zaliczki_wykonanie_zapisz`.
+  | 'advance_performance.saved'
+  | 'advance_performance.cleared'
   // Z-074: zapisuje funkcja bazy `odpowiedz_ksiegowa_zapisz` (00260).
   | 'ledger_answer.saved'
   | 'ledger_inventory.created'

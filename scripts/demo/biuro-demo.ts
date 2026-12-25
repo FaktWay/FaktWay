@@ -99,7 +99,7 @@ export async function zalozBiuroDemo(admin: SupabaseClient, opcje: { nazwa?: str
     admin,
     'tax_profiles',
     FIRMY_DEMO.filter((f) => f.forma).map((f) => ({
-      tenant_id: f.id, valid_from: PROFIL_OD, forma: f.forma, stawka_domyslna: f.stawka, zus_etap: 'pelny', zus_inne_osoby: 'nie',
+      tenant_id: f.id, valid_from: PROFIL_OD, forma: f.forma, stawka_domyslna: f.stawka, zus_etap: 'pelny', zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie',
     })),
     'tenant_id,valid_from',
   );
