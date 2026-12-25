@@ -456,6 +456,11 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
           [{ kwotaGr: 42_086 }, { kwotaGr: 120_000 }], [{ kwotaGr: 49_835 }, { kwotaGr: 49_835 }],
         ]);
         expect(powodPonowienia(poWlaczeniu)).toBeNull();
+        // Przy włączonym module i obu kwotach biura też nie ma pytań, a zatwierdzenie zostawia wpis; wersja kwot zostaje jedna.
+        expect(await zatwierdzEkran()).toEqual({ success: true });
+        expect(await wDzienniku('biuro.month_approved')).toBe(przed[0] + 2);
+        expect(await wDzienniku('biuro.approval_questions_answered')).toBe(przed[1]);
+        expect((await kwotyWBazie()).map((k) => k.wersja)).toEqual([1, 1]);
         await modul(false);
         expect(powodPonowienia(await czytaj())).toBeNull();
 

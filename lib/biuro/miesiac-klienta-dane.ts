@@ -613,6 +613,9 @@ async function czytajWyliczenie(
   // Tu trafia też błąd odczytu wyłącznika: `czyKsiegowoscWlaczona` rzuca, gdy nie odczyta flagi firmy albo globalnego stopu (RP-WYL-01).
   if (!odczyt.ok) return odczyt;
   // Wyłączony moduł (także globalnym stopem) to stan, a nie błąd (Z-133): „brak” przy obu składkach, a kwoty wpisuje biuro.
+  // Terminu to nie zmienia: `zKwotamiBiura` bierze go z kalendarza (`terminDla`) samego miesiąca, nigdy z profilu ani z modułu. Firma jest tu
+  // osobą fizyczną, więc ma 20. dzień także przy zgłoszonych pracownikach (art. 47 ust. 1 pkt 4 ustawy o systemie ubezpieczeń społecznych,
+  // t.j. Dz.U. 2026 poz. 1474); 15. dzień (pkt 3) mają płatnicy z osobowością prawną, a spółka wyszła wyżej.
   if (odczyt.dane === null) return { ok: true, dane: { ok: false, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [] } };
   // Moduł sam łapie błąd odczytu rozliczeń, ustawień i ksiąg tego miesiąca; tu znaczy on to samo co wyjątek: nie wiemy, co liczy program.
   // Nieodczytana KPiR poprzedniego roku (styczeń) zabiera tylko zdrowotną od dochodu, a ta ma w biurze „brak” zawsze (Z-102).

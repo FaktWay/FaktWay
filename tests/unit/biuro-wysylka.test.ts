@@ -263,6 +263,18 @@ describe('kto nie dostanie kwot', () => {
     });
   });
 
+  it('nieudany odczyt danych do wyliczenia: obie kwoty biura wychodzą, bo od niego nie zależą, a kwota programu czeka i to nie jest „zmiana” (Z-133)', async () => {
+    zatwierdz(A);
+    zatwierdz(B);
+    tabele.biuro_kwoty_wpisane = [['zus_spoleczne', 42_086], ['zdrowotna', 49_835]].map(([rodzaj, kwota_gr]): Row => ({
+      id: `w-${rodzaj}`, biuro_id: BIURO, tenant_id: A, miesiac: '2026-11-01', rodzaj, kwota_gr, wpisal: null, wpisano_o: CZAS, wycofano_o: null,
+    }));
+    m.tenMiesiac.mockResolvedValue({ ok: false, braki: ['Nie udało się odczytać rozliczeń.'], rozliczenia: [], zaplatyReczne: [], bladOdczytu: true });
+    const plan = await podsumuj();
+    expect(plan.doWyslania).toEqual(['Firma A']);
+    expect(plan.pominieci).toContainEqual({ powod: 'Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.', firmy: ['Firma B'] });
+  });
+
   it('moduł wyłączony po zatwierdzeniu: obie kwoty z programu biura wychodzą, a firma z kwotą programu czeka (Z-133)', async () => {
     zatwierdz(A);
     zatwierdz(B);

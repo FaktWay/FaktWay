@@ -977,6 +977,29 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         expect(wierszeKwot().slice(0, 2).every((w) => w.includes(powod))).toBe(true);
       });
 
+      /**
+       * Art. 47 ust. 1 ustawy o systemie ubezpieczeń społecznych (t.j. Dz.U. 2026 poz. 1474): 15. dzień (pkt 3) mają płatnicy z osobowością
+       * prawną, a „do 20 dnia następnego miesiąca” (pkt 4) pozostali, czyli każda osoba fizyczna prowadząca firmę, także z pracownikami.
+       */
+      it.each([
+        ['2026-09', '2026-10-20'],
+        ['2026-10', '2026-11-20'],
+        // Niedziela 20.12, więc poniedziałek.
+        ['2026-11', '2026-12-21'],
+      ])('termin kwot biura za %s to %s: tyle samo bez modułu, z modułem i u przedsiębiorcy z pracownikami', async (miesiac, termin) => {
+        ustawBaze({ tabele: zWpisana(...obie.map((k) => ({ ...k, miesiac: `${miesiac}-01` }))) });
+        const terminy = async () => {
+          const wynik = await czytajMiesiacKlienta(T, miesiac);
+          return wynik.ok && kwotyDoZapisu(wynik.dane).map((k) => [k.rodzaj, k.termin]);
+        };
+        const oba = [['zus_spoleczne', termin], ['zdrowotna', termin]];
+        expect(await terminy()).toEqual(oba);
+        m.modul = true;
+        expect(await terminy()).toEqual(oba);
+        m.tenMiesiac.mockResolvedValue(wyliczenie([brak('zus_spoleczne', 'Firma zgłasza do ZUS inne osoby.'), SKLADKI[1]]));
+        expect(await terminy()).toEqual(oba);
+      });
+
       describe('prawdziwy wyłącznik modułu, obie flagi z bazy', () => {
         const flagi = (firma: boolean, stop: boolean): MemoryTables => ({
           ...zWpisana(...obie),
