@@ -495,13 +495,29 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
 });
 
 describe('spółka', () => {
+  // Koszt jest opisany; stronę spółki z nieopisanym sprawdza następny test.
   it('ma dokumenty, pytania i miejsce na kontrolę JPK, bez sekcji kwot i bez żadnej kwoty na stronie', async () => {
-    await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10)] } });
+    await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10, { is_reviewed: true })] } });
     expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Dokumenty i pytania', 'Odpowiedzi klienta', 'Kontrola JPK']);
     expect([...sekcja('Dokumenty i pytania')!.querySelectorAll('li')].map((w) => w.getAttribute('data-wiersz'))).toEqual(['dokumenty', 'pytania']);
     expect(sekcja('Kwoty')).toBeNull();
     expect(tekst()).not.toMatch(/\d\s?zł|ZUS|zatwierdz/);
     expect(m.tenMiesiac).not.toHaveBeenCalled();
+  });
+
+  // Z-117: na listach ma wtedy „Do decyzji”, więc na stronie musi być widać dlaczego i da się to zamknąć.
+  it('nieopisany koszt stoi w „Do obejrzenia” z przyciskiem „Sprawdzone”', async () => {
+    await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10)] } });
+    expect(wyjatkiNaEkranie()).toHaveLength(1);
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Do obejrzenia (1)', 'Dokumenty i pytania', 'Odpowiedzi klienta', 'Kontrola JPK']);
+    // Jedyna kwota na stronie to brutto tego kosztu: składek i podatku spółki dalej nie ma.
+    expect(tekst().match(/[\d\s]+,\d\d\s?zł/g)?.map((k) => k.trim())).toEqual(['123,00 zł']);
+    expect(tekst()).not.toMatch(/ZUS|składk|podat|zatwierdz/i);
+    expect(sekcja('Kwoty')).toBeNull();
+    expect(m.tenMiesiac).not.toHaveBeenCalled();
+    await kliknij(przycisk('Sprawdzone'));
+    expect(m.zapisz).toHaveBeenCalledWith('biuro_sprawdz_wyjatek', { p_tenant: T, p_miesiac: '2026-11-01', p_klucz: `koszt:${id(10)}:12300` });
+    expect(wyjatkiNaEkranie()).toHaveLength(0);
   });
 
   it.each<Rodzaj>(['spolka', 'dzialalnosc'])('%s: „Kontrola JPK” prowadzi do wgrania pliku za ten miesiąc', async (rodzaj) => {
@@ -774,6 +790,16 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     it('mówi, kto i kiedy, i bez zmian nie prosi o nic więcej', async () => {
       await otworz({ tabele: zatwierdzony() });
       expect(sekcjaZatwierdzenia().textContent).toContain('Miesiąc zatwierdzony 5 grudnia 2026. Zatwierdza: Osoba Testowa.');
+      expect(zatwierdzPrzycisk()).toBeNull();
+    });
+
+    it('sprawa, która doszła po zatwierdzeniu, stoi na stronie z powodem, bez przycisku i bez „nie można zatwierdzić” (Z-117)', async () => {
+      await otworz({ tabele: zatwierdzony(), ksef: false });
+      expect([...sekcjaZatwierdzenia().querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+        'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.',
+      ]);
+      expect(sekcjaZatwierdzenia().textContent).toContain('Po zatwierdzeniu doszło:');
+      expect(sekcjaZatwierdzenia().textContent).not.toContain('Nie można jeszcze zatwierdzić');
       expect(zatwierdzPrzycisk()).toBeNull();
     });
 
