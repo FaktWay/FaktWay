@@ -173,7 +173,7 @@ export async function fetchInvoicesForExport(
   // Mapowanie rows → JpkInvoice też idzie równolegle dla obu kierunków
   // (każde robi swoje SELECT-y na liniach + parentach).
   const [issuedInvoices, receivedInvoices, { koszty: expenses, pary }, settledAdvances, advanceRows] = await Promise.all([
-    mapRowsToJpkInvoices(supabase, issuedRows, params.tenantId, environment),
+    mapRowsToJpkInvoices(supabase, issuedRows, params.tenantId, environment, params.okresVat === true),
     mapRowsToJpkInvoices(supabase, receivedRows, params.tenantId, environment),
     needExpenses
       ? fetchExpensesForExport(supabase, params, environment)
@@ -440,6 +440,7 @@ async function mapRowsToJpkInvoices(
   rows: InvoiceRow[],
   tenantId: string,
   environment: KsefEnvironment,
+  sprzedazVat = false,
 ): Promise<JpkInvoice[]> {
   if (rows.length === 0) return [];
 
@@ -449,7 +450,7 @@ async function mapRowsToJpkInvoices(
   const [parentById, linesByInvoiceId, otherAnswer] = await Promise.all([
     fetchParentInvoices(supabase, rows, tenantId, environment),
     resolveLinesForInvoices(supabase, rows),
-    correctionsWithOtherAnswer(supabase, tenantId, rows),
+    sprzedazVat ? correctionsWithOtherAnswer(supabase, tenantId, rows) : new Set<string>(),
   ]);
 
   return rows.map((row) => ({
@@ -461,7 +462,7 @@ async function mapRowsToJpkInvoices(
 /**
  * Z-076: korekty, przy których odpowiedź w Księgowości podaje inną przyczynę niż sama korekta. Przyczyna to jeden fakt, z którego
  * wynika miesiąc w VAT i w podatku dochodowym (D35), więc przy dwóch różnych JPK_V7M odmawia, zamiast wybrać jedną po cichu.
- * Błąd odczytu rzuca i zatrzymuje eksport.
+ * Tylko przy sprzedaży do VAT (`okresVat`): inne pliki od przyczyny nie zależą. Błąd odczytu rzuca i zatrzymuje plik VAT.
  */
 async function correctionsWithOtherAnswer(supabase: ReturnType<typeof createAdminClient>, tenantId: string, rows: readonly InvoiceRow[]): Promise<Set<string>> {
   const corrections = rows.filter((row) => row.invoice_kind === 'correction');

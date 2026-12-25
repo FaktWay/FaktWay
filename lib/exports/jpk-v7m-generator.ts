@@ -162,10 +162,10 @@ export class JpkV7mCorrectionCauseError extends JpkDocumentNotSupportedError {
 /** Z-076: odpowiedź o przyczynie w Księgowości jest inna niż przyczyna na korekcie (`correctionCauseConflict`). */
 export class JpkV7mCorrectionCauseConflictError extends JpkDocumentNotSupportedError {
   constructor(inv: JpkInvoice) {
-    super(inv.invoiceNumber, inv.ksefNumber, 'to korekta, przy której w Księgowości zapisano inną przyczynę.');
+    super(inv.invoiceNumber, inv.ksefNumber, 'to korekta, a jej przyczyna w Księgowości nie zgadza się z samą korektą.');
     this.message =
-      `${JPK_DOCUMENT_REFUSAL_PREFIX} faktura ${inv.invoiceNumber}${inv.ksefNumber ? ` (KSeF ${inv.ksefNumber})` : ''} jest korektą, przy której w Księgowości ` +
-      'zapisano inną przyczynę niż na samej korekcie. Od przyczyny zależy miesiąc VAT, więc plik nie powstał. ' +
+      `${JPK_DOCUMENT_REFUSAL_PREFIX} faktura ${inv.invoiceNumber}${inv.ksefNumber ? ` (KSeF ${inv.ksefNumber})` : ''} jest korektą, a przyczyna ` +
+      'zapisana dla niej w Księgowości nie zgadza się z samą korektą (jest tam inna albo nie ma żadnej). Od przyczyny zależy miesiąc VAT, więc plik nie powstał. ' +
       'Po zgłoszeniu w Pomocy ustalimy, która przyczyna obowiązuje; do tego czasu JPK_V7M za ten miesiąc można przygotować poza FaktWay, np. z księgową.';
     this.name = 'JpkV7mCorrectionCauseConflictError';
   }
