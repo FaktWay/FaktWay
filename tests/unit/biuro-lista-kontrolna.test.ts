@@ -112,6 +112,10 @@ const PRZYPADKI: Przypadek[] = [
   ['kontrola_jpk', 'bez faktur do porównania', jpk({ faktur: 0, zgodnych: 0 }), 'uwaga', 'Nie było faktur z KSeF do porównania, sprawdzono 2 grudnia 2026.'],
   ['kontrola_jpk', 'działalność bez różnic', jpk({ tryb: 'dopasowanie' }), 'ok', 'W pliku z tą samą kwotą: 3 z 3, sprawdzono 2 grudnia 2026.'],
   ['kontrola_jpk', 'działalność z różnicą', jpk({ tryb: 'dopasowanie', zgodnych: 2, do_sprawdzenia: 1 }), 'uwaga', 'W pliku z tą samą kwotą: 2 z 3, sprawdzono 2 grudnia 2026. Do sprawdzenia: 1.'],
+  [
+    'kontrola_jpk', 'spółka z kontrolą z czasu, gdy była działalnością', { rodzaj: 'spolka', ...jpk({ tryb: 'dopasowanie' }) },
+    'uwaga', 'W pliku z tą samą kwotą: 3 z 3, sprawdzono 2 grudnia 2026. Ta kontrola nie oceniała miesiąca faktur, wgraj plik jeszcze raz.',
+  ],
   ['kontrola_jpk', 'bez kontroli', { kontrolaJpk: ok(null) }, 'brak', 'Pliku JPK_V7M za ten miesiąc nikt jeszcze nie sprawdzał.'],
   ['kontrola_jpk', 'błąd', { kontrolaJpk: blad('Błąd kontroli.') }, 'brak', 'Błąd kontroli.'],
 

@@ -83,6 +83,7 @@ export async function czytajKontroleJpk(client: SupabaseClient, tenantId: string
     .eq('tenant_id', tenantId)
     .eq('miesiac', `${miesiac}-01`)
     .order('kiedy', { ascending: false })
+    .order('id', { ascending: false })
     .limit(1)
     .maybeSingle();
   if (error) throw new Error(error.message);

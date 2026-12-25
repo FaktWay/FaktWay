@@ -171,11 +171,14 @@ function kontrolaJpk(d: DaneKlienta): Ocena {
     .flatMap(([co, ile]) => (ile > 0 ? [`${co}: ${ile}`] : []))
     .join(', ');
   if (szczegoly) zdania.push(`${szczegoly[0]!.toUpperCase()}${szczegoly.slice(1)}.`);
+  // Kontrola sprzed zmiany rodzaju klienta na spółkę porównała same kwoty, bez miesiąca faktur.
+  const bezOceny = d.rodzaj === 'spolka' && w.tryb !== 'ocena';
+  if (bezOceny) zdania.push('Ta kontrola nie oceniała miesiąca faktur, wgraj plik jeszcze raz.');
   if (doszlo === null) zdania.push('Nie udało się sprawdzić, czy po kontroli doszły faktury.');
   else if (doszlo > 0) zdania.push(`Po kontroli ${plural(doszlo, ['doszła', 'doszły', 'doszło'])} ${countLabel(doszlo, FAKTURY)}, wgraj plik jeszcze raz.`);
   else if (doszlo < 0) zdania.push('Po kontroli zmieniła się lista faktur tego miesiąca, wgraj plik jeszcze raz.');
   const roznice = w.bledow + w.niezgodnych_kwot + w.do_sprawdzenia + w.wierszy_do_sprawdzenia;
-  return [w.faktur > 0 && roznice === 0 && doszlo === 0 ? 'ok' : 'uwaga', zdania.join(' ')];
+  return [w.faktur > 0 && roznice === 0 && doszlo === 0 && !bezOceny ? 'ok' : 'uwaga', zdania.join(' ')];
 }
 
 function wyliczenie(d: DaneKlienta): Ocena {
