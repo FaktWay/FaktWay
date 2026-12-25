@@ -25,6 +25,8 @@
  *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
  *   wyboru przychodu z poprzedniego roku ani składek wyższych niż pełne
  *   za samego klienta (Z-102).
+ * - Stawki roku bez podpisu (Z-114): zdanie modułu jest dla klienta, więc biuro
+ *   dostaje własne. Stawki sprawdza FaktWay, nie księgowa w biurze.
  * - Kwota wpisana przez biuro z jego programu (Z-103) dochodzi dopiero w `kwota-biura.ts`.
  * - `termin` to dzień po przesunięciu na dzień roboczy, taki przyjmuje
  *   `biuro_zatwierdz_miesiac` (00245).
@@ -32,7 +34,7 @@
 
 import { RODZAJE_KWOT, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import { formatPlnPlain } from '@/lib/flo/money';
-import { parametryRoku, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
+import { brakujace, NAZWY_SEKCJI, PARAMETRY, parametryRoku, SEKCJE, type NazwaSekcji, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
 import { pensjaWyzszaNizNajnizsza, zdanieOPensji } from '@/lib/ksiegowosc/skladki-pytania';
 import type { WynikMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
@@ -75,10 +77,16 @@ export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
 export const BEZ_WYLICZENIA = 'FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.';
 const BEZ_POZYCJI = 'Nie udało się policzyć tej składki, więc kwoty nie pokazujemy.';
 
+interface StawkiBezPodpisu {
+  rok: number;
+  sekcja: NazwaSekcji;
+}
+
 export type PozycjaSkladki =
   /** `termin`: RRRR-MM-DD. */
   | { rodzaj: RodzajKwoty; stan: 'kwota'; kwotaGr: number; termin: string; uwaga?: string }
-  | { rodzaj: RodzajKwoty; stan: 'brak'; powod: string };
+  /** `stawki`: powodem jest brak podpisu tych sekcji roku. */
+  | { rodzaj: RodzajKwoty; stan: 'brak'; powod: string; stawki?: readonly StawkiBezPodpisu[] };
 
 export type PozycjaKlienta =
   | PozycjaSkladki
@@ -92,9 +100,49 @@ export function kwotyKlienta(dane: DaneMiesiaca): PozycjaKlienta[] {
   ];
 }
 
+const SEKCJA: Readonly<Record<RodzajKwoty, NazwaSekcji>> = { zus_spoleczne: 'zus', zdrowotna: 'zdrowotna' };
+
+/** Odczyt miesiąca oddaje same zdania, więc powód „niesprawdzone” poznajemy po całym zdaniu z `brakujace`. */
+function stawkiBezPodpisu(komunikat: string): StawkiBezPodpisu | null {
+  for (const rok of Object.keys(PARAMETRY).map(Number)) {
+    const brak = brakujace(rok, SEKCJE).find((b) => b.powod === 'niesprawdzone' && b.komunikat === komunikat);
+    if (brak) return { rok, sekcja: brak.sekcja };
+  }
+  return null;
+}
+
+/** Jedno zdanie dla biura, każda sekcja raz, także przy kilku latach (w styczniu zdrowotna przy skali jest z poprzedniego roku). */
+function zdanieStawek(wszystkie: readonly StawkiBezPodpisu[]): string {
+  const stawki = wszystkie.filter((s, i) => wszystkie.findIndex((t) => t.rok === s.rok && t.sekcja === s.sekcja) === i);
+  const lata = [...new Set(stawki.map((s) => s.rok))].map(
+    (rok) => `na ${rok} r. (${stawki.filter((s) => s.rok === rok).map((s) => NAZWY_SEKCJI[s.sekcja]).join(' i ')})`,
+  );
+  return `Stawki ${lata.join(' i ')} sprawdza jeszcze FaktWay, więc ${stawki.length > 1 ? 'tych kwot' : 'tej kwoty'} na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.`;
+}
+
+/** Powody braków do jednego wiersza, każdy raz; stawki bez podpisu przy obu składkach to jedno zdanie. */
+export function powodyBrakow(pozycje: readonly PozycjaKlienta[]): string[] {
+  const braki = pozycje.flatMap((p) => (p.stan === 'brak' ? [p] : []));
+  const stawki = braki.flatMap((p) => p.stawki ?? []);
+  return [...new Set(braki.map((p) => (p.stawki ? zdanieStawek(stawki) : p.powod)))];
+}
+
 function skladka(dane: DaneMiesiaca, rodzaj: RodzajKwoty): PozycjaSkladki {
-  const brak = (powod: string): PozycjaSkladki => ({ rodzaj, stan: 'brak', powod });
-  if (!dane.ok) return brak(dane.braki.join(' ') || BEZ_POZYCJI);
+  const brakStawek = (stawki: readonly StawkiBezPodpisu[]): PozycjaSkladki => ({ rodzaj, stan: 'brak', powod: zdanieStawek(stawki), stawki });
+  const brak = (powod: string): PozycjaSkladki => {
+    const stawki = stawkiBezPodpisu(powod);
+    return stawki === null ? { rodzaj, stan: 'brak', powod } : brakStawek([stawki]);
+  };
+  if (!dane.ok) {
+    // Miesiąc bez żadnej kwoty: braki są tu wszystkich sekcji naraz. Składka bierze tylko swój, bo np. brak roku
+    // zdrowotnej nie dotyczy ZUS, a zdania o cudzych stawkach bez podpisu pomija.
+    const wlasny = dane.braki.find((b) => stawkiBezPodpisu(b)?.sekcja === SEKCJA[rodzaj]);
+    if (wlasny !== undefined) return brak(wlasny);
+    const inne = dane.braki.filter((b) => stawkiBezPodpisu(b) === null).join(' ');
+    if (inne) return brak(inne);
+    const cudze = dane.braki.flatMap((b) => stawkiBezPodpisu(b) ?? []);
+    return cudze.length > 0 ? brakStawek(cudze) : brak(BEZ_POZYCJI);
+  }
   const poz = dane.pozycje.find((p) => p.rodzaj === rodzaj);
   if (!poz) return brak(BEZ_POZYCJI);
   if (!poz.ok) return brak(poz.brak);

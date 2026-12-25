@@ -27,10 +27,9 @@
 
 import * as Sentry from '@sentry/nextjs';
 
+import { MIESIACE_DZIENNIKA } from '@/lib/audit/retencja';
 import type { JobContext } from '@/lib/jobs/registry';
 import { createAdminClient } from '@/lib/supabase/admin';
-
-const DEFAULT_RETENTION_MONTHS = 12;
 
 /** Wierszy na jedno wywołanie funkcji (00157 przyjmuje 1–50 000). */
 export const LOG_PURGE_BATCH_LIMIT = 20_000;
@@ -45,7 +44,7 @@ export const LOG_PURGE_MAX_BATCHES = 1_000;
 const STATEMENT_TIMEOUT = '57014';
 
 const LOG_PURGE_TARGETS = [
-  { table: 'audit_logs', fn: 'purge_audit_logs_batch', args: { p_retention_months: DEFAULT_RETENTION_MONTHS } },
+  { table: 'audit_logs', fn: 'purge_audit_logs_batch', args: { p_retention_months: MIESIACE_DZIENNIKA } },
   { table: 'inngest_run_log', fn: 'purge_inngest_run_log_batch', args: {} },
   { table: 'ksef_health_log', fn: 'purge_ksef_health_log_batch', args: {} },
 ] as const;

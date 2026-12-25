@@ -4,6 +4,7 @@ import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { czytajWyslaneKlientow } from '@/lib/biuro/kwoty-zapis';
 import { miesiacBiura, miesiacTrwa } from '@/lib/biuro/stan-miesiaca';
 import { czytajKlientowBezDostepu, czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
+import { czytajStanyKlientow } from '@/lib/biuro/stany-klientow';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { monthLabel } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -76,7 +77,14 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
       </div>
       <BrakListy wynik={wynik} bezDostepu={bezDostepu} />
       {wiersze.length > 0 ? (
-        <TablicaKlientow wiersze={wiersze} uKlientow={uKlientow} miesiac={wybrany} trwa={miesiacTrwa(wybrany, teraz)} />
+        <TablicaKlientow
+          wiersze={wiersze}
+          // Bez `await`: tablica pokazuje firmy, zanim policzą się stany (Z-117).
+          stany={czytajStanyKlientow(supabase as unknown as SupabaseClient, wiersze, wybrany, teraz)}
+          uKlientow={uKlientow}
+          miesiac={wybrany}
+          trwa={miesiacTrwa(wybrany, teraz)}
+        />
       ) : null}
     </div>
   );

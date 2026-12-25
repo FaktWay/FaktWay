@@ -10,6 +10,7 @@ const sentry = vi.hoisted(() => ({ addBreadcrumb: vi.fn(), captureMessage: vi.fn
 vi.mock('@sentry/nextjs', () => sentry);
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: s.rpc }) }));
 
+import { dziennikPamietaOd, MIESIACE_DZIENNIKA } from '@/lib/audit/retencja';
 import { cronMaxGapMs } from '@/lib/jobs/jobs-health';
 import { CRON_JOBS } from '@/lib/jobs/queues';
 import {
@@ -307,4 +308,13 @@ describe('migracja 00157 (tekst; zachowanie na bazie: rls-sprzatanie-dziennikow)
     const registry = readFileSync('docs/koordynacja/CLAUDE-DO-CODEXA.md', 'utf8');
     expect(registry).toMatch(/^\| 00157 \| Claude \(plan skalowania 3000, sesja 20\) \|/m);
   });
+});
+
+it('czyszczenie i odczyty, które polegają na wpisach, mają jeden okres pamięci dziennika (Z-121)', async () => {
+  fakeDatabase({ [AUDIT]: 3, [RUNS]: 0, [HEALTH]: 0 });
+  await runCleanupAuditLogs(context().ctx);
+  expect(calls(AUDIT)[0]).toMatchObject({ p_retention_months: MIESIACE_DZIENNIKA });
+  expect(dziennikPamietaOd(new Date('2027-01-20T03:00:00Z')).toISOString()).toBe('2026-01-20T03:00:00.000Z');
+  // Nie ma 29.02.2027: baza cofa się do 28.02, a my zaczynamy dzień później, czyli bezpieczniej.
+  expect(dziennikPamietaOd(new Date('2028-02-29T03:00:00Z')).toISOString()).toBe('2027-03-01T03:00:00.000Z');
 });

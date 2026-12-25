@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -56,20 +57,23 @@ const faktura: Row = {
   seller_data: null, fa3_data: null, parent_invoice_id: null,
 };
 
-interface Ustawienia { klienci?: string[]; biura?: string[]; faktury?: Row[]; nip?: string; bladFaktur?: string; bladDostepu?: boolean }
+interface Ustawienia { klienci?: string[]; biura?: string[]; faktury?: Row[]; nip?: string; bladFaktur?: string; bladDostepu?: boolean; bladZapisu?: { code?: string; message: string }; rodzaj?: string }
 const zapisy = vi.fn();
 const odczyty: string[] = [];
-function ustawBaze({ klienci = [T], biura = ['biuro-1'], faktury = [faktura], nip = '1234567890', bladFaktur, bladDostepu }: Ustawienia = {}) {
-  const pamiec = memoryClient({ tenants: [{ id: T, nip }], biuro_klienci: [{ tenant_id: T, rodzaj: 'spolka' }], invoices: faktury });
+function ustawBaze({ klienci = [T], biura = ['biuro-1'], faktury = [faktura], nip = '1234567890', bladFaktur, bladDostepu, bladZapisu, rodzaj = 'spolka' }: Ustawienia = {}) {
+  const pamiec = memoryClient({ tenants: [{ id: T, nip }], biuro_klienci: [{ tenant_id: T, rodzaj }], invoices: faktury });
   m.baza = {
-    auth: { getUser: async () => ({ data: { user: { id: 'u-1' } }, error: null }) },
+    auth: { getUser: async () => ({ data: { user: { id: `u-${osoba}` } }, error: null }) },
     rpc: (nazwa: string, argumenty?: unknown) => {
       if (nazwa === 'moje_biura') return Promise.resolve({ data: biura, error: null });
       if (nazwa === 'moi_klienci_biura') {
         return { eq: async () => (bladDostepu ? { data: null, error: { message: 'awaria' } } : { data: klienci.map((tenant_id) => ({ tenant_id, biuro_id: 'biuro-1', rodzaj: 'spolka' })), error: null }) };
       }
       zapisy(nazwa, argumenty);
-      return Promise.resolve({ data: null, error: null });
+      // Ten sam warunek co więz `biuro_kontrole_jpk_liczby_check` (00274): suma, która się nie zgadza, to błąd bazy.
+      const a = argumenty as Record<string, number>;
+      const suma = a.p_zgodnych! + a.p_bledow! + a.p_niezgodnych_kwot! + a.p_do_sprawdzenia! + a.p_informacji!;
+      return Promise.resolve({ data: null, error: bladZapisu ?? (suma === a.p_faktur ? null : { code: '23514', message: 'liczby_check' }) });
     },
     from: (tabela: string) => {
       odczyty.push(tabela);
@@ -88,11 +92,12 @@ function ustawBaze({ klienci = [T], biura = ['biuro-1'], faktury = [faktura], ni
 }
 
 const ORIGIN = 'https://faktway.test';
-interface Zadanie { tenantId?: string; miesiac?: string; dlugosc?: number }
+interface Zadanie { tenantId?: string; miesiac?: string; dlugosc?: number; zapisz?: string }
 /** Żądanie jak z przeglądarki; `czytane` mówi, czy ktoś sięgnął po ciało. */
-async function zadanie(tresc: string | Uint8Array<ArrayBuffer>, { tenantId = T, miesiac = '2026-11', dlugosc }: Zadanie = {}) {
+async function zadanie(tresc: string | Uint8Array<ArrayBuffer>, { tenantId = T, miesiac = '2026-11', dlugosc, zapisz }: Zadanie = {}) {
   const form = new FormData();
   form.set('plik', new File([tresc], 'jpk.xml', { type: 'text/xml' }));
+  if (zapisz !== undefined) form.set('zapisz', zapisz);
   const zakodowane = new Request(ORIGIN, { method: 'POST', body: form });
   const bajty = new Uint8Array(await zakodowane.arrayBuffer());
   const stan = { czytane: false };
@@ -109,7 +114,7 @@ async function wyslij(tresc: string | Uint8Array<ArrayBuffer>, o: Zadanie = {}) 
   const { req, stan } = await zadanie(tresc, o);
   const res = await POST(req);
   expect(res.headers.get('cache-control')).toBe('no-store');
-  return { status: res.status, czytane: stan.czytane, body: (await res.json()) as { success: boolean; error?: string; dopasowanie?: DopasowanieJpk } };
+  return { status: res.status, czytane: stan.czytane, body: (await res.json()) as { success: boolean; error?: string; dopasowanie?: DopasowanieJpk; odcisk?: string; zapisano?: boolean } };
 }
 
 const konsola = (['log', 'info', 'warn', 'error', 'debug'] as const);
@@ -241,5 +246,128 @@ describe('treść pliku zostaje w pamięci', () => {
     await wyslij('Lp;Numer\n1;TAJNY/1');
     expect(wszystko()).not.toContain('TAJNY');
     expect(m.sentry).not.toHaveBeenCalled();
+  });
+});
+
+describe('zapis wyniku (Z-037)', () => {
+  const PELNE = { spolka: true, sprzedaz: true, zakupy: true, wyjatki: [] as string[] };
+  // Faktura z treścią: polskie firmy, stawka 23 % i dzień dostawy, więc po potwierdzeniach dostaje ocenę.
+  const pelna: Row = {
+    ...faktura, seller_data: { address: { countryCode: 'PL' } }, buyer_data: { name: 'Klient Testowy', address: { countryCode: 'PL' } },
+    fa3_data: { lines: [{ vatRate: '23' }] },
+  };
+  const brakujaca: Row = { ...pelna, id: '00000000-0000-4000-8000-000000000011', ksef_number: '1234567890-20261103-0100001AF602-B2', internal_number: 'FV/002/11/2026', buyer_nip: '9480000096' };
+  const ODCISK = '0'.repeat(64);
+  const zapisz = (o: object = PELNE) => JSON.stringify({ odcisk: ODCISK, ...o });
+  /** Jak ekran: najpierw porównanie, potem zapis z odciskiem tego, co biuro widziało. */
+  const zapiszWynik = async (o: object = PELNE, adres: Zadanie = {}) => {
+    const { body } = await wyslij(PLIK, adres);
+    return wyslij(PLIK, { ...adres, zapisz: zapisz({ ...o, odcisk: body.odcisk ?? ODCISK }) });
+  };
+
+  it('zapisuje raz liczby policzone na serwerze, skrót pliku i liczbę faktur miesiąca, a oddaje to samo dopasowanie', async () => {
+    ustawBaze({ faktury: [pelna, brakujaca] });
+    const { status, body } = await zapiszWynik();
+    expect(status).toBe(200);
+    const { liczby } = ocenJpk(body.dopasowanie!, PELNE);
+    expect(liczby).toMatchObject({ razem: 2, brakWPliku: 1 });
+    expect(zapisy).toHaveBeenCalledExactlyOnceWith('biuro_zapisz_kontrole_jpk', {
+      p_tenant: T, p_miesiac: '2026-11-01', p_tryb: 'ocena', p_faktur: 2, p_zgodnych: liczby.zgodne, p_bledow: 1, p_niezgodnych_kwot: liczby.niezgodneKwoty,
+      p_do_sprawdzenia: liczby.doSprawdzenia, p_informacji: 0, p_wierszy_do_sprawdzenia: liczby.wierszeDoSprawdzenia, p_faktur_miesiaca: 2,
+      p_plik_sha256: createHash('sha256').update(PLIK).digest('hex'),
+    });
+  });
+
+  it('odpowiedzi biura zmieniają zapis: bez potwierdzeń i przy wyjątku nie ma błędu, tylko „do sprawdzenia”', async () => {
+    for (const odpowiedzi of [BRAK_POTWIERDZEN, { ...PELNE, wyjatki: [String(brakujaca.ksef_number)] }]) {
+      zapisy.mockReset();
+      ustawBaze({ faktury: [brakujaca] });
+      expect((await zapiszWynik(odpowiedzi)).status).toBe(200);
+      expect(zapisy.mock.calls[0]![1]).toMatchObject({ p_faktur: 1, p_bledow: 0, p_do_sprawdzenia: 1 });
+    }
+  });
+
+  // Ogólne potwierdzenie objęłoby fakturę, której biuro nie widziało.
+  it.each<[string, Row[]]>([['doszła faktura', [pelna, brakujaca]], ['zmieniła się kwota', [{ ...pelna, net_total: '1300.11' }]]])('%s między porównaniem a zapisem: nic się nie zapisuje, aż biuro zobaczy nową listę', async (_opis, faktury) => {
+    ustawBaze({ faktury: [pelna] });
+    const { body: przed } = await wyslij(PLIK);
+    ustawBaze({ faktury });
+    const { status, body } = await wyslij(PLIK, { zapisz: zapisz({ ...PELNE, odcisk: przed.odcisk }) });
+    expect([status, body.zapisano]).toEqual([200, false]);
+    expect(body.dopasowanie!.faktury).toHaveLength(faktury.length);
+    expect(zapisy).not.toHaveBeenCalled();
+    expect((await wyslij(PLIK, { zapisz: zapisz({ ...PELNE, odcisk: body.odcisk }) })).body.zapisano).toBe(true);
+    expect(zapisy).toHaveBeenCalledTimes(1);
+  });
+
+  it('liczby dopisane w żądaniu nie mają wpływu na zapis', async () => {
+    ustawBaze({ faktury: [pelna, brakujaca] });
+    await zapiszWynik();
+    const uczciwy = zapisy.mock.calls[0];
+    zapisy.mockReset();
+    await zapiszWynik({ ...PELNE, liczby: { razem: 2, zgodne: 2, brakWPliku: 0 }, p_bledow: 0, p_zgodnych: 2, fakturMiesiaca: 0 });
+    expect(zapisy.mock.calls).toEqual([uczciwy]);
+  });
+
+  it('w zapisie nie ma numeru faktury, NIP-u kontrahenta ani treści pliku', async () => {
+    ustawBaze({ faktury: [pelna, brakujaca] });
+    await zapiszWynik();
+    const { p_tenant: _firma, p_miesiac: _miesiac, p_tryb, p_plik_sha256, ...liczby } = zapisy.mock.calls[0]![1] as Record<string, unknown>;
+    expect(p_tryb).toBe('ocena');
+    expect(p_plik_sha256).toMatch(/^[0-9a-f]{64}$/);
+    for (const wartosc of Object.values(liczby)) expect(Number.isInteger(wartosc)).toBe(true);
+    expect(JSON.stringify(zapisy.mock.calls)).not.toMatch(/FV\/|5252241585|9480000096|Klient Testowy|JPK_V7M \(|20261101/);
+    for (const atrapa of [m.magazyn, m.sentry, ...konsola.map((k) => vi.mocked(console[k]))]) expect(atrapa).not.toHaveBeenCalled();
+  });
+
+  it('działalność zapisuje samo dopasowanie: zgodne to faktury z tą samą kwotą', async () => {
+    ustawBaze({ faktury: [pelna, brakujaca], rodzaj: 'dzialalnosc' });
+    const { body } = await zapiszWynik(BRAK_POTWIERDZEN);
+    const { liczby } = ocenJpk(body.dopasowanie!);
+    expect(zapisy.mock.calls[0]![1]).toMatchObject({ p_tryb: 'dopasowanie', p_faktur: 2, p_zgodnych: liczby.tejSamejKwoty, p_bledow: 0, p_do_sprawdzenia: liczby.doSprawdzenia });
+    expect(liczby.tejSamejKwoty).toBe(1);
+  });
+
+  describe.each(['spolka', 'dzialalnosc'])('liczby sumują się do liczby faktur, %s', (rodzaj) => {
+    // Zgodna, brak w pliku, inna kwota (wiersz z pliku ma 238,02 zł VAT), nieznana treść i zakup spoza pliku.
+    const inna: Row = { ...pelna, vat_total: '1.00' };
+    const nieznana: Row = { ...brakujaca, id: '00000000-0000-4000-8000-000000000012', ksef_number: '1234567890-20261104-0100001AF603-B3', fa3_data: null };
+    const zakup: Row = {
+      ...pelna, id: '00000000-0000-4000-8000-000000000013', direction: 'incoming', ksef_number: '9480000096-20261105-0100001AF604-B4', seller_nip: '9480000096', buyer_nip: '1234567890',
+    };
+    it.each<[string, typeof PELNE]>([
+      ['bez potwierdzeń', { ...PELNE, spolka: false, sprzedaz: false, zakupy: false }], ['z potwierdzeniami', PELNE], ['z wyjątkiem', { ...PELNE, wyjatki: [NUMER] }],
+    ])('%s', async (_opis, odpowiedzi) => {
+      for (const pierwsza of [pelna, inna]) {
+        zapisy.mockReset();
+        ustawBaze({ faktury: [pierwsza, brakujaca, nieznana, zakup], rodzaj });
+        expect((await zapiszWynik(odpowiedzi)).status).toBe(200);
+        expect(zapisy.mock.calls[0]![1]).toMatchObject({ p_faktur: 4, p_tryb: rodzaj === 'spolka' ? 'ocena' : 'dopasowanie' });
+      }
+    });
+  });
+
+  it.each<[string, string]>([['nie JSON', 'x'], ['brak odpowiedzi', '{}'], ['zły typ', zapisz({ ...PELNE, spolka: 'tak' })], ['puste pole', ''], ['brak odcisku', JSON.stringify(PELNE)]])('%s w polu odpowiedzi: odmowa bez zapisu i bez odczytu faktur', async (_opis, pole) => {
+    expect(await wyslij(PLIK, { zapisz: pole })).toMatchObject({ status: 400, body: { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' } });
+    expect(zapisy).not.toHaveBeenCalled();
+    expect(odczyty).not.toContain('invoices');
+  });
+
+  it('plik za inny miesiąc nie zostawia zapisu', async () => {
+    expect((await zapiszWynik(PELNE, { miesiac: '2026-10' })).status).toBe(422);
+    expect(zapisy).not.toHaveBeenCalled();
+  });
+
+  it('odmowa bazy i awaria zapisu mają własne komunikaty; do Sentry idzie sam etap', async () => {
+    ustawBaze({ bladZapisu: { code: '42501', message: 'insufficient_role' } });
+    expect(await zapiszWynik()).toMatchObject({ status: 403, body: { error: 'Nie masz już dostępu do tej firmy. Odśwież stronę.' } });
+    expect(m.sentry).not.toHaveBeenCalled();
+    ustawBaze({ bladZapisu: { code: '08006', message: `awaria ${NUMER}` } });
+    expect(await zapiszWynik()).toMatchObject({ status: 500, body: { error: 'Nie udało się zapisać wyniku. Spróbuj ponownie za chwilę.' } });
+    expect(String(m.sentry.mock.calls[0]![0])).toBe('Error: Kontrola JPK, zapis wyniku: Error');
+    // Awaria przed zapisem mówi o porównaniu, nie o zapisie.
+    ustawBaze({ bladFaktur: 'awaria' });
+    expect(await zapiszWynik()).toMatchObject({ status: 500, body: { error: 'Nie udało się porównać pliku z fakturami z KSeF. Spróbuj ponownie za chwilę.' } });
+    expect(zapisy).toHaveBeenCalledTimes(2);
   });
 });

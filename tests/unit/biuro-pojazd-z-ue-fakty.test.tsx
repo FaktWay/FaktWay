@@ -30,7 +30,7 @@ const KOMPLET: FaktyPojazdu = {
   ...czytajFakty({}),
   kraj: 'DE', doPolski: 'tak', sprzedawca: 'firma_vat', numerSprzedawcy: 'DE123456789', jednaFaktura: 'tak', podatekNaFakturze: 'bez_vat', aukcja: 'nie',
   naKlienta: 'tak', uzywanie: 'firma', rodzaj: 'osobowy', pojemnosc: 1998, moc: 110.5, przebieg: 15, odbior: '2027-01-18', faktura: '2027-01-18',
-  rozliczanieVat: 'co_miesiac', klientVatUe: 'przed_zakupem', numerKlienta: 'PL1234567890', podalNumer: 'tak', rejestracjaWPolsce: 'tak',
+  rozliczanieVat: 'co_miesiac', klientVatUe: 'przed_zakupem', numerKlienta: 'PL1234567890', podalNumer: 'tak', rejestracjaWPolsce: 'tak', naSprzedaz: 'nie',
 };
 const sprawa = (o: Partial<SprawaPojazdu> = {}): SprawaPojazdu => ({
   expenseId: KOSZT, stan: 'czeka', data: '2027-01-18', dokument: 'RE-18', fakty: czytajFakty({}), zmienionoO: null, ...o,

@@ -143,6 +143,7 @@
         "lib/ksiegowosc/{kpir,kpir-dane,spis-z-natury}.ts",
         "lib/expenses/pojazd-z-ue.ts",
         "supabase/migrations/00258_pojazdy_z_ue.sql",
+        "supabase/migrations/00269_dubel_kosztu_odpowiedz.sql",
         "components/ksiegowosc/spis-z-natury-form.tsx",
         "supabase/migrations/{00171,00173}_*.sql"
       ]
@@ -159,11 +160,13 @@
         "lib/api/mobile/{ksiegowosc-vat,kontrakt-ksiegowosc}.ts",
         "lib/biuro/{kontrola-jpk,kontrola-jpk-dane}.ts",
         "lib/biuro/korygowane-faktury.ts",
+        "lib/biuro/pozycje-korekty.ts",
         "lib/expenses/zakup-z-zagranicy.ts",
         "app/actions/zakup-z-zagranicy.ts",
         "supabase/migrations/00262_zakupy_z_zagranicy.sql",
         "lib/biuro/ocena-jpk.ts",
         "lib/biuro/kontrola-jpk-plik.ts",
+        "lib/biuro/kontrola-jpk-zapis.ts",
         "app/api/uploads/jpk-v7m/route.ts"
       ]
     },
@@ -509,7 +512,9 @@
         "lib/ksef/offline*.ts",
         "lib/ksef/{idempotency,upo-client,upo-storage,upo-pdf-generator}.ts",
         "lib/ksef/upo-limits.ts",
+        "lib/admin/upo-operator.ts",
         "lib/jobs/runners/{download-upo,upo-retry-stale,upo-identity,process-offline-queue}.ts",
+        "supabase/migrations/00284_upo_czas_ostatniej_proby.sql",
         "app/(dashboard)/invoices/[id]/upo-actions.ts"
       ]
     },
@@ -917,6 +922,7 @@
       "sciezki": [
         "lib/jobs/runners/notify-user.ts",
         "lib/push/sender.ts",
+        "lib/push/odbiorcy.ts",
         "lib/email/send.ts",
         "lib/app-notifications/**",
         "lib/biuro/powiadomienia.ts",
@@ -1110,6 +1116,7 @@
         "scripts/ops/{kontrola-faktur-ksef,ksef-historia,pojemnosc-db,faktway-inwentarz}.sh",
         "scripts/ops/kontrola-go-live-ksef.sh",
         "scripts/ops/koszt-dwa-razy.{sh,sql}",
+        "scripts/ops/koszt-dwa-dokumenty.{sh,sql}",
         "scripts/ops/koszt-waluta-bez-zlotych.{sh,sql}",
         "scripts/test-ksef-odswiezanie-sesji.ts"
       ]
@@ -1219,9 +1226,11 @@
         "lib/biuro/pojazdy-z-ue.ts",
         "lib/biuro/pojazdy-z-ue-fakty.ts",
         "supabase/migrations/00264_pojazdy_z_ue_fakty.sql",
+        "supabase/migrations/00282_pojazdy_z_ue_usuniecie_kosztu.sql",
         "app/actions/pojazd-z-ue.ts",
         "supabase/migrations/00261_biuro_pojazdy_z_ue.sql",
         "supabase/migrations/00271_biuro_kwota_z_programu.sql",
+        "supabase/migrations/00274_biuro_kontrole_jpk.sql",
         "supabase/migrations/00277_biuro_drugi_krok.sql",
         "supabase/migrations/00281_widoki_zbiorcze_uprawnienia.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
