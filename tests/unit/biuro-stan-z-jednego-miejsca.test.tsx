@@ -288,7 +288,9 @@ describe('sprawy, o których wiedziała tylko strona klienta', () => {
     const biuro_kwoty_wpisane = SKLADKI.map((s) => ({ id: `w-${s.rodzaj}`, tenant_id: T, biuro_id: BIURO, miesiac: '2026-11-01', rodzaj: s.rodzaj, kwota_gr: 50_000, wpisal: null, wpisano_o: CZAS, wycofano_o: null }));
     const { dzis, tablica, strona } = await ekrany({ tabele: { invoices: [faktura()], biuro_kwoty_wpisane } });
     expect(strona.przeszkody).toEqual([]);
-    expect(dzis.tekst).toContain('1 działalność czeka na zatwierdzenie');
+    // Druga firma też nie ma modułu, a kwot nikt jej nie wpisał, więc ona wraca do biura.
+    expect(dzis.grupa).toBeNull();
+    expect(dzis.tekst).toContain('2 działalności: 1 gotowa');
     expect(tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
   });
 

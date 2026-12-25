@@ -6,8 +6,6 @@ import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 /** Z-019: miesiąc z adresu i odczyt funkcji bazy. Reguła stanu: `biuro-stan-klienta.test.ts`. */
 
-const CZAS = '2026-12-05T10:00:00+00:00';
-
 function wiersz(z: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMiesiacaRow {
   return {
     tenant_id: 'firma-a',
