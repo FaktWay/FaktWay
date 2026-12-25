@@ -342,7 +342,7 @@ describe('wyjątki', () => {
 
 describe('„Otwórz dokumenty klienta”', () => {
   describe.each<Rodzaj>(['dzialalnosc', 'spolka'])('%s bez wyjątków', (rodzaj) => {
-    it('przełącza firmę dopiero po kliknięciu i otwiera jej pulpit', async () => {
+    it('przełącza firmę dopiero po kliknięciu i otwiera jej wydatki za ten miesiąc (Z-148)', async () => {
       await otworz({ rodzaj });
       expect(przycisk('Otwórz dokument', sekcja('Do obejrzenia') ?? document.createElement('div'))).toBeNull();
       const otworzDokumenty = przycisk('Otwórz dokumenty klienta');
@@ -350,7 +350,7 @@ describe('„Otwórz dokumenty klienta”', () => {
       expect(m.przelacz).not.toHaveBeenCalled();
       await kliknij(otworzDokumenty);
       expect(m.przelacz).toHaveBeenCalledExactlyOnceWith(T);
-      expect(m.push).toHaveBeenCalledExactlyOnceWith('/dashboard');
+      expect(m.push).toHaveBeenCalledExactlyOnceWith('/expenses?miesiac=2026-11&powrot=2026-11');
     });
 
     it.each<[string, () => void, string]>([

@@ -5,6 +5,7 @@ import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { BankView } from '@/components/bank/bank-view';
 import { powrotDoMiesiacaKlienta, type ParametryPowrotu } from '@/lib/biuro/powrot';
 import { canChangeExpensePayment } from '@/lib/expenses/zaplata-kosztu';
+import { pytaniaOPrzelewyWlaczone } from '@/lib/import/bank/bez-dokumentu-dane';
 import { matchInvoice, type MatchResult } from '@/lib/import/bank/dopasowanie';
 import { parseBankOperationsRpc } from '@/lib/import/bank/ekran';
 import { loadOpenSalesInvoices, type BankInvoiceOption } from '@/lib/import/bank/kandydaci';
@@ -43,6 +44,10 @@ interface BankReadRpc {
  * Krok 3.2, część 3: sekcja „Zapłaty kosztów z wyciągu” z ostatnimi decyzjami
  * (`bank_expense_operations`, 00196). Propozycje dla przelewów do dostawców nie
  * są w bazie: liczy je akcja przy wgraniu pliku i trzyma ekran do decyzji.
+ *
+ * Z-135: firma z biurem i pytaniami w aplikacji dostaje po wczytaniu pliku także
+ * „Przelewy bez dokumentu”. Gdy tego nie wiadomo (błąd odczytu), ekran zapyta przy
+ * pliku i powie o błędzie, zamiast po cichu nie pokazać tej części.
  */
 export default async function BankPage({ searchParams }: { searchParams?: ParametryPowrotu }) {
   const { supabase, tenantId, role } = await getPageContext();
@@ -58,6 +63,13 @@ export default async function BankPage({ searchParams }: { searchParams?: Parame
     console.error('[bank] zapłaty kosztów', error instanceof Error ? error.message : 'błąd');
     return { ok: false as const, error: EXPENSE_LOAD_FAILED };
   });
+  const canWriteExpenses = canChangeExpensePayment(role);
+  const questionsRead: Promise<boolean> = canWriteExpenses
+    ? pytaniaOPrzelewyWlaczone(supabase as unknown as SupabaseClient, tenantId).catch((error: unknown) => {
+        console.error('[bank] pytania o przelewy', error instanceof Error ? error.message : 'błąd');
+        return true;
+      })
+    : Promise.resolve(false);
   const rpc = await (supabase as unknown as BankReadRpc).rpc('bank_operations');
   if (rpc.error) console.error('[bank] bank_operations', rpc.error.code);
   const data = rpc.error ? null : parseBankOperationsRpc(rpc.data);
@@ -85,7 +97,8 @@ export default async function BankPage({ searchParams }: { searchParams?: Parame
       tax={await taxRead}
       canWriteTax={role === 'owner' || role === 'admin'}
       expenses={await expensesRead}
-      canWriteExpenses={canChangeExpensePayment(role)}
+      canWriteExpenses={canWriteExpenses}
+      bankQuestions={await questionsRead}
     /></FirmaKarty>
   );
   if (!powrot) return bank;

@@ -97,11 +97,20 @@ export type PozycjaSkladki =
   /** `termin`: RRRR-MM-DD. */
   | { rodzaj: RodzajKwoty; stan: 'kwota'; kwotaGr: number; termin: string; uwaga?: string }
   /**
-   * `stawki`: powodem jest brak podpisu tych sekcji roku. `doPotwierdzenia`: kwotę odda
-   * potwierdzenie przychodu przez biuro (wyjątek „Przychód od stycznia”).
-   * `zaliczki`: kwotę oddadzą dni wykonania albo sprawdzenie tych zaliczek.
+   * `stawki`: powodem jest brak podpisu tych sekcji roku. `miesiacBraku` (RRRR-MM): powodem są
+   * braki w księdze, od tego miesiąca (Z-148). `doPotwierdzenia`: kwotę odda potwierdzenie
+   * przychodu przez biuro (wyjątek „Przychód od stycznia”). `zaliczki`: kwotę oddadzą dni
+   * wykonania albo sprawdzenie tych zaliczek (Z-125).
    */
-  | { rodzaj: RodzajKwoty; stan: 'brak'; powod: string; stawki?: readonly StawkiBezPodpisu[]; doPotwierdzenia?: PrzychodNiepewny; zaliczki?: readonly ZaliczkaDoSprawdzenia[] };
+  | {
+      rodzaj: RodzajKwoty;
+      stan: 'brak';
+      powod: string;
+      stawki?: readonly StawkiBezPodpisu[];
+      miesiacBraku?: string;
+      doPotwierdzenia?: PrzychodNiepewny;
+      zaliczki?: readonly ZaliczkaDoSprawdzenia[];
+    };
 
 export type PozycjaKlienta =
   | PozycjaSkladki
@@ -195,7 +204,10 @@ function skladka(dane: WyliczenieKlienta, rodzaj: RodzajKwoty): PozycjaSkladki {
   }
   const poz = dane.pozycje.find((p) => p.rodzaj === rodzaj);
   if (!poz) return brak(BEZ_POZYCJI);
-  if (!poz.ok) return brak(poz.brak);
+  if (!poz.ok) {
+    const pozycja = brak(poz.brak);
+    return poz.miesiacBraku && pozycja.stan === 'brak' ? { ...pozycja, miesiacBraku: poz.miesiacBraku } : pozycja;
+  }
   // Reszta ponad część bez Funduszu Pracy to Fundusz Pracy; nieznana część też zatrzymuje kwotę.
   if (rodzaj === 'zus_spoleczne' && poz.kwotaGr !== (poz.spoleczneBezFpGr ?? 0)) return brak(BRAK_FUNDUSZU_PRACY);
   if (rodzaj === 'zdrowotna') {

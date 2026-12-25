@@ -27,6 +27,11 @@ export interface KwotaOdBiura {
    * tylko gdy różni się od obecnej. Różnicy serwer nie podaje: o dopłatę albo zwrot klient pyta biuro.
    */
   poprzednia: { kwotaGr: number; zaplaconoO: string } | null;
+  /**
+   * Ostatnia wcześniej wysłana kwota, gdy różni się od obecnej (Z-139), także bez oznaczonej zapłaty (`zaplaconoO: null`):
+   * klient mógł ją zapłacić w banku. Nie ma tego pola w firmie, której biuro już nie prowadzi.
+   */
+  wczesniejsza?: { kwotaGr: number; wyslanoO: string; zaplaconoO: string | null };
 }
 
 /** Podatek, który biuro liczy w swoim programie: nigdy nie ma kwoty ani terminu. */
@@ -50,6 +55,21 @@ export interface KwotyBiuraCzekaja extends MiesiacOdBiura {
   pozycje: PodatekPoliczyBiuro[];
 }
 
+/** Miesiąc wcześniejszy niż pokazany, w którym zostało coś do zapłaty (Z-139). */
+export interface WczesniejszyMiesiac {
+  /** RRRR-MM. */
+  miesiac: string;
+  /** Suma niezapłaconych kwot tego miesiąca, zawsze większa od zera. Kwot z różnych miesięcy się nie dodaje. */
+  doZaplatyGr: number;
+  /** Najbliższy termin niezapłaconych kwot. */
+  termin: string;
+  /**
+   * Czy biuro wysłało wcześniej inną kwotę niż niezapłacona dziś. `po_zaplacie`: klient oznaczył poprzednią jako
+   * zapłaconą, więc o dopłatę albo zwrot pyta biuro. `bez_oznaczenia`: nie oznaczył żadnej, a mógł zapłacić w banku.
+   */
+  zmiana: 'po_zaplacie' | 'bez_oznaczenia' | null;
+}
+
 /** Ostatnia wysłana wersja kwot. */
 export interface KwotyBiuraWyslane extends MiesiacOdBiura {
   stan: 'wyslane';
@@ -60,6 +80,8 @@ export interface KwotyBiuraWyslane extends MiesiacOdBiura {
   };
   /** Najpierw składki, potem podatki. */
   pozycje: (KwotaOdBiura | PodatekPoliczyBiuro)[];
+  /** Od najstarszego, z miesięcy, które aplikacja umie otworzyć (12 ostatnich). Brak pola: nie ma żadnego. */
+  wczesniejsze?: WczesniejszyMiesiac[];
 }
 
 /**

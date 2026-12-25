@@ -20,6 +20,7 @@ import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import type { BrakEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { NAZWY_SEKCJI, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
+import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 /** `klient` (domyślnie): właściciel, telefon, zadania w tle. `biuro`: panel biura, z id zalogowanego. */
@@ -90,6 +91,29 @@ const biuroFirmy = async (tenantId: string) => (await powiazanie(tenantId, 'biur
 /** Czy firma ma biuro. Błąd odczytu rzuca: „nie wiem” to nie „firma bez biura”. */
 export async function firmaMaBiuro(tenantId: string): Promise<boolean> {
   return (await biuroFirmy(tenantId)) !== null;
+}
+
+/**
+ * Czy to działalność, którą prowadzi biuro (Z-138): tylko jej biuro wysyła kwoty składek, spółce nie (`ulozPlan`).
+ * Przy wyłączonej fladze `biuroEnabled` odpowiada „nie” i nie czyta tabel biura (`powiazanie`). Błąd odczytu rzuca.
+ */
+export async function dzialalnoscZBiurem(tenantId: string): Promise<boolean> {
+  return (await powiazanie(tenantId, 'rodzaj'))?.rodzaj === 'dzialalnosc';
+}
+
+/**
+ * Wszystkie takie działalności, dla zadania w tle (Z-138); przy wyłączonym panelu biura żadna. Błąd odczytu rzuca.
+ * Bez limitu firm: zadanie sprawdza je po kolei kilkoma krótkimi odczytami, a ma na to 4 godziny (`lib/jobs/boss.ts`).
+ */
+export async function dzialalnosciZBiurem(): Promise<string[]> {
+  if (!(await getGlobalFlagForExecution('biuroEnabled'))) return [];
+  const admin = createAdminClient() as unknown as SupabaseClient;
+  const wiersze = await readAllById<{ id: string; tenant_id: string }>('klienci biur', (afterId, limit) => {
+    let q = admin.from('biuro_klienci').select('id, tenant_id').eq('rodzaj', 'dzialalnosc');
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  return wiersze.map((w) => w.tenant_id);
 }
 
 /**
