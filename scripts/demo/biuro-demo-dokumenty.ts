@@ -15,9 +15,11 @@ import { createHash } from 'node:crypto';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import type { RodzajKwoty } from '../../lib/biuro/kwoty-zapis';
 import { domyslnyMiesiacBiura, type StanKlienta } from '../../lib/biuro/stan-miesiaca';
 import { shiftMonth } from '../../lib/expenses/month';
 import { requireConfiguredKsefEnvironment } from '../../lib/ksef/claim-environment';
+import { brakujace } from '../../lib/ksiegowosc/parametry';
 import type { InvoiceAnnotations } from '../../types/invoice';
 import type { KsefEnvironment } from '../../types/ksef';
 
@@ -69,7 +71,27 @@ export function srodowiskoDemo(): KsefEnvironment {
 const PIERWSZA_SPOLKA = FIRMY_DEMO.findIndex((f) => f.rodzaj === 'spolka');
 const DO_DECYZJI = [3, 12, 20, 29, 38];
 
-/** Stan, który firma ma mieć w miesiącu demo według `stanKlienta`. */
+/** Gotowa działalność na skali z opisu pokazu: biuro wpisało jej zdrowotną ze swojego programu (Z-103). */
+export const NR_Z_KWOTA_BIURA = FIRMY_DEMO.findIndex((f, nr) => f.forma === 'skala' && stanDocelowy(nr) === 'gotowy');
+if (NR_Z_KWOTA_BIURA < 0) throw new Error('Zestaw demo nie ma gotowej działalności na skali, której biuro wpisuje kwotę.');
+export const KWOTA_BIURA_GR = 85_894;
+
+/**
+ * Składki, których program nie policzy „gotowej” działalności (Z-117), więc bez wpisu biura nie dałoby się jej zatwierdzić:
+ * zdrowotna przy skali i podatku liniowym, a społeczne tylko, dopóki stawki roku nie mają podpisu księgowej.
+ * Społeczne to kwota, którą program policzy po podpisie (preferencyjne, 2026 r.); zdrowotna jest zmyślona.
+ */
+export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwoty; kwota_gr: number }[] {
+  const { rodzaj, forma } = FIRMY_DEMO[nr]!;
+  if (rodzaj !== 'dzialalnosc' || stanDocelowy(nr) !== 'gotowy') return [];
+  return [
+    ...(brakujace(Number(miesiac.slice(0, 4)), ['zus']).some((b) => b.powod !== 'brak_liczby') ? [{ rodzaj: 'zus_spoleczne' as const, kwota_gr: SPOLECZNE_PREFERENCYJNE_GR }] : []),
+    ...(forma === 'ryczalt' ? [] : [{ rodzaj: 'zdrowotna' as const, kwota_gr: nr === NR_Z_KWOTA_BIURA ? KWOTA_BIURA_GR : losowanie(nr)(50_000, 120_000) }]),
+  ];
+}
+const SPOLECZNE_PREFERENCYJNE_GR = 42_086;
+
+/** Stan, który firma ma mieć w miesiącu demo na „Dziś” i na tablicy (`stanFirmy`). */
 export function stanDocelowy(nr: number): StanKlienta {
   if (nr >= PIERWSZA_SPOLKA) return (nr - PIERWSZA_SPOLKA) % 5 === 2 ? 'brak_dokumentow' : 'gotowy';
   if (nr in PYTANIA_FIRM) return 'czeka';
@@ -454,6 +476,10 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
     biuro_id: BIURO_ID, tenant_id: f.id, miesiac: `${miesiac}-01`,
     dokumenty_komplet_o: `${miesiac}-28T15:00:00Z`, dokumenty_komplet_kto: KONTO_ID,
   })));
+
+  await wstaw(admin, 'biuro_kwoty_wpisane', FIRMY.flatMap((tenant_id, nr) => kwotyBiuraDemo(nr, miesiac).map((kwota) => ({
+    biuro_id: BIURO_ID, tenant_id, miesiac: `${miesiac}-01`, ...kwota, wpisal: KONTO_ID, wpisano_o: `${miesiac}-28T15:00:00Z`,
+  }))));
 
   await wstaw(admin, 'payments', zestawy.flatMap((z) => z.wplaty));
   await wstaw(admin, 'payment_imports', zestawy.flatMap((z) => z.operacje));

@@ -4,8 +4,10 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { PgBoss } from 'pg-boss';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { stanKlienta } from '@/lib/biuro/stan-miesiaca';
+import { zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
+import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { kwotyDoZapisu, przeszkody } from '@/lib/biuro/zatwierdzenie';
 import { kontekstDanych } from '@/lib/demo/tryb-danych';
 import type { JobContext } from '@/lib/jobs/registry';
 import {
@@ -16,17 +18,26 @@ import { runKsefHistorySync } from '@/lib/jobs/runners/ksef-history-sync';
 import { runUpoRetryStale } from '@/lib/jobs/runners/upo-retry-stale';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
-import { numerKsef } from '@/scripts/demo/biuro-demo-dokumenty';
+import { KWOTA_BIURA_GR, NR_Z_KWOTA_BIURA, numerKsef, stanDocelowy } from '@/scripts/demo/biuro-demo-dokumenty';
 
 import { parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
 import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
 
 /** Z-026 na prawdziwej bazie: dokumenty, pytania i stany miesiąca biura demo. Treść bez bazy: tests/unit/biuro-demo-dokumenty.test.ts. */
 
 vi.mock('server-only', () => ({}));
+/** Klient sesji biura z firmą w nagłówku, jak w aplikacji. Logowanie jest jedno, bo stany czytają 60 firm. */
+const m = vi.hoisted(() => ({ klient: null as unknown as (firma: string) => Promise<unknown> }));
+vi.mock('@/lib/supabase/server', async (oryginal) => ({ ...(await oryginal<object>()), createClientForOrg: (firma: string) => m.klient(firma) }));
+// Flaga jest w bazie wyłączona, a bez niej moduł nie pokazuje kwot nikomu.
+vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => {
+  const modul = await oryginal<typeof import('@/lib/feature-flags/global-flags')>();
+  return { ...modul, getGlobalFlagForExecution: async (flaga: Parameters<typeof modul.getGlobalFlagForExecution>[0]) => flaga === 'biuroEnabled' || modul.getGlobalFlagForExecution(flaga) };
+});
 const { alertCritical } = vi.hoisted(() => ({
   alertCritical: vi.fn(async (..._tresc: unknown[]): Promise<void> => { throw new Error('alarm'); }),
 }));
@@ -74,6 +85,9 @@ async function dokumenty() {
     wplaty: await wiersze('payments', 'id, invoice_id, amount, payment_date, bank_import_id', FIRMY),
     operacje: await wiersze('payment_imports', 'id, transaction_id, booking_date, amount, matched_payment_id, is_matched', FIRMY),
     komplety: await wiersze('biuro_miesiace', 'tenant_id, miesiac, dokumenty_komplet_o', FIRMY, 'tenant_id'),
+    // Firma ma do dwóch kwot, a tabela nie ma stałego identyfikatora, więc kolejność ustala treść.
+    kwotyBiura: (await wiersze('biuro_kwoty_wpisane', 'tenant_id, miesiac, rodzaj, kwota_gr, wpisal, wpisano_o, wycofano_o', FIRMY, 'tenant_id'))
+      .sort((a, b) => `${a.tenant_id}${a.rodzaj}`.localeCompare(`${b.tenant_id}${b.rodzaj}`)),
   };
 }
 
@@ -95,15 +109,13 @@ async function stanMiesiaca(miesiac: string): Promise<BiuroStanMiesiacaRow[]> {
   return data as BiuroStanMiesiacaRow[];
 }
 
-function policz(stany: BiuroStanMiesiacaRow[]): Record<string, number> {
-  const ile: Record<string, number> = {};
-  // Zestaw demo opisuje zakończony miesiąc, stąd `false`.
-  for (const w of stany) {
-    const klucz = `${w.rodzaj}/${stanKlienta(w, false)}`;
-    ile[klucz] = (ile[klucz] ?? 0) + 1;
-  }
-  return ile;
+/** Stany, które widać na „Dziś” i na tablicy: z danych każdej firmy, a nie z liczników bazy (Z-117). */
+async function policz(miesiac: string): Promise<Record<string, number>> {
+  const sesja = await sesjaKonta();
+  m.klient = await klientFirmyZSesji(sesja, environment!);
+  return policzStany(await stanyBiura(sesja, miesiac, TERAZ));
 }
+const TERAZ = new Date('2026-12-23T12:00:00Z');
 const STANY = {
   'dzialalnosc/gotowy': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3,
 };
@@ -236,7 +248,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
   it('biuro widzi 31, 9 i 5 działalności oraz 12 i 3 spółki, a KSeF jest podłączony wszędzie', async () => {
     const stany = await stanMiesiaca(MIESIAC);
     expect(stany).toHaveLength(60);
-    expect(policz(stany)).toEqual(STANY);
+    expect(await policz(MIESIAC)).toEqual(STANY);
     expect(stany.every((w) => w.ksef_podlaczony)).toBe(true);
     for (const w of stany) expect(w.dokumenty, w.nazwa).toBeGreaterThanOrEqual(w.rodzaj === 'spolka' ? 10 : 8);
   });
@@ -265,6 +277,15 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       expect(wersja, f.nazwa).toMatchObject({ inneOsoby: 'nie', wylaczenieUlg: 'nie' });
       expect(skladkiSpoleczne(MIESIAC, wersja!, parametryRoku(2026)!.zus.liczby), f.nazwa).toMatchObject({ ok: true, skladki: { razemGr: 42_086, funduszPracyGr: 0 } });
     }
+  });
+
+  it('jedna gotowa działalność na skali ma zdrowotną z programu biura (Z-103)', async () => {
+    const firma = FIRMY_DEMO[NR_Z_KWOTA_BIURA]!;
+    expect(firma).toMatchObject({ rodzaj: 'dzialalnosc', forma: 'skala' });
+    expect((await dokumenty()).kwotyBiura.filter((k) => k.tenant_id === firma.id && k.rodzaj === 'zdrowotna')).toMatchObject([
+      { tenant_id: firma.id, miesiac: `${MIESIAC}-01`, rodzaj: 'zdrowotna', kwota_gr: KWOTA_BIURA_GR, wpisal: KONTO_ID, wycofano_o: null },
+    ]);
+    expect(stanDocelowy(NR_Z_KWOTA_BIURA)).toBe('gotowy');
   });
 
   it('każda firma ma prawdziwe dane, a nie przykładowe', async () => {
@@ -352,14 +373,20 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       await admin.from('tenant_feature_flags').upsert({ tenant_id: FIRMY[59], ksiegowosc_enabled: true }, { onConflict: 'tenant_id' }),
       await admin.from('tenants').update({ ksef_credentials_encrypted: 'z-pokazu' }).eq('id', FIRMY[59]!),
       await admin.from('biuro_miesiace').insert({ biuro_id: BIURO_ID, tenant_id: FIRMY[0], miesiac: '2026-10-01', dokumenty_komplet_o: '2026-10-28T15:00:00Z', dokumenty_komplet_kto: KONTO_ID }),
+      // Miesiąc z kwotą z programu biura da się zatwierdzić, a ponowne uruchomienie cofa też to.
+      await (await sesjaKonta()).rpc('biuro_zatwierdz_miesiac', {
+        p_tenant: FIRMY[NR_Z_KWOTA_BIURA], p_miesiac: `${MIESIAC}-01`,
+        p_kwoty: [['zus_spoleczne', 42_086, 'biuro'], ['zdrowotna', KWOTA_BIURA_GR, 'biuro']].map(([rodzaj, kwota_gr, zrodlo]) => ({ rodzaj, kwota_gr, zrodlo, termin: '2026-12-21' })),
+      }),
+      await admin.from('biuro_kwoty_wpisane').update({ kwota_gr: 1 }).eq('tenant_id', FIRMY[NR_Z_KWOTA_BIURA]!),
       await admin.from('flo_kind_flags').upsert({ tenant_id: FIRMY[0], kind: 'expense.rule', enabled: false, reason: 'Z pokazu' }, { onConflict: 'tenant_id,kind' }),
     ];
     for (const { error } of zmiany) expect(error).toBeNull();
-    expect(policz(await stanMiesiaca(MIESIAC))).not.toEqual(STANY);
+    expect(await policz(MIESIAC)).not.toEqual(STANY);
 
     await uruchom(['--miesiac', MIESIAC]);
     expect(await dokumenty()).toEqual(przed);
-    expect(policz(await stanMiesiaca(MIESIAC))).toEqual(STANY);
+    expect(await policz(MIESIAC)).toEqual(STANY);
   });
 
   it('samo --nazwa zostawia dokumenty bez zmian', async () => {
@@ -373,7 +400,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
   it('inny --miesiac przesuwa daty i zostawia te same stany', async () => {
     const przed = await dokumenty();
     await uruchom(['--miesiac', '2026-09']);
-    expect(policz(await stanMiesiaca('2026-09'))).toEqual(STANY);
+    expect(await policz('2026-09')).toEqual(STANY);
     const po = await dokumenty();
     expect(po.koszty.map((k) => k.id)).toEqual(przed.koszty.map((k) => k.id));
     expect(po.faktury.map((f) => f.id)).toEqual(przed.faktury.map((f) => f.id));
@@ -428,12 +455,27 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect(await dokumenty()).toEqual(przed);
   });
 
+  it('każda „gotowa” działalność ma pustą listę przeszkód i da się ją zatwierdzić (Z-117)', async () => {
+    await uruchom([]);
+    expect(await policz(MIESIAC)).toEqual(STANY);
+    const gotowe = FIRMY_DEMO.filter((f, nr) => f.rodzaj === 'dzialalnosc' && stanDocelowy(nr) === 'gotowy');
+    expect(gotowe).toHaveLength(31);
+    for (const f of gotowe) {
+      const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, TERAZ);
+      if (!wynik.ok) throw new Error(`${f.nazwa}: ${wynik.powod}`);
+      expect(przeszkody(wynik.dane, TERAZ), f.nazwa).toEqual([]);
+      expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane)), f.nazwa).toEqual({ ok: true, wersja: 1 });
+    }
+    expect(await policz(MIESIAC)).toEqual({ 'dzialalnosc/do_wyslania': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3 });
+    await uruchom([]);
+  });
+
   it('--reset usuwa dokumenty, koszty, karty i profile firm demo, a firma spoza demo zostaje nietknięta', async () => {
     expect(obcaPrzed.faktury).toHaveLength(1);
     expect(await obca()).toEqual(obcaPrzed);
     for (const wiersze of Object.values(await dokumenty())) expect(wiersze).not.toEqual([]);
     expect(await uruchom(['--reset'])).toContain('firmy (60)');
-    for (const tabela of ['invoices', 'expenses', 'flo_proposals', 'tax_profiles', 'biuro_miesiace', 'flo_kind_flags', 'tenant_feature_flags', 'payments', 'payment_imports']) {
+    for (const tabela of ['invoices', 'expenses', 'flo_proposals', 'tax_profiles', 'biuro_miesiace', 'biuro_kwoty_wpisane', 'flo_kind_flags', 'tenant_feature_flags', 'payments', 'payment_imports']) {
       expect(await wiersze(tabela, 'tenant_id', FIRMY, 'tenant_id'), tabela).toEqual([]);
     }
     expect(await obca()).toEqual(obcaPrzed);

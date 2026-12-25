@@ -72,14 +72,7 @@ export function Zatwierdzenie({ tenantId, miesiac, skrot, przeszkody, pytania, z
                 {odpowiedzi[p.id] === 'tak' ? <p role="status">{p.gdyTak}</p> : null}
               </div>
             ))}
-            {przeszkody.length > 0 ? (
-              <div id={`${id}-powody`} className="flex flex-col gap-1">
-                <p className="font-medium">Nie można jeszcze zatwierdzić:</p>
-                <ul className="flex list-disc flex-col gap-1 pl-5">
-                  {przeszkody.map((p) => <li key={p}>{p}</li>)}
-                </ul>
-              </div>
-            ) : null}
+            <Powody id={`${id}-powody`} naglowek="Nie można jeszcze zatwierdzić:" powody={przeszkody} />
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 type="button"
@@ -93,8 +86,23 @@ export function Zatwierdzenie({ tenantId, miesiac, skrot, przeszkody, pytania, z
               <span className="text-muted-foreground">Zatwierdzenie nie wysyła kwot klientowi.</span>
             </div>
           </>
-        ) : null}
+        ) : (
+          // Listy mają wtedy przy firmie „Do decyzji” z tym samym powodem (Z-117).
+          <Powody id={`${id}-powody`} naglowek="Po zatwierdzeniu doszło:" powody={przeszkody} />
+        )}
       </div>
     </section>
+  );
+}
+
+function Powody({ id, naglowek, powody }: { id: string; naglowek: string; powody: readonly string[] }) {
+  if (powody.length === 0) return null;
+  return (
+    <div id={id} className="flex flex-col gap-1">
+      <p className="font-medium">{naglowek}</p>
+      <ul className="flex list-disc flex-col gap-1 pl-5">
+        {powody.map((p) => <li key={p}>{p}</li>)}
+      </ul>
+    </div>
   );
 }
