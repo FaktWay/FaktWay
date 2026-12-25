@@ -1,10 +1,10 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00268: dzień wykonania zamówienia opłaconego w całości zaliczkami
+-- 00279: dzień wykonania zamówienia opłaconego w całości zaliczkami
 -- (Z-107; reguły R-0032-v4 i R-0076-v4, decyzja D36)
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Nowa tabela, indeks, polityka RLS
 -- i jedna funkcja; bez DROP tabel i kolumn, bez zmiany istniejących danych.
--- Bez tej migracji księgi liczą się jak dotąd, a zapis dnia na stronie faktury kończy się odmową.
+-- Aplikacja z tego samego wydania czyta tę tabelę przy każdej księdze, więc bez migracji księga pokazuje błąd odczytu.
 --
 -- Zaliczka jest przychodem dopiero w dniu wykonania zamówienia. Zwykle podaje go
 -- faktura rozliczająca, ale przy zaliczkach na całą cenę jej się nie wystawia
@@ -123,7 +123,7 @@ BEGIN
            OR COALESCE(i.fa3_data -> 'ksefMarkers' ->> 'fp', 'false') = 'true') AS paragon,
          pg_catalog.sum(i.gross_total) AS suma,
          pg_catalog.count(DISTINCT i.ksef_environment) AS srodowisk,
-         pg_catalog.count(DISTINCT i.currency) AS walut,
+         pg_catalog.bool_and(COALESCE(NULLIF(pg_catalog.upper(pg_catalog.btrim(i.currency)), ''), 'PLN') = 'PLN') AS w_zlotych,
          pg_catalog.count(DISTINCT COALESCE(
            'nip:' || NULLIF(pg_catalog.regexp_replace(i.buyer_nip, '\D', '', 'g'), ''),
            'ue:' || NULLIF(pg_catalog.upper(pg_catalog.regexp_replace(i.buyer_data ->> 'vatUeNumber', '\s', '', 'g')), ''),
@@ -149,7 +149,11 @@ BEGIN
   IF v.przyjete IS NOT TRUE OR v.paragon IS NOT FALSE THEN
     RETURN pg_catalog.jsonb_build_object('status', 'refused', 'code', 'not_advance');
   END IF;
-  IF v.srodowisk <> 1 OR v.walut <> 1 OR v.nabywcow <> 1 OR v.wartosc_min IS DISTINCT FROM v.wartosc_max THEN
+  -- Dnia kursu dla zaliczek w walucie obcej nie wskazuje żadna reguła; księga (zaliczki.ts) daje przy nich brak.
+  IF v.w_zlotych IS NOT TRUE THEN
+    RETURN pg_catalog.jsonb_build_object('status', 'refused', 'code', 'currency');
+  END IF;
+  IF v.srodowisk <> 1 OR v.nabywcow <> 1 OR v.wartosc_min IS DISTINCT FROM v.wartosc_max THEN
     RETURN pg_catalog.jsonb_build_object('status', 'refused', 'code', 'other_order');
   END IF;
   IF v.z_wartoscia <> v.ile OR v.suma IS DISTINCT FROM v.wartosc_max THEN

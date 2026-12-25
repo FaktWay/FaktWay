@@ -16,10 +16,15 @@
  * - VAT: płatnik VAT składa JPK_V7M co miesiąc także przy VAT 0 zł (termin
  *   ten sam, 25.), więc kwota zero daje przypomnienie o pliku (F11-B5), chyba
  *   że MF przyjął już plik wysłany z FaktWay za ten miesiąc (`jpkPrzyjete`).
+ * - Miesiąc, który prowadzi biuro (Z-112): o składkach rozstrzyga ostatnia
+ *   wersja kwot wysłana klientowi (`biuro_kwoty`), a podatek dochodowy, VAT
+ *   i składki przed wysłaniem stoją w zdaniu, że kwotę podaje biuro. Kwot nie
+ *   ma w treści nigdy.
  * - Teksty bez trybu rozkazującego i bez porad (D8); kwoty z podpisem „według
  *   Twoich danych i stawek na {rok}”, jak na stronie (NZ-TRESC-02).
  */
 
+import type { BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import { monthLabel, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { formatPlMoney } from '@/lib/format/pl';
@@ -108,7 +113,15 @@ export interface PozycjaPrzypomnienia {
    * więc dopłaty nie liczymy; treść nie pisze wtedy „bez oznaczonej zapłaty”. Zawsze z `kwotaGr: null`.
    */
   poZaplacie?: true;
+  /**
+   * Z-112: pozycja poza zdaniami o zapłacie, zawsze z `kwotaGr: null`. `biuro`: kwotę podaje biuro. `sam-termin`:
+   * nie wiadomo, czy miesiąc prowadzi biuro (nieudany odczyt), więc treść nie mówi ani o zapłacie, ani o biurze.
+   */
+  zdanie?: 'biuro' | 'sam-termin';
 }
+
+/** Co wiadomo o miesiącu, który prowadzi biuro: ostatnia wysłana wersja kwot (pusta: nic nie wysłano albo nie udało się odczytać). */
+export type KwotyOdBiura = { wyslane: readonly Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'zaplacono_o'>[] };
 
 /**
  * Rozliczenia grup bez oznaczonej zapłaty, a z zapłatą przy D32 (`poZaplacie`). Etap ZUS bez składek społecznych
@@ -137,7 +150,28 @@ export function niezaplacone(w: {
    * w firmie bez biura, czy przypomnienie wychodzi, ale kwota nie wychodzi stąd nigdy.
    */
   vatBiura?: PozycjaZeSkrotem | null;
+  /** Z-112: miesiąc prowadzi biuro; `nieznane`: nie udało się tego ustalić. Bez pola: miesiąc bez biura. */
+  biuro?: KwotyOdBiura | 'nieznane';
 }): PozycjaPrzypomnienia[] {
+  if (w.biuro !== undefined) {
+    const { biuro, ...bezBiura } = w;
+    if (biuro === 'nieznane') return niezaplacone(bezBiura).map((p) => ({ ...p, kwotaGr: null, zdanie: 'sam-termin' }));
+    // Składki: tylko zapłaty wpisane ręcznie, bo dawnych wersji z wyliczenia modułu klient w miesiącu biura nie widzi (Z-065).
+    const reczne = w.rozliczenia.filter((r) => r.reczna);
+    return w.grupy.flatMap((grupa): PozycjaPrzypomnienia[] => {
+      const odModulu = niezaplacone({ ...bezBiura, grupy: [grupa], ...(grupa === 'zus' ? { rozliczenia: reczne } : {}) });
+      return RODZAJE_GRUPY[grupa].flatMap((rodzaj): PozycjaPrzypomnienia[] => {
+        // Nowa wersja z tą samą kwotą ma przeniesioną zapłatę (`biuro_wyslij_kwoty`, 00245), więc puste pole to naprawdę brak zapłaty.
+        const kwota = biuro.wyslane.find((k) => k.rodzaj === rodzaj);
+        if (kwota) {
+          // `zaplacono` bierze najwyższą zapłaconą wersję, nie sumę: ponowiony zapis zapłaty ręcznej dopisuje wersję.
+          const zaplacona = kwota.zaplacono_o !== null || zaplacono(reczne, rodzaj) >= kwota.kwota_gr;
+          return zaplacona ? [] : [{ rodzaj, kwotaGr: null }];
+        }
+        return odModulu.filter((p) => p.rodzaj === rodzaj).map((p) => ({ ...p, kwotaGr: null, zdanie: 'biuro' }));
+      });
+    });
+  }
   const { vatBiura, ...reszta } = w;
   if (vatBiura !== undefined && w.grupy.includes('vat')) {
     const najnowsza = aktualne(w.rozliczenia).get('vat');
@@ -223,14 +257,18 @@ const jestVatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && p.kwotaGr
 export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed; pozycje: readonly PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma'] }): Tresc {
   const data = formatIsoDatePl(w.termin.faktyczny);
   const kiedy = w.dni === 1 ? 'Jutro' : `Za ${w.dni} dni`;
-  const poZaplacie = w.pozycje.filter((p) => p.poZaplacie);
-  const doZaplaty = w.pozycje.filter((p) => !jestVatZero(p) && !p.poZaplacie);
+  const poZaplacie = w.pozycje.filter((p) => p.poZaplacie && !p.zdanie);
+  const doZaplaty = w.pozycje.filter((p) => !jestVatZero(p) && !p.poZaplacie && !p.zdanie);
+  const kwotaOdBiura = w.pozycje.filter((p) => p.zdanie === 'biuro');
+  const samTermin = w.pozycje.filter((p) => p.zdanie === 'sam-termin');
   const zdania = [`${kiedy}, ${data}, mija termin za ${monthLabel(w.miesiac)}.`];
   if (doZaplaty.length > 0 || w.pozycje.length === 0) zdania.push(`Bez oznaczonej zapłaty: ${lista(doZaplaty)}.`);
   // D32: zapłata jest oznaczona, więc treść tego nie przeczy; brak w danych może oznaczać dopłatę.
   if (poZaplacie.length > 0) {
     zdania.push(`Z oznaczoną zapłatą, ale bieżącej kwoty teraz nie liczymy, więc nie wiadomo, czy zostaje dopłata: ${lista(poZaplacie)}.`);
   }
+  if (kwotaOdBiura.length > 0) zdania.push(`Kwotę podaje biuro: ${lista(kwotaOdBiura)}.`);
+  if (samTermin.length > 0) zdania.push(`Rozliczenia z tym terminem: ${lista(samTermin)}.`);
   if (w.pozycje.some(jestVatZero)) {
     zdania.push(`VAT do zapłaty za ${monthLabel(w.miesiac)}: ${zl(0)}; JPK_V7M za ten miesiąc ma ten sam termin.`);
   }

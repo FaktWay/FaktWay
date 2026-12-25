@@ -27,7 +27,7 @@ export interface ProposalCounts {
   total: number;
   /** Zatwierdzone albo wykonane — RAZEM Z COFNIĘTYMI (patrz `countProposals`). */
   accepted: number;
-  /** Odrzucone świadomie — bez cofnięć. */
+  /** Odrzucone świadomie: bez cofnięć i bez „Pytaj za każdym razem”. */
   dismissed: number;
   /** Wygasłe bez decyzji — to jest właśnie „zignorowane”. */
   expired: number;
@@ -83,7 +83,7 @@ export function computeRates(counts: ProposalCounts): ProposalRates {
 /**
  * Zlicza cykl życia propozycji — funkcja czysta.
  *
- * TRZY ROZRÓŻNIENIA, KTÓRYCH SAM `status` NIE UNIESIE:
+ * CZTERY ROZRÓŻNIENIA, KTÓRYCH SAM `status` NIE UNIESIE:
  *
  * 1. COFNIĘCIE ZOSTAJE W PRZYJĘTYCH. Po cofnięciu wiersz ma status
  *    `dismissed`, ale człowiek się na tę czynność ZGODZIŁ — zmienił zdanie
@@ -95,6 +95,9 @@ export function computeRates(counts: ProposalCounts): ProposalRates {
  *    `expired`, ale człowiek go KLIKNĄŁ — to silnik odmówił wykonania, bo
  *    dane się zmieniły. Wliczanie tego do „zignorowanych” zawyżałoby jedyną
  *    metrykę, która mierzy, jak często karta była nieciekawa.
+ * 4. CISZA BEZ ODMOWY TO WYBÓR. „Pytaj za każdym razem” (`silence_subject`)
+ *    zamyka kartę jako `dismissed`, ale klient odpowiedział na pytanie, a nie
+ *    odrzucił je. Zostaje w liczbie wszystkich, nie w odrzuconych ani przyjętych.
  */
 export function countProposals(
   rows: readonly ProposalLifecycleRow[],
@@ -112,6 +115,7 @@ export function countProposals(
   for (const row of rows) {
     const undone = row.dismissed_reason === 'undone';
     const stale = row.dismissed_reason === 'stale';
+    const choice = row.dismissed_reason === 'silence_subject';
 
     if (
       row.status === 'approved' ||
@@ -121,7 +125,7 @@ export function countProposals(
     ) {
       counts.accepted++;
     }
-    if (row.status === 'dismissed' && !undone) counts.dismissed++;
+    if (row.status === 'dismissed' && !undone && !choice) counts.dismissed++;
     if (row.status === 'expired' && !stale) counts.expired++;
     if (row.status === 'blocked') counts.blocked++;
     if (undone) counts.undone++;

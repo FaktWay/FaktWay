@@ -112,6 +112,7 @@ describe('pole dnia wykonania', () => {
 
   it.each<[string, StanWykonania, RegExp]>([
     ['faktura rozliczająca ma pierwszeństwo', { rodzaj: 'rozliczona', numer: 'ROZ/1' }, /rozlicza faktura ROZ\/1/],
+    ['waluta obca', { rodzaj: 'waluta', waluta: 'EUR' }, /w walucie EUR.*zgłoszeniu w Pomocy/],
     ['nieznana wartość zamówienia', { rodzaj: 'bez_wartosci' }, /po\s+zgłoszeniu w Pomocy/],
   ])('%s: zdanie zamiast pola', async (_nazwa, stan, zdanie) => {
     await render(karta(stan));

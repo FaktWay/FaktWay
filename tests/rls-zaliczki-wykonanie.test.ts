@@ -8,17 +8,17 @@ import { stanWykonania } from '@/lib/ksiegowosc/wykonanie-zamowienia';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
-/** 00268 na prawdziwej bazie (Z-107). `audit_logs` jest tylko do dopisywania (00052): firmy przez upsert, a testy liczą przyrost śladów. */
+/** 00279 na prawdziwej bazie (Z-107). `audit_logs` jest tylko do dopisywania (00052): firmy przez upsert, a testy liczą przyrost śladów. */
 const hasDatabase = ['URL', 'ANON_KEY', 'SERVICE_ROLE_KEY'].every((k) => process.env[`RLS_TEST_SUPABASE_${k}`]?.trim());
 const environment = hasDatabase ? getRlsTestEnvironment() : null;
 const admin: SupabaseClient = environment ? createClient(environment.url, environment.serviceRoleKey) : (null as unknown as SupabaseClient);
 
-const uuid = (koniec: string) => `00268268-0000-4000-8000-0000000000${koniec}`;
+const uuid = (koniec: string) => `00279279-0000-4000-8000-0000000000${koniec}`;
 const [FIRMA, INNA] = [uuid('01'), uuid('02')];
 /** CALA: cała cena; A1 i A2: razem cała cena; CZESC: część ceny; ROZLICZONA: ma fakturę rozliczającą; reszta: odmowy. */
 const F = {
   CALA: uuid('a1'), A1: uuid('b1'), A2: uuid('b2'), CZESC: uuid('c1'), ROZLICZONA: uuid('d1'), ROZ: uuid('d2'),
-  INNY_NABYWCA: uuid('e1'), SZKIC: uuid('e2'), PARAGON: uuid('e3'), ZWYKLA: uuid('e4'), BEZ_WARTOSCI: uuid('e5'), GROSZE: uuid('e6'),
+  INNY_NABYWCA: uuid('e1'), SZKIC: uuid('e2'), PARAGON: uuid('e3'), ZWYKLA: uuid('e4'), BEZ_WARTOSCI: uuid('e5'), GROSZE: uuid('e6'), EURO: uuid('e7'),
 };
 const PASS = 'RlsWykonaniePass2026Aa!';
 const OSOBY = ['owner', 'admin', 'ksiegowa', 'czlonek', 'obcy'] as const;
@@ -90,12 +90,12 @@ function faktura(idFaktury: string, brutto: number, wartosc: number | null, z: R
   };
 }
 
-describe.skipIf(!hasDatabase)('00268: dzień wykonania zamówienia na prawdziwym PostgREST', () => {
+describe.skipIf(!hasDatabase)('00279: dzień wykonania zamówienia na prawdziwym PostgREST', () => {
   beforeAll(async () => {
     for (const o of OSOBY) id[o] = await zapewnijOsobe(email(o));
     await sprzatnij();
     bezBledu(await admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' }));
-    bezBledu(await admin.from('tenants').upsert([{ id: FIRMA, nip: '9480000050', name: 'Firma 00268' }, { id: INNA, nip: '9480000067', name: 'Inna firma 00268' }]));
+    bezBledu(await admin.from('tenants').upsert([{ id: FIRMA, nip: '9480000050', name: 'Firma 00279' }, { id: INNA, nip: '9480000067', name: 'Inna firma 00279' }]));
     const czlonek = (organization_id: string, o: Osoba, role: string) => ({ organization_id, user_id: id[o], role, status: 'active' });
     bezBledu(await admin.from('memberships').insert([
       czlonek(FIRMA, 'owner', 'owner'), czlonek(FIRMA, 'admin', 'admin'), czlonek(FIRMA, 'ksiegowa', 'accountant'), czlonek(FIRMA, 'czlonek', 'member'), czlonek(INNA, 'obcy', 'owner'),
@@ -108,6 +108,7 @@ describe.skipIf(!hasDatabase)('00268: dzień wykonania zamówienia na prawdziwym
       faktura(F.SZKIC, 9_840, 9_840, { ksef_status: 'draft', ksef_environment: null, ksef_number: null, xml_storage_path: null }),
       faktura(F.PARAGON, 9_840, 9_840, {}, { receipt: { receiptNumber: '1' } }),
       faktura(F.ZWYKLA, 9_840, 9_840, { invoice_type: 'VAT', invoice_kind: 'regular' }), faktura(F.BEZ_WARTOSCI, 9_840, null),
+      faktura(F.EURO, 8_610, 12_300, { currency: 'EUR' }),
     ]) bezBledu(await admin.from('invoices').insert(f));
     for (const o of OSOBY) klienci[o] = await zaloguj(o, o === 'obcy' ? INNA : FIRMA);
   }, 60_000);
@@ -156,6 +157,7 @@ describe.skipIf(!hasDatabase)('00268: dzień wykonania zamówienia na prawdziwym
         ['owner', [F.CZESC], '2026-12-01', 'partial'], ['owner', [F.BEZ_WARTOSCI], '2026-12-01', 'partial'], ['owner', [F.A1], '2026-12-01', 'partial'],
         ['owner', [F.A1, F.INNY_NABYWCA], '2026-12-01', 'other_order'], ['owner', [F.CALA, F.CZESC], '2026-12-01', 'other_order'],
         ['owner', [F.SZKIC], '2026-12-01', 'not_advance'], ['owner', [F.PARAGON], '2026-12-01', 'not_advance'], ['owner', [F.ZWYKLA], '2026-12-01', 'not_advance'],
+        ['owner', [F.EURO], '2026-12-01', 'currency'], ['owner', [F.A1, F.EURO], '2026-12-01', 'currency'],
         ['owner', [randomUUID()], '2026-12-01', 'not_found'], ['owner', [F.ROZLICZONA], '2026-12-01', 'settled'],
         // Zaliczka otrzymana 12.11.2026, wystawiona 10.11: liczy się dzień otrzymania.
         ['owner', [F.CALA], '2026-11-11', 'before_payment'], ['owner', [F.A1, F.A2], '2026-11-19', 'before_payment'], ['owner', [F.CALA], jutro, 'future'],
@@ -186,6 +188,7 @@ describe.skipIf(!hasDatabase)('00268: dzień wykonania zamówienia na prawdziwym
     expect(czesc?.rodzaj === 'bez_dnia' && czesc.inne.map((z) => z.id)).toEqual([F.A1, F.A2]);
     expect(await stanWykonania(klienci.owner, FIRMA, F.ROZLICZONA)).toMatchObject({ rodzaj: 'rozliczona' });
     expect(await stanWykonania(klienci.owner, FIRMA, F.BEZ_WARTOSCI)).toEqual({ rodzaj: 'bez_wartosci' });
+    expect(await stanWykonania(klienci.owner, FIRMA, F.EURO)).toEqual({ rodzaj: 'waluta', waluta: 'EUR' });
     expect(await stanWykonania(klienci.owner, FIRMA, F.PARAGON)).toBeNull();
   });
 

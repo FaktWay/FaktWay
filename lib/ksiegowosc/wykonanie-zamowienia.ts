@@ -1,7 +1,7 @@
 /**
  * Pole „dzień wykonania zamówienia” na stronie faktury zaliczkowej (Z-107): czy zaliczki obejmują całą cenę
  * (`WartoscZamowienia` z faktury), jaki dzień jest zapisany i z czym można go połączyć. O zapisie rozstrzyga
- * `zaliczki_wykonanie_zapisz` (00268); tu jest tylko to, co widać.
+ * `zaliczki_wykonanie_zapisz` (00279); tu jest tylko to, co widać.
  */
 
 import * as Sentry from '@sentry/nextjs';
@@ -29,7 +29,9 @@ export type StanWykonania =
   | { rodzaj: 'zapisany'; dzien: string; zaliczki: ZaliczkaZamowienia[] }
   /** `inne`: zaliczki tego nabywcy na zamówienie o tej samej wartości; puste przy zaliczce na całą cenę. */
   | { rodzaj: 'bez_dnia'; ta: ZaliczkaZamowienia; wartoscGr: number; inne: ZaliczkaZamowienia[] }
-  | { rodzaj: 'bez_wartosci' };
+  | { rodzaj: 'bez_wartosci' }
+  /** Zaliczka w walucie obcej: dnia kursu nie wskazuje żadna reguła, więc księga daje brak, a nie przychód. */
+  | { rodzaj: 'waluta'; waluta: string };
 
 interface Wiersz {
   id: string;
@@ -45,9 +47,10 @@ interface Wiersz {
   fp: string | boolean | null;
   fp_paragon: unknown;
   ksef_environment: string | null;
+  currency: string | null;
 }
 const KOLUMNY =
-  'id, internal_number, ksef_number, issue_date, sale_date, gross_total, buyer_nip, vat_ue:buyer_data->>vatUeNumber, nazwa:buyer_data->>name, ksef_environment, ' +
+  'id, internal_number, ksef_number, issue_date, sale_date, gross_total, buyer_nip, vat_ue:buyer_data->>vatUeNumber, nazwa:buyer_data->>name, ksef_environment, currency, ' +
   'wartosc:fa3_data->advanceEnvelope->totalContractAmount, fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt';
 
 const numer = (w: Pick<Wiersz, 'internal_number' | 'ksef_number'>) => (w.internal_number ?? w.ksef_number ?? '').trim() || 'bez numeru';
@@ -57,6 +60,7 @@ function nabywca(w: Wiersz): string {
   const ue = (w.vat_ue ?? '').replace(/\s/g, '').toUpperCase();
   return nip ? `nip:${nip}` : ue ? `ue:${ue}` : `nazwa:${(w.nazwa ?? '').replace(/\s+/g, ' ').trim().toLowerCase()}`;
 }
+const waluta = (w: Wiersz) => (w.currency ?? 'PLN').trim().toUpperCase() || 'PLN';
 function zaliczka(w: Wiersz): ZaliczkaZamowienia {
   const otrzymana = w.sale_date ?? w.issue_date;
   return { id: w.id, nazwa: `${numer(w)} z ${formatIsoDatePl(otrzymana)}`, bruttoGr: toGrosze(Number(w.gross_total ?? 0)), otrzymana };
@@ -99,12 +103,13 @@ async function stan(client: SupabaseClient, tenantId: string, invoiceId: string)
   if (rozliczajaca) return { rodzaj: 'rozliczona', numer: numer(rozliczajaca) };
   if (zapisany) return { rodzaj: 'zapisany', dzien: zapisany.dzien, zaliczki: zamowienie.map(zaliczka) };
 
+  if (waluta(ta) !== 'PLN') return { rodzaj: 'waluta', waluta: waluta(ta) };
   if (ta.wartosc === null) return { rodzaj: 'bez_wartosci' };
   const wartoscGr = toGrosze(Number(ta.wartosc));
   const rozliczone = new Set(rozliczenia.flatMap((r) => r.advance_invoice_ids ?? []));
   const inne = wiersze.filter(
     (w) =>
-      w.id !== ta.id && w.ksef_environment === ta.ksef_environment && nabywca(w) === nabywca(ta) && w.wartosc !== null && toGrosze(Number(w.wartosc)) === wartoscGr &&
+      w.id !== ta.id && waluta(w) === 'PLN' && w.ksef_environment === ta.ksef_environment && nabywca(w) === nabywca(ta) && w.wartosc !== null && toGrosze(Number(w.wartosc)) === wartoscGr &&
       toGrosze(Number(w.gross_total ?? 0)) < wartoscGr && !rozliczone.has(w.id) && !dni.has(w.id) && !isReceiptInvoiceColumns(w.fp_paragon, w.fp),
   );
   const zTa = zaliczka(ta);

@@ -279,7 +279,8 @@ describe('karta kosztu od utworzenia do zamknięcia', () => {
 
   it.each(['accepted', 'silence_subject', 'cokolwiek'])('odpowiedź „%s” przysłana z przeglądarki: odmowa, karta otwarta', async (tryb) => {
     const karta = await nowaKarta('expense.review');
-    await expect(dismissProposal(karta.id, tryb as never)).rejects.toThrow('Nieznana odpowiedź');
+    // Od Z-052 akcja oddaje powód odmowy, zamiast rzucać błędem.
+    expect(await dismissProposal(karta.id, tryb as never)).toMatchObject({ ok: false, reason: 'unknown_answer' });
     expect(stan(karta)).toBe('open');
     expect(db.tables.flo_decisions).toHaveLength(0);
   });

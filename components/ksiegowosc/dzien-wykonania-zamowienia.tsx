@@ -35,6 +35,11 @@ export function DzienWykonaniaZamowienia({ firma, stan, dzis }: { firma: string;
           Ta faktura nie ma zapisanej wartości zamówienia, więc nie wiemy, czy zaliczka obejmuje całą cenę. Dzień wykonania ustalimy po
           zgłoszeniu w Pomocy.
         </p>
+      ) : stan.rodzaj === 'waluta' ? (
+        <p className="text-muted-foreground text-xs">
+          Ta zaliczka jest w walucie {stan.waluta}. Dzień wykonania wpisuje się tylko przy zaliczkach w złotych, więc przychód z tego zamówienia
+          ustalimy po zgłoszeniu w Pomocy.
+        </p>
       ) : stan.rodzaj === 'zapisany' ? (
         <Pole key={stan.dzien} firma={firma} zaliczki={stan.zaliczki} zapisany={stan.dzien} dzis={dzis} />
       ) : (

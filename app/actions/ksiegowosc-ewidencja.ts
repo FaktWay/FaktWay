@@ -169,6 +169,7 @@ const ODMOWY_WYKONANIA: Readonly<Record<string, string>> = {
   role: 'Dzień wykonania zapisuje właściciel, administrator albo księgowa firmy.',
   not_found: 'Tej zaliczki już nie ma. Odśwież stronę.',
   not_advance: 'Dzień wykonania wpisuje się tylko przy fakturze zaliczkowej przyjętej w KSeF, wystawionej bez paragonu.',
+  currency: 'Dzień wykonania wpisuje się tylko przy zaliczkach w złotych. Przy walucie obcej przychód ustalimy po zgłoszeniu w Pomocy.',
   other_order: 'Te zaliczki mają różnych nabywców albo różną wartość zamówienia, więc nie są na jedno zamówienie. Nic się nie zmieniło.',
   partial: 'Zaliczki nie obejmują dokładnie całej ceny zamówienia. Przy części ceny dzień wykonania podaje faktura rozliczająca, a gdy nie ma jej w FaktWay, przychód ustalimy po zgłoszeniu w Pomocy.',
   grouped: 'Jedna z tych zaliczek ma już dzień wykonania razem z innymi. Tamten dzień usuwa się na jej stronie, a potem można zapisać nowy.',
@@ -180,7 +181,7 @@ const ODMOWY_WYKONANIA: Readonly<Record<string, string>> = {
 
 /**
  * Dzień wykonania zamówienia opłaconego w całości zaliczkami (Z-107); `null` go usuwa. Warunki, zapis i audyt robi
- * `zaliczki_wykonanie_zapisz` (00268) w jednej transakcji; ponowienie nic nie zmienia.
+ * `zaliczki_wykonanie_zapisz` (00279) w jednej transakcji; ponowienie nic nie zmienia.
  */
 export async function zapiszDzienWykonaniaAction(wejscie: z.input<typeof wykonanieSchema>): Promise<WynikWpisu> {
   const parsed = wykonanieSchema.safeParse(wejscie);
