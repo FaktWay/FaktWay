@@ -1,11 +1,15 @@
 'use server';
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
 
-import { dodajPracownika, zalozBiuro, zmienPracownika, type WynikZapisu } from '@/lib/admin/biura';
+import { toggleTenantFlagAction } from '@/app/admin/flags/actions';
+import { dodajPracownika, odmowa, zalozBiuro, zmienPracownika, type WynikZapisu } from '@/lib/admin/biura';
+import { odepnijFirme, podepnijFirme, przeszkodaModulu, szukajFirm, type FirmaDoWyboru } from '@/lib/admin/biuro-firmy';
 import type { AuditAction } from '@/lib/audit/log';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { requireAdmin, type AdminContext } from '@/lib/auth/admin-guard';
+import { czytajFlageFirmy } from '@/lib/ksiegowosc/wylacznik';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export type WynikAkcji = { success: true; message: string } | { success: false; error: string };
@@ -20,7 +24,7 @@ async function zakoncz(
   if (wynik.slad) {
     await logAuditSystem({
       action,
-      tenantId: null,
+      tenantId: wynik.slad.firmaId ?? null,
       userId: operator.userId,
       entityType: 'biuro',
       entityId: wynik.slad.biuroId,
@@ -54,4 +58,63 @@ export async function usunPracownikaAction(biuroId: string, pracownikId: string)
   const operator = await requireAdmin();
   const wynik = await zmienPracownika(createAdminClient(), biuroId, pracownikId, null);
   return zakoncz(operator, 'admin.biuro.member_removed', wynik, 'Osoba usunięta z biura');
+}
+
+// ─── Firmy klientów biura (Z-058) ───────────────────────────────
+
+export type WynikSzukania = { success: true; firmy: FirmaDoWyboru[] } | { success: false; error: string };
+
+export async function szukajFirmyAction(biuroId: string, nip: string): Promise<WynikSzukania> {
+  await requireAdmin();
+  const wynik = await szukajFirm(createAdminClient(), biuroId, nip);
+  return wynik.ok ? { success: true, firmy: wynik.firmy } : { success: false, error: wynik.error };
+}
+
+/** Włącza moduł składek zapisem z `/admin/flags` (z jego wpisem w dzienniku); włączonego nie rusza. */
+async function wlaczModul(tenantId: string, biuroId: string): Promise<'byl' | 'wlaczony' | 'blad'> {
+  try {
+    if (await czytajFlageFirmy(createAdminClient() as unknown as SupabaseClient, tenantId)) return 'byl';
+    const zapis = await toggleTenantFlagAction(tenantId, 'ksiegowosc_enabled', true);
+    if (zapis.success) {
+      revalidatePath(`/admin/biura/${biuroId}`);
+      return 'wlaczony';
+    }
+    console.error('[admin/biura] moduł składek:', zapis.error);
+  } catch (e) {
+    console.error('[admin/biura] moduł składek:', e instanceof Error ? e.message : e);
+  }
+  return 'blad';
+}
+
+/**
+ * Podpina firmę, a działalności włącza moduł składek. Ponowienie jest
+ * bezpieczne: powiązanie jest jedno (UNIQUE), a gdy zabrakło modułu, druga
+ * próba tylko go włącza.
+ */
+export async function podepnijFirmeAction(biuroId: string, tenantId: string, rodzaj: string): Promise<WynikAkcji> {
+  const operator = await requireAdmin();
+  const wynik = await podepnijFirme(createAdminClient(), biuroId, tenantId, rodzaj);
+  if (!wynik.ok) return { success: false, error: wynik.error };
+  if (wynik.nowe) await zakoncz(operator, 'admin.biuro.client_attached', wynik, '');
+  if (rodzaj === 'spolka') return { success: true, message: 'Firma podpięta' };
+
+  const modul = await wlaczModul(tenantId, biuroId);
+  if (modul === 'blad') return { success: false, error: odmowa('niepelne').error };
+  if (modul === 'byl' && !wynik.nowe) return { success: false, error: odmowa('juzPodpieta').error };
+  return { success: true, message: 'Firma podpięta, moduł składek włączony' };
+}
+
+export async function odepnijFirmeAction(biuroId: string, tenantId: string): Promise<WynikAkcji> {
+  const operator = await requireAdmin();
+  const wynik = await odepnijFirme(createAdminClient(), biuroId, tenantId);
+  return zakoncz(operator, 'admin.biuro.client_detached', wynik, 'Firma odpięta od biura');
+}
+
+export async function wlaczModulAction(biuroId: string, tenantId: string): Promise<WynikAkcji> {
+  await requireAdmin();
+  const przeszkoda = await przeszkodaModulu(createAdminClient(), biuroId, tenantId);
+  if (przeszkoda) return { success: false, error: przeszkoda.error };
+  const modul = await wlaczModul(tenantId, biuroId);
+  if (modul === 'wlaczony') return { success: true, message: 'Moduł składek włączony' };
+  return { success: false, error: odmowa(modul === 'byl' ? 'modulJuz' : 'modulBlad').error };
 }
