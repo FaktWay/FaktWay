@@ -53,7 +53,7 @@ const czlonek = (n: number, organization_id: string, user_id: string, status = '
 const AWARIA = { code: '08006', message: 'awaria' };
 let db: MemoryDb;
 /** Zapis wszedł, a jego odpowiedź zginęła. */
-let zgubOdpowiedz: 'insert' | 'delete' | null;
+let zgubOdpowiedz: 'insert' | 'delete' | 'flaga' | null;
 
 /** Atrapa z UNIQUE (tenant_id) z 00243; na prawdziwej bazie sprawdza je `tests/rls-biuro-miesiac.test.ts` (23505). */
 function klienciBiura() {
@@ -120,6 +120,17 @@ beforeEach(() => {
     from: (tabela: string) => {
       const q = tabela === 'biuro_klienci' ? klienciBiura() : fakeSupabase(db).from(tabela);
       const jeden = q.maybeSingle;
+      const upsert = q.upsert;
+      if (tabela === 'tenant_feature_flags') {
+        q.upsert = (w, o) => {
+          const wynik = upsert(w, o);
+          const czekaj = wynik.then;
+          const zgub = zgubOdpowiedz === 'flaga';
+          zgubOdpowiedz = null;
+          wynik.then = (ok, zle) => czekaj((odp) => (zgub ? { data: null, error: AWARIA } : odp)).then(ok, zle);
+          return wynik;
+        };
+      }
       // Odczyt oddaje kopię wiersza, jak prawdziwa baza.
       return Object.assign(q, { maybeSingle: async () => structuredClone(await jeden()) });
     },
@@ -275,6 +286,18 @@ describe('moduł składek', () => {
     },
   );
 
+  it.each([
+    ['podpięcie', () => podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc'), NOWA],
+    ['„Włącz moduł”', () => wlaczModulAction(BIURO, PODPIETA), PODPIETA],
+  ])('zgubiona odpowiedź zapisu flagi (%s): zmiana jest udana, ma jeden wpis i czyści pamięć podręczną', async (_opis, akcja, tenant) => {
+    db.tables.tenant_feature_flags = [];
+    zgubOdpowiedz = 'flaga';
+    expect(await akcja()).toMatchObject({ success: true });
+    expect(modul(tenant)).toBe(true);
+    expect(wpisy().filter((w) => w.action === 'admin.flag.toggled')).toEqual([expect.objectContaining({ tenantId: tenant })]);
+    expect(m.cache).toHaveBeenCalledTimes(1);
+  });
+
   it('z listy włącza się go działalności tego biura, a każda odmowa ma własne zdanie', async () => {
     await expectOdmowa(() => wlaczModulAction(BIURO, PODPIETA), /jest już włączony/i);
     await expectOdmowa(() => wlaczModulAction(BIURO, ZAJETA), /nie ma już tej firmy w biurze|nie ma już w tym biurze/i);
@@ -363,7 +386,9 @@ describe('lista firm na stronie biura', () => {
     vi.useFakeTimers({ now: new Date('2026-12-24T12:00:00Z'), toFake: ['Date'] });
     try {
       const html = await strona();
-      expect(html).toContain('przestaje widzieć kwoty podatków i składek');
+      expect(html).toContain('klient przestaje widzieć kwotę VAT');
+      // Ekran VAT i plik zostają (Z-018 ich nie zmienia), a włączony moduł dopiero je otwiera.
+      expect(html).toContain('rozliczenie VAT z kwotą i plikiem JPK_V7M');
       expect(html).toContain('od miesiąca: listopad 2026');
       expect(html).toContain('Odpięcie nie wyłącza modułu');
       expect(html).toContain('href="/admin/flags?q=4444444444"');

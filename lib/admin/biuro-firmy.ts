@@ -221,7 +221,7 @@ export async function podepnijFirme(klient: KlientAdmina, biuroId: string, tenan
     const po = await powiazanieFirmy(klient, tenantId);
     if (po.data?.id === id) return { ok: true, nowe: true, slad };
     // Drugie podpięcie w tej samej chwili: rozstrzygnął UNIQUE (tenant_id).
-    if (error.code === '23505') return odmowa(po.data?.biuro_id === biuroId ? 'juzPodpieta' : 'inneBiuro');
+    if (error.code === '23505' && !po.error) return odmowa(po.data?.biuro_id === biuroId ? 'juzPodpieta' : 'inneBiuro');
     return awaria('podpięcie firmy', error);
   }
   return { ok: true, nowe: true, slad };

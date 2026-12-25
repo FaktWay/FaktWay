@@ -117,6 +117,9 @@ function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; f
                 <td className="px-4 py-3">
                   {f.rodzaj === 'spolka' && !f.modul ? (
                     'nie dotyczy spółki'
+                  ) : f.usunieta ? (
+                    // `/admin/flags` nie pokazuje firm usuniętych.
+                    f.modul ? 'włączony' : 'wyłączony'
                   ) : (
                     <Link href={`/admin/flags?q=${f.nip}`} className="underline underline-offset-4">
                       {f.modul ? 'włączony' : 'wyłączony'}

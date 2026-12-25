@@ -73,8 +73,11 @@ export async function szukajFirmyAction(biuroId: string, nip: string): Promise<W
 /** Włącza moduł składek zapisem z `/admin/flags` (z jego wpisem w dzienniku); włączonego nie rusza. */
 async function wlaczModul(tenantId: string, biuroId: string): Promise<'byl' | 'wlaczony' | 'blad'> {
   try {
-    if (await czytajFlageFirmy(createAdminClient() as unknown as SupabaseClient, tenantId)) return 'byl';
-    const zapis = await toggleTenantFlagAction(tenantId, 'ksiegowosc_enabled', true);
+    const wlaczony = () => czytajFlageFirmy(createAdminClient() as unknown as SupabaseClient, tenantId);
+    if (await wlaczony()) return 'byl';
+    let zapis = await toggleTenantFlagAction(tenantId, 'ksiegowosc_enabled', true);
+    // Zapis wszedł, a zginęła odpowiedź: ten sam zapis drugi raz nic nie zmienia, a dopisuje dziennik i czyści pamięć podręczną.
+    if (!zapis.success && (await wlaczony())) zapis = await toggleTenantFlagAction(tenantId, 'ksiegowosc_enabled', true);
     if (zapis.success) {
       revalidatePath(`/admin/biura/${biuroId}`);
       return 'wlaczony';

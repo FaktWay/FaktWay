@@ -109,9 +109,12 @@ export function PodepnijFirme({ biuroId, odMiesiaca }: { biuroId: string; odMies
       <div className="space-y-1 text-sm text-muted-foreground">
         <p>Co zmieni podpięcie:</p>
         <ul className="list-disc space-y-1 pl-5">
-          <li>Klient przestaje widzieć kwoty podatków i składek liczone przez FaktWay, także VAT. Zobaczy te, które wyśle mu biuro.</li>
+          <li>
+            Na „Ten miesiąc” i „Odłóż na podatek” klient przestaje widzieć kwotę VAT. Składki działalności zobaczy takie, jakie wyśle mu biuro.
+            Działa to przy włączonym panelu biura.
+          </li>
           <li>Biuro prowadzi firmę od miesiąca: {odMiesiaca}. Decyduje dzień podpięcia, także ponownego.</li>
-          <li>Działalności włącza się moduł składek, więc klient zobaczy też jego ekrany. Spółce się go nie włącza, bo jej składek nie liczymy.</li>
+          <li>Działalności włącza się moduł składek, więc klient zobaczy też jego ekrany, w tym rozliczenie VAT z kwotą i plikiem JPK_V7M. Spółce się go nie włącza, bo jej składek nie liczymy.</li>
         </ul>
       </div>
     </div>
