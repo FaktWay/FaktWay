@@ -15,8 +15,10 @@ import { validateJpkV7m } from '../../lib/exports/jpk-v7m-validator';
 import { monthRange } from '../../lib/expenses/month';
 import type { KsefEnvironment } from '../../types/ksef';
 
-import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK } from './biuro-demo-dane';
-import { dokumentyFirmy } from './biuro-demo-dokumenty';
+// eslint-disable-next-line no-restricted-imports -- jak w biuro-demo.ts
+import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK } from '../../lib/demo/biuro/dane';
+// eslint-disable-next-line no-restricted-imports -- jak w biuro-demo.ts
+import { dokumentyFirmy } from '../../lib/demo/biuro/dokumenty';
 
 /** Która z kolei faktura sprzedaży miesiąca nie trafia do pliku spółki. */
 const POMINIETA = 40;

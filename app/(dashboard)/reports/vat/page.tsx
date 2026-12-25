@@ -8,6 +8,7 @@ import { JpkV7mPobierz, JpkV7mWyslij, NadwyzkaPoprzednia, PobierzUpo, SprawdzSta
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { zdanieOVatZFaktur } from '@/lib/biuro/widok-kwot';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl, formatTimestampDatePl } from '@/lib/format/iso-date';
 import { formatPlMoney } from '@/lib/format/pl';
@@ -53,10 +54,11 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
   const srodowisko = srodowiskoMf();
 
-  const [dane, firma, wysylka] = await Promise.all([
+  const [dane, firma, wysylka, zdanieBiura] = await Promise.all([
     czytajVat(ctx.supabase, ctx.tenantId, miesiac, nadwyzkaKlienta),
     ctx.supabase.from('tenants').select('nip').eq('id', ctx.tenantId).maybeSingle(),
     srodowisko ? czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'wysylka_jpk').catch(() => ({ wlaczony: false })) : { wlaczony: false },
+    zdanieOVatZFaktur(ctx.tenantId, miesiac),
   ]);
   const nip = firma.error ? null : String(firma.data?.nip ?? '').replace(/\D/g, '');
   const termin = terminDla({ rodzaj: 'vatJpk', rok: Number(miesiac.slice(0, 4)), miesiac: Number(miesiac.slice(5, 7)) });
@@ -77,6 +79,13 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
           <MonthSelector month={miesiac} currentMonth={dzis.slice(0, 7)} basePath="/reports/vat" query="month-year" ariaLabel="Miesiąc rozliczenia VAT" />
         </CardContent>
       </Card>
+
+      {/* Firma zwolniona nie ma VAT do zapłaty, więc biuro też go nie podaje. */}
+      {zdanieBiura && (dane.ok || !dane.zwolniona) ? (
+        <Alert>
+          <AlertDescription>{zdanieBiura}</AlertDescription>
+        </Alert>
+      ) : null}
 
       {!dane.ok ? (
         <Alert variant="destructive">
@@ -118,12 +127,12 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
                 <div>
                   <h2 className="text-sm font-medium">Plik JPK_V7M</h2>
                   <p className="text-muted-foreground text-xs">
-                    {zakonczony
+                    {dane.odmowaPliku ? dane.odmowaPliku : zakonczony
                       ? 'Ewidencja sprzedaży i zakupów z deklaracją VAT-7, zgodna ze schematem JPK_V7M(3) Ministerstwa Finansów.'
                       : `Plik za ${tytul} powstaje po zakończeniu miesiąca.`}
                   </p>
                 </div>
-                {zakonczony ? <JpkV7mPobierz miesiac={miesiac} nadwyzka={dane.nadwyzka?.zrodlo === 'klient' ? dane.nadwyzka.zl : null} email={ctx.user.email ?? null} /> : null}
+                {zakonczony && !dane.odmowaPliku ? <JpkV7mPobierz miesiac={miesiac} nadwyzka={dane.nadwyzka?.zrodlo === 'klient' ? dane.nadwyzka.zl : null} email={ctx.user.email ?? null} /> : null}
               </CardContent>
             </Card>
           ) : null}
@@ -225,7 +234,7 @@ function Wysylki({
   // „wysylanie” starsze niż 15 minut to przerwana wysyłka: formularz wraca, a akcja zamknie wiersz przed nową.
   const wToku = dane.wysylki.some((w) => trwa(w));
   const korekta = dane.wysylki.some((w) => w.stan === 'przyjeta');
-  const moznaWyslac = wysylkaWlaczona && canEdit && zakonczony && dane.wynik?.ok === true && !wToku;
+  const moznaWyslac = wysylkaWlaczona && canEdit && zakonczony && dane.wynik?.ok === true && !dane.odmowaPliku && !wToku;
   if (!wysylkaWlaczona && dane.wysylki.length === 0) return null;
   return (
     <Card>

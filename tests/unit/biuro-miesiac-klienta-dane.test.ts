@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, miesiacPytania, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, wyliczenie } from './helpers/miesiac-klienta';
+import { id, powiazanie, wyliczenie } from './helpers/miesiac-klienta';
 
 /**
  * Z-029: odczyt miesiąca jednej firmy na bazie w pamięci. Zapytania i RLS
@@ -14,7 +15,7 @@ import { id, wyliczenie } from './helpers/miesiac-klienta';
  */
 const m = vi.hoisted(() => ({ client: null as unknown, org: vi.fn(), wlaczony: true, tenMiesiac: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: async (org: string) => { m.org(org); return m.client; } }));
-vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', () => ({ czytajTenMiesiac: m.tenMiesiac }));
+vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({ ...(await orig<object>()), czytajTenMiesiac: m.tenMiesiac }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczony }) }));
 
 const T = id(1);
@@ -34,15 +35,21 @@ const koszt = (n: number, o: Row = {}): Row => ({
 });
 const zKsef = (n: number, o: Row = {}) => koszt(n, { source: 'ksef_inbox', ksef_invoice_id: id(n + 500), faktura: { currency: 'PLN' }, ...o });
 const faktura = (n: number, o: Row = {}): Row => ({
-  id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', issue_date: '2026-11-10', net_total: '100.10',
+  id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', created_at: '2026-11-10T10:00:00Z', issue_date: '2026-11-10', net_total: '100.10',
   currency: 'PLN', invoice_kind: 'regular', advance_invoice_ids: [], fa3_data: {}, ...o,
 });
 const karta = (n: number, kind: string, payload: Row = {}, o: Row = {}): Row => ({
   id: id(n), tenant_id: T, kind, status: 'open', payload, title: 'Pytanie?', created_at: '2026-12-05T10:00:00Z', expires_at: '2027-01-05T10:00:00Z', ...o,
 });
+/** Chwila odpowiedzi: `executeProposal` zużywa zgodę i zamyka kartę z tym samym czasem. */
+const ODPOWIEDZ = '2026-12-06T10:00:00Z';
+const ODPOWIEDZI = ['inne', 'prywatne', 'nie_wiem'].map((o) => ({ id: o, label: o }));
+const zgoda = (n: number, kartaNr: number, value: string, consumed_at: string | null): Row => ({
+  id: id(n), tenant_id: T, proposal_id: id(kartaNr), user_id: KTO, consumed_at, snapshot: { input: { value }, payload: { odpowiedzi: ODPOWIEDZI } },
+});
 
 function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
-  const pamiec = memoryClient(tabele, { maxRows: 1000 });
+  const pamiec = memoryClient({ biuro_klienci: [powiazanie(id(3))], ...tabele }, { maxRows: 1000 });
   const uzyte: string[] = [];
   const padnij = () => {
     const q: Record<string, unknown> = new Proxy({}, { get: (_c, k) => (k === 'then' ? (tak: (w: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak) : () => q) });
@@ -60,9 +67,13 @@ function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRp
     from: (tabela: string) => {
       uzyte.push(tabela);
       if (tabela === o.padaTabela) return padnij();
-      const q = pamiec.from(tabela) as unknown as Record<string, unknown>;
-      q.returns = () => q;
-      return q;
+      const q = pamiec.from(tabela);
+      const { select } = q;
+      return Object.assign(q, {
+        returns: () => q,
+        // Kolumny tabeli firm: są w niej też dane dostępowe do KSeF.
+        select: (kolumny?: string) => { if (tabela === 'tenants') uzyte.push(`tenants:${kolumny}`); return select(kolumny); },
+      });
     },
   };
   m.client = client;
@@ -116,6 +127,26 @@ describe('dostęp', () => {
   });
 });
 
+it('pytanie ze starszego miesiąca nie zmienia stanu, a z tego miesiąca tak (Z-117)', async () => {
+  const stan = async (month: string) => {
+    const d = await czytaj({ flo_proposals: [karta(20, 'payment.unknown', { month })] }, { stan: { ksef_podlaczony: true } });
+    return stanFirmy(d, new Date('2026-12-23T12:00:00Z'));
+  };
+  expect(await stan('2026-10')).toMatchObject({ stan: 'gotowy', pytania: 0, etapy: { pytania: 'zrobione' } });
+  expect(await stan('2026-11')).toMatchObject({ stan: 'czeka', pytania: 1, etapy: { pytania: 'otwarte' } });
+});
+
+it.each<[string, Parameters<typeof baza>[1], () => void]>([
+  ...['expenses', 'invoices', 'flo_proposals', 'expense_ksef_copies', 'biuro_miesiace', 'biuro_kwoty_wpisane'].map(
+    (padaTabela): [string, Parameters<typeof baza>[1], () => void] => [padaTabela, { padaTabela }, () => {}],
+  ),
+  ['wyliczenie składek', {}, () => m.tenMiesiac.mockRejectedValue(new Error('awaria'))],
+])('nieudany odczyt z bazy to „nieznany”, a nie sprawa do decyzji: %s (Z-117)', async (_opis, o, ustaw) => {
+  ustaw();
+  const d = await czytaj({}, { ...o, stan: { ksef_podlaczony: true } });
+  expect(stanFirmy(d, new Date('2026-12-23T12:00:00Z'))).toMatchObject({ stan: 'nieznany', etapy: null });
+});
+
 it.each([
   ['połączona według tablicy, także klient biura pokazowego bez danych dostępowych', true, 'ok', '1 dokument, firma jest połączona z KSeF.'],
   ['niepołączona według tablicy', false, 'uwaga', '1 dokument, komplet nieoznaczony.'],
@@ -124,8 +155,8 @@ it.each([
   const wynik = await czytajMiesiacKlienta(T, '2026-11', TERAZ);
   if (!wynik.ok) throw new Error(wynik.powod);
   expect(wiersz(wynik.dane, 'dokumenty')).toMatchObject({ stan, zdanie });
-  // Danych dostępowych do KSeF strona nie czyta wcale.
-  expect(uzyte).not.toContain('tenants');
+  // Danych dostępowych do KSeF strona nie czyta wcale: z tabeli firm bierze tylko dzień startu działalności (Z-121).
+  expect(uzyte.filter((u) => u.startsWith('tenants:'))).toEqual(['tenants:business_started_on']);
 });
 
 describe('koszty i pytania', () => {
@@ -167,8 +198,8 @@ describe('koszty i pytania', () => {
     const z = (status: string) => czytaj({
       expenses: [zKsef(10), koszt(11), historia],
       expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status: 'linked' }],
-      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(11) }, { status })],
-      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-12-06T10:00:00Z' }],
+      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(11) }, { status, executed_at: status === 'done' ? ODPOWIEDZ : null })],
+      flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
     expect(tytuly(await z('open'))).toEqual([]);
     expect(tytuly(await z('done'))).toEqual(['Koszt do opisania, klient nie zna odpowiedzi: Hurtownia']);
@@ -176,16 +207,16 @@ describe('koszty i pytania', () => {
 
   it('data z ładunku karty w złej postaci znika, zamiast psuć listę', async () => {
     const d = await czytaj({
-      flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11', data: 'wczoraj' }, { status: 'done' })],
-      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-12-06T10:00:00Z' }],
+      flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11', data: 'wczoraj' }, { status: 'done', executed_at: ODPOWIEDZ })],
+      flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
     expect(d.nieWiem.ok && d.nieWiem.dane[0]!.data).toBeNull();
   });
 
   it('„nie wiem” o usuniętym koszcie nie jest wyjątkiem', async () => {
     const d = await czytaj({
-      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(99) }, { status: 'done', created_at: '2026-11-06T10:00:00Z' })],
-      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-11-06T10:00:00Z' }],
+      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(99) }, { status: 'done', created_at: '2026-11-06T10:00:00Z', executed_at: ODPOWIEDZ })],
+      flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
     expect(d.nieWiem).toEqual({ ok: true, dane: [] });
   });
@@ -208,14 +239,19 @@ describe('koszty i pytania', () => {
     expect(miesiacPytania(k({ month: '2026-13' }), null)).toBe('2026-12');
   });
 
-  it('„nie wiem” liczy się z najnowszego wpisu przy zamkniętej karcie z tego miesiąca', async () => {
-    const wpis = (n: number, kartaId: string, odpowiedz: string, godzina: number): Row => ({
-      id: id(n), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: kartaId, metadata: { odpowiedz }, created_at: `2026-12-06T${godzina}:00:00Z`,
-    });
-    const przelew = (n: number, month = '2026-11') => karta(n, 'payment.unknown', { month }, { status: 'done' });
+  it('„nie wiem” liczy się ze zgody, która zamknęła kartę z tego miesiąca, bez wpisu w dzienniku', async () => {
+    const wczesniej = '2026-12-06T09:00:00Z';
+    const przelew = (n: number, month = '2026-11') => karta(n, 'payment.unknown', { month }, { status: 'done', executed_at: ODPOWIEDZ });
     const d = await czytaj({
-      flo_proposals: [przelew(20), przelew(21), przelew(22, '2026-10'), przelew(23)],
-      audit_logs: [wpis(40, id(20), 'nie_wiem', 12), wpis(41, id(20), 'inne', 10), wpis(42, id(21), 'nie_wiem', 10), wpis(43, id(21), 'inne', 12), wpis(44, id(22), 'nie_wiem', 10), wpis(45, id(23), 'prywatne', 10)],
+      flo_proposals: [przelew(20), przelew(21), przelew(22, '2026-10'), przelew(23), przelew(24)],
+      flo_approvals: [
+        zgoda(40, 20, 'inne', wczesniej), zgoda(41, 20, 'nie_wiem', ODPOWIEDZ),
+        // Późniejsza inna odpowiedź na to samo pytanie zdejmuje wyjątek.
+        zgoda(42, 21, 'nie_wiem', wczesniej), zgoda(43, 21, 'inne', ODPOWIEDZ),
+        zgoda(44, 22, 'nie_wiem', ODPOWIEDZ), zgoda(45, 23, 'prywatne', ODPOWIEDZ),
+        // Nieużyta zgoda nie zamknęła karty.
+        zgoda(46, 24, 'nie_wiem', null),
+      ],
     });
     expect(d.nieWiem.ok && d.nieWiem.dane.map((n) => n.kartaId)).toEqual([id(20)]);
   });
@@ -230,7 +266,9 @@ describe('sprzedaż, bank, wyliczenie', () => {
         faktura(68, { fa3_data: { lineAmountTotalsUnknown: 'true' }, net_total: 0 }),
       ],
     });
-    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 }, korektyBezPrzyczyny: [expect.objectContaining({ id: id(61) })], bezPrzyjeciaWRoku: [] } });
+    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 }, faktury: expect.any(Array), korektyBezPrzyczyny: [expect.objectContaining({ id: id(61) })], bezPrzyjeciaWRoku: [] } });
+    // Te same faktury, które są w sumie, każda ze swoją kwotą (Z-149).
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.faktury.map((f) => [f.id, f.nettoGr])).toEqual([[id(60), 10_010], [id(61), -5_005], [id(67), null], [id(68), null]]);
   });
 
   it('korekta bez przyczyny: z tego miesiąca i środowiska, przyjęta, także z importu; numer z oryginału', async () => {
@@ -283,6 +321,38 @@ describe('sprzedaż, bank, wyliczenie', () => {
     expect(wyjatki({ ...d, rodzaj: 'spolka' }).otwarte).toEqual([]);
   });
 
+  it('faktura cofnięta do szkicu zostaje na liście, a szkic, którego nikt nie wysyłał, na nią nie trafia (Z-121)', async () => {
+    const szkic = (n: number, o: Row = {}) => faktura(n, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-10-12', net_total: '15000.00', internal_number: `FV/${n}`, origin: 'app', created_at: '2026-10-12T10:00:00Z', ...o });
+    const wpis = (n: number, o: Row = {}): Row => ({ id: id(700 + n), tenant_id: T, action: 'invoice.send_reset', entity_type: 'invoice', entity_id: id(n), ...o });
+    const d = await czytaj({
+      invoices: [szkic(60), szkic(61), szkic(62), szkic(63, { ksef_status: 'accepted', ksef_environment: 'test' }), szkic(64, { ksef_status: 'rejected' }), szkic(65, { issue_date: '2026-12-01' })],
+      audit_logs: [wpis(60), wpis(62, { action: 'invoice.created' }), wpis(63), wpis(64), wpis(65), wpis(61, { tenant_id: id(99) })],
+    });
+    const otwarte = wyjatki(d).otwarte;
+    expect(otwarte.map((w) => w.tytul)).toEqual(['Faktura cofnięta do szkicu: FV/60', 'Faktura bez przyjęcia w KSeF: FV/64']);
+    expect(otwarte[0]).toMatchObject({
+      klucz: `nieprzyjeta:${id(60)}:1500000`, link: `/invoices/${id(60)}`,
+      powod: expect.stringMatching(/FV\/60 z 12\.10\.2026 na 15\s000,00 zł netto wróciła do szkicu po nieudanej wysyłce do KSeF, więc program jej nie policzył\./),
+    });
+  });
+
+  it.each([
+    ['dokładnie rok, więc dziennik jeszcze by pamiętał', '2025-12-10T12:00:00Z', []],
+    ['bez daty', null, ['Stary szkic faktury: FV/60']],
+    ['ponad rok, więc wpis mógł już zniknąć', '2025-12-10T11:59:59Z', ['Stary szkic faktury: FV/60']],
+  ])('szkic bez śladu wysyłki, założony %s (Z-121)', async (_opis, created_at, tytulyWyjatkow) => {
+    const d = await czytaj({ invoices: [faktura(60, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-01-05', internal_number: 'FV/60', origin: 'app', created_at })] });
+    const otwarte = wyjatki(d).otwarte;
+    expect(otwarte.map((w) => w.tytul)).toEqual(tytulyWyjatkow);
+    for (const w of otwarte) expect(w.powod).toContain('jest starym szkicem i nie wiemy, czy była już wysyłana do KSeF, więc program jej nie policzył.');
+  });
+
+  it('nieodczytany dziennik zatrzymuje wiersz sprzedaży tylko wtedy, gdy jest o co pytać (Z-121)', async () => {
+    const szkic = faktura(60, { ksef_status: 'draft', ksef_environment: null });
+    expect((await czytaj({ invoices: [szkic] }, { padaTabela: 'audit_logs' })).sprzedaz).toEqual({ ok: false, komunikat: 'Nie udało się odczytać faktur sprzedaży.', awaria: true });
+    expect((await czytaj({ invoices: [faktura(61)] }, { padaTabela: 'audit_logs' })).sprzedaz.ok).toBe(true);
+  });
+
   it('faktura bez przyjęcia należy do miesiąca sprzedaży, a korekta do miesiąca wystawienia; kwota 0 zł i spółka nic nie dają', async () => {
     const f = (n: number, issue_date: string, sale_date: string | null, o: Row = {}) => faktura(n, { ksef_status: 'sending', issue_date, sale_date, ksef_environment: null, internal_number: `FV/${n}`, origin: 'app', ...o });
     const invoices = [
@@ -308,11 +378,13 @@ describe('sprzedaż, bank, wyliczenie', () => {
     expect(d.bank).toEqual({ ok: true, dane: { czekaja: 1, rozliczone: 1, czekajaKomplet: false, rozliczoneKomplet: true } });
   });
 
-  it('spółka i firma z wyłączonym modułem nie mają wyliczenia', async () => {
+  it('spółka nie ma wyliczenia, a wyłączony moduł to „brak” z powodem, nie błąd odczytu (Z-133)', async () => {
     const spolka = await czytaj({}, { klienci: [{ tenant_id: T, biuro_id: id(3), rodzaj: 'spolka' }] });
     expect(spolka.wyliczenie).toEqual({ ok: true, dane: null });
     m.wlaczony = false;
-    expect(wiersz(await czytaj(), 'wyliczenie')).toMatchObject({ stan: 'brak', zdanie: expect.stringContaining('wyłączony') });
+    const bezModulu = await czytaj();
+    expect(bezModulu.wyliczenie).toMatchObject({ ok: true, dane: { ok: false, braki: ['FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.'] } });
+    expect(wiersz(bezModulu, 'wyliczenie')).toMatchObject({ stan: 'brak', zdanie: expect.stringContaining('FaktWay nie liczy składek tej firmy') });
     expect(m.tenMiesiac).not.toHaveBeenCalled();
   });
 });
@@ -330,11 +402,12 @@ describe('błąd jednej części to „brak” z komunikatem w jej wierszu', () 
   ])('%s: wiersz „%s”', async (_co, szukany, o) => {
     const d = await czytaj({ expenses: [koszt(10)], invoices: [faktura(60)] }, o);
     expect(wiersz(d, szukany)).toMatchObject({ stan: 'brak', zdanie: expect.stringMatching(/^Nie udało się/) });
-    expect(wiersz(d, 'wyliczenie').stan).toBe('ok');
+    // Bez faktur nie wiadomo, czy są zaliczki bez dnia wykonania, a od nich zależy próg składki zdrowotnej (Z-125).
+    expect(wiersz(d, 'wyliczenie').stan).toBe(o?.padaTabela === 'invoices' ? 'uwaga' : 'ok');
   });
 
-  it('awaria dziennika z odpowiedziami jest w błędach wyjątków', async () => {
-    const d = await czytaj({ flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11' }, { status: 'done' })] }, { padaTabela: 'audit_logs' });
+  it('awaria odczytu zgód z odpowiedziami jest w błędach wyjątków', async () => {
+    const d = await czytaj({ flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11' }, { status: 'done', executed_at: ODPOWIEDZ })] }, { padaTabela: 'flo_approvals' });
     expect(wyjatki(d)).toEqual({ otwarte: [], bledy: ['Nie udało się odczytać odpowiedzi klienta.'] });
   });
 

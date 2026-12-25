@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
+import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { zWiersza } from '@/lib/ksiegowosc/profil';
+import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
-import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP } from '@/scripts/demo/biuro-demo-dane';
+import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP, PROFIL_OD } from '@/lib/demo/biuro/dane';
 import {
-  dokumentyFirmy, miesiacDemo, numerKsef, poczatekPreferencyjnych, stanDocelowy, type DokumentyFirmy,
-} from '@/scripts/demo/biuro-demo-dokumenty';
-import { PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
+  dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, profilZus, SPOLECZNE_DEMO, stanDocelowy, type DokumentyFirmy,
+} from '@/lib/demo/biuro/dokumenty';
+import { PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 /** Z-026: treść dokumentów demo bez bazy. Zapis i stany z bazy: tests/rls-biuro-demo-dokumenty.test.ts. */
 
@@ -16,6 +19,44 @@ const w = <T extends { issue_date: string }>(lista: T[], miesiac: string) => lis
 const sprzedaz = (d: DokumentyFirmy) => d.faktury.filter((x) => x.direction === 'outgoing');
 const grosze = (zl: number) => Math.round(zl * 100);
 const brutto = (lista: { gross_amount: number }[]) => lista.map((k) => k.gross_amount).sort((a, b) => a - b);
+
+describe('kwoty z programu biura (Z-117)', () => {
+  const kwoty = (miesiac: string) => FIRMY_DEMO.map((f, nr) => ({ f, gotowa: f.rodzaj === 'dzialalnosc' && stanDocelowy(nr) === 'gotowy', k: kwotyBiuraDemo(nr, miesiac) }));
+
+  it('gotowe działalności mają to, czego program nie policzy, a pozostałe firmy nic', () => {
+    for (const { f, gotowa, k } of kwoty(MIESIAC)) {
+      const zdrowotna = k.filter((x) => x.rodzaj === 'zdrowotna');
+      expect(zdrowotna, f.nazwa).toHaveLength(gotowa && f.forma !== 'ryczalt' ? 1 : 0);
+      if (!gotowa) expect(k, f.nazwa).toEqual([]);
+    }
+    expect(kwotyBiuraDemo(NR_Z_KWOTA_BIURA, MIESIAC)).toContainEqual({ rodzaj: 'zdrowotna', kwota_gr: KWOTA_BIURA_GR });
+  });
+
+  it.each(['2026-04', '2026-11'])('społeczne do podpisu stawek ma każda gotowa: 420,86 zł, tyle co z silnika: %s', (miesiac) => {
+    const spoleczne = kwoty(miesiac).filter((x) => x.gotowa).map((x) => x.k.find((k) => k.rodzaj === 'zus_spoleczne')?.kwota_gr);
+    expect(spoleczne).toHaveLength(31);
+    // Po podpisie stawek ZUS kwotę podaje program i wpisów biura już nie ma.
+    const podpisane = brakujace(2026, ['zus']).every((b) => b.powod === 'brak_liczby');
+    expect(new Set(spoleczne)).toEqual(new Set([podpisane ? undefined : 42_086]));
+  });
+
+  it('kwota społecznych to dokładnie wynik silnika dla ustawień firm demo, a miesiąc bez niej to miesiąc bez stawek', () => {
+    const miesiace = ['2026', '2027'].flatMap((rok) => Array.from({ length: 12 }, (_, i) => `${rok}-${String(i + 1).padStart(2, '0')}`)).slice(3);
+    const zSilnika = miesiace.map((miesiac) => {
+      const profil = zWiersza({
+        id: 'demo', valid_from: PROFIL_OD, forma: 'ryczalt', stawka_domyslna: null, chorobowe: false, nrs_zus: null, ...profilZus(miesiac),
+      });
+      const wynik = skladkiSpoleczne(miesiac, profil, parametryRoku(Number(miesiac.slice(0, 4)))!.zus.liczby);
+      return [miesiac, wynik.ok ? wynik.skladki.razemGr : undefined];
+    });
+    expect(miesiace.map((m) => [m, SPOLECZNE_DEMO.find((k) => k.od <= m && m <= k.do)?.kwotaGr])).toEqual(zSilnika);
+    expect(zSilnika.find(([m]) => m === '2027-01')).toEqual(['2027-01', 43_347]);
+  });
+
+  it('rok bez stawek zatrzymuje skrypt z powodem', () => {
+    expect(() => kwotyBiuraDemo(NR_Z_KWOTA_BIURA, '2031-05')).toThrow('Składek społecznych firm demo za 2031-05 nie da się policzyć');
+  });
+});
 
 describe('miesiąc demo', () => {
   it('domyślnie 2026-11, przyjmuje zakończone miesiące od 2026-04', () => {

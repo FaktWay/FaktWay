@@ -1,7 +1,7 @@
 import { liczba, nieznana } from './liczba';
 import type { ParametryRoku } from './typy';
 import {
-  BRAK_REGULY_FUNDUSZU_PRACY,
+  BRAK_STOPY_FUNDUSZU_PRACY,
   LIMIT_VAT,
   ODCZYT_SKLADEK,
   ODLICZENIE_ZDROWOTNEJ,
@@ -182,7 +182,7 @@ export const PARAMETRY_2026: ParametryRoku = {
         odczyt: ODCZYT_SKLADEK,
         uwagi: 'Rok składkowy od 1.04.2026 do 31.03.2027; ta sama najwyższa stopa 3,33 % i ta sama tabela ZUS na cały 2026 r.',
       }),
-      stopaFunduszPracy: nieznana('pb', BRAK_REGULY_FUNDUSZU_PRACY),
+      stopaFunduszPracy: nieznana('pb', BRAK_STOPY_FUNDUSZU_PRACY),
       ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'wysoka', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:

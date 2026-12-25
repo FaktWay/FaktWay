@@ -174,8 +174,9 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
         makeQuery(rows, [...filters, (r) => columnValue(r, col) === value], mode, patch, options),
       neq: (col: string, value: unknown) =>
         makeQuery(rows, [...filters, (r) => r[col] !== value], mode, patch, options),
-      not: (col: string, operator: 'like', pattern: string) => {
-        if (operator !== 'like') throw new Error('Unsupported fake filter');
+      not: (col: string, operator: 'like' | 'is', pattern: string | null) => {
+        if (operator === 'is' && pattern === null) return makeQuery(rows, [...filters, (r) => (r[col] ?? null) !== null], mode, patch, options);
+        if (operator !== 'like' || pattern === null) throw new Error('Unsupported fake filter');
         const escaped = pattern.split('').map((char) => char === '%' ? '.*' : char === '_' ? '.' : '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')).join('');
         const matches = new RegExp('^' + escaped + '$');
         return makeQuery(rows, [...filters, (r) => {
@@ -295,6 +296,13 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
         await yieldToOthers();
         return { data: closeProposal(args), error: null };
       }
+      // 00280: zamyka tylko kartę o tej samej treści. Prawdziwą funkcję sprawdza `tests/rls-mobile-pytania-odpowiedz.test.ts`.
+      if (fn === 'flo_dismiss_unchanged_proposal') {
+        await yieldToOthers();
+        const card = tables.flo_proposals.find((r) => r.id === args.p_proposal_id);
+        const zmieniona = Object.entries(args.p_expected as Row).some(([pole, v]) => JSON.stringify(card?.[pole]) !== JSON.stringify(v));
+        return { data: !zmieniona && closeProposal({ ...args, p_from_status: 'open' }), error: null };
+      }
       if (fn !== 'flo_record_usage') throw new Error('Nieobsługiwane RPC w atrapie: ' + fn);
       await yieldToOthers();
       state.writes += 1;
@@ -325,6 +333,12 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
             if (table === 'flo_approvals' && incoming.some((row) =>
               rows.some((existing) => existing.proposal_id === row.proposal_id && existing.consumed_at == null))) {
               return { data: null, error: { code: '23505', message: 'duplicate approval' } };
+            }
+            // `flo_proposals_topic_live` z 00061: jeden temat to najwyżej jedna żywa karta.
+            const zywa = (r: Row) => ['open', 'approved'].includes(String(r.status ?? 'open'));
+            if (table === 'flo_proposals' && incoming.some((row) => row.topic_key !== undefined &&
+              rows.some((r) => zywa(r) && zywa(row) && r.tenant_id === row.tenant_id && r.topic_key === row.topic_key))) {
+              return { data: null, error: { code: '23505', message: 'duplicate topic' } };
             }
             // UNIQUE (tenant_id, match_type, match_value) z 00034.
             if (table === 'categorization_rules' && incoming.some((row) =>

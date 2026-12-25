@@ -37,6 +37,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
+import { PowrotDoMiesiaca } from '@/components/biuro/powrot-do-miesiaca';
 import { KopiaKsefAlert } from '@/components/expenses/kopia-ksef-alert';
 import { ReceiptMatchAlert } from '@/components/expenses/receipt-match-alert';
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
@@ -44,7 +45,7 @@ import type { KsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import type { ReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
 import { costDocumentType, vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { ocrAmountsAwaitingPln, ocrDocumentGross } from '@/lib/expenses/ocr-currency-review';
-import { isAutoCategorized } from '@/lib/categorization/methods';
+import { isAutoCategorized, nazwaMetody } from '@/lib/categorization/methods';
 import { companyInitials, shortenLegalForm } from '@/lib/format/legal-form';
 import { formatPlMoney } from '@/lib/format/pl';
 import { cn } from '@/lib/utils';
@@ -97,6 +98,8 @@ interface ExpenseEditFormProps {
   ksefCopy?: KsefCopyView | null;
   /** Z-093: przełącznik „Samochód z innego kraju UE” pod kategorią KPiR. */
   pojazdSection?: ReactNode;
+  /** Z-116: adres „Miesiąca klienta”, z którego biuro otworzyło koszt; bez niego powrót i zapis prowadzą do listy. */
+  powrot?: string | null;
 }
 
 interface FormState {
@@ -129,7 +132,8 @@ function buildInitialForm(expense: ExpenseRow): FormState {
   };
 }
 
-export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSection, receiptMatch = null, ksefCopy = null, pojazdSection }: ExpenseEditFormProps) {
+export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSection, receiptMatch = null, ksefCopy = null, pojazdSection, powrot = null }: ExpenseEditFormProps) {
+  const poZapisie = powrot ?? '/expenses';
   const router = useRouter();
   const [form, setForm] = useState<FormState>(() => buildInitialForm(expense));
   const [confirmedForeignCurrency, setConfirmedForeignCurrency] = useState(false);
@@ -195,7 +199,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
 
       if (result.success) {
         toast.success('Zapisano wydatek');
-        router.push('/expenses');
+        router.push(poZapisie);
       } else {
         toast.error(result.error);
       }
@@ -208,7 +212,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
       const result = await deleteExpenseAction(expense.id);
       if (result.success) {
         toast.success('Usunięto');
-        router.push('/expenses');
+        router.push(poZapisie);
       } else {
         toast.error(result.error);
       }
@@ -248,13 +252,17 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   // bez zmian (plan Finora §2.2, E6).
   return (
     <div className="space-y-6 pb-32">
-      <Link
-        href="/expenses"
-        className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-sm transition-colors"
-      >
-        <RiArrowLeftLine className="size-3.5" />
-        Wydatki
-      </Link>
+      {powrot ? (
+        <PowrotDoMiesiaca href={powrot} />
+      ) : (
+        <Link
+          href="/expenses"
+          className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-sm transition-colors"
+        >
+          <RiArrowLeftLine className="size-3.5" />
+          Wydatki
+        </Link>
+      )}
 
       <div>
         <h1 className="text-2xl font-semibold">
@@ -371,10 +379,8 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
                   ?.label ?? '—'}
               </strong>
             </p>
-            <p>
-              Pewność: {Math.round(confidence * 100)}% (metoda:{' '}
-              {expense.categorization_method ?? '—'})
-            </p>
+            <p>Pewność: {Math.round(confidence * 100)}%</p>
+            <p>Skąd kategoria: {nazwaMetody(method)}</p>
             {confidence < 0.7 ? (
               <p className="text-foreground">
                 Uwaga: niska pewność — sprawdź szczególnie kategorię.

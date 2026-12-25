@@ -8,7 +8,7 @@ import { sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/kpir';
 import { parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { ryczaltMiesiaca } from '@/lib/ksiegowosc/ryczalt';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
-import { uwagiRozliczenia, zaliczkaNieJestPrzychodem } from '@/lib/ksiegowosc/zaliczki';
+import { uwagiRozliczenia, zaliczkaNieJestPrzychodem, zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
 /**
@@ -199,6 +199,69 @@ describe('D36: pełna kwota zamówienia w miesiącu wykonania', () => {
       expect(ksiega.braki).toEqual([]);
       expect(ksiega.pominiete).toEqual([{ numer: 'ZAL-1', tekst: expect.stringMatching(/czeka na wykonanie zamówienia.*Jeśli zamówienie już wykonano.*po zgłoszeniu w Pomocy/) }]);
     }
+  });
+});
+
+describe('Z-132 (R-0032-v4, R-0076-v4): faktura rozliczająca wystawiona przed wykonaniem', () => {
+  /** Miesiące z brakiem po numerze dokumentu, w obu księgach te same. */
+  const miesiaceBrakow = async (rok: number, faktury: Wiersz[]) => {
+    const [k, e] = (await poza(rok, faktury)).map((x) => ({ wiersze: x.wiersze, pominiete: x.pominiete.map((p) => p.numer), braki: x.braki.map((b) => [b.numer, b.dzien.slice(0, 7)]) }));
+    expect(e).toEqual(k);
+    return k!;
+  };
+
+  it('faktura z 25.01.2027 z wykonaniem 10.02.2027 na 20 000 zł i zaliczka do niej: brak, nie przychód stycznia', async () => {
+    const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-01-25', 20_000, ['zal-1'], { sale_date: '2027-02-10' })];
+    expect([await przychod('2027-01', faktury), await przychod('2027-02', faktury)]).toEqual([0, 0]);
+    // Luty też nie jest miesiącem bez przychodu, tylko z brakiem.
+    expect(await miesiaceBrakow(2027, faktury)).toEqual({ wiersze: [], pominiete: [], braki: expect.arrayContaining([['ZAL-1', '2027-01'], ['ROZ-1', '2027-01'], ['ROZ-1', '2027-02']]) });
+    for (const ksiega of await poza(2027, faktury)) {
+      expect(ksiega.braki).toHaveLength(3);
+      const tekst = (numer: string) => ksiega.braki.find((b) => b.numer === numer)!.tekst;
+      expect(tekst('ROZ-1')).toMatch(/^Faktura ROZ-1 .*10\.02\.2027.*styczeń 2027.*Pomocy\.$/);
+      expect(tekst('ZAL-1')).toMatch(/^Faktura ZAL-1 .*ROZ-1.*Pomocy\.$/);
+      for (const b of ksiega.braki) expect(b.tekst).not.toMatch(/[—–]|(?<!\p{L})(?:wybierz|podaj|wpisz|uzupełnij|sprawdź|dodaj|należy|musisz)(?!\p{L})/iu);
+    }
+  });
+
+  it('przełom roku: rozliczenie z 28.12.2026 z wykonaniem 10.01.2027 daje brak w obu latach, a zaliczka z listopada nie jest przychodem', async () => {
+    const faktury = [zaliczka('zal-1', '2026-11-12', 5_000), rozliczajaca('roz-1', '2026-12-28', 20_000, ['zal-1'], { sale_date: '2027-01-10' })];
+    expect(await miesiaceBrakow(2026, faktury)).toEqual({ wiersze: [], pominiete: ['ZAL-1'], braki: [['ROZ-1', '2026-12']] });
+    expect(await miesiaceBrakow(2027, faktury)).toEqual({ wiersze: [], pominiete: [], braki: [['ROZ-1', '2027-01']] });
+    // Zaliczka jest rozliczona, więc zdanie o zaliczkach, które czekają, jej nie wymienia.
+    expect(zdanieCzekajacychZaliczek(await ewidencja(2027, faktury), '2027-01-31')).toBeNull();
+  });
+
+  it('korekta takiego rozliczenia: do miesiąca wykonania ten sam brak, później własny miesiąc, a błąd rachunkowy zawsze z fakturą', async () => {
+    const roz = rozliczajaca('roz-1', '2027-01-25', 20_000, ['zal-1'], { sale_date: '2027-02-10' });
+    const po = async (dzien: string, przyczyna: string) => {
+      const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), roz, korekta('kor-1', dzien, -1_000, 'roz-1', { correction_cause: przyczyna })];
+      const { wiersze, braki } = await miesiaceBrakow(2027, faktury);
+      return { wiersze, korekta: braki.filter(([numer]) => numer === 'KOR-1').map(([, m]) => m) };
+    };
+    expect(await po('2027-02-05', 'nowa_okolicznosc')).toEqual({ wiersze: [], korekta: ['2027-01', '2027-02'] });
+    expect(await po('2027-04-05', 'nowa_okolicznosc')).toEqual({ wiersze: ['KOR-1'], korekta: [] });
+    expect(await po('2027-04-05', 'blad_rachunkowy')).toEqual({ wiersze: [], korekta: ['2027-01', '2027-02', '2027-04'] });
+    const tekst = (await poza(2027, [roz, korekta('kor-1', '2027-02-05', -1_000, 'roz-1')]))[0]!.braki.find((b) => b.numer === 'KOR-1')!.tekst;
+    expect(tekst).toMatch(/^Faktura KOR-1 to korekta faktury ROZ-1 z dniem wykonania 10\.02\.2027.*Pomocy\.$/);
+  });
+
+  it('dwa rozliczenia tej samej zaliczki: decyduje wcześniejsze wykonanie, bez względu na kolejność z bazy', async () => {
+    const zwykle = (id: string) => rozliczajaca(id, '2027-01-20', 8_000, ['zal-1']);
+    const przed = (id: string) => rozliczajaca(id, '2027-01-25', 20_000, ['zal-1'], { sale_date: '2027-02-10' });
+    for (const rozliczenia of [[zwykle('roz-1'), przed('roz-2')], [przed('roz-1'), zwykle('roz-2')]]) {
+      expect((await miesiaceBrakow(2027, [zaliczka('zal-1', '2027-01-12', 5_000), ...rozliczenia])).braki.map(([numer]) => numer)).not.toContain('ZAL-1');
+    }
+  });
+
+  it('wykonanie później w tym samym miesiącu nie zmienia miesiąca, więc przychód jest jak dotąd', async () => {
+    const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-01-25', 20_000, ['zal-1'], { sale_date: '2027-01-29' })];
+    expect(await przychod('2027-01', faktury)).toBe(20_000);
+  });
+
+  it('rozliczenie z importu z późniejszym wykonaniem: brak także w miesiącu wykonania', async () => {
+    const faktury = [{ ...zImportu('roz-i', 'ROZ', '2027-01-25', 15_000), sale_date: '2027-02-10' }];
+    expect((await miesiaceBrakow(2027, faktury)).braki).toEqual([['ROZ-I', '2027-01'], ['ROZ-I', '2027-02']]);
   });
 });
 
@@ -400,6 +463,15 @@ describe('uwagi i powody', () => {
     const [u] = uwagiRozliczenia(f({ zaliczkiPozaPrzychodem: { kwotaGr: 100, numery } }), zl);
     expect(u).toBe('Rozliczenie w pełnej kwocie, zaliczki poza przychodem 1 PLN (ZAL/1/01/2027, ZAL/2/01/2027, ZAL/3/01/2027, ZAL/4/01/2027 i jeszcze 26)');
     expect(uwagiRozliczenia(f({ rodzaj: 'zwykla' }), zl)).toEqual([]);
+  });
+
+  it('„Ten miesiąc”: zdanie o zaliczkach bez rozliczenia do końca miesiąca, bez rozliczonych w innym miesiącu', async () => {
+    const { pominiete } = await kpir(2027, [
+      zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-02-15', 20_000, ['zal-1']),
+      zaliczka('zal-2', '2027-02-20', 700), zaliczka('zal-3', '2027-03-02', 800),
+    ]);
+    expect(zdanieCzekajacychZaliczek({ pominiete }, '2027-01-31')).toBeNull();
+    expect(zdanieCzekajacychZaliczek({ pominiete }, '2027-02-28')).toMatch(/: ZAL-2\. .*zamówienie już wykonano.*po zgłoszeniu w Pomocy/);
   });
 
   it('miesiąc wykonania rozstrzyga: ten sam miesiąc innego roku to nie ten sam okres', () => {

@@ -4,6 +4,9 @@
  * treść pytania, pola odpowiedzi dla telefonu, sprawdzenie odpowiedzi i brak.
  * Następne pytanie to nowy `rodzaj` tutaj i w CHECK tabeli, bez zmiany aplikacji.
  *
+ * `noclegi` (Z-132) to jedno pytanie na firmę: czy jej najem to pobyty na doby. Dotyczy faktur, przy których jedynym
+ * powodem pytania o okres jest stawka najmu; „tak” zostawia przy nich dzień sprzedaży, „nie” pytania o okres.
+ *
  * Pierwsze pytanie: za jaki okres jest faktura (R-0039-v4, art. 14 ust. 1e
  * ustawy o PIT: przychodem usługi rozliczanej okresami jest ostatni dzień
  * okresu, nie rzadziej niż raz w roku; ryczałt przez art. 6 ust. 1 ustawy
@@ -13,27 +16,30 @@
 import { z } from 'zod';
 
 import type { PytanieTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
+import { pytanieOKorekteDlaTelefonu, type PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 export type DotyczyPytania = PytanieTelefonu['dotyczy'];
-export type RodzajPytania = 'okres_uslugi';
 
 /**
  * Cztery powody z R-0039-v4, a do nich `korekta` (poprawia fakturę, której nie da się odnaleźć, a firma ma usługi
- * za okres) i `zapisana` (powód zniknął, a zapisana odpowiedź jest nie do użycia: pytanie wraca, nie kwota z dat).
+ * za okres), `zapisana` (powód zniknął, a zapisana odpowiedź jest nie do użycia: pytanie wraca, nie kwota z dat)
+ * i `noclegi` (stawka najmu, a firma nie odpowiedziała jeszcze na jedno pytanie o wynajem na doby, Z-132).
  */
-export type PowodOkresu = 'cykliczna' | 'najem' | 'import' | 'sprzedaz_pozniej' | 'korekta' | 'zapisana';
+export type PowodOkresu = 'cykliczna' | 'najem' | 'import' | 'sprzedaz_pozniej' | 'korekta' | 'zapisana' | 'noclegi';
 
 /**
  * Okres faktury dla silnika ewidencji i KPiR. `dzien`: przychód ostatniego dnia
  * okresu; `pytanie`: bez odpowiedzi; `ksiegowa`: to nie usługa za okres, a sprzedaż
- * jest z miesiąca późniejszego niż wystawienie. Dwa ostatnie dają brak w `miesiace`.
+ * jest z miesiąca późniejszego niż wystawienie; `przed_wykonaniem` (Z-132): faktura rozliczająca
+ * `numer` powstała w miesiącu wcześniejszym niż wykonanie `wykonanie`. Trzy ostatnie dają brak w `miesiace`.
  */
 export type OkresFaktury =
   | { stan: 'dzien'; dzien: string }
   | { stan: 'pytanie'; numer: string; powod: PowodOkresu; miesiace: string[] }
-  | { stan: 'ksiegowa'; numer: string; miesiace: string[] };
+  | { stan: 'ksiegowa'; numer: string; miesiace: string[] }
+  | { stan: 'przed_wykonaniem'; dokument: 'rozliczenie' | 'zaliczka' | 'korekta'; numer: string; wykonanie: string; miesiace: string[] };
 
 // ─── Odpowiedź ───────────────────────────────────────────────────────────────
 
@@ -68,6 +74,15 @@ export function odczytajOdpowiedzOkres(dotyczy: string, odpowiedz: unknown): { o
   return { ok: false, komunikat: blad?.message ?? 'Takiej odpowiedzi nie ma na liście.', pole: blad?.path.join('.') || 'okres' };
 }
 
+export type OdpowiedzNoclegi = { doby: 'tak' | 'nie' };
+const noclegiSchemat = z.object({ doby: z.enum(['tak', 'nie']) }).strict();
+
+/** Odpowiedź o noclegi z bazy albo z telefonu; te same dwie przyjmuje CHECK w 00283. */
+export function odczytajOdpowiedzNoclegi(dotyczy: string, odpowiedz: unknown): { ok: true; odpowiedz: OdpowiedzNoclegi } | { ok: false; komunikat: string; pole?: string } {
+  const wynik = noclegiSchemat.safeParse(odpowiedz);
+  return dotyczy === 'firma' && wynik.success ? { ok: true, odpowiedz: wynik.data } : { ok: false, komunikat: 'Takiej odpowiedzi nie ma na liście.', pole: 'doby' };
+}
+
 const miesiacDnia = (dzien: string) => dzien.slice(0, 7);
 const PRZESUNIECIE = { poprzedni: -1, wystawienia: 0, nastepny: 1 } as const;
 
@@ -86,7 +101,7 @@ export interface FakturaDoPytania {
 }
 
 /** Miesiące od `a` do `b` w dowolnej kolejności; przy odległych (literówka w dacie sprzedaży) same końce. */
-function miesiaceMiedzy(a: string, b: string): string[] {
+export function miesiaceMiedzy(a: string, b: string): string[] {
   const [od, doMiesiaca] = a <= b ? [a, b] : [b, a];
   const wynik = [od];
   while (wynik.at(-1)! < doMiesiaca && wynik.length < 36) wynik.push(shiftMonth(wynik.at(-1)!, 1));
@@ -158,7 +173,20 @@ const POWODY: Readonly<Record<PowodOkresu, string>> = {
   sprzedaz_pozniej: 'ma dzień sprzedaży z miesiąca późniejszego niż wystawienie',
   korekta: 'poprawia fakturę, której FaktWay nie odnalazł',
   zapisana: 'ma zapisaną odpowiedź, której nie da się użyć',
+  noclegi: 'ma stawkę najmu',
 };
+
+const CZYM_JEST = {
+  rozliczenie: () => 'rozlicza zamówienie',
+  zaliczka: (numer: string) => `to zaliczka rozliczona fakturą ${numer}`,
+  korekta: (numer: string) => `to korekta faktury ${numer}`,
+} as const;
+
+/** Rozliczenie wystawione przed wykonaniem, jego zaliczki i korekty (Z-132, R-0032-v4 i R-0076-v4). */
+const brakPrzedWykonaniem = (numer: string, o: Extract<OkresFaktury, { stan: 'przed_wykonaniem' }>, miesiac: string): string =>
+  `Faktura ${numer} ${CZYM_JEST[o.dokument](o.numer)} z dniem wykonania ${formatIsoDatePl(o.wykonanie)}, ` +
+  'późniejszym niż miesiąc wystawienia rozliczenia. Przychodem jest pełna kwota zamówienia w dniu wykonania, a faktura powstała, zanim zamówienie wykonano, ' +
+  `więc tego miesiąca (${monthLabel(miesiac)}) FaktWay nie liczy. Miesiąc policzymy ręcznie po zgłoszeniu w Pomocy.`;
 
 /** Braki faktury bez ustalonego okresu, po jednym na miesiąc, do którego przychód może należeć; `null`: okres nie przeszkadza. */
 export function brakiOkresuFaktury(f: { numer: string; dataWystawienia: string; okres?: OkresFaktury | null }, dzienZDat: string): { dzien: string; komunikat: string }[] | null {
@@ -169,10 +197,11 @@ export function brakiOkresuFaktury(f: { numer: string; dataWystawienia: string; 
     // Miesiąc wcześniejszy kończyłby się ostatnim dniem okresu, późniejszy zaczyna się od niewiadomej.
     const dzien = m === miesiacDnia(dzienZDat) ? dzienZDat : m < miesiacDnia(dzienZDat) ? monthRange(m).to : monthRange(m).from;
     const komunikat =
-      o.stan === 'pytanie'
+      o.stan === 'przed_wykonaniem' ? brakPrzedWykonaniem(f.numer, o, m)
+      : o.stan === 'pytanie'
         ? `${czyja} ${POWODY[o.powod]}, a nie wiadomo, za jaki okres. Przychód z usługi rozliczanej okresami powstaje ostatniego dnia okresu, ` +
           `więc tego miesiąca (${monthLabel(m)}) FaktWay nie liczy, dopóki nie ma odpowiedzi. ` +
-          'Pytanie o okres jest w najnowszej aplikacji FaktWay na telefonie, w Księgowości, na ekranie księgi.'
+          `Pytanie ${o.powod === 'noclegi' ? 'o wynajem na doby' : 'o okres'} jest w najnowszej aplikacji FaktWay na telefonie, w Księgowości, na ekranie księgi.`
         : `${czyja} ${POWODY.sprzedaz_pozniej}, a według odpowiedzi to nie jest usługa za okres. Miesiąc przychodu ustala wtedy księgowa, ` +
           `więc tego miesiąca (${monthLabel(m)}) FaktWay nie liczy. Policzymy go ręcznie po zgłoszeniu w Pomocy, a odpowiedź można zmienić w aplikacji na telefonie.`;
     return { dzien, komunikat };
@@ -186,8 +215,8 @@ export const uwagaOkresu = (o: OkresFaktury | null | undefined, dzienZDat: strin
 // ─── Pytanie dla telefonu ────────────────────────────────────────────────────
 
 /** Pytanie znalezione przy odczycie roku; `miesiace`: gdzie je pokazać (także po odpowiedzi, żeby dało się ją zmienić). */
-export interface Pytanie {
-  rodzaj: RodzajPytania;
+export interface PytanieOkresu {
+  rodzaj: 'okres_uslugi';
   dotyczy: Extract<DotyczyPytania, 'faktura' | 'szablon'>;
   dotyczyId: string;
   faktura: FakturaDoPytania;
@@ -199,8 +228,22 @@ export interface Pytanie {
   miesiace: string[];
 }
 
+/** Pytanie o noclegi, jedno na firmę. */
+export interface PytanieNoclegi {
+  rodzaj: 'noclegi';
+  dotyczy: 'firma';
+  dotyczyId: string;
+  /** Najwcześniejsza faktura, której dotyczy: do kolejności na liście. */
+  faktura: FakturaDoPytania;
+  odpowiedz: OdpowiedzNoclegi | null;
+  miesiace: string[];
+}
+
+/** Pytanie o okres (Z-074), o noclegi (Z-132) albo o korektę (Z-076, `korekty.ts`). */
+export type Pytanie = PytanieOkresu | PytanieNoclegi | PytanieOKorekte;
+
 /** Okno dozwolonych odpowiedzi na pytanie, dla `pozaOknem`. */
-export const oknoPytania = (p: Pytanie): Okno => (p.korekta ? 'korekta' : p.dotyczy);
+export const oknoPytania = (p: PytanieOkresu): Okno => (p.korekta ? 'korekta' : p.dotyczy);
 
 /** Pytania miesiąca, każde raz: faktury z jednego szablonu mają jedno. Bez odpowiedzi stoją pierwsze. */
 export function pytaniaMiesiaca(pytania: readonly Pytanie[], miesiac: string): Pytanie[] {
@@ -212,9 +255,32 @@ export function pytaniaMiesiaca(pytania: readonly Pytanie[], miesiac: string): P
   return [...wynik.values()].sort((a, b) => Number(a.odpowiedz !== null) - Number(b.odpowiedz !== null) || a.faktura.dataWystawienia.localeCompare(b.faktura.dataWystawienia));
 }
 
+/** Pytania z odczytu ewidencji, KPiR albo faktur roku. Odczyt bez tego pola (sprzed drugiego PR zadania Z-074) niczego nie pyta i liczy z samych dat. */
+export const pytaniaOdczytu = (odczyt: { ok: true; pytania?: readonly Pytanie[] }): readonly Pytanie[] => odczyt.pytania ?? [];
+
 export const kluczOdpowiedzi = (dotyczy: DotyczyPytania, id: string) => `${dotyczy}:${id}`;
 
+const OPCJE_NOCLEGI = [
+  { wartosc: 'tak', nazwa: 'Tak, tylko pobyty na doby' },
+  { wartosc: 'nie', nazwa: 'Nie, także czynsz za miesiąc albo inny okres' },
+];
+
+const pytanieNoclegiDlaTelefonu = (p: PytanieNoclegi): PytanieTelefonu => ({
+  rodzaj: p.rodzaj,
+  dotyczy: p.dotyczy,
+  dotyczyId: p.dotyczyId,
+  tytul: 'Wynajem na doby',
+  tresc:
+    'Czy faktury ze stawką najmu są za pobyty na doby, na przykład noclegi? Przy „tak” o miesiącu przychodu decyduje dzień sprzedaży z faktury, ' +
+    'a przy „nie” jest pytanie o okres przy każdej fakturze. Odpowiedź zapisana przy pojedynczej fakturze jest ważniejsza. Faktury cykliczne mają osobne pytanie.',
+  pola: [{ klucz: 'doby', rodzaj: 'wybor', etykieta: 'Pobyty na doby', opcje: OPCJE_NOCLEGI }],
+  odpowiedz: p.odpowiedz ? { ...p.odpowiedz } : null,
+  odpowiedzTekst: OPCJE_NOCLEGI.find((x) => x.wartosc === p.odpowiedz?.doby)?.nazwa ?? null,
+});
+
 export function pytanieDlaTelefonu(p: Pytanie): PytanieTelefonu {
+  if (p.rodzaj === 'korekta') return pytanieOKorekteDlaTelefonu(p);
+  if (p.rodzaj === 'noclegi') return pytanieNoclegiDlaTelefonu(p);
   const szablon = p.dotyczy === 'szablon';
   const { numer, dataWystawienia } = p.faktura;
   const nazwa = (przesuniecie: number) => (szablon ? '' : ` (${monthLabel(shiftMonth(miesiacDnia(dataWystawienia), przesuniecie))})`);

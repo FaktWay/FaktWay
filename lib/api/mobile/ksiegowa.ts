@@ -5,7 +5,7 @@ import type { NextResponse } from 'next/server';
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import type { DostepKsiegowej, KsiegowaOdpowiedz, PaczkaKsiegowej } from '@/lib/api/mobile/kontrakt-wiecej';
 import { MobileUpstreamError, mobileError, mobileJson } from '@/lib/api/mobile/responses';
-import { formatsWithoutUnaddressedJpkFa, parseFormats } from '@/lib/exports/co-pilot-formats';
+import { etykietaPaczki, formatsWithoutUnaddressedJpkFa, nazwaFormatuPaczki, parseFormats } from '@/lib/exports/co-pilot-formats';
 import { readTenantTaxOffice } from '@/lib/exports/tax-office';
 import { taxOfficeName } from '@/lib/exports/tax-offices';
 
@@ -22,26 +22,6 @@ import { taxOfficeName } from '@/lib/exports/tax-offices';
  */
 
 export const KSIEGOWA_BEZ_ROLI = 'Dostęp dla księgowej ustawia właściciel firmy.';
-
-/** Etykiety statusu paczki jak `RecentJobRow` strony (`co-pilot-settings-form.tsx`). */
-const STATUS_PACZKI: Record<string, string> = {
-  completed: 'Wysłane',
-  failed: 'Błąd',
-  generating: 'Generowanie',
-  pending: 'Oczekuje',
-  expired: 'Wygasłe',
-};
-
-/** Nazwy formatów jak `FORMAT_OPTIONS` formularza Co-Pilota strony. */
-const FORMATY: Record<string, string> = {
-  jpk_fa: 'JPK_FA(4)',
-  kpir_excel: 'KPiR Excel',
-  comarch_optima: 'Comarch Optima',
-  insert_subiekt: 'Insert Subiekt',
-  symfonia: 'Symfonia',
-  wapro: 'Wapro Mag',
-  csv_universal: 'CSV uniwersalny',
-};
 
 const KOLUMNY_USTAWIEN =
   'co_pilot_enabled, accountant_name, accountant_company, accountant_email, cc_emails, preferred_formats, send_day_of_month, include_issued_invoices, include_received_invoices, include_corrections, last_sent_at';
@@ -84,7 +64,7 @@ export async function accountantForMobile(caller: MobileCaller, now: Date = new 
     caller.db.from('accountant_settings').select(KOLUMNY_USTAWIEN).eq('tenant_id', tenantId).maybeSingle(),
     caller.db
       .from('export_jobs')
-      .select('id, format, status, period_start, period_end, created_at, invoices_count, emailed_at')
+      .select('id, format, status, period_start, period_end, created_at, invoices_count, emailed_at, export_files(id)')
       .eq('tenant_id', tenantId)
       .eq('trigger_source', 'co_pilot_monthly')
       .order('created_at', { ascending: false })
@@ -110,7 +90,7 @@ export async function accountantForMobile(caller: MobileCaller, now: Date = new 
           dw: lista(u.cc_emails),
           // Co naprawdę wyjdzie, jak w wysyłce: wstrzymany format zastępuje to, co program księgowej
           // importuje, a bez urzędu skarbowego JPK_FA staje się uniwersalnym CSV.
-          formaty: formatsWithoutUnaddressedJpkFa(parseFormats(lista(u.preferred_formats)), urzad).map((f) => FORMATY[f] ?? f),
+          formaty: formatsWithoutUnaddressedJpkFa(parseFormats(lista(u.preferred_formats)), urzad).map(nazwaFormatuPaczki),
           dzienWysylki: typeof u.send_day_of_month === 'number' ? u.send_day_of_month : null,
           zakres: {
             wystawione: Boolean(u.include_issued_invoices),
@@ -120,12 +100,12 @@ export async function accountantForMobile(caller: MobileCaller, now: Date = new 
           ostatnio: u.last_sent_at,
         }
       : null,
-    paczki: ((paczki.data ?? []) as Array<{ id: string; format: string; status: string; period_start: string | null; period_end: string | null; created_at: string; emailed_at: string | null }>).map(
+    paczki: ((paczki.data ?? []) as Array<{ id: string; format: string; status: string; period_start: string | null; period_end: string | null; created_at: string; emailed_at: string | null; export_files: Array<{ id: string }> | null }>).map(
       (p): PaczkaKsiegowej => ({
         id: p.id,
-        format: FORMATY[p.format] ?? p.format,
+        format: nazwaFormatuPaczki(p.format),
         status: p.status,
-        statusEtykieta: STATUS_PACZKI[p.status] ?? p.status,
+        statusEtykieta: etykietaPaczki(p),
         okresOd: p.period_start,
         okresDo: p.period_end,
         utworzono: p.created_at,

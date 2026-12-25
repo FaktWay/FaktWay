@@ -47,16 +47,20 @@ const wiersz = (pola: Record<string, unknown> = {}) => ({
 beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
 afterEach(() => { vi.restoreAllMocks(); });
 
+const BEZ = { koszty: [], sprzedaz: [] };
+
 describe('kwoty biura: zapis', () => {
-  it('zatwierdzenie wysyła tylko trzy pola kwoty i oddaje numer wersji', async () => {
+  it('zatwierdzenie wysyła tylko pola kwoty i jej źródło, gdy jest znane, i oddaje numer wersji', async () => {
     const { client, wywolania } = atrapa({ data: 3 });
     const kwota = { rodzaj: 'zdrowotna' as const, kwota_gr: 43_258, termin: '2026-12-21' };
-    expect(await zatwierdzMiesiacKlienta(client, T1, '2026-11', [{ ...kwota, dodatkowe: 1 } as typeof kwota])).toEqual({ ok: true, wersja: 3 });
-    expect(wywolania).toEqual([['biuro_zatwierdz_miesiac', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [kwota] }]]);
+    expect(await zatwierdzMiesiacKlienta(client, T1, '2026-11', [{ ...kwota, dodatkowe: 1 } as typeof kwota], BEZ)).toEqual({ ok: true, wersja: 3 });
+    expect(wywolania).toEqual([['biuro_zatwierdz_miesiac_z_dokumentami', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [kwota], p_dokumenty: BEZ }]]);
+    await zatwierdzMiesiacKlienta(client, T1, '2026-11', [{ ...kwota, zrodlo: 'biuro' }], BEZ);
+    expect(wywolania[1]).toEqual(['biuro_zatwierdz_miesiac_z_dokumentami', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [{ ...kwota, zrodlo: 'biuro' }], p_dokumenty: BEZ }]);
   });
 
   it.each([null, 0, '1'])('zatwierdzenie: odpowiedź %j zamiast numeru wersji to błąd', async (data) => {
-    expect(await zatwierdzMiesiacKlienta(atrapa({ data }).client, T1, '2026-11', [])).toEqual({ ok: false, powod: 'blad' });
+    expect(await zatwierdzMiesiacKlienta(atrapa({ data }).client, T1, '2026-11', [], BEZ)).toEqual({ ok: false, powod: 'blad' });
   });
 
   it.each([
@@ -70,16 +74,21 @@ describe('kwoty biura: zapis', () => {
   ])('błąd bazy %j daje powód %s w każdym wywołaniu', async (error, powod) => {
     const { client } = atrapa({ error });
     const oczekiwane = { ok: false, powod };
-    expect(await zatwierdzMiesiacKlienta(client, T1, '2026-11', [])).toEqual(oczekiwane);
+    expect(await zatwierdzMiesiacKlienta(client, T1, '2026-11', [], BEZ)).toEqual(oczekiwane);
     expect(await wyslijKwotyKlientom(client, [T1], '2026-11')).toEqual(oczekiwane);
     expect(await oznaczKwoteZaplacona(client, 'k1', true)).toEqual(oczekiwane);
     expect(await czytajWyslaneKwoty(client, T1)).toEqual(oczekiwane);
   });
 
+  it('kwota wpisana albo wycofana w trakcie zatwierdzania ma własny powód', async () => {
+    const { client } = atrapa({ error: { code: 'P0001', message: 'amounts_changed' } });
+    expect(await zatwierdzMiesiacKlienta(client, T1, '2026-11', [], BEZ)).toEqual({ ok: false, powod: 'zmienione' });
+  });
+
   it('zerwane połączenie to błąd, a nie wyjątek ani sukces', async () => {
     const { client } = atrapa(new Error('zerwane'));
     const blad = { ok: false, powod: 'blad' };
-    expect(await zatwierdzMiesiacKlienta(client, T1, '2026-11', [])).toEqual(blad);
+    expect(await zatwierdzMiesiacKlienta(client, T1, '2026-11', [], BEZ)).toEqual(blad);
     expect(await wyslijKwotyKlientom(client, [T1], '2026-11')).toEqual(blad);
     expect(await oznaczKwoteZaplacona(client, 'k1', true)).toEqual(blad);
     expect(await czytajZatwierdzoneKwoty(client, T1, '2026-11')).toEqual(blad);
@@ -162,5 +171,24 @@ describe('00245: treść migracji', () => {
   it('tax_settlements zostaje bez zmian', () => {
     expect(kod).not.toBe('');
     expect(kod).not.toContain('tax_settlements');
+  });
+});
+
+describe('00271: treść migracji', () => {
+  const PLIK = 'supabase/migrations/00271_biuro_kwota_z_programu.sql';
+  const kod = existsSync(PLIK) ? readFileSync(PLIK, 'utf8').replace(/--.*$/gm, '') : '';
+
+  it.each([
+    ['biuro_wpisz_kwote', 'UUID, DATE, TEXT, BIGINT'],
+    ['biuro_wycofaj_kwote', 'UUID, DATE, TEXT'],
+    ['biuro_wyslij_kwoty', 'UUID[], DATE'],
+    ['biuro_zatwierdz_miesiac', 'UUID, DATE, JSONB'],
+  ])('%s: SECURITY DEFINER, pusty search_path, tylko dla zalogowanych, dostęp ze wspólnej funkcji', (nazwa, argumenty) => {
+    const cialo = new RegExp(`CREATE OR REPLACE FUNCTION public\\.${nazwa}\\([\\s\\S]*?AS \\$\\$([\\s\\S]*?)\\$\\$;`).exec(kod)?.[0] ?? '';
+    expect(cialo).toMatch(/SECURITY DEFINER\s+SET search_path = ''/);
+    expect(cialo).toContain('public.moi_klienci_biura()');
+    const podpis = `public.${nazwa}(${argumenty})`;
+    expect(kod).toContain(`REVOKE ALL ON FUNCTION ${podpis} FROM PUBLIC, anon, authenticated, service_role;`);
+    expect(kod).toContain(`GRANT EXECUTE ON FUNCTION ${podpis} TO authenticated;`);
   });
 });

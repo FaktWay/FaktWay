@@ -7,22 +7,27 @@ import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-fi
 import { sprawdzWyjatekAction } from '@/app/actions/biuro-miesiac';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { PARAMETR_MIESIACA, PARAMETR_POWROTU } from '@/lib/biuro/stan-miesiaca';
 import type { Wyjatek } from '@/lib/biuro/wyjatki';
 
 /** Tyle ms po zniknięciu wyjątku kliknięcie to jeszcze druga połowa dwukliku, a trafiłoby już w następny. */
 const PO_ZAPISIE = 600;
 const terazMs = () => Date.now();
 
+const otworz = (link: string) => (link === '/bank' ? 'Otwórz bank' : link.startsWith('/reports/ewidencja') ? 'Otwórz ewidencję' : 'Otwórz dokument');
+
 /**
  * Wyjątki miesiąca do obejrzenia. Wyjątek znika dopiero po odpowiedzi serwera i nie wraca:
  * klucz ma w sobie kwotę, więc zmieniony koszt to nowy wyjątek.
  */
-export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy }: {
+export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy, zmienionePoZatwierdzeniu }: {
   tenantId: string;
   miesiac: string;
   nazwa: string;
   otwarte: readonly Wyjatek[];
   bledy: readonly string[];
+  /** Dokumenty z tego miesiąca doszły albo zmieniły się po zatwierdzeniu; ich lista stoi przy zatwierdzeniu (Z-149). */
+  zmienionePoZatwierdzeniu: boolean;
 }) {
   const [sprawdzone, setSprawdzone] = useState<readonly string[]>([]);
   const [zapisywane, setZapisywane] = useState<readonly string[]>([]);
@@ -71,9 +76,10 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy }: {
                 <OtworzFirme
                   organizationId={tenantId}
                   nazwa={nazwa}
-                  cel={w.link}
-                  tekst={w.link === '/bank' ? 'Otwórz bank' : 'Otwórz dokument'}
-                  etykieta={`${w.link === '/bank' ? 'Otwórz bank' : 'Otwórz dokument'}: ${w.tytul}`}
+                  // Sam miesiąc: powrót układa serwer (`lib/biuro/powrot.ts`). Ewidencja ma w adresie własny miesiąc, więc miesiąc powrotu niesie osobno.
+                  cel={w.link.includes('?') ? `${w.link}&${PARAMETR_POWROTU}=${miesiac}` : `${w.link}?${PARAMETR_MIESIACA}=${miesiac}`}
+                  tekst={otworz(w.link)}
+                  etykieta={`${otworz(w.link)}: ${w.tytul}`}
                 />
                 <Button
                   type="button"
@@ -91,7 +97,11 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy }: {
         </ul>
       ) : null}
       {lista.length === 0 && bledy.length === 0 ? (
-        <p className="bg-card text-muted-foreground border px-4 py-3 text-sm">Nie ma nic do obejrzenia w tym miesiącu.</p>
+        <p className="bg-card text-muted-foreground border px-4 py-3 text-sm">
+          {zmienionePoZatwierdzeniu
+            ? 'Dokumenty zmienione po zatwierdzeniu są niżej, w części „Zatwierdzenie miesiąca”. Poza nimi nie ma nic do obejrzenia.'
+            : 'Nie ma nic do obejrzenia w tym miesiącu.'}
+        </p>
       ) : null}
     </section>
   );

@@ -176,7 +176,7 @@
     "plakietki": 0
   },
   "components/expenses/expense-edit-form.tsx": {
-    "myslniki": 11,
+    "myslniki": 10,
     "plakietki": 0
   },
   "components/expenses/expenses-list.tsx": {
@@ -432,7 +432,7 @@
     "plakietki": 0
   },
   "lib/email/templates/CertExpiry.tsx": {
-    "myslniki": 2,
+    "myslniki": 1,
     "plakietki": 0
   },
   "lib/email/templates/GdprDeletionScheduled.tsx": {

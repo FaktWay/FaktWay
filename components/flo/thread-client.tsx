@@ -85,15 +85,17 @@ export function FloThreadClient({
 
       try {
         if (action.intent === 'dismiss' || action.intent === 'snooze') {
-          await dismissProposal(view.id, 'not_now');
+          const result = await dismissProposal(view.id, 'not_now');
+          if (!result.ok) setNotice(view.id, result.message);
         } else if (action.intent === 'mute') {
           // „Skończyliśmy współpracę" zamyka JEDNĄ sprawę, „nigdy więcej
           // takich" — cały rodzaj. O tym, co znaczy przycisk, decyduje
           // karta, nie interfejs.
-          await dismissProposal(
+          const result = await dismissProposal(
             view.id,
             action.scope === 'subject' ? 'never_subject' : 'never',
           );
+          if (!result.ok) setNotice(view.id, result.message);
         } else {
           const result = await approveProposal(view.id, view.approvalVersion ?? '', input);
 

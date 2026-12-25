@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 
+import { PowrotDoMiesiaca } from '@/components/biuro/powrot-do-miesiaca';
 import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import MonthSelector from '@/components/expenses/finora/month-selector';
 import { JpkEwpPobierz } from '@/components/ksiegowosc/jpk-ewp-pobierz';
@@ -8,6 +9,7 @@ import { UsunWpisPrzycisk, WpisRecznyForm } from '@/components/ksiegowosc/wpis-r
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { powrotZListy } from '@/lib/biuro/powrot';
 import { zdanieZaslonietych } from '@/lib/biuro/widok-kwot';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
@@ -22,6 +24,7 @@ import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { NAZWY_RODZAJOW_WPISU } from '@/lib/ksiegowosc/wpisy-reczne';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
 import { zdaniaPominietych } from '@/lib/ksiegowosc/pominiete';
+import { zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 import { resolveKpirPeriod } from '@/lib/reports/kpir-data';
 import { getPageContext } from '@/lib/supabase/page-context';
 
@@ -47,13 +50,15 @@ const PROFIL_TEKST = 'Ustawienia są w Księgowości, w zakładce „Ustawienia 
 export default async function EwidencjaPage({
   searchParams,
 }: {
-  searchParams: Promise<{ month?: string; year?: string }>;
+  searchParams: Promise<{ month?: string; year?: string; powrot?: string | string[] }>;
 }) {
   const ctx = await getPageContext();
   const werdykt = await czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'ewidencja');
   if (!werdykt.wlaczony) notFound();
 
-  const { month, year, periodStart, periodEnd } = resolveKpirPeriod(await searchParams);
+  const parametry = await searchParams;
+  const { month, year, periodStart, periodEnd } = resolveKpirPeriod(parametry);
+  const powrot = await powrotZListy(ctx.tenantId, parametry);
   const dzis = todayInWarsaw();
   const miesiac = `${year}-${String(month).padStart(2, '0')}`;
   const tytul = monthLabel(miesiac);
@@ -64,6 +69,8 @@ export default async function EwidencjaPage({
   const kpir = forma === 'skala' || forma === 'liniowy';
 
   const naglowek = (
+    <>
+    {powrot ? <PowrotDoMiesiaca href={powrot.href} /> : null}
     <Card>
       <CardContent className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -79,10 +86,12 @@ export default async function EwidencjaPage({
           currentMonth={dzis.slice(0, 7)}
           basePath="/reports/ewidencja"
           query="month-year"
+          dodatek={powrot?.parametr}
           ariaLabel="Miesiąc ewidencji"
         />
       </CardContent>
     </Card>
+    </>
   );
 
   if (periodEnd < PROFIL_OD_MIN) {
@@ -358,6 +367,9 @@ function PlikJpk({
   const doDnia = koniecMiesiaca < dzis ? koniecMiesiaca : dzis;
   const okres = `od ${formatIsoDatePl(od)} do ${formatIsoDatePl(doDnia)}`;
 
+  // Z-107: tych zaliczek nie ma w pliku, więc zdanie stoi także wtedy, gdy plik byłby pusty.
+  const czekajace = od > dzis ? null : zdanieCzekajacychZaliczek(ewidencja, doDnia);
+
   let tresc: React.ReactNode;
   if (od > dzis) {
     tresc = <p className="text-sm">Plik za {rok} r. powstanie po rozpoczęciu roku.</p>;
@@ -398,6 +410,7 @@ function PlikJpk({
       <CardContent className="flex flex-col gap-4">
         <h2 className="text-sm font-medium">Plik JPK_EWP</h2>
         {tresc}
+        {czekajace ? <p className="text-sm">{czekajace}</p> : null}
       </CardContent>
     </Card>
   );

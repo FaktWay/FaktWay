@@ -44,6 +44,9 @@ describe('matcher proxy a trasy wgrywania', () => {
     // PDF faktury spoza KSeF (krok 1.6, część 2b, PR D).
     '/api/uploads/faktura-pdf',
     '/api/uploads/faktura-pdf/',
+    // Kontrola JPK w panelu biura (Z-032).
+    '/api/uploads/jpk-v7m',
+    '/api/uploads/jpk-v7m/',
     '/share-target',
     '/share-target/',
     '/api/mobile/v1/wydatki/zdjecie',
@@ -65,6 +68,8 @@ describe('matcher proxy a trasy wgrywania', () => {
     '/api/uploads/logos',
     '/api/uploads/faktura-pdf/x',
     '/api/uploads/faktura-pdfx',
+    '/api/uploads/jpk-v7m/x',
+    '/api/uploads/jpk-v7mx',
     '/share-target/x',
     '/share-target/x/strona',
     '/api/uploadsx/expense',
@@ -94,6 +99,47 @@ describe('matcher proxy a trasy wgrywania', () => {
   });
 });
 
+/** Rozszerzenia z matchera: taki plik ma iść prosto z dysku, bez sprawdzania sesji. */
+const ROZSZERZENIA = ['svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico', 'mp4', 'webm', 'mov', 'woff', 'woff2'];
+
+function pliki(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((wpis) => {
+    const pelna = path.join(dir, wpis.name);
+    return wpis.isDirectory() ? pliki(pelna) : [pelna];
+  });
+}
+
+/** Adres trasy z `app/`: bez grup w nawiasach, a każdy zmienny segment dostaje podaną wartość. */
+function adresTrasy(plik: string, segment: string): string {
+  const czesci = path.relative(path.join(process.cwd(), 'app'), path.dirname(plik)).split(path.sep);
+  return '/' + czesci.filter((c) => c && !/^\(.*\)$/.test(c)).map((c) => (c.startsWith('[') ? segment : c)).join('/');
+}
+
+describe('matcher proxy a pliki statyczne i trasy aplikacji', () => {
+  it('każdy plik z public/ o znanym rozszerzeniu omija proxy; nowy katalog w public/ dopisz w matcherze', () => {
+    const publiczne = path.join(process.cwd(), 'public');
+    const adresy = pliki(publiczne)
+      .map((p) => '/' + path.relative(publiczne, p).split(path.sep).join('/'))
+      .filter((a) => ROZSZERZENIA.includes(path.extname(a).slice(1)));
+    expect(adresy.length).toBeGreaterThan(10);
+    expect(adresy.filter(passesProxy)).toEqual([]);
+  });
+
+  const trasy = pliki(path.join(process.cwd(), 'app')).filter((p) => /[\\/](page\.tsx|route\.ts)$/.test(p) && p.includes('['));
+
+  it.each(ROZSZERZENIA)('każda trasa ze zmiennym segmentem idzie przez proxy, także gdy segment kończy się na .%s', (rozszerzenie) => {
+    expect(trasy.length).toBeGreaterThan(20);
+    expect(trasy.map((t) => adresTrasy(t, `x.${rozszerzenie}`)).filter((a) => !passesProxy(a))).toEqual([]);
+  });
+
+  it.each(['/dashboard/x.png', '/settings/security/x.svg', '/iconsx/a.png', '/icons/podkatalog/a.png', '/icons', '/icons/lista', '/dashboard/x.png/', '/dashboard/x.png.rsc'])(
+    '%s idzie przez proxy: to nie jest adres pliku z public/',
+    (adres) => {
+      expect(passesProxy(adres)).toBe(true);
+    },
+  );
+});
+
 function routeFiles(dir: string): string[] {
   let names: string[];
   try {
@@ -111,9 +157,9 @@ function routeFiles(dir: string): string[] {
 describe('każda trasa poza proxy pilnuje się sama', () => {
   const uploads = routeFiles(path.join(process.cwd(), 'app', 'api', 'uploads'));
 
-  it('pod /api/uploads/ są trasy kosztu, importu, logo firmy i PDF faktury spoza KSeF', () => {
+  it('pod /api/uploads/ są trasy kosztu, importu, logo firmy, PDF faktury spoza KSeF i kontroli JPK', () => {
     const names = uploads.map((file) => path.relative(process.cwd(), file).split(path.sep).join('/')).sort();
-    expect(names).toEqual(['app/api/uploads/expense/route.ts', 'app/api/uploads/faktura-pdf/route.ts', 'app/api/uploads/import/route.ts', 'app/api/uploads/logo/route.ts']);
+    expect(names).toEqual(['app/api/uploads/expense/route.ts', 'app/api/uploads/faktura-pdf/route.ts', 'app/api/uploads/import/route.ts', 'app/api/uploads/jpk-v7m/route.ts', 'app/api/uploads/logo/route.ts']);
   });
 
   it.each([
@@ -124,7 +170,8 @@ describe('każda trasa poza proxy pilnuje się sama', () => {
     (file) => {
       const source = readFileSync(path.join(process.cwd(), file), 'utf8');
       expect(source).toContain("from '@/lib/uploads/server'");
-      expect(source).toMatch(/authorizeUpload\(/);
+      // Kontrola JPK bierze firmę z adresu, a nie z ciasteczka, więc ma własną bramkę dostępu.
+      expect(source).toMatch(file === 'app/api/uploads/jpk-v7m/route.ts' ? /authorizeBiuroUpload\(/ : /authorizeUpload\(/);
       expect(source).toMatch(/checkUploadHeaders\(/);
       expect(source).toMatch(/checkUploadRate\(/);
       expect(source).toMatch(/reserveUploadBytes\(/);

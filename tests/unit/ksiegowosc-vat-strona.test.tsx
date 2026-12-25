@@ -18,7 +18,22 @@ const mocks = vi.hoisted(() => ({
   rola: 'owner',
   dane: null as unknown,
   nadwyzkaOdczytu: undefined as number | null | undefined,
+  tabele: {} as Record<string, Record<string, unknown>[]>,
+  bladBiura: false,
+  sentry: vi.fn(),
 }));
+
+// O biuro pyta prawdziwe `lib/biuro/widok-kwot.ts`; atrapą jest baza pod klientem serwisowym (Z-119).
+vi.mock('@sentry/nextjs', () => ({ captureException: mocks.sentry }));
+vi.mock('@/lib/supabase/admin', async () => {
+  const { memoryClient } = await import('./helpers/baza-w-pamieci');
+  return {
+    createAdminClient: () => {
+      if (mocks.bladBiura) throw new Error('baza nie odpowiada');
+      return memoryClient(mocks.tabele);
+    },
+  };
+});
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -91,6 +106,9 @@ beforeEach(() => {
   mocks.obszary = { vat: true, wysylka_jpk: false };
   mocks.rola = 'owner';
   mocks.dane = dane();
+  mocks.tabele = {};
+  mocks.bladBiura = false;
+  mocks.sentry.mockClear();
   vi.unstubAllEnvs();
 });
 
@@ -198,5 +216,61 @@ describe('ekran VAT', () => {
     const html = await strona();
     expect(html).toContain('art. 113');
     expect(html).not.toContain('P_38');
+  });
+});
+
+describe('Z-119: firma z biurem, VAT z faktur', () => {
+  const ZDANIE = 'Kwotę VAT do zapłaty podaje biuro, bo liczy ją w swoim programie.';
+  const zBiurem = (flaga = true, tenant = 'firma-1') => ({
+    global_feature_flags: [{ flag: 'biuroEnabled', enabled: flaga }],
+    biuro_klienci: [{ tenant_id: tenant, biuro_id: 'biuro-A', created_at: '2026-09-10T08:00:00Z' }],
+  });
+
+  it('firma z biurem ma zdanie o biurze, a poza nim ta sama strona co do znaku', async () => {
+    mocks.tabele = zBiurem(true, 'inna-firma');
+    const bezBiura = await strona();
+    expect(bezBiura).toContain('2000,00 zł');
+    expect(bezBiura).not.toContain('biuro');
+    mocks.tabele = zBiurem();
+    const html = await strona();
+    expect(html).toContain(ZDANIE);
+    const dom = new DOMParser().parseFromString(html, 'text/html');
+    [...dom.querySelectorAll('[role="alert"]')].find((e) => e.textContent?.includes(ZDANIE))!.remove();
+    expect(dom.body.innerHTML).toBe(new DOMParser().parseFromString(bezBiura, 'text/html').body.innerHTML);
+  });
+
+  it('Z-132: biuro odeszło, a miesiąc rozliczyło ono: zdanie w czasie przeszłym; inny miesiąc jest bez zdania', async () => {
+    const po = async (wiersz: object) => {
+      mocks.tabele = { ...zBiurem(true, 'inna-firma'), biuro_miesiace: [{ tenant_id: 'firma-1', miesiac: '2026-10-01', zatwierdzono_o: null, kwoty_wyslano_o: null, dokumenty_komplet_o: null, ...wiersz }] };
+      return strona();
+    };
+    const html = await po({ zatwierdzono_o: '2026-11-11T10:00:00Z' });
+    const PO_BIURZE = 'VAT za ten miesiąc policzyło biuro, które prowadziło wtedy firmę. Kwota z faktur może się od tamtej różnić, a plik JPK_V7M za ten miesiąc biuro mogło już złożyć.';
+    expect(html).toContain(PO_BIURZE);
+    expect(html).not.toContain(ZDANIE);
+    // Poza tym zdaniem strona jest taka sama jak przy obecnym biurze, z plikiem i wysyłką JPK włącznie: biuro nigdy ich nie blokowało (Z-119).
+    mocks.tabele = zBiurem();
+    expect(html.replace(PO_BIURZE, ZDANIE)).toBe(await strona());
+    for (const wiersz of [{ miesiac: '2026-09-01', zatwierdzono_o: '2026-10-11T10:00:00Z' }, { dokumenty_komplet_o: '2026-11-11T10:00:00Z' }]) expect(await po(wiersz)).not.toContain('biuro');
+  });
+
+  it('firma zwolniona z VAT nie ma czego płacić, więc zdania o kwocie od biura nie ma', async () => {
+    mocks.tabele = zBiurem();
+    mocks.dane = { ok: false, komunikat: 'Firma korzysta ze zwolnienia z VAT (art. 113).', zwolniona: true };
+    const html = await strona();
+    expect(html).toContain('art. 113');
+    expect(html).not.toContain(ZDANIE);
+  });
+
+  it('wyłączona flaga i nieudany odczyt biura: kwoty są, zdania nie ma, a błąd idzie do Sentry', async () => {
+    mocks.tabele = zBiurem(false);
+    const wzor = await strona();
+    expect(wzor).toContain('2000,00 zł');
+    expect(wzor).not.toContain(ZDANIE);
+    expect(mocks.sentry).not.toHaveBeenCalled();
+    mocks.tabele = zBiurem();
+    mocks.bladBiura = true;
+    expect(await strona()).toBe(wzor);
+    expect(mocks.sentry).toHaveBeenCalled();
   });
 });

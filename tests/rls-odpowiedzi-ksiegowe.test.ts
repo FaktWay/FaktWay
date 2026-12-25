@@ -1,10 +1,16 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
+import { kluczNajmu, opcjeNajmu, RODZAJE_PYTAN_NAJMU } from '@/lib/ksiegowosc/najem-powiazani';
+import { czytajDaneNajmu } from '@/lib/ksiegowosc/najem-powiazani-dane';
 import { odczytajOdpowiedzOkres } from '@/lib/ksiegowosc/pytania';
 import { czytajPodstawyOkresu, firmaMaUslugiZaOkres } from '@/lib/ksiegowosc/pytania-dane';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+// Biuro firmy czyta klient serwisowy aplikacji, którego ten test nie ustawia; tu sprawdzamy same odpowiedzi.
+vi.mock('@/lib/biuro/widok-kwot', () => ({ firmaMaBiuro: async () => false }));
 
 /** 00260 na prawdziwej bazie (Z-074). `audit_logs` jest tylko do dopisywania (00052): firmy przez upsert, a testy liczą przyrost śladów. */
 const hasDatabase = ['URL', 'ANON_KEY', 'SERVICE_ROLE_KEY'].every((k) => process.env[`RLS_TEST_SUPABASE_${k}`]?.trim());
@@ -43,9 +49,9 @@ async function zaloguj(osoba: Osoba, firma: string): Promise<SupabaseClient> {
   return client;
 }
 
-const zapisz = async (osoba: Osoba, z: { id?: string; dotyczy?: string; firma?: string; odpowiedz?: object } = {}) => {
+const zapisz = async (osoba: Osoba, z: { id?: string; rodzaj?: string; dotyczy?: string; firma?: string; odpowiedz?: object } = {}) => {
   const { data, error } = await klienci[osoba].rpc('odpowiedz_ksiegowa_zapisz', {
-    p_firma: z.firma ?? FIRMA, p_rodzaj: 'okres_uslugi', p_dotyczy: z.dotyczy ?? 'faktura', p_dotyczy_id: z.id ?? FAKTURA, p_odpowiedz: z.odpowiedz ?? { okres: 'nastepny' },
+    p_firma: z.firma ?? FIRMA, p_rodzaj: z.rodzaj ?? 'okres_uslugi', p_dotyczy: z.dotyczy ?? 'faktura', p_dotyczy_id: z.id ?? FAKTURA, p_odpowiedz: z.odpowiedz ?? { okres: 'nastepny' },
   });
   if (error) throw error;
   return data as { status: string; code?: string };
@@ -131,6 +137,87 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
       await expect(zapisz('owner', { dotyczy: 'szablon', id: SZABLON, odpowiedz: { okres: 'inny', od: '2026-11-01', do: '2026-11-30' } })).rejects.toMatchObject({ code: '23514' });
     });
     expect([await wBazie(), dodane]).toEqual([[], []]);
+  });
+
+  it('pytanie o korektę (Z-076, 00285): odpowiada właściciel, administrator i księgowa firmy, inna firma i członek nie, a zmiana zostawia ślad', async () => {
+    const KOREKTA = uuid('a8');
+    const kor = (z: { odpowiedz?: object; firma?: string; id?: string; dotyczy?: string } = {}) => ({ rodzaj: 'korekta', id: KOREKTA, odpowiedz: { przyczyna: 'nowa_okolicznosc', okolicznosci: 'nie' }, ...z });
+    bezBledu(await admin.from('invoices').delete().eq('id', KOREKTA));
+    bezBledu(await admin.from('invoices').insert({ ...faktura('KOR/1', KOREKTA, FIRMA), invoice_type: 'KOR', correction_cause: 'nowa_okolicznosc' }));
+    try {
+      for (const osoba of ['owner', 'admin', 'ksiegowa'] as const) {
+        const dodane = await noweSlady(async () => {
+          expect(await zapisz(osoba, kor())).toEqual({ status: 'saved' });
+          expect(await zapisz(osoba, kor())).toEqual({ status: 'unchanged' });
+          expect(await zapisz(osoba, kor({ odpowiedz: { przyczyna: 'cofniecie_korekty', okolicznosci: 'nie', omylka: 'tak' } }))).toEqual({ status: 'saved' });
+        });
+        expect(dodane).toMatchObject([
+          { user_id: id[osoba], rodzaj: 'korekta', dotyczyId: KOREKTA, przed: null, po: { przyczyna: 'nowa_okolicznosc' } },
+          { user_id: id[osoba], przed: { przyczyna: 'nowa_okolicznosc' }, po: { przyczyna: 'cofniecie_korekty', omylka: 'tak' } },
+        ]);
+        expect([...(await czytajOdpowiedziKorekt(klienci.czlonek, FIRMA))]).toEqual([[KOREKTA, { przyczyna: 'cofniecie_korekty', okolicznosci: 'nie', omylka: 'tak' }]]);
+        expect((await czytajOdpowiedziKorekt(klienci.obcy, FIRMA)).size).toBe(0);
+        bezBledu(await admin.from('odpowiedzi_ksiegowe').delete().eq('tenant_id', FIRMA));
+      }
+      for (const [osoba, z, code] of [
+        // Prawo księgowej kończy się na korekcie: pytania o okres tej samej firmy nadal nie zapisze.
+        ['ksiegowa', {}, 'role'], ['czlonek', kor(), 'role'], ['obcy', kor(), 'tenant'], ['obcy', kor({ firma: INNA }), 'not_found'], ['owner', kor({ id: FAKTURA }), 'not_found'], ['owner', kor({ dotyczy: 'szablon', id: SZABLON }), 'not_found'],
+      ] as const) expect(await zapisz(osoba, z), JSON.stringify([osoba, z])).toEqual({ status: 'refused', code });
+      const p = { przyczyna: 'bledny_nip' };
+      for (const odpowiedz of [{}, { okolicznosci: 'nie' }, { ...p, okolicznosci: 'moze' }, { okolicznosci: 'nie', przyczyna: 'inna' }, { ...p, okolicznosci: 'nie', omylka: null }, { ...p, okolicznosci: 'nie', nowa: 'moze' }, { ...p, okolicznosci: 'nie', x: 1 }]) {
+        await expect(zapisz('owner', kor({ odpowiedz })), JSON.stringify(odpowiedz)).rejects.toMatchObject({ code: '23514' });
+      }
+      // Rodzaj bez własnego CHECK kształtu: śmieciowy wpis zatrzymałby migrację zadania, które ten CHECK dodaje.
+      expect(await zapisz('owner', { rodzaj: 'nieznany', id: KOREKTA, odpowiedz: { a: 1 } })).toEqual({ status: 'refused', code: 'kind' });
+      // Kolumna faktury zostaje przy trzech przyczynach z 00222, także dla klucza serwisowego: dwóch nowych ewidencja i KPiR jeszcze nie liczą.
+      for (const przyczyna of ['bledny_nip', 'cofniecie_korekty', 'inna']) expect((await admin.from('invoices').update({ correction_cause: przyczyna }).eq('id', KOREKTA)).error?.code, przyczyna).toBe('23514');
+      expect(await wBazie()).toEqual([]);
+    } finally {
+      await admin.from('invoices').delete().eq('id', KOREKTA);
+    }
+  });
+
+  it('00265 (Z-016): każda odpowiedź o najmie z listy w kodzie zapisuje się ze śladem, a spoza listy nie', async () => {
+    const cele = { firma: '2027', nabywca: '2027:PL1234567890' } as const;
+    for (const rodzaj of RODZAJE_PYTAN_NAJMU) {
+      for (const dotyczy of ['firma', 'nabywca'] as const) {
+        const opcje = Object.keys(opcjeNajmu(rodzaj, dotyczy) ?? {});
+        for (const wybor of opcje) expect(await zapisz('owner', { rodzaj, dotyczy, id: cele[dotyczy], odpowiedz: { wybor } }), `${rodzaj} ${dotyczy} ${wybor}`).toEqual({ status: 'saved' });
+        for (const odpowiedz of [{ wybor: 'moze' }, {}, { wybor: 'nie_wiem', x: 1 }, ...(opcje.length === 0 ? [{ wybor: 'nie_wiem' }] : [])]) {
+          await expect(zapisz('owner', { rodzaj, dotyczy, id: cele[dotyczy], odpowiedz }), `${rodzaj} ${dotyczy}`).rejects.toMatchObject({ code: '23514' });
+        }
+      }
+    }
+    for (const id of ['2027:PL1', 'rok']) await expect(zapisz('owner', { rodzaj: 'najem_warunki', dotyczy: 'firma', id, odpowiedz: { wybor: 'tak' } })).rejects.toMatchObject({ code: '23514' });
+    expect(await zapisz('owner', { rodzaj: 'inne', dotyczy: 'firma', id: '2027', odpowiedz: { wybor: 'tak' } })).toEqual({ status: 'refused', code: 'kind' });
+    expect(await zapisz('ksiegowa', { rodzaj: 'najem_warunki', dotyczy: 'firma', id: '2027', odpowiedz: { wybor: 'tak' } })).toEqual({ status: 'refused', code: 'role' });
+    const dodane = await noweSlady(() => zapisz('admin', { rodzaj: 'najem_warunki', dotyczy: 'firma', id: '2027', odpowiedz: { wybor: 'tak' } }));
+    expect(dodane).toMatchObject([{ rodzaj: 'najem_warunki', dotyczyId: '2027', przed: { wybor: 'nie_wiem' }, po: { wybor: 'tak' } }]);
+
+    const dane = await czytajDaneNajmu(klienci.czlonek, FIRMA, 2027, [], [{ najem: true }]);
+    expect([...dane!.odpowiedzi].sort()).toEqual([
+      [kluczNajmu('najem_powiazanie', 'nabywca', cele.nabywca), 'nie_wiem'], [kluczNajmu('najem_warunki', 'firma', '2027'), 'tak'],
+      [kluczNajmu('najem_wlasnosc', 'firma', '2027'), 'nie_wiem'], [kluczNajmu('najem_wlasnosc', 'nabywca', cele.nabywca), 'nie_wiem'],
+    ]);
+    expect((await czytajDaneNajmu(klienci.obcy, FIRMA, 2027, [], [{ najem: true }]))!.odpowiedzi.size).toBe(0);
+    // Odpowiedzi o najmie nie mieszają się z odpowiedziami o okres.
+    expect((await czytajPodstawyOkresu(klienci.czlonek, FIRMA)).odpowiedzi.size).toBe(0);
+  });
+
+  it('00283 (Z-132): odpowiedź o noclegi jest jedna na firmę, z dwóch dozwolonych, ze śladem, a program ją czyta', async () => {
+    const noclegi = { rodzaj: 'noclegi', dotyczy: 'firma', id: FIRMA };
+    for (const z of [{ odpowiedz: { doby: 'moze' } }, { odpowiedz: { doby: 'tak', x: 1 } }, { odpowiedz: {} }, { id: INNA, odpowiedz: { doby: 'tak' } }, { dotyczy: 'faktura', id: FAKTURA, odpowiedz: { doby: 'tak' } }]) {
+      await expect(zapisz('owner', { ...noclegi, ...z }), JSON.stringify(z)).rejects.toMatchObject({ code: '23514' });
+    }
+    expect(await zapisz('czlonek', { ...noclegi, odpowiedz: { doby: 'tak' } })).toEqual({ status: 'refused', code: 'role' });
+    const dodane = await noweSlady(async () => {
+      for (const doby of ['nie', 'tak']) expect(await zapisz('admin', { ...noclegi, odpowiedz: { doby } })).toEqual({ status: 'saved' });
+    });
+    expect(dodane).toMatchObject([{ rodzaj: 'noclegi', przed: null, po: { doby: 'nie' } }, { rodzaj: 'noclegi', przed: { doby: 'nie' }, po: { doby: 'tak' } }]);
+    expect(await wBazie()).toMatchObject([{ dotyczy: 'firma', dotyczy_id: FIRMA, odpowiedz: { doby: 'tak' } }]);
+    const podstawy = await czytajPodstawyOkresu(klienci.czlonek, FIRMA);
+    expect([podstawy.noclegi, podstawy.odpowiedzi.size]).toEqual([{ doby: 'tak' }, 0]);
+    expect((await czytajPodstawyOkresu(klienci.obcy, FIRMA)).noclegi).toBeNull();
   });
 
   it('granica roku przy 29 lutego taka sama jak w aplikacji', async () => {

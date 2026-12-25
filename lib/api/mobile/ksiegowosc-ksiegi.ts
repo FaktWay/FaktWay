@@ -39,11 +39,14 @@ import { brakiKpirOkresu, KOLUMNY_KPIR, NAZWY_KOLUMN, sumyKpir, wierszeKpirOkres
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { odeslanieDoKsiegi } from '@/lib/ksiegowosc/odeslanie';
 import { czytajWersjeProfilu, PROFIL_OD_MIN, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { pytaniaDubla } from '@/lib/ksiegowosc/pytanie-dubla';
+import { pytaniaMiesiaca, pytaniaOdczytu, pytanieDlaTelefonu } from '@/lib/ksiegowosc/pytania';
 import { SPIS_OD, spisyPliku, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { NAZWY_RODZAJOW_WPISU, RODZAJE_WPISU } from '@/lib/ksiegowosc/wpisy-reczne';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
 import { zdaniaPominietych } from '@/lib/ksiegowosc/pominiete';
+import { zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 import { getKpirData, kpirTotals } from '@/lib/reports/kpir-data';
 
 /**
@@ -191,6 +194,12 @@ function plik(p: Omit<PlikKsiegiTelefonu, 'mozna' | 'powod' | 'spis'> & { mozna?
   return { ...p, mozna: gotowy && mozePobrac, powod: gotowy && !mozePobrac ? TYLKO_PLIK : null, spis: p.spis ?? null };
 }
 
+/** Z-107: zdanie o czekających zaliczkach, których w pliku nie ma, jak karta pliku strony; w `opis`, więc widzi je też starsza aplikacja. */
+function zCzekajacymi(p: PlikKsiegiTelefonu, ksiega: Ewidencja | Kpir, doDnia: string, dzis: string): PlikKsiegiTelefonu {
+  const zdanie = `${p.rok}-01-01` > dzis ? null : zdanieCzekajacychZaliczek(ksiega, doDnia < dzis ? doDnia : dzis);
+  return zdanie ? { ...p, opis: `${p.opis} ${zdanie}` } : p;
+}
+
 /** Formularze zapisów jak na stronie: dzień domyślny, stawka z ustawień, stawki ryczałtu i kolumny KPiR z tych samych stałych. */
 function formularz(doDnia: string, dzis: string, wersje: readonly WersjaProfilu[] | null, spisy: readonly Spis[] | null): FormularzKsiegiTelefonu {
   const domyslnaData = doDnia < dzis ? doDnia : dzis;
@@ -308,7 +317,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
     throw new MobileUpstreamError('ksiegowosc.ewidencja.wylacznik');
   }
   const pusta: KsiegaTelefonuOdpowiedz = {
-    wlaczona, miesiac, miesiace: miesiaceDoWyboru(dzis, PROFIL_OD_MIN.slice(0, 7), 12), dzis, rodzaj: null, komunikat: null, braki: [], pominiete: null,
+    wlaczona, miesiac, miesiace: miesiaceDoWyboru(dzis, PROFIL_OD_MIN.slice(0, 7), 12), dzis, rodzaj: null, komunikat: null, braki: [], pytania: [], pominiete: null,
     wiersze: [], sumy: null, podpisSum: null, uwaga: null, wpisyReczne: [], spisy: [], plik: null, mozeEdytowac: canEdit, formularz: null,
   };
   if (!wlaczona) return mobileJson(pusta, 200, headers);
@@ -326,6 +335,8 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
       return mobileJson({ ...pusta, rodzaj: 'kpir', komunikat: 'KPiR w module księgowości jest chwilowo wyłączona. Faktury i koszty są dalej w raporcie w zakładce „KPiR”.' }, 200, headers);
     }
     const wynik = await czytajKpir(db, org.tenantId, rok, { wersje: wersje ?? undefined });
+    // Z-077: przy `komunikat` aplikacja nie rysuje pytań, więc podejrzenie dubla idzie jako brak.
+    if (!wynik.ok && wynik.paryKosztow) return mobileJson({ ...pusta, rodzaj: 'kpir', braki: [wynik.komunikat], pytania: pytaniaDubla(wynik.paryKosztow, miesiac) }, 200, headers);
     if (!wynik.ok) return mobileJson({ ...pusta, rodzaj: 'kpir', komunikat: wynik.komunikat }, 200, headers);
     const { kpir } = wynik;
     const wiersze = wierszeKpirOkresu(kpir, od, doDnia);
@@ -337,6 +348,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
       ...pusta,
       rodzaj: 'kpir',
       braki: braki.map((b) => b.komunikat),
+      pytania: [...pytaniaMiesiaca(pytaniaOdczytu(wynik), miesiac).map(pytanieDlaTelefonu), ...pytaniaDubla(wynik.paryKosztow, miesiac)],
       pominiete: zdaniePominietych('Poza księgą', kpir.pominiete.filter((p) => wOkresie(p.dzien, od, doDnia))),
       wiersze: wiersze.map(
         (w): WierszKsiegiTelefonu => ({
@@ -370,7 +382,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
           szczegoly: `${NAZWY_RODZAJOW_WPISU[w.rodzaj]}, ${NAZWY_KOLUMN[w.kolumna]}, ${formatIsoDatePl(w.data)}: ${zl(w.kwotaGr)}${w.opis ? `. ${w.opis}` : ''}`,
         })),
       spisy: wynik.spisy.map((s): WpisRecznyTelefonu => ({ id: s.id, tytul: `Spis z natury z ${formatIsoDatePl(s.data)}`, szczegoly: `${zl(s.kwotaGr)}${s.opis ? `. ${s.opis}` : ''}` })),
-      plik: plikPkpir(kpir, wynik.spisy, rok, mies, doDnia, dzis, mozePobrac),
+      plik: zCzekajacymi(plikPkpir(kpir, wynik.spisy, rok, mies, doDnia, dzis, mozePobrac), kpir, doDnia, dzis),
       formularz: canEdit ? formularz(doDnia, dzis, null, wynik.spisy) : null,
     };
     return mobileJson(odpowiedz, 200, headers);
@@ -390,6 +402,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
       : zdanieZaslonietych(braki),
     ...(braki.some((b) => b.zasloniety) ? { zasloniete: true as const } : {}),
     braki: braki.filter((b) => !b.zasloniety).map((b) => b.komunikat),
+    pytania: pytaniaMiesiaca(pytaniaOdczytu(wynik), miesiac).map(pytanieDlaTelefonu),
     pominiete: zdaniePominietych('Poza ewidencją', ewidencja.pominiete.filter((p) => wOkresie(p.dzien, od, doDnia))),
     wiersze: wiersze.map(
       (w): WierszKsiegiTelefonu => ({
@@ -418,7 +431,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
         tytul: w.dokument,
         szczegoly: `${NAZWY_RODZAJOW_WPISU[w.rodzaj]}, wpis z ${formatIsoDatePl(w.dataWpisu)}, przychód z ${formatIsoDatePl(w.dataPrzychodu)}: ${zl(w.kwotaGr)}, stawka ${etykietaStawki(w.stawkaPb)}${w.opis ? `. ${w.opis}` : ''}`,
       })),
-    plik: plikEwp(ewidencja, rok, mies, doDnia, dzis, mozePobrac),
+    plik: zCzekajacymi(plikEwp(ewidencja, rok, mies, doDnia, dzis, mozePobrac), ewidencja, doDnia, dzis),
     formularz: canEdit ? formularz(doDnia, dzis, wynik.wersje, null) : null,
   };
   return mobileJson(odpowiedz, 200, headers);

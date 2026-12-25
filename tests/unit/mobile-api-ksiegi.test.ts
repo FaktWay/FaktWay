@@ -194,8 +194,8 @@ beforeEach(() => {
   fake.historia = [];
   fake.odeslanie.mockResolvedValue(null);
   fake.wersje.mockResolvedValue([wersja('ryczalt')]);
-  fake.czytajEwidencje.mockResolvedValue({ ok: true, ewidencja: ewidencja(), wpisy: [], wersje: [wersja('ryczalt')] });
-  fake.czytajKpir.mockResolvedValue({ ok: true, kpir: kpirModulu(), wpisy: [], wersje: [wersja('skala')], spisy: [] });
+  fake.czytajEwidencje.mockResolvedValue({ ok: true, ewidencja: ewidencja(), wpisy: [], pytania: [], wersje: [wersja('ryczalt')] });
+  fake.czytajKpir.mockResolvedValue({ ok: true, kpir: kpirModulu(), wpisy: [], pytania: [], wersje: [wersja('skala')], spisy: [] });
   fake.ewp.mockResolvedValue({ success: true, xml: '<JPK/>', nazwa: 'JPK_EWP_1234567890.xml' });
   fake.pkpir.mockResolvedValue({ success: true, xml: '<JPK/>', nazwa: 'JPK_PKPIR_1234567890.xml' });
   fake.start.mockResolvedValue({ success: true, jobId: 'job-1' });
@@ -303,6 +303,16 @@ describe('GET /api/mobile/v1/ksiegowosc/ewidencja', () => {
     expect(body.plik?.opis).toMatch(/^Plik od 01\.01\.2026 do 31\.10\.2026: wiersze 2, przychód razem 12\s?500,50 zł\./);
   });
 
+  it('Z-107: zaliczka z poprzedniego roku, która czeka na wykonanie, stoi w opisie pliku obu ksiąg', async () => {
+    const czekajaceZPoprzednichLat = [{ numer: 'ZAL/1', dzien: '2025-12-15', powod: 'czeka' }];
+    const opis = async () => ((await (await ewidencjaRoute(req('ksiegowosc/ewidencja?miesiac=2026-10'))).json()) as KsiegaTelefonuOdpowiedz).plik?.opis;
+    fake.czytajEwidencje.mockResolvedValue({ ok: true, ewidencja: { ...ewidencja(), czekajaceZPoprzednichLat }, wpisy: [], pytania: [], wersje: [wersja('ryczalt')] });
+    expect(await opis()).toMatch(/^Plik od 01\.01\.2026 .*nie znamy dnia wykonania zamówienia: ZAL\/1\./);
+    fake.wersje.mockResolvedValue([wersja('skala')]);
+    fake.czytajKpir.mockResolvedValue({ ok: true, kpir: { ...kpirModulu(), czekajaceZPoprzednichLat }, wpisy: [], pytania: [], wersje: [wersja('skala')], spisy: [] });
+    expect(await opis()).toMatch(/^Plik od 01\.01\.2026 .*nie znamy dnia wykonania zamówienia: ZAL\/1\./);
+  });
+
   it('skala albo liniowy: KPiR modułu z numerem z roku, sumami z `sumyKpir`, B+R w uwagach i plikiem JPK_PKPIR', async () => {
     fake.wersje.mockResolvedValue([wersja('skala')]);
     const body = (await (await ewidencjaRoute(req('ksiegowosc/ewidencja?miesiac=2026-10'))).json()) as KsiegaTelefonuOdpowiedz;
@@ -331,7 +341,7 @@ describe('GET /api/mobile/v1/ksiegowosc/ewidencja', () => {
   it('braki: zdania strony, bez sum i bez pliku (z miesiącami braków); okres przed 2026, obszar wyłączony i błąd odczytu ustawień', async () => {
     const z = ewidencja();
     z.braki = [{ dzien: '2026-10-05', dokument: 'FS/1/10', komunikat: 'Brak stawki ryczałtu dla faktury FS/1/10.' }];
-    fake.czytajEwidencje.mockResolvedValue({ ok: true, ewidencja: z, wpisy: [], wersje: [wersja('ryczalt')] });
+    fake.czytajEwidencje.mockResolvedValue({ ok: true, ewidencja: z, wpisy: [], pytania: [], wersje: [wersja('ryczalt')] });
     const braki = (await (await ewidencjaRoute(req('ksiegowosc/ewidencja?miesiac=2026-10'))).json()) as KsiegaTelefonuOdpowiedz;
     expect(braki).toMatchObject({ braki: ['Brak stawki ryczałtu dla faktury FS/1/10.'], sumy: null, podpisSum: null });
     expect(braki.plik).toMatchObject({ mozna: false, opis: expect.stringContaining('Braki są w miesiącach: październik 2026.') });

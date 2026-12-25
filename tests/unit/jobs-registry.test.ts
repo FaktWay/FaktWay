@@ -20,6 +20,7 @@ import '@/lib/jobs/handlers/package-c';
 import '@/lib/jobs/handlers/package-d';
 import '@/lib/jobs/handlers/webhooks';
 import '@/lib/jobs/handlers/app-notifications';
+import '@/lib/jobs/handlers/biuro-demo';
 
 const registered = getRegisteredJobs();
 const queues = registered.map((j) => j.queue);
@@ -59,6 +60,8 @@ describe('rejestr jobów', () => {
       // z magazynu plików paczek archiwum po wygaśnięciu linku (00190), raz na dobę.
       'cron.document-archive-cleanup',
       'cron.gdpr-process-deletions',
+      // +1 (Z-108): dawne numery faktur z importu.
+      'cron.import-number-repair',
       'cron.jobs-watchdog',
       'cron.ksef-health-check',
       'cron.ksef-lifecycle-reconcile',
@@ -70,7 +73,7 @@ describe('rejestr jobów', () => {
       'cron.support-chat-retention',
       'cron.verify-backup',
     ];
-    expect(packageA.length).toBe(16);
+    expect(packageA.length).toBe(17);
     for (const q of packageA) expect(queues, `brak ${q}`).toContain(q);
   });
 
@@ -258,7 +261,9 @@ describe('rejestr jobów', () => {
     // `cron.cleanup-invoice-form-drafts` raz na dobę o 03:30: retencja 30 dni kopii roboczych
     // formularza faktury z danymi nabywcy). Worker: 65 kolejek, „34/34 cronów”.
     // +1: od B2b-2 (30.11.2026) z `cron.ksef-unsent-alarm`.
-    expect(registered.length).toBe(63);
+    // 63 → 64: od Z-108 (24.12.2026) z `cron.import-number-repair`.
+    // 64 → 65: od Z-041 (25.12.2026) z `biuro.demo-reset.requested`.
+    expect(registered.length).toBe(65);
   });
 
   it('paczka W: 3 joby webhooków publicznego API (krok 7.1, część 3)', () => {

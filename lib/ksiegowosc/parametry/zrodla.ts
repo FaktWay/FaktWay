@@ -51,9 +51,9 @@ export const PLACA_MINIMALNA_2027 =
   'https://isap.sejm.gov.pl/isap.nsf/download.xsp/WDU20260001213/O/D20261213.pdf';
 
 /** Stopa bez wartości w obu latach (Z-023): pełnych składek nie pokazujemy, dopóki jej nie ma. */
-export const BRAK_REGULY_FUNDUSZU_PRACY =
-  'Fundusz Pracy i Fundusz Solidarnościowy: stopa i obowiązek nie mają zatwierdzonej reguły księgowej AI. ' +
-  'Wartość wraca razem z zatwierdzoną regułą.';
+export const BRAK_STOPY_FUNDUSZU_PRACY =
+  'Fundusz Pracy i Fundusz Solidarnościowy: stopa wejdzie osobnym wpisem, gdy program zapyta o warunki tej składki (m.in. wiek i inne ubezpieczenia). ' +
+  'Reguła jest zatwierdzona na 2026 r., na 2027 r. jeszcze nie.';
 
 /** Rok bez komunikatu na ten rok: liczba przeniesiona z ustawy, `pewnosc: 'srednia'`. */
 export const BEZ_ZAPOWIEDZI_ZMIAN =

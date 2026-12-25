@@ -192,7 +192,7 @@ export const invoiceUpoRequested = jobEvent<{
     environment: 'test' | 'demo' | 'production';
     /**
      * `upo_receipts.download_attempts` z chwili zlecenia przez `upo-retry-stale`
-     * (Z-010). Ponowienia zadania niosą tę samą wartość, więc jedno zlecenie to
+     * (Z-010) albo 0 przy „Pobierz UPO ponownie” operatora (Z-011). Ponowienia zadania niosą tę samą wartość, więc jedno zlecenie to
      * najwyżej jedna próba w liczniku. Brak (zdarzenie po wysyłce): liczy się pierwsze wykonanie.
      */
     attemptsBefore?: number;
@@ -365,3 +365,14 @@ export const WebhookEventEmittedSchema = z.object({
 });
 
 export const webhookEventEmitted = zodEvent('webhooks/event.emitted', WebhookEventEmittedSchema);
+
+/**
+ * Bez miesiąca wraca domyślny miesiąc demo; czy podany jest dozwolony (zakończony,
+ * nie za wczesny), sprawdza zadanie.
+ */
+export const BiuroDemoResetSchema = z.object({
+  miesiac: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/, 'miesiac w postaci RRRR-MM').optional(),
+});
+
+/** Reset danych biura demo (Z-041). Zleca go `zlecResetDemo` (`lib/jobs/biuro-demo-reset.ts`). */
+export const biuroDemoResetRequested = zodEvent('biuro/demo-reset.requested', BiuroDemoResetSchema);

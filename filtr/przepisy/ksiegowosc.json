@@ -2017,7 +2017,8 @@
         "tests/unit/ksiegowosc-silniki.test.ts > stopa wypadkowa zmienia się od kwietnia",
         "tests/unit/ksiegowosc-parametry.test.ts > pełny ZUS: 1 926,76 zł",
         "tests/filtr/roznicowe/skladki-ryczalt.test.ts > każda składka co do grosza",
-        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > pełne składki: stopa Funduszu Pracy bez reguły"
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > pełne składki: stopa Funduszu Pracy bez reguły",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > sprzedaż 80 000 zł i odpowiedź o wyższej podstawie"
       ],
       "parametry": [
         "zus.prognozowanePrzecietneWynagrodzenie",
@@ -2054,7 +2055,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Prognozowane przeciętne wynagrodzenie”, „ZUS pełny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2. Potwierdzone: podstawa, stopy i kwoty bez Funduszu Pracy. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak”. Program liczy od najniższej podstawy, a wyższej, zgłoszonej przez klienta, nie zna."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0045-v2. Potwierdzone: podstawa, stopy i kwoty bez Funduszu Pracy. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak”. Fundusz Pracy za 2026 r. rozstrzyga R-0096-v2, która wejdzie osobnym wpisem ze stopą. Program liczy od najniższej podstawy: odpowiedź inna niż „nie” na pytanie o wyższą daje „brak” (Z-111)."
     },
     {
       "id": "RP-ZUS-PREF-01",
@@ -2106,7 +2107,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „ZUS preferencyjny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Tabela składek ZUS na 2026 r. podaje przy tej podstawie te same sumy do zapłaty, bez Funduszu Pracy. Wyłączenia z art. 18a ust. 2: pytanie w ustawieniach, a odpowiedź inna niż „nie” to „brak”. Mały ZUS plus (art. 18c): zawsze „brak”. O wyższej podstawie, zasiłku, wakacjach składkowych, emeryturze i zawieszeniu mówi uwaga przy kwocie."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Tabela składek ZUS na 2026 r. podaje przy tej podstawie te same sumy do zapłaty, bez Funduszu Pracy, a za 2026 r. potwierdza to R-0096-v2, która wejdzie osobnym wpisem. Wyłączenia z art. 18a ust. 2: pytanie w ustawieniach, a odpowiedź inna niż „nie” to „brak”. Mały ZUS plus (art. 18c): zawsze „brak”. Tak samo pytanie o wyższą podstawę (Z-111). O zasiłku, wakacjach składkowych, emeryturze i zawieszeniu mówi uwaga przy kwocie."
     },
     {
       "id": "RP-ZUS-ULGA-01",
@@ -2130,7 +2131,8 @@
       "testy": [
         "tests/unit/ksiegowosc-silniki.test.ts > ulga na start: zero przez 6 miesięcy",
         "tests/filtr/roznicowe/skladki-ryczalt.test.ts > każda składka co do grosza",
-        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > wyłączenie z ulgi na start"
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > wyłączenie z ulgi na start",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > ulga na start od"
       ],
       "parametry": [
         "zus.ulgaNaStartMiesiecy"
@@ -2153,7 +2155,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Ulga na start”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1. Potwierdzone: 6 miesięcy."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0004-v1. Potwierdzone: 6 miesięcy. Start w trakcie miesiąca rozstrzyga R-0047-v2, która wejdzie osobnym wpisem po Z-155. Do tego czasu za miesiąc, w którym mija sześć miesięcy od dnia startu, biuro ma „brak”, a nie złą kwotę."
     },
     {
       "id": "RP-ZUS-ETAP-01",

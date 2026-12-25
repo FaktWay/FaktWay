@@ -1,4 +1,4 @@
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -7,12 +7,14 @@ import { DZIS } from '@/dane-przykladowe';
 import { NAZWA_FORMY, PROFIL, ROZLICZENIE } from '@/dane-przykladowe/ksiegowosc';
 import { PoleDaty, PoleTekstowe, PoleWyboru } from '@/komponenty/formularz';
 import { Karta } from '@/komponenty/karta';
+import { EkranKwotBiura } from '@/komponenty/kwoty-biura';
 import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { NaglowekKwoty } from '@/komponenty/naglowek';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { RzadLiczb } from '@/komponenty/rzad-liczb';
 import { Tekst } from '@/komponenty/tekst';
 import { dataKrotka, dataPelna, dniMiedzy, kwota } from '@/lib/format';
+import { miesiacPoLinku, type LinkMiesiaca, type OtwartyMiesiac } from '@/lib/kwoty-biura';
 import { kiedyTermin } from '@/lib/status-faktury';
 import { otworzStrone } from '@/komponenty/na-stronie';
 import { StanPusty } from '@/komponenty/stan-pusty';
@@ -22,6 +24,8 @@ import { ZaplatySpozaWyliczenia } from '@/komponenty/zaplaty-spoza-wyliczenia';
 import { useKontoFirmy, type KontoFirmy } from '@/stan/dane';
 import { useFlaga, useStanFaktur } from '@/stan/faktury';
 import { doZaplatyGr, nazwaMiesiaca, useTenMiesiac } from '@/stan/ksiegowosc';
+import { useKwotyBiura } from '@/stan/kwoty-biura';
+import { useSwiezyPoPowrocie } from '@/stan/swiezy';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKoloryPaska } from '@/wyglad/naglowki';
@@ -30,9 +34,32 @@ const MIESIACE = ['październik 2026', 'wrzesień 2026', 'sierpień 2026'];
 
 export default function EkranKsiegowosci() {
   const konto = useKontoFirmy();
+  const firma = konto?.firma?.id;
+  const link = useLocalSearchParams<LinkMiesiaca>();
+  // Nad kluczem firmy: ekran firmy montuje się od nowa, a dotknięcie sprzed zmiany firmy ma się już nie liczyć.
+  const [zapisany, setOtwarty] = useState(() => miesiacPoLinku(null, link, firma));
+  const otwarty = miesiacPoLinku(zapisany, link, firma);
+  if (otwarty !== zapisany) setOtwarty(otwarty);
   // Klucz firmy: wpisana nadwyżka VAT i otwarty formularz zapłaty nie przechodzą na inną firmę (zakładka zostaje otwarta).
-  if (konto) return <EkranKsiegowosciZBazy key={konto.firma?.id ?? ''} konto={konto} />;
+  if (konto) return <KsiegowoscKonta key={firma ?? ''} konto={konto} otwarty={otwarty} setMiesiac={(miesiac) => setOtwarty({ ...otwarty, miesiac })} />;
   return <EkranKsiegowosciPrzyklad />;
+}
+
+/** Kwoty od biura (Z-036) albo, tylko gdy serwer powie, że firma nie ma biura, własne wyliczenie. */
+function KsiegowoscKonta({ konto, otwarty, setMiesiac }: { konto: KontoFirmy; otwarty: OtwartyMiesiac; setMiesiac: (m: string) => void }) {
+  const { miesiac } = otwarty;
+  // P_39 wpisane przy pozycji VAT (pełne złote, same cyfry), jak `?nadwyzka=` strony. Tutaj, żeby przetrwało nieudany odczyt biura.
+  const [nadwyzka, setNadwyzka] = useState<string>();
+  const { widok, odswiez } = useKwotyBiura(miesiac);
+  const { dane } = useStanFaktur();
+  // Biuro mogło w tym czasie wysłać kwoty albo dopiero zacząć prowadzić firmę.
+  useSwiezyPoPowrocie(() => void odswiez(), dane.bezSieci);
+  if (widok.rodzaj === 'bez-biura') return <EkranKsiegowosciZBazy konto={konto} miesiac={miesiac} setMiesiac={setMiesiac} nadwyzka={nadwyzka} setNadwyzka={setNadwyzka} odswiezBiuro={odswiez} />;
+  const zmienMiesiac = (m: string) => {
+    setNadwyzka(undefined);
+    setMiesiac(m);
+  };
+  return <EkranKwotBiura widok={widok} odswiez={odswiez} miesiac={miesiac} onMiesiac={zmienMiesiac} klik={otwarty.klik} />;
 }
 
 /** Podpis stanu pozycji jak `StatusRozliczenia` strony, krótko. */
@@ -44,6 +71,8 @@ function stanPozycji(p: PozycjaRozliczeniaTelefonu): { tekst: string; kolor: 'su
   return { tekst: 'Niezatwierdzone', kolor: 'etykietaDrugorzedna' };
 }
 
+type PropsWyliczenia = { konto: KontoFirmy; miesiac: string | undefined; setMiesiac: (m: string) => void; nadwyzka: string | undefined; setNadwyzka: (n: string | undefined) => void; odswiezBiuro: () => Promise<void> };
+
 /**
  * „Ten miesiąc” na prawdziwym koncie (M10b): wyliczenie strony z serwera,
  * terminy pogrupowane po dniu, „Zatwierdź miesiąc” (właściciel, administrator,
@@ -52,13 +81,10 @@ function stanPozycji(p: PozycjaRozliczeniaTelefonu): { tekst: string; kolor: 'su
  * strony, zatwierdzenie niesie tę samą kwotę), zapłaty spoza wyliczenia i ekran
  * VAT z plikiem JPK_V7M w aplikacji. KPiR, ewidencja i eksport otwierają stronę.
  */
-function EkranKsiegowosciZBazy({ konto }: { konto: KontoFirmy }) {
+function EkranKsiegowosciZBazy({ konto, miesiac, setMiesiac, nadwyzka, setNadwyzka, odswiezBiuro }: PropsWyliczenia) {
   const pasek = useKoloryPaska(true);
   const router = useRouter();
-  const [miesiac, setMiesiac] = useState<string>();
-  // P_39 wpisane przy pozycji VAT (pełne złote, same cyfry), jak `?nadwyzka=` strony.
-  const [nadwyzka, setNadwyzka] = useState<string>();
-  const [poleNadwyzki, setPoleNadwyzki] = useState('');
+  const [poleNadwyzki, setPoleNadwyzki] = useState(nadwyzka ?? '');
   const [bladNadwyzki, setBladNadwyzki] = useState<string>();
   const ten = useTenMiesiac(miesiac, nadwyzka);
   const [trwa, setTrwa] = useState(false);
@@ -169,14 +195,14 @@ function EkranKsiegowosciZBazy({ konto }: { konto: KontoFirmy }) {
   return (
     <>
       {menu}
-      <EkranListy gradient keyboardShouldPersistTaps="handled" onOdswiez={ten.odswiez}>
+      <EkranListy gradient keyboardShouldPersistTaps="handled" onOdswiez={async () => void (await Promise.all([ten.odswiez(), odswiezBiuro()]))}>
         <NaglowekKwoty
           podpis={`Rozliczenie za ${nazwaMiesiaca(d.miesiac)}`}
           wartosc={kwota(doZaplaty)}
           styl="title1"
           status={
             d.braki
-              ? 'Kwot nie liczymy'
+              ? 'Kwot nie pokazujemy'
               : doZaplaty > 0 && najblizszy
                 ? `Do zapłaty, najbliższy termin ${kiedyTermin(d.dzis, najblizszy)}`
                 : bezKwoty > 0
@@ -190,7 +216,7 @@ function EkranKsiegowosciZBazy({ konto }: { konto: KontoFirmy }) {
 
         {d.braki ? (
           // Całe zdania (bez ucinania wiersza listy): każdy brak mówi, co dalej.
-          <Sekcja naglowek={`Kwot za ${nazwaMiesiaca(d.miesiac)} nie liczymy`} stopka="Brakujące dane uzupełnia się na faktway.pl, w zakładce Księgowość." swobodna>
+          <Sekcja naglowek={`Kwot za ${nazwaMiesiaca(d.miesiac)} nie pokazujemy`} stopka="Brakujące dane uzupełnia się na faktway.pl, w zakładce Księgowość." swobodna>
             {d.braki.map((b) => (
               <Tekst key={b} styl="body">
                 {b}

@@ -11,9 +11,15 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import type { DokumentyDoZapisu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
+import { POSTGREST_MAX_ROWS, readAllById } from '@/lib/pagination/keyset';
+
 /** Rodzaje z CHECK w 00245. Podatek dochodowy i VAT liczy biuro w swoim programie. */
 export const RODZAJE_KWOT = ['zus_spoleczne', 'zdrowotna'] as const;
 export type RodzajKwoty = (typeof RODZAJE_KWOT)[number];
+
+/** `program`: policzył FaktWay; `biuro`: wpisana z programu biura (Z-103). */
+export type ZrodloKwoty = 'program' | 'biuro';
 
 /** Wiersz tabeli `biuro_kwoty`. */
 export interface BiuroKwotaRow {
@@ -33,6 +39,8 @@ export interface BiuroKwotaRow {
   wyslano_o: string | null;
   zaplacono_o: string | null;
   zaplacil: string | null;
+  /** Skąd biuro ma kwotę (00271). To nie tajemnica, ale trasa telefonu układa odpowiedź z wybranych pól i tego nie podaje. */
+  zrodlo: ZrodloKwoty;
 }
 
 /** Wynik `moje_poprzednio_zaplacone` (00250). */
@@ -42,8 +50,19 @@ export interface PoprzedniaZaplataRow {
   zaplacono_o: string;
 }
 
-/** Jedna kwota do zatwierdzenia; te same nazwy pól czyta `biuro_zatwierdz_miesiac`. */
-export type KwotaDoZatwierdzenia = Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'termin'>;
+/** Wynik `moje_wczesniej_wyslane` (00288). */
+export interface WczesniejWyslanaRow {
+  rodzaj: RodzajKwoty;
+  kwota_gr: number;
+  wyslano_o: string;
+  zaplacono_o: string | null;
+}
+
+/**
+ * Jedna kwota do zatwierdzenia; te same nazwy pól czyta `biuro_zatwierdz_miesiac`. Źródło zapisuje baza ze
+ * swoich danych; podane tutaj sprawdza, czy ekran i baza mówią o tej samej kwocie.
+ */
+export type KwotaDoZatwierdzenia = Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'termin'> & Partial<Pick<BiuroKwotaRow, 'zrodlo'>>;
 
 export type WynikWysylki = 'wyslano' | 'niezatwierdzony' | 'brak_dostepu';
 const WYNIKI_WYSYLKI: ReadonlySet<unknown> = new Set<WynikWysylki>(['wyslano', 'niezatwierdzony', 'brak_dostepu']);
@@ -57,18 +76,20 @@ const LIMIT_FIRM = 1000;
  */
 export type PowodOdmowy = 'brak_dostepu' | 'odrzucone' | 'nowsza_wersja' | 'blad';
 export type Odmowa = { ok: false; powod: PowodOdmowy };
+/** Tylko przy zatwierdzaniu: ktoś właśnie wpisał albo wycofał kwotę z programu biura (00271). Obsługuje ją `zatwierdzMiesiacAction`. */
+export type KwotyZmienione = { ok: false; powod: 'zmienione' };
 
 /** 22P02 to zły identyfikator, 22023 i 22008 z funkcji i rzutowania daty, 23502, 23505 i 23514 z więzów tabeli. */
 const KODY_ODRZUCENIA: ReadonlySet<string> = new Set(['22P02', '22023', '22007', '22008', '23502', '23505', '23514']);
 
-function odmowa(gdzie: string, error: { code?: string; message: string }): Odmowa {
+export function odmowa(gdzie: string, error: { code?: string; message: string }): Odmowa {
   if (error.code === '42501') return { ok: false, powod: 'brak_dostepu' };
   if (error.message === 'newer_version_sent') return { ok: false, powod: 'nowsza_wersja' };
   console.error(`[biuro] ${gdzie}:`, error.code, error.message);
   return { ok: false, powod: KODY_ODRZUCENIA.has(error.code ?? '') ? 'odrzucone' : 'blad' };
 }
 
-function wyjatek(gdzie: string, e: unknown): Odmowa {
+export function wyjatek(gdzie: string, e: unknown): Odmowa {
   console.error(`[biuro] ${gdzie}:`, e instanceof Error ? e.message : e);
   return { ok: false, powod: 'blad' };
 }
@@ -76,22 +97,26 @@ function wyjatek(gdzie: string, e: unknown): Odmowa {
 // ─── Zapis ──────────────────────────────────────────────────────
 
 /**
- * Zapisuje nową wersję wszystkich kwot miesiąca `RRRR-MM` i zatwierdza go.
+ * Zapisuje nową wersję obu składek zakończonego miesiąca `RRRR-MM` i zatwierdza go.
  * Zmienione kwoty to kolejna wersja, która czeka na wysłanie. Te same kwoty
  * (drugie kliknięcie, ponowienie) oddają numer dotychczasowej i nie cofają wysłania.
+ * Dokumenty z ekranu zapisują się w tej samej transakcji (00287).
  */
 export async function zatwierdzMiesiacKlienta(
   client: SupabaseClient,
   tenantId: string,
   miesiac: string,
   kwoty: readonly KwotaDoZatwierdzenia[],
-): Promise<{ ok: true; wersja: number } | Odmowa> {
+  dokumenty: DokumentyDoZapisu,
+): Promise<{ ok: true; wersja: number } | Odmowa | KwotyZmienione> {
   try {
-    const { data, error } = await client.rpc('biuro_zatwierdz_miesiac', {
+    const { data, error } = await client.rpc('biuro_zatwierdz_miesiac_z_dokumentami', {
       p_tenant: tenantId,
       p_miesiac: `${miesiac}-01`,
-      p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin }) => ({ rodzaj, kwota_gr, termin })),
+      p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin, zrodlo }) => ({ rodzaj, kwota_gr, termin, ...(zrodlo && { zrodlo }) })),
+      p_dokumenty: dokumenty,
     });
+    if (error?.message === 'amounts_changed') return { ok: false, powod: 'zmienione' };
     if (error) return odmowa('zatwierdzenie miesiąca', error);
     if (!Number.isSafeInteger(data) || data < 1) throw new Error('odpowiedź funkcji nie jest numerem wersji');
     return { ok: true, wersja: data as number };
@@ -195,6 +220,43 @@ export function czytajWyslaneKwoty(client: SupabaseClient, tenantId: string, mie
   return najnowszaWersja(client, tenantId, miesiac, true);
 }
 
+/**
+ * Ostatnia wysłana wersja każdego miesiąca od `od` (włącznie) do `przed` (bez niego), od najstarszego.
+ * Pracownik biura widzi w bazie wszystkie wersje, więc wybór ostatniej wysłanej jest tutaj, a nie tylko w RLS.
+ */
+export async function czytajWyslaneMiesiace(
+  client: SupabaseClient,
+  tenantId: string,
+  od: string,
+  przed: string,
+): Promise<{ ok: true; miesiace: BiuroKwotaRow[][] } | Odmowa> {
+  try {
+    // Jedno zapytanie, nie strony: poprawka wysłana między stronami dałaby połowę wersji, czyli za małą kwotę.
+    const { data, error } = await client
+      .from('biuro_kwoty')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .gte('miesiac', `${od}-01`)
+      .lt('miesiac', `${przed}-01`)
+      .not('wyslano_o', 'is', null)
+      .limit(POSTGREST_MAX_ROWS);
+    if (error) return odmowa('wcześniejsze miesiące', error);
+    if (!Array.isArray(data) || !data.every(poprawnaKwota)) throw new Error('wiersz poza kształtem z 00245');
+    // Rok jednej firmy to kilkadziesiąt wierszy; pełna odpowiedź mogłaby być ucięta.
+    if (data.length >= POSTGREST_MAX_ROWS) throw new Error('za dużo wersji kwot na jedno zapytanie');
+    const miesiace = new Map<string, BiuroKwotaRow[]>();
+    for (const w of data) {
+      const dotad = miesiace.get(w.miesiac) ?? [];
+      const wersja = dotad[0]?.wersja ?? 0;
+      if (w.wersja > wersja) miesiace.set(w.miesiac, [w]);
+      else if (w.wersja === wersja) dotad.push(w);
+    }
+    return { ok: true, miesiace: [...miesiace].sort(([a], [b]) => a.localeCompare(b)).map(([, kwoty]) => kwoty) };
+  } catch (e) {
+    return wyjatek('wcześniejsze miesiące', e);
+  }
+}
+
 /** Jedna kwota firmy, jeśli ta osoba ją widzi (RLS): klient nie dostaje cudzej, niewysłanej ani zastąpionej nowszą. */
 export async function czytajKwote(client: SupabaseClient, tenantId: string, kwotaId: string): Promise<{ ok: true; kwota: BiuroKwotaRow | null } | Odmowa> {
   try {
@@ -230,6 +292,28 @@ export async function czytajPoprzednioZaplacone(
 }
 
 /**
+ * Kwoty wysłane przed wersją `wersja` i od niej inne, także bez oznaczonej zapłaty (Z-139):
+ * najwyżej jedna, ostatnia, na rodzaj. Firma z nagłówka aktywnej firmy klienta bazy.
+ */
+export async function czytajWczesniejWyslane(
+  client: SupabaseClient,
+  miesiac: string,
+  wersja: number,
+): Promise<{ ok: true; kwoty: WczesniejWyslanaRow[] } | Odmowa> {
+  try {
+    const { data, error } = await client.rpc('moje_wczesniej_wyslane', { p_miesiac: `${miesiac}-01`, p_wersja: wersja });
+    if (error) return odmowa('wcześniej wysłane kwoty', error);
+    const poprawna = (w: Partial<WczesniejWyslanaRow> | null) =>
+      (RODZAJE_KWOT as readonly unknown[]).includes(w?.rodzaj) && Number.isSafeInteger(w?.kwota_gr) && typeof w?.wyslano_o === 'string' &&
+      (w.zaplacono_o === null || typeof w.zaplacono_o === 'string');
+    if (!Array.isArray(data) || !data.every(poprawna)) throw new Error('wiersz poza kształtem z 00288');
+    return { ok: true, kwoty: data as WczesniejWyslanaRow[] };
+  } catch (e) {
+    return wyjatek('wcześniej wysłane kwoty', e);
+  }
+}
+
+/**
  * Ten sam warunek co w `klient_oznacz_zaplacone` (00245): owner albo admin firmy,
  * ale nie pracownik biura, które ją prowadzi. Decyduje i tak baza; to jest dla
  * ekranu, żeby nie pokazywał przycisku, który odmówi.
@@ -250,4 +334,40 @@ export async function czyMozeOznaczycZaplate(client: SupabaseClient, tenantId: s
 /** Dla panelu biura: ostatnia zatwierdzona wersja, także niewysłana (`wyslano_o` puste). */
 export function czytajZatwierdzoneKwoty(client: SupabaseClient, tenantId: string, miesiac: string): Promise<WynikKwot> {
   return najnowszaWersja(client, tenantId, miesiac, false);
+}
+
+/** Z wiersza tyle, ile potrzebuje zdanie na tablicy klientów (Z-126). */
+export type WyslanaKwota = Pick<BiuroKwotaRow, 'id' | 'tenant_id' | 'wersja' | 'kwota_gr' | 'termin' | 'wyslano_o' | 'zaplacono_o'>;
+
+/**
+ * Dla tablicy biura: co ma teraz każdy klient, czyli ostatnia wysłana wersja miesiąca, według firmy.
+ * Firmy wybiera RLS (`moi_klienci_biura`). Jedno zapytanie dla wszystkich; następne dopiero, gdy strona jest pełna.
+ * Niepełna strona znaczy tu koniec, bo prosimy o najwyżej 500 wierszy, a PostgREST ucina dopiero przy 1000 (`POSTGREST_MAX_ROWS`).
+ */
+export async function czytajWyslaneKlientow(client: SupabaseClient, miesiac: string): Promise<{ ok: true; firmy: Map<string, WyslanaKwota[]> } | Odmowa> {
+  try {
+    let koniec = false;
+    const wiersze = await readAllById<WyslanaKwota>('wysłane kwoty', async (afterId, limit) => {
+      if (koniec) return { data: [], error: null };
+      let q = client
+        .from('biuro_kwoty')
+        .select('id, tenant_id, wersja, kwota_gr, termin, wyslano_o, zaplacono_o')
+        .eq('miesiac', `${miesiac}-01`)
+        .not('wyslano_o', 'is', null);
+      if (afterId) q = q.gt('id', afterId);
+      const strona = await q.order('id', { ascending: true }).limit(limit);
+      koniec = (strona.data?.length ?? limit) < limit;
+      return strona;
+    });
+    const firmy = new Map<string, WyslanaKwota[]>();
+    for (const w of wiersze) {
+      const dotad = firmy.get(w.tenant_id) ?? [];
+      const wersja = dotad[0]?.wersja ?? 0;
+      if (w.wersja > wersja) firmy.set(w.tenant_id, [w]);
+      else if (w.wersja === wersja) dotad.push(w);
+    }
+    return { ok: true, firmy };
+  } catch (e) {
+    return wyjatek('wysłane kwoty klientów', e);
+  }
 }

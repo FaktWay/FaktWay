@@ -36,6 +36,12 @@ import { isFloProposalKind, type FloApproveInput, type FloApproveResult } from '
 /** Odpowiedź, gdy wykonanie padło po zużyciu żetonu (telefon zamienia ją na zdanie bez Flo, plan D13). */
 export const EXECUTION_FAILED_MESSAGE = 'Nie udało mi się tego dokończyć. Zajmujemy się tym.';
 
+/** Pytanie z wyborem wróciło do otwartych: odpowiedź się nie zapisała i można ją wysłać jeszcze raz. */
+export const ANSWER_NOT_SAVED_MESSAGE = 'Odpowiedź się nie zapisała. Spróbuj jeszcze raz.';
+
+/** Operator wyłączył agenta albo rodzaj: ponowienie nic nie da, dopóki go nie włączy. */
+export const KIND_DISABLED_MESSAGE = 'Ta funkcja jest teraz wyłączona.';
+
 export interface ExecuteProposalInput {
   proposalId: string;
   tenantId: string;
@@ -43,6 +49,8 @@ export interface ExecuteProposalInput {
   approvalId: string;
   proposalVersion: string;
   input?: FloApproveInput;
+  /** Przejmij kartę tylko z tego stanu: w `approved` może już czekać zgoda na co innego (Z-052). */
+  tylkoZeStanu?: (typeof CLAIMABLE)[number];
   /** Wołane tylko wtedy, gdy kartę zamknęła ta zgoda; samo „ok” dostaje też spóźniona powtórka. */
   poZamknieciu?: () => void;
 }
@@ -137,7 +145,7 @@ export async function executeProposal(
       () => getGlobalFlagForExecution('killFloAgent'),
     );
     if (!verdict.enabled) {
-      return { ok: false, reason: 'blocked', message: 'Ta funkcja jest teraz wyłączona.' };
+      return { ok: false, reason: 'blocked', message: KIND_DISABLED_MESSAGE };
     }
   } catch {
     return { ok: false, reason: 'blocked', message: 'Nie udało się sprawdzić dostępności tej funkcji.' };
@@ -168,7 +176,7 @@ export async function executeProposal(
     .eq('id', proposalId)
     .eq('tenant_id', tenantId)
     .eq('fingerprint', proposal.fingerprint)
-    .in('status', [...CLAIMABLE])
+    .in('status', args.tylkoZeStanu ? [args.tylkoZeStanu] : [...CLAIMABLE])
     .select('*');
 
   if (claimed.error) throw new Error(claimed.error.message);
@@ -265,7 +273,22 @@ export async function executeProposal(
     stateError = e instanceof Error ? e.message : 'nieznany błąd';
   }
 
-  // Pytanie zamknęła inna odpowiedź; biuro czyta ją z wpisu „executed”, więc ta go nie zostawia.
+  // Odpowiedź na pytanie z wyborem nie ma skutku poza zapisem, więc nieudany zapis
+  // można cofnąć od razu, zamiast trzymać pytanie w „wykonuję” do porannego `flo.tick`.
+  if (stateError && maWyborOdpowiedzi(proposal.kind)) {
+    const los = await losOdpowiedzi(db, proposalId, tenantId, now);
+    if (los === 'nie_zapisana') {
+      await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: stateError.slice(0, 500) });
+      return { ok: false, reason: 'blocked', message: ANSWER_NOT_SAVED_MESSAGE };
+    }
+    // `nieznany`: wpis „executed” niżej zostaje, bo zapis mógł wejść.
+    if (los !== 'nieznany') {
+      closed = los === 'zapisana';
+      stateError = null;
+    }
+  }
+
+  // Pytanie zamknęła inna odpowiedź; biuro czyta ją ze zgody, która zamknęła kartę, więc ta nie zostawia wpisu „executed”.
   if (maWyborOdpowiedzi(proposal.kind) && !stateError && !closed) {
     await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: 'pytanie zamknęła inna odpowiedź' });
     return { ok: true };
@@ -339,6 +362,39 @@ async function expireLive(
     .select('id');
   if (error) throw new Error(error.message);
   return (data ?? []).length > 0 ? null : lostRace(db, proposalId, tenantId, version);
+}
+
+/**
+ * Co się stało z odpowiedzią, gdy baza oddała błąd zamknięcia karty. Zapis mógł
+ * wejść, a zginąć tylko odpowiedź, więc pytanie wraca do otwartych jedynie ze stanu
+ * „wykonuję”. Zamkniętą przez nas poznajemy po czasie: `flo_close_proposal` (00247) wpisuje do
+ * `executed_at` dokładnie `now` z tego wywołania (`p_now`), nie zegar bazy. Pilnuje tego na
+ * prawdziwej bazie `tests/rls-flo-pytania-klienta.test.ts`.
+ */
+async function losOdpowiedzi(
+  db: FloDbClient,
+  proposalId: string,
+  tenantId: string,
+  now: Date,
+): Promise<'zapisana' | 'nie_zapisana' | 'inna' | 'nieznany'> {
+  const wrocila = await db
+    .from('flo_proposals')
+    .update({ status: 'open', approved_at: null, approved_by: null })
+    .eq('id', proposalId)
+    .eq('tenant_id', tenantId)
+    .eq('status', 'executing')
+    .select('id');
+  if (wrocila.error) {
+    // Baza nie odpowiada: karta jest zamknięta albo w „wykonuję”, a wtedy podniesie ją strażnik (`flo.tick`).
+    console.error('[flo/execute] nie udało się otworzyć pytania ponownie:', wrocila.error.message);
+    return 'nieznany';
+  }
+  if ((wrocila.data ?? []).length > 0) return 'nie_zapisana';
+
+  const teraz = await db.from('flo_proposals').select('*').eq('id', proposalId).eq('tenant_id', tenantId).maybeSingle();
+  if (teraz.error) return 'nieznany';
+  if (teraz.data?.status !== 'done') return 'nie_zapisana';
+  return Date.parse(teraz.data.executed_at ?? '') === now.getTime() ? 'zapisana' : 'inna';
 }
 
 async function release(

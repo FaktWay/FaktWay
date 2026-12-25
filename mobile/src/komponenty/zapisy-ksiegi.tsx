@@ -19,13 +19,16 @@ type Props = {
   poZapisie: () => void;
 };
 
+/** Czego potrzebuje zapis księgi, także odpowiedź na pytanie (`pytania-ksiegi.tsx`). */
+export type ZapisWspolny = Pick<Props, 'konto' | 'firmaEkranu' | 'poZapisie'>;
+
 type Zapytanie = (sciezka: string, cialo: unknown, poSukcesie: () => void, odswiezPoOdmowie?: boolean) => Promise<void>;
 
 /**
  * Wspólny zapis: jedno żądanie naraz (ref, nie stan), zdanie serwera pod polem albo pod formularzem,
  * lista od nowa po sukcesie i po błędzie połączenia. Wyjątek z `zapytaj` nie blokuje przycisku.
  */
-function useZapis({ konto, firmaEkranu, poZapisie }: Pick<Props, 'konto' | 'firmaEkranu' | 'poZapisie'>) {
+export function useZapis({ konto, firmaEkranu, poZapisie }: ZapisWspolny) {
   const [trwa, setTrwa] = useState(false);
   const [bledy, setBledy] = useState<Record<string, string>>({});
   const [blad, setBlad] = useState<string>();

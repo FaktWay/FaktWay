@@ -1,9 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ZaliczkiBezDnia } from '@/lib/biuro/kwoty-miesiaca';
+import type { PrzychodOdStycznia } from '@/lib/biuro/przychod-od-stycznia';
+
+import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
+
 /**
  * Kto widzi składki ZUS i zdrowotną po podpisie „księgowa AI, dwa klucze”
- * (Z-018) i kiedy zamiast kwoty jest „brak” (Z-086, Z-087, Z-099, Z-102).
+ * (Z-018) i kiedy zamiast kwoty jest „brak” (Z-086, Z-087, Z-099,
+ * Z-102, Z-111, Z-121, Z-125).
  *
  * Prawdziwe: parametry i podpisy z `lib/ksiegowosc/parametry`, bramka
  * `brakujace()`, odczyt ustawień z odpowiedziami na pytania (`tax_profiles`),
@@ -17,6 +23,7 @@ const FIRMA = 'firma-1';
 type Wiersz = Record<string, unknown>;
 const m = vi.hoisted(() => ({
   forma: 'ryczalt', etap: 'preferencyjny', zusOd: '2026-01-01' as string | null, chorobowe: true, inneOsoby: 'nie' as string | null, wylaczenieUlg: 'nie' as string | null,
+  wyzszaPodstawa: 'nie' as string | null, najnizszaPensja: null as string | null,
   przychodGr: 0, majatekGr: 0, miesiac: '10', wpisy: [] as [string, 'k7' | 'k13', number][], tabele: {} as Record<string, Record<string, unknown>[]>,
 }));
 const START = { ...m };
@@ -24,7 +31,7 @@ const START = { ...m };
 /** Wiersz ustawień podatkowych firmy; czyta go prawdziwe `czytajWersjeProfilu`. */
 const ustawienia = () => ({
   id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: m.forma, stawka_domyslna: m.forma === 'ryczalt' ? 1200 : null, zus_etap: m.etap, zus_od: m.zusOd,
-  chorobowe: m.chorobowe, nrs_zus: null, najem: false, zus_inne_osoby: m.inneOsoby, zus_wylaczenie_ulg: m.wylaczenieUlg,
+  chorobowe: m.chorobowe, nrs_zus: null, najem: false, zus_inne_osoby: m.inneOsoby, zus_wylaczenie_ulg: m.wylaczenieUlg, zus_wyzsza_podstawa: m.wyzszaPodstawa, zus_najnizsza_pensja: m.najnizszaPensja,
 });
 const wersje = async () => {
   const { zWiersza } = await vi.importActual<typeof import('@/lib/ksiegowosc/profil')>('@/lib/ksiegowosc/profil');
@@ -101,11 +108,12 @@ beforeEach(() => {
 });
 
 /** Odczyt dla osoby i to, co z niego pokazuje ekran biura. */
-async function odczyt(miesiac: string, biuro?: string) {
+async function odczyt(miesiac: string, biuro?: string, o: { przychod?: PrzychodOdStycznia; zaliczki?: ZaliczkiBezDnia } = {}) {
   m.miesiac = miesiac.slice(5);
   m.tabele.tax_profiles = [ustawienia()];
   const dane = await czytajTenMiesiac(baza, FIRMA, miesiac, biuro ? { odbiorca: { biuro } } : {});
-  const lista = kwotyKlienta(dane);
+  const wyliczenie = zeStanemPrzychodu(dane, o.przychod);
+  const lista = kwotyKlienta(wyliczenie.ok && o.zaliczki ? { ...wyliczenie, zaliczkiBezDnia: o.zaliczki } : wyliczenie);
   return { dane, naEkranie: lista.find((p) => p.rodzaj === 'zdrowotna'), zus: lista.find((p) => p.rodzaj === 'zus_spoleczne') };
 }
 async function telefon(miesiac: string): Promise<string> {
@@ -211,6 +219,9 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     ['wyłączenie z preferencji (art. 18a ust. 2 ustawy o sus)', { wylaczenieUlg: 'tak' }, 'nie przysługują'],
     ['wyłączenie z ulgi na start', { wylaczenieUlg: 'tak', etap: 'ulga_na_start', zusOd: '2026-06-01' }, 'nie przysługują'],
     ['wyłączenie: bez odpowiedzi', { wylaczenieUlg: null }, 'brakuje odpowiedzi'],
+    ['podstawa wyższa niż najniższa', { wyzszaPodstawa: 'tak' }, 'podstawę składek wyższą niż najniższa'],
+    ['podstawa: „nie wiem”', { wyzszaPodstawa: 'nie_wiem' }, 'odpowiedź „nie wiem”'],
+    ['podstawa: bez odpowiedzi', { wyzszaPodstawa: null }, 'brakuje odpowiedzi'],
     ['Mały ZUS plus (art. 18c ustawy o sus)', { etap: 'maly_zus_plus' }, 'Mały ZUS plus'],
     ['pełne składki: stopa Funduszu Pracy bez reguły', { etap: 'pelny', zusOd: null }, 'Fundusz Pracy czeka na potwierdzenie'],
     ['koniec 24 miesięcy preferencji', { zusOd: '2024-10-01' }, 'trwał do 30.09.2026'],
@@ -223,6 +234,47 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
   it('składki ZUS od kwietnia 2027: brak, bo stopy wypadkowej na nowy rok składkowy nie ogłoszono', async () => {
     expect((await odczyt('2027-03', 'pracownik')).zus).toMatchObject({ stan: 'kwota' });
     expect((await odczyt('2027-04', 'pracownik')).zus).toMatchObject({ stan: 'brak', powod: expect.stringContaining('Brak części parametrów ZUS') });
+  });
+
+  /**
+   * Podstawa 7 000 zł zamiast najniższej 5 652 zł: składki z chorobową 2 214,80 zł miesięcznie, od stycznia do października 22 148 zł.
+   * Z 80 000 zł sprzedaży zostaje 57 852 zł, więc należy się 498,35 zł, a od najniższej podstawy wyszłoby 830,58 zł.
+   */
+  it.each(['tak', 'nie_wiem', null])('sprzedaż 80 000 zł i odpowiedź o wyższej podstawie „%s”: brak obu składek zamiast 830,58 zł', async (wyzszaPodstawa) => {
+    Object.assign(m, { przychodGr: 8_000_000, etap: 'pelny', zusOd: null, wyzszaPodstawa });
+    const { dane, naEkranie, zus } = await odczyt('2026-10', 'pracownik');
+    expect(naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('ponad próg 60 000,00 zł') });
+    expect(zus).toMatchObject({ stan: 'brak' });
+    expect(JSON.stringify(dane)).not.toMatch(/83058|830,58/);
+  });
+
+  it('zaliczka bez dnia wykonania (Z-125): brak, gdy z wartością zamówienia próg byłby inny; po dniu wykonania kwota', async () => {
+    m.przychodGr = 5_000_000;
+    const zaliczka = { id: 'z1', numer: 'ZAL/1', dzien: '2026-05-10', nettoGr: 4_000_000, waluta: 'PLN', przychodDoGr: 4_000_000, klucz: 'k', trwa: false };
+    const czeka: ZaliczkiBezDnia = { stan: 'odczytane', niesprawdzone: [zaliczka] };
+    expect((await odczyt('2026-10', 'pracownik', { zaliczki: czeka })).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringMatching(/ZAL\/1.*nie ma dnia wykonania/) });
+    m.przychodGr = 9_000_000;
+    expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'kwota', kwotaGr: 83_058 });
+  });
+
+  // Start 5 maja: według zatwierdzonej reguły o uldze składek nie ma do 30 listopada. Program liczy 6 miesięcy od dnia startu (Z-155), więc za listopad daje „brak”, a nie złą kwotę.
+  it.each([
+    ['2026-05-05', '2026-05', 0], ['2026-05-05', '2026-10', 0], ['2026-05-05', '2026-11', 'w trakcie miesiąca'], ['2026-05-05', '2026-12', 'trwał do'],
+    ['2026-01-01', '2026-06', 0], ['2026-01-01', '2026-07', 'trwał do'],
+  ])('ulga na start od %s, składki za %s: %s', async (zusOd, miesiac, oczekiwane) => {
+    Object.assign(m, { etap: 'ulga_na_start', zusOd });
+    expect((await odczyt(miesiac, 'pracownik')).zus).toMatchObject(oczekiwane === 0 ? { stan: 'kwota', kwotaGr: 0 } : { stan: 'brak', powod: expect.stringContaining(String(oczekiwane)) });
+  });
+
+  it('przychód sprzed współpracy nieznany (Z-121): silnik ma 498,35 zł, a klient biura „brak”; ponad 300 000 zł kwota zostaje', async () => {
+    const niepewny: PrzychodOdStycznia = { stan: 'niepewny', rok: '2026', odMiesiaca: '2026-10', klucz: 'k' };
+    m.przychodGr = 5_000_000;
+    const { dane, naEkranie } = await odczyt('2026-10', 'pracownik', { przychod: niepewny });
+    expect(dane.ok && dane.pozycje.find((p) => p.rodzaj === 'zdrowotna')).toMatchObject({ ok: true, kwotaGr: 49_835 });
+    expect(naEkranie).toMatchObject({ stan: 'brak', doPotwierdzenia: niepewny });
+
+    m.przychodGr = 40_000_000;
+    expect((await odczyt('2026-10', 'pracownik', { przychod: niepewny })).naEkranie).toMatchObject({ stan: 'kwota', kwotaGr: 149_504 });
   });
 
   it('sprzedaż auta firmowego: nieoznaczona ponad progiem to brak, oznaczona nie wchodzi do progu', async () => {

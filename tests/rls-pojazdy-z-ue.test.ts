@@ -1,12 +1,21 @@
 import { randomUUID } from 'node:crypto';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajPojazdyBiura } from '@/lib/biuro/pojazdy-z-ue';
-import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
+import { sprawyZBazy } from '@/lib/biuro/pojazdy-z-ue-fakty';
+import { bezPojazdowZUe, czytajPojazdyZUe, ODMOWA_POJAZDU_Z_UE } from '@/lib/expenses/pojazd-z-ue';
+import { czytajFakty } from '@/lib/ksiegowosc/pojazd-z-ue-fakty';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+/** Akcja strony na prawdziwej bazie: atrapą jest tylko sesja z ciasteczek (kto i w której firmie). */
+const sesjaStrony = vi.hoisted(() => ({ supabase: null as unknown, tenantId: '' }));
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('@/lib/supabase/auth-context', async (oryginal) => ({ ...(await oryginal<object>()), requireUserAndActiveOrg: async () => sesjaStrony }));
+
+import { deleteExpenseAction } from '@/app/actions/expenses';
 
 /**
  * 00258 na prawdziwej bazie (Z-093): kto zmienia i kto zamyka sprawę samochodu
@@ -92,6 +101,18 @@ async function dziennik(expense: string): Promise<unknown[]> {
     .from('audit_logs').select('user_id, metadata').eq('entity_id', expense).eq('action', 'expense.eu_vehicle_changed').order('created_at');
   if (error) throw error;
   return data.map((w) => [w.user_id, w.metadata]);
+}
+/** Usunięcie kosztu tak, jak robi to strona: „usunięto” albo zdanie, które widzi klient. */
+async function usun(osoba: Osoba, expense: string, firma: string = KLIENT): Promise<string> {
+  Object.assign(sesjaStrony, { supabase: await jako(osoba, firma), tenantId: firma });
+  const wynik = await deleteExpenseAction(expense);
+  return wynik.success ? 'usunięto' : wynik.error;
+}
+const jestKoszt = async (expense: string) => (await admin.from('expenses').select('id').eq('id', expense)).data?.length === 1;
+async function wpisyUsuniecia(expense: string): Promise<{ user_id: string | null; metadata: Record<string, unknown> }[]> {
+  const { data, error } = await admin.from('audit_logs').select('user_id, metadata').eq('entity_id', expense).eq('action', 'expense.eu_vehicle_deleted');
+  if (error) throw error;
+  return data;
 }
 async function sprzatnij() {
   await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
@@ -239,5 +260,190 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
     expect(await czytajPojazdyBiura(await jako('wlasciciel'))).toEqual([]);
     await zmien('biuro_a', k, 'zalatwione');
     expect(await czytajPojazdyBiura(await jako('biuro_a'))).toEqual([]);
+  });
+
+  describe('fakty od biura (00264, Z-095)', () => {
+    const FAKTY = { ...czytajFakty({}), kraj: 'DE', vin: 'WVWZZZ1JZXW000001' };
+    /** Zapis z sesji, w której aktywna jest `firma`; biuro zapisuje bez przełączania na klienta. */
+    async function fakty(osoba: Osoba, expense: string, tresc: unknown, znane: string | null = null, firma: string = KLIENT, tenant: string = KLIENT) {
+      const { data, error } = await (await jako(osoba, firma)).rpc('biuro_pojazd_z_ue_zapisz_fakty', {
+        p_tenant: tenant, p_expense_id: expense, p_fakty: tresc, p_znane: znane,
+      });
+      return error ? { status: error.code } : (data as { status: string; zmieniono_o?: string });
+    }
+    const sprawy = async () => sprawyZBazy(await jako('biuro_a'), KLIENT, '2027-01');
+
+    it('zapisuje pracownik biura, odczyt je oddaje, stan zostaje, a dziennik ma same nazwy pytań', async () => {
+      const k = await zeZdjecia();
+      const { status, zmieniono_o } = await fakty('biuro_a', k, FAKTY);
+      expect(status).toBe('zapisano');
+      const [sprawa] = await sprawy();
+      expect(sprawa).toMatchObject({ expenseId: k, stan: 'czeka', fakty: FAKTY });
+      expect(Date.parse(sprawa!.zmienionoO!)).toBe(Date.parse(zmieniono_o!));
+      const { data } = await admin.from('audit_logs').select('user_id, metadata').eq('entity_id', k).eq('action', 'expense.eu_vehicle_facts_changed');
+      expect(data).toEqual([{ user_id: id.biuro_a, metadata: { zmienione: ['kraj', 'vin'] } }]);
+      // Znacznik z odczytu pasuje co do mikrosekundy, a załatwioną sprawę dalej można poprawić.
+      await zmien('biuro_a', k, 'zalatwione');
+      expect((await fakty('biuro_a', k, { ...FAKTY, kraj: 'FR' }, sprawa!.zmienionoO)).status).toBe('zapisano');
+      expect((await sprawy())[0]).toMatchObject({ stan: 'zalatwione', fakty: { kraj: 'FR' } });
+    });
+
+    it('klient, księgowa spoza biura i inne biuro nie zapisują', async () => {
+      const k = await zeZdjecia();
+      for (const osoba of ['wlasciciel', 'administrator', 'pracownik', 'ksiegowa'] as const) expect((await fakty(osoba, k, FAKTY)).status).toBe('42501');
+      expect((await fakty('biuro_b', k, FAKTY, null, OBCY)).status).toBe('42501');
+      expect((await fakty('biuro_b', k, FAKTY, null, OBCY, OBCY)).status).toBe('nie_ma_sprawy');
+      expect((await fakty('biuro_a', k, [])).status).toBe('22023');
+      expect((await fakty('biuro_a', k, { vin: 'x'.repeat(5_000) })).status).toBe('22023');
+      expect((await fakty('biuro_a', await koszt(), FAKTY)).status).toBe('nie_ma_sprawy');
+      expect((await sprawy())[0]).toMatchObject({ fakty: czytajFakty({}), zmienionoO: null });
+    });
+
+    it('zapisane fakty nie zdejmują braku VAT: marża, osoba prywatna i „nie wiem”, także po załatwieniu', async () => {
+      const k = await zeZdjecia();
+      const okres = (od: string, doDnia: string) => ({ od, doDnia, koszty: [], vat: true });
+      let znane: string | null = null;
+      for (const stanSprawy of ['czeka', 'zalatwione']) {
+        if (stanSprawy === 'zalatwione') expect(await zmien('biuro_a', k, 'zalatwione')).toBe('zapisano');
+        for (const pola of [{ podatekNaFakturze: 'marza' }, { sprzedawca: 'osoba_prywatna' }, {}]) {
+          const wynik = await fakty('biuro_a', k, { ...FAKTY, ...pola, odbior: '2027-01-18' }, znane);
+          expect(wynik.status).toBe('zapisano');
+          znane = wynik.zmieniono_o!;
+          for (const m of [okres('2027-01-01', '2027-01-31'), okres('2026-12-01', '2026-12-31')]) {
+            await expect(bezPojazdowZUe(await jako('wlasciciel'), KLIENT, m)).rejects.toThrow(ODMOWA_POJAZDU_Z_UE);
+          }
+        }
+      }
+      // Odbiór w listopadzie dokłada brak w listopadzie; październik liczy się jak zawsze.
+      expect((await fakty('biuro_a', k, { ...FAKTY, odbior: '2026-11-20' }, znane)).status).toBe('zapisano');
+      await expect(bezPojazdowZUe(await jako('wlasciciel'), KLIENT, okres('2026-11-01', '2026-11-30'))).rejects.toThrow(ODMOWA_POJAZDU_Z_UE);
+      expect(await bezPojazdowZUe(await jako('wlasciciel'), KLIENT, okres('2026-10-01', '2026-10-31'))).toEqual([]);
+    });
+
+    it('zapis z pominięciem formularza: obce klucze i złe typy to przy odczycie „nie wiem”', async () => {
+      const k = await zeZdjecia();
+      expect((await fakty('biuro_a', k, { kraj: 'DE', moc: '110', odbior: 'wczoraj', aukcja: 'może', obcy: 1 })).status).toBe('zapisano');
+      expect((await sprawy())[0]!.fakty).toEqual({ ...czytajFakty({}), kraj: 'DE' });
+    });
+
+    it('dwa różne zapisy naraz: jeden wchodzi, drugi dowiaduje się o zmianie; ponowienie nic nie zmienia', async () => {
+      const k = await zeZdjecia();
+      const wyniki = await Promise.all([fakty('biuro_a', k, FAKTY), fakty('biuro_a', k, { ...FAKTY, kraj: 'FR' })]);
+      expect(wyniki.map((w) => w.status).sort()).toEqual(['zapisano', 'zmienione']);
+      const [{ fakty: zapisane, zmienionoO }] = await sprawy() as [Awaited<ReturnType<typeof sprawy>>[number]];
+      expect((await fakty('biuro_a', k, zapisane)).status).toBe('bez_zmian');
+      expect((await sprawy())[0]!.zmienionoO).toBe(zmienionoO);
+    });
+  });
+
+  describe('usunięcie kosztu ze sprawą (00282, Z-128)', () => {
+    it.each(['wlasciciel', 'administrator', 'ksiegowa', 'pracownik'] as const)('w firmie z biurem %s nie usunie kosztu, gdy sprawa czeka', async (osoba) => {
+      const k = await zeZdjecia();
+      const wiersz = async () => (await admin.from('expenses').select('*').eq('id', k).single()).data;
+      const przed = await wiersz();
+      expect(await usun(osoba, k)).toBe(
+        'Ten koszt to samochód z innego kraju UE, a jego sprawa czeka na biuro rachunkowe. Najpierw sprawę zamyka biuro, potem koszt da się usunąć.',
+      );
+      // Cały wiersz bez zmian, razem z odczytem i ścieżką zdjęcia.
+      expect(przed).toMatchObject({ id: k, ocr_extracted_data: { pojazd_z_ue: true } });
+      expect(await wiersz()).toEqual(przed);
+      expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
+      expect(await wpisyUsuniecia(k)).toEqual([]);
+    });
+
+    it.each(['zalatwione', 'zwykly'])('po „%s” od biura klient usuwa koszt, a dziennik ma jeden wpis: dokument, stan, kto i kiedy zamknął', async (na) => {
+      const k = await zeZdjecia();
+      expect(await zmien('biuro_a', k, na)).toBe('zapisano');
+      const { data: sprawa } = await admin.from('pojazdy_z_ue').select('zmieniono_o').eq('expense_id', k).single();
+      // Drugie kliknięcie nie dokłada drugiego wpisu.
+      expect([await usun('wlasciciel', k), await usun('wlasciciel', k)]).toEqual(['usunięto', 'Wydatek nie istnieje']);
+      expect(await stan(k)).toBeNull();
+      expect(await wpisyUsuniecia(k)).toEqual([
+        { user_id: id.wlasciciel, metadata: { dokument: 'RE-18', data: '2027-01-18', stan: na, zamknal: id.biuro_a, zamknieto_o: sprawa!.zmieniono_o } },
+      ]);
+    });
+
+    it('dwa usunięcia naraz: jeden wpis', async () => {
+      const k = await zeZdjecia(SAMA);
+      const u = await jako('wlasciciel', SAMA);
+      const wyniki = await Promise.all([1, 2].map(() => u.from('expenses').delete({ count: 'exact' }).eq('id', k)));
+      expect(wyniki.map((w) => w.count).sort()).toEqual([0, 1]);
+      expect(await wpisyUsuniecia(k)).toHaveLength(1);
+    });
+
+    it('koszt z KSeF ze sprawą (pojazd_z_ue_stan nie oddaje wiersza): odmowa, koszt i sprawa zostają', async () => {
+      const k = await koszt({ source: 'ksef_inbox', ocr_extracted_data: { pojazd_z_ue: true } });
+      expect(await widok('wlasciciel', k)).toEqual([]);
+      expect(await usun('wlasciciel', k)).toBe('Koszt powiązany z KSeF pozostaje jako ślad faktury. Możesz wyłączyć go z KPiR.');
+      // Z pominięciem akcji: pierwszy odmawia strażnik KSeF z 00127.
+      const wprost = await (await jako('wlasciciel')).from('expenses').delete().eq('id', k);
+      expect([wprost.error?.code, wprost.error?.message]).toEqual(['42501', 'KSeF expense evidence is server-managed']);
+      expect(await jestKoszt(k)).toBe(true);
+      expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
+    });
+
+    it('klient z inną aktywną firmą nie trafia w koszt: koszt i sprawa zostają', async () => {
+      const k = await zeZdjecia();
+      const { error, count } = await (await jako('wlasciciel', SAMA)).from('expenses').delete({ count: 'exact' }).eq('id', k);
+      expect([error, count]).toEqual([null, 0]);
+      expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
+    });
+
+    it('zamknięcie przez biuro i usunięcie przez klienta naraz: odmowa albo wpis z osobą, która zamknęła', async () => {
+      for (let i = 0; i < 5; i++) {
+        const k = await zeZdjecia();
+        const [zamkniecie, usuniecie] = await Promise.all([zmien('biuro_a', k, 'zalatwione'), usun('wlasciciel', k)]);
+        expect(zamkniecie).toBe('zapisano');
+        const wpisy = (await wpisyUsuniecia(k)).map((w) => [w.metadata.stan, w.metadata.zamknal]);
+        expect(wpisy).toEqual(usuniecie === 'usunięto' ? [['zalatwione', id.biuro_a]] : []);
+        expect(await jestKoszt(k)).toBe(usuniecie !== 'usunięto');
+      }
+    });
+
+    it('pracownik biura usuwa także czekającą sprawę: wpis mówi, że nikt jej nie zamknął', async () => {
+      const k = await zeZdjecia();
+      expect(await usun('biuro_a', k)).toBe('usunięto');
+      expect(await wpisyUsuniecia(k)).toEqual([
+        { user_id: id.biuro_a, metadata: { dokument: 'RE-18', data: '2027-01-18', stan: 'czeka', zamknal: null, zamknieto_o: null } },
+      ]);
+    });
+
+    it('firma bez biura i biuro bez dostępu do firmy nie blokują, a zwykły koszt znika bez wpisu', async () => {
+      expect(await usun('wlasciciel', await zeZdjecia(SAMA), SAMA)).toBe('usunięto');
+      const czlonek = (status: string) => admin.from('memberships').update({ status }).eq('organization_id', KLIENT).eq('user_id', id.biuro_a);
+      const k = await zeZdjecia();
+      expect((await czlonek('suspended')).error).toBeNull();
+      try {
+        expect(await usun('wlasciciel', k)).toBe('usunięto');
+      } finally {
+        await czlonek('active');
+      }
+      expect(await wpisyUsuniecia(k)).toHaveLength(1);
+      const zwykly = await koszt();
+      expect(await usun('wlasciciel', zwykly)).toBe('usunięto');
+      expect(await wpisyUsuniecia(zwykly)).toEqual([]);
+    });
+
+    it('usunięcie całej firmy z biurem i czekającą sprawą przechodzi', async () => {
+      const firma = await zapisz('tenants', { nip: '9930000127', name: 'Firma do usunięcia' });
+      await zapisz('memberships', { organization_id: firma, user_id: id.biuro_a, role: 'accountant', status: 'active' });
+      await zapisz('biuro_klienci', { biuro_id: BIURO_A, tenant_id: firma, rodzaj: 'dzialalnosc' });
+      const k = await zeZdjecia(firma);
+      expect((await admin.from('tenants').delete().eq('id', firma)).error).toBeNull();
+      expect([await jestKoszt(k), await stan(k)]).toEqual([false, null]);
+    });
+
+    it('po usunięciu konta osoby, która zamknęła sprawę, wpis nie ma jej identyfikatora, a dokument zostaje', async () => {
+      const k = await zeZdjecia();
+      await zmien('biuro_a', k, 'zalatwione');
+      await usun('wlasciciel', k);
+      expect(await dziennik(k)).toEqual([[id.biuro_a, { z: 'czeka', na: 'zalatwione' }]]);
+      expect((await admin.rpc('anonymize_user_audit_logs', { p_user_id: id.biuro_a })).error).toBeNull();
+      // Własne wpisy tej osoby czyści jak w 00052.
+      expect(await dziennik(k)).toEqual([[null, { anonymized_at: expect.any(String), reason: 'gdpr_user_deletion' }]]);
+      expect(await wpisyUsuniecia(k)).toEqual([
+        { user_id: id.wlasciciel, metadata: expect.objectContaining({ dokument: 'RE-18', stan: 'zalatwione', zamknal: null }) },
+      ]);
+    });
   });
 });

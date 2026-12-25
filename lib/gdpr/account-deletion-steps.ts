@@ -31,7 +31,8 @@ export async function findUserDeletionForeignKeyBlockers(admin: AdminClient, use
 
 /**
  * Anonimizacja dziennika zdarzeń (00052): wpisy z `user_id` konta tracą
- * `user_id`, IP, przeglądarkę i metadane; samo zdarzenie zostaje. Polityka
+ * `user_id`, IP, przeglądarkę i metadane; samo zdarzenie zostaje. We wpisie o usunięciu
+ * kosztu za samochód z UE znika też „kto zamknął sprawę” (00282). Polityka
  * prywatności: „po usunięciu Konta wpisy są anonimizowane”. Nieodwracalne —
  * wołać tuż przed deleteUser. Rzuca `audit_anonymize_failed`.
  */
@@ -84,8 +85,9 @@ export async function skutkiDlaBiur(klient: KlientBiur, userId: string): Promise
 /**
  * Z-059: usuwa biura, w których po tej osobie nie zostaje nikt. Pozostałe
  * działają dalej, a wiersz osoby zabiera kaskada razem z kontem. Baza sama
- * czyści powiązania (00243-00245): `biuro_klienci` znika, a firmy klientów,
- * `biuro_miesiace` i `biuro_kwoty` zostają z pustym `biuro_id`.
+ * czyści powiązania (00243-00245, 00271): `biuro_klienci` znika, a firmy klientów,
+ * `biuro_miesiace`, `biuro_kwoty` i `biuro_kwoty_wpisane` zostają z pustym `biuro_id`.
+ * `biuro_kontrole_jpk` (00274) to notatki biura, więc znikają razem z nim.
  *
  * Nieodwracalne: wołać po wszystkich sprawdzeniach, tuż przed anonimizacją
  * i deleteUser. Pliki logo idą przed wierszem biura: gdy magazyn zawiedzie,

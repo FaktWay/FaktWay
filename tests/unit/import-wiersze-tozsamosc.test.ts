@@ -51,6 +51,13 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  *
  * Z-090: migawka zmieniona ŚWIADOMIE tylko o nowe pole korekty: `parsed.correctedInvoices` (numer, dzień
  * wystawienia i numer KSeF z `DaneFaKorygowanej`). Ma je sama fikstura `korekta`, także w obu partiach.
+ *
+ * Z-092: migawka zmieniona ŚWIADOMIE tylko o nowe pole korekty: `parsed.correctionLines` (nazwa, stawka i kwoty pozycji
+ * ze znacznikiem `StanPrzed`). Ma je ta sama fikstura `korekta`, także w obu partiach.
+ *
+ * Z-108: migawka zmieniona ŚWIADOMIE tylko o znacznik śladu importu `fa3_data.import.numerRozkodowany: true`
+ * w każdym zapisanym nagłówku. Migawka surowego JSON bez zmian: znacznik sprawdza tam osobna asercja.
+ * W ponowieniu uzupełnienie sprzed C5b ma dodatkowy warunek zapisu `updated_at` (baza w pamięci go nie nadaje, stąd pusta wartość).
  * NIP fikcyjne: sprzedawca 1234567890, nabywca 1111111111.
  */
 
@@ -529,6 +536,13 @@ describe('C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdz
     for (const name of FIXTURES) invoices.push(await fromKsef(name));
     const out = await run({ ...KSEF_HISTORY_SALE, invoices });
     // Jeden zapis na wiersz — różnica kolejności kluczy to jedna zmieniona linia migawki, nie przesunięcie setek.
-    expect(out.writes.map((w) => JSON.stringify(w)).join('\n')).toMatchSnapshot('zapisy jako JSON w kolejności kluczy');
+    // Z-108: znacznik `numerRozkodowany` stoi na końcu śladu importu każdej faktury. Sprawdzamy go tu, a nie w migawce:
+    // jej linie mają po kilka kilobajtów i dla jednego pola zmieniłyby się wszystkie.
+    const znacznik = ',"numerRozkodowany":true},"parsed":';
+    const linie = out.writes.map((w) => JSON.stringify(w));
+    const faktury = out.writes.filter((w) => w.table === 'invoices' && w.op === 'insert');
+    expect(faktury).toHaveLength(FIXTURES.length);
+    expect(linie.filter((linia) => linia.split(znacznik).length === 2)).toHaveLength(FIXTURES.length);
+    expect(linie.map((linia) => linia.replace(znacznik, '},"parsed":')).join('\n')).toMatchSnapshot('zapisy jako JSON w kolejności kluczy');
   });
 });

@@ -8,7 +8,10 @@ import { officeAmountPaymentFromMobile, officeAmountsForMobile } from '@/lib/api
 import {
   czyMozeOznaczycZaplate,
   czytajPoprzednioZaplacone,
+  czytajWczesniejWyslane,
+  czytajWyslaneKlientow,
   czytajWyslaneKwoty,
+  czytajWyslaneMiesiace,
   czytajZatwierdzoneKwoty,
   oznaczKwoteZaplacona,
   wyslijKwotyKlientom,
@@ -134,14 +137,14 @@ async function miesiacWBazie(tenant = A1) {
   return data;
 }
 
-async function zatwierdz(k: KwotaDoZatwierdzenia[], tenant = A1): Promise<number> {
-  const wynik = await zatwierdzMiesiacKlienta(await jako('pracownik-a'), tenant, MIESIAC, k);
+async function zatwierdz(k: KwotaDoZatwierdzenia[], tenant = A1, miesiac = MIESIAC): Promise<number> {
+  const wynik = await zatwierdzMiesiacKlienta(await jako('pracownik-a'), tenant, miesiac, k, { koszty: [], sprzedaz: [] });
   if (!wynik.ok) throw new Error(wynik.powod);
   return wynik.wersja;
 }
 
-async function wyslij(tenants = [A1]) {
-  const wynik = await wyslijKwotyKlientom(await jako('pracownik-a'), tenants, MIESIAC);
+async function wyslij(tenants = [A1], miesiac = MIESIAC) {
+  const wynik = await wyslijKwotyKlientom(await jako('pracownik-a'), tenants, miesiac);
   if (!wynik.ok) throw new Error(wynik.powod);
   return Object.fromEntries(wynik.wyniki);
 }
@@ -223,7 +226,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
   ] as const)('%s nie zatwierdzi ani nie wyśle kwot A1', async (osoba, org) => {
     await zatwierdz(kwoty(1));
     const c = await jako(osoba, org);
-    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(5))).toEqual({ ok: false, powod: 'brak_dostepu' });
+    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(5), { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'brak_dostepu' });
     const wynik = await wyslijKwotyKlientom(c, [A1], MIESIAC);
     expect(wynik.ok && Object.fromEntries(wynik.wyniki)).toEqual({ [A1]: 'brak_dostepu' });
     expect((await wBazie()).map((k) => [k.wersja, k.wyslano_o])).toEqual([[1, null], [1, null]]);
@@ -271,6 +274,35 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect([...(await wBazie(A1)), ...(await wBazie(A2))].every((k) => k.zaplacono_o === null)).toBe(true);
   });
 
+  it('tablica biura: wysłanie i zapłata tylko swoich klientów, a po cofnięciu zapłaty znów bez niej (Z-126)', async () => {
+    const tablica = async (osoba: Osoba) => {
+      const wynik = await czytajWyslaneKlientow(await jako(osoba), MIESIAC);
+      if (!wynik.ok) throw new Error(wynik.powod);
+      return Object.fromEntries([...wynik.firmy].map(([tenant, k]) => [tenant, k.map((w) => [w.wersja, w.kwota_gr, w.zaplacono_o !== null]).sort((x, y) => Number(x[1]) - Number(y[1]))]));
+    };
+    await zatwierdz(kwoty(100));
+    await zatwierdz(kwoty(200), A2);
+    const biuroB = await jako('pracownik-b');
+    expect(await zatwierdzMiesiacKlienta(biuroB, B1, MIESIAC, kwoty(700), { koszty: [], sprzedaz: [] })).toMatchObject({ ok: true });
+    expect(await wyslijKwotyKlientom(biuroB, [B1], MIESIAC)).toMatchObject({ ok: true });
+    expect(await tablica('pracownik-a')).toEqual({});
+    await wyslij([A1]);
+    const [zus] = await wBazie();
+    expect(await zaplac('klient-a1', A1, zus.id)).toEqual({ ok: true });
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, true], [1, 43_258, false]] });
+    expect(await tablica('pracownik-b')).toEqual({ [B1]: [[1, 700, false], [1, 43_258, false]] });
+
+    // Biuro nie cofnie ani nie oznaczy zapłaty klienta.
+    for (const zaplacone of [false, true]) expect(await zaplac('pracownik-a', A1, zus.id, zaplacone)).toEqual({ ok: false, powod: 'brak_dostepu' });
+    // Nowsza wersja czeka na wysłanie, więc klient i tablica mają dalej pierwszą.
+    await zatwierdz(kwoty(300));
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, true], [1, 43_258, false]] });
+    expect(await zaplac('klient-a1', A1, zus.id, false)).toEqual({ ok: true });
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, false], [1, 43_258, false]] });
+    await wyslij([A1]);
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[2, 300, false], [2, 43_258, false]] });
+  });
+
   it('drugie zatwierdzenie to wersja 2: pierwsza bez zmian, klient widzi ją do wysłania drugiej', async () => {
     await zatwierdz(kwoty(100));
     await wyslij();
@@ -311,20 +343,22 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
   });
 
   const zus = { rodzaj: 'zus_spoleczne', kwota_gr: 1, termin: '2026-12-21' };
+  // Druga składka jest dobra, więc każdą z tych list odrzuca to, co w nazwie, a nie brak składki (00271).
+  const zdr = { ...zus, rodzaj: 'zdrowotna' };
   it.each<[string, unknown]>([
-    ['rodzaj vat', [{ ...zus, rodzaj: 'vat' }]],
-    ['rodzaj ryczalt', [{ ...zus, rodzaj: 'ryczalt' }]],
+    ['rodzaj vat', [{ ...zus, rodzaj: 'vat' }, zdr]],
+    ['rodzaj ryczalt', [{ ...zus, rodzaj: 'ryczalt' }, zdr]],
     ['rodzaj pit', [zus, { ...zus, rodzaj: 'pit' }]],
-    ['kwota ujemna', [{ ...zus, kwota_gr: -1 }]],
-    ['ułamek grosza', [{ ...zus, kwota_gr: 1.5 }]],
-    ['kwota tekstem', [{ ...zus, kwota_gr: '1' }]],
-    ['brak kwoty', [{ rodzaj: 'zdrowotna', termin: '2026-12-21' }]],
-    ['kwota ponad dokładność JSON', [{ ...zus, kwota_gr: 9_007_199_254_740_992 }]],
+    ['kwota ujemna', [{ ...zus, kwota_gr: -1 }, zdr]],
+    ['ułamek grosza', [{ ...zus, kwota_gr: 1.5 }, zdr]],
+    ['kwota tekstem', [{ ...zus, kwota_gr: '1' }, zdr]],
+    ['brak kwoty', [zus, { rodzaj: 'zdrowotna', termin: '2026-12-21' }]],
+    ['kwota ponad dokładność JSON', [{ ...zus, kwota_gr: 9_007_199_254_740_992 }, zdr]],
     ['ten sam rodzaj dwa razy', [zus, zus]],
-    ['brak terminu', [{ ...zus, termin: null }]],
-    ['termin, którego nie ma', [{ ...zus, termin: '2026-12-32' }]],
-    ['termin infinity', [{ ...zus, termin: 'infinity' }]],
-    ['termin przed miesiącem', [{ ...zus, termin: '2026-10-20' }]],
+    ['brak terminu', [{ ...zus, termin: null }, zdr]],
+    ['termin, którego nie ma', [{ ...zus, termin: '2026-12-32' }, zdr]],
+    ['termin infinity', [{ ...zus, termin: 'infinity' }, zdr]],
+    ['termin przed miesiącem', [{ ...zus, termin: '2026-10-20' }, zdr]],
     ['pusta lista', []],
     ['obiekt zamiast listy', zus],
     ['null', null],
@@ -368,7 +402,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
 
   it('te same kwoty jeszcze raz: ta sama wersja, wysłanie zostaje; także przy dwóch kliknięciach naraz', async () => {
     const c = await jako('pracownik-a');
-    const naraz = await Promise.all([1, 2, 3].map(() => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100))));
+    const naraz = await Promise.all([1, 2, 3].map(() => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), { koszty: [], sprzedaz: [] })));
     expect(naraz).toEqual([1, 2, 3].map(() => ({ ok: true, wersja: 1 })));
     await wyslij();
     const [przed, miesiac] = [await wBazie(), await miesiacWBazie()];
@@ -380,13 +414,13 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect(po.kwoty_wyslano_o).toBe(miesiac.kwoty_wyslano_o);
     expect(Date.parse(po.zatwierdzono_o)).toBeGreaterThan(Date.parse(miesiac.zatwierdzono_o));
 
-    // Inny termin, mniej pozycji i powrót do pełnej listy to za każdym razem inne kwoty.
+    // Inny termin i powrót do poprzedniego to za każdym razem inne kwoty. Jednej składki bez drugiej baza nie przyjmie (00271).
     const [zus, zdrowotna] = kwoty(100);
     expect(await zatwierdz([zus, { ...zdrowotna, termin: '2026-12-22' }])).toBe(2);
-    expect(await zatwierdz([zus])).toBe(3);
-    expect(await zatwierdz([zus, zdrowotna])).toBe(4);
+    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus], { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'odrzucone' });
+    expect(await zatwierdz([zus, zdrowotna])).toBe(3);
     // Powtórzony rodzaj nie udaje wersji z dwiema pozycjami.
-    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus, zus])).toEqual({ ok: false, powod: 'odrzucone' });
+    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus, zus], { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'odrzucone' });
   });
 
   it.skipIf(!hasDirectDb)('„zapłacone” kliknięte w trakcie wysyłania nowej wersji nie trafia do starej', async () => {
@@ -427,7 +461,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
       expect(await wyslijB()).toBe('niezatwierdzony');
       expect((await wBazie()).every((k) => k.wyslano_o === null)).toBe(true);
       // Te same kwoty, ale odpowiada za nie inne biuro: nowa wersja.
-      expect(await zatwierdzMiesiacKlienta(b, A1, MIESIAC, kwoty(100))).toEqual({ ok: true, wersja: 2 });
+      expect(await zatwierdzMiesiacKlienta(b, A1, MIESIAC, kwoty(100), { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 2 });
       expect(await wyslijB()).toBe('wyslano');
       expect((await wBazie()).map((k) => [k.wersja, k.biuro_id])).toEqual([[1, BIURO_A], [1, BIURO_A], [2, BIURO_B], [2, BIURO_B]]);
     } finally {
@@ -447,7 +481,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
 
   it('równoległe zatwierdzenia dostają kolejne wersje, a równoległe wysłania jeden wpis', async () => {
     const c = await jako('pracownik-a');
-    const wyniki = await Promise.all([10, 20, 30, 40].map((k) => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(k))));
+    const wyniki = await Promise.all([10, 20, 30, 40].map((k) => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(k), { koszty: [], sprzedaz: [] })));
     expect(wyniki.map((w) => w.ok && w.wersja).sort()).toEqual([1, 2, 3, 4]);
     const wpisy = await ileWpisow('biuro.amounts_sent');
     await Promise.all([1, 2, 3].map(() => wyslij()));
@@ -481,6 +515,53 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
       expect(await widzi('pracownik-a')).toEqual([]);
       expect(await zaplac('klient-a1', A1, przed[0].id)).toEqual({ ok: true });
     } finally {
+      await zalozBiuroA();
+    }
+  });
+
+  it.each([
+    ['biuro usunęło konto', () => admin.from('biura').delete().eq('id', BIURO_A)],
+    ['firmę odpięto od biura', () => admin.from('biuro_klienci').delete().eq('tenant_id', A1)],
+  ])('%s: aplikacja dalej pokazuje wysłane kwoty z terminem i dniem zapłaty, ale zapłaty nie zmieni (Z-119)', async (_n, koniec) => {
+    const trasa = async (osoba: Osoba, org: string, zapytanie = '') => {
+      const caller = { db: await jako(osoba, org), headers: {}, requestId: 'r', org: { tenantId: org, role: 'owner' } } as unknown as MobileCaller;
+      return {
+        odczyt: async () => (await officeAmountsForMobile(caller, new Request(`https://app.example.test/api/mobile/v1/biuro/kwoty${zapytanie}`))).json(),
+        zaplata: async (kwotaId: string, zaplacone: boolean) =>
+          (await officeAmountPaymentFromMobile(caller, kwotaId, new Request('https://app.example.test/', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ zaplacone }),
+          }))).status,
+      };
+    };
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    const [zus, zdrowotna] = await wBazie();
+    expect(await zaplac('klient-a1', A1, zus.id)).toEqual({ ok: true });
+    // Poprawka, której biuro przed odejściem nie wysłało.
+    await zatwierdz(kwoty(777, 888));
+    const przed = await wBazie();
+    try {
+      expect((await koniec()).error).toBeNull();
+      const wyslane = {
+        miesiac: MIESIAC, zatwierdzonoO: zus.zatwierdzono_o,
+        pozycje: [
+          { id: zus.id, kwotaGr: 100, termin: '2026-12-21', zaplaconoO: przed.find((k) => k.id === zus.id)!.zaplacono_o, poprzednia: null },
+          { id: zdrowotna.id, kwotaGr: 50, termin: '2026-12-21', zaplaconoO: null, poprzednia: null },
+        ],
+      };
+      expect(wyslane.pozycje[0].zaplaconoO).not.toBeNull();
+      for (const zapytanie of ['', `?miesiac=${MIESIAC}`]) {
+        expect(await (await trasa('klient-a1', A1, zapytanie)).odczyt()).toMatchObject({ biuro: null, wyslane });
+      }
+      expect(await (await trasa('klient-a1', A1, '?miesiac=2026-10')).odczyt()).toEqual({ biuro: null });
+      // Inna firma: ani swoją sesją, ani z cudzą firmą w nagłówku.
+      for (const org of [B1, A1]) expect(JSON.stringify(await (await trasa('klient-b1', org)).odczyt())).not.toContain('kwotaGr');
+
+      const klient = await trasa('klient-a1', A1);
+      expect([await klient.zaplata(zdrowotna.id, true), await klient.zaplata(zus.id, false)]).toEqual([404, 404]);
+      expect((await wBazie()).map((k) => [k.id, k.zaplacono_o])).toEqual(przed.map((k) => [k.id, k.zaplacono_o]));
+    } finally {
+      await admin.from('biura').delete().eq('id', BIURO_A);
       await zalozBiuroA();
     }
   });
@@ -603,6 +684,109 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     }
     const anon = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false } });
     expect(await czytajPoprzednioZaplacone(anon, MIESIAC, 2)).toEqual({ ok: false, powod: 'brak_dostepu' });
+  });
+
+  // ─── Wcześniej wysłana kwota i wcześniejsze miesiące (Z-139, 00288) ───
+
+  const wczesniejsze = async (wersja: number, osoba: Osoba = 'klient-a1', org = A1) =>
+    czytajWczesniejWyslane(await jako(osoba, org), MIESIAC, wersja);
+
+  it('poprawiona kwota bez oznaczonej zapłaty: klient dostaje wcześniej wysłaną z dniem wysłania, a niewysłanej nigdy', async () => {
+    await zatwierdz(kwoty(112_274, 50));
+    await wyslij();
+    // Pierwsza wysłana wersja niczego nie dodaje, a zatwierdzonej i niewysłanej nie widać z żadnej strony.
+    await zatwierdz(kwoty(777, 50));
+    for (const wersja of [1, 2, 3]) for (const osoba of ['klient-a1', 'pracownik-a'] as const) expect(await wczesniejsze(wersja, osoba)).toEqual({ ok: true, kwoty: [] });
+
+    await zatwierdz(kwoty(122_274, 50));
+    await wyslij();
+    const v1 = (await wBazie()).find((k) => k.wersja === 1 && k.rodzaj === 'zus_spoleczne')!;
+    // Wersja 2 (777) nie wyszła, więc jej tu nie ma; zdrowotna się nie zmieniła.
+    const oczekiwane = { ok: true, kwoty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 112_274, wyslano_o: v1.wyslano_o, zaplacono_o: null }] };
+    for (const osoba of ['klient-a1', 'admin-a1', 'czlonek-a1', 'pracownik-a'] as const) expect(await wczesniejsze(3, osoba), osoba).toEqual(oczekiwane);
+
+    // Ta sama społeczna wysłana drugi raz (zmienia się zdrowotna): dalej ostatnia inna kwota.
+    await zatwierdz(kwoty(122_274, 70));
+    await wyslij();
+    expect(await wczesniejsze(4)).toMatchObject({ ok: true, kwoty: expect.arrayContaining([{ ...oczekiwane.kwoty[0] }, expect.objectContaining({ rodzaj: 'zdrowotna', kwota_gr: 50 })]) });
+
+    // Całą drogą trasy.
+    const caller = { db: await jako('klient-a1', A1), headers: {}, requestId: 'r', org: { tenantId: A1, role: 'owner' } } as unknown as MobileCaller;
+    const r = await officeAmountsForMobile(caller, new Request(`https://app.example.test/api/mobile/v1/biuro/kwoty?miesiac=${MIESIAC}`));
+    expect(((await r.json()) as KwotyBiuraWyslane).pozycje[0]).toMatchObject({ kwotaGr: 122_274, poprzednia: null, wczesniejsza: { kwotaGr: 112_274, wyslanoO: v1.wyslano_o, zaplaconoO: null } });
+  });
+
+  it('wcześniejsza kwota oznaczona jako zapłacona ma dzień zapłaty', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    const zaplacono_o = await zaplacSpoleczne();
+    await zatwierdz(kwoty(300));
+    await wyslij();
+    expect(await wczesniejsze(2)).toMatchObject({ ok: true, kwoty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 100, zaplacono_o }] });
+  });
+
+  it('wcześniejszych kwot innej firmy nie widzi nikt, bez sesji odmowa', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    await zatwierdz(kwoty(300));
+    await wyslij();
+    for (const [osoba, org] of [['klient-b1', B1], ['klient-b1', A1], ['pracownik-b', A1], ['wlasciciel-a2', A2]] as const) {
+      expect(await wczesniejsze(2, osoba, org), `${osoba} ${org}`).toEqual({ ok: true, kwoty: [] });
+    }
+    const anon = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false } });
+    expect(await czytajWczesniejWyslane(anon, MIESIAC, 2)).toEqual({ ok: false, powod: 'brak_dostepu' });
+  });
+
+  it('wcześniejsze miesiące: ostatnia wysłana wersja od najstarszego, bez niewysłanych także dla pracownika biura, bez cudzych', async () => {
+    const zTerminem = (zus: number, termin: string) => kwoty(zus).map((k) => ({ ...k, termin }));
+    const zatwierdzIWyslij = async (zus: number, miesiac: string, termin: string) => {
+      await zatwierdz(zTerminem(zus, termin), A1, miesiac);
+      await wyslij([A1], miesiac);
+    };
+    await zatwierdzIWyslij(1, MIESIAC, '2026-12-21');
+    await zatwierdzIWyslij(100, '2026-10', '2026-11-20');
+    await zatwierdzIWyslij(200, '2026-10', '2026-11-20');
+    await zatwierdz(zTerminem(777, '2026-11-20'), A1, '2026-10');
+    await zatwierdzIWyslij(300, '2026-09', '2026-10-20');
+    await zatwierdz(zTerminem(888, '2026-09-21'), A1, '2026-08');
+    await zatwierdzIWyslij(400, '2026-07', '2026-08-20');
+
+    const miesiace = async (osoba: Osoba, org: string) => {
+      const w = await czytajWyslaneMiesiace(await jako(osoba, org), A1, '2026-08', MIESIAC);
+      return w.ok && w.miesiace.map((m) => [m[0].miesiac, m[0].wersja, m.map((k) => k.kwota_gr).sort((a, b) => a - b)]);
+    };
+    const swoje = [['2026-09-01', 1, [300, 43_258]], ['2026-10-01', 2, [200, 43_258]]];
+    expect(await miesiace('klient-a1', A1)).toEqual(swoje);
+    expect(await miesiace('pracownik-a', A1)).toEqual(swoje);
+    for (const [osoba, org] of [['klient-b1', B1], ['klient-b1', A1], ['pracownik-b', B1]] as const) expect(await miesiace(osoba, org), osoba).toEqual([]);
+  });
+
+  it('trasa: październik poprawiony bez oznaczonej zapłaty jest na liście ze znacznikiem, a po oznaczonej z innym', async () => {
+    await zatwierdz(kwoty(1));
+    await wyslij();
+    const pazdziernik = async (zus: number) => {
+      await zatwierdz(kwoty(zus, 0).map((k) => ({ ...k, termin: '2026-11-20' })), A1, '2026-10');
+      await wyslij([A1], '2026-10');
+    };
+    const c = await jako('klient-a1', A1);
+    const caller = { db: c, headers: {}, requestId: 'r', org: { tenantId: A1, role: 'owner' } } as unknown as MobileCaller;
+    const lista = async () => ((await (await officeAmountsForMobile(caller, new Request('https://app.example.test/api/mobile/v1/biuro/kwoty'))).json()) as KwotyBiuraWyslane).wczesniejsze;
+    // Lista ma 12 ostatnich miesięcy, więc dzień jest stały.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T10:00:00Z') });
+    try {
+      const wpis = { miesiac: '2026-10', termin: '2026-11-20' };
+      await pazdziernik(43_258);
+      expect(await lista()).toEqual([{ ...wpis, doZaplatyGr: 43_258, zmiana: null }]);
+      await pazdziernik(90_000);
+      expect(await lista()).toEqual([{ ...wpis, doZaplatyGr: 90_000, zmiana: 'bez_oznaczenia' }]);
+      const v2 = (await wBazie()).find((k) => k.miesiac === '2026-10-01' && k.wersja === 2 && k.rodzaj === 'zus_spoleczne')!;
+      expect(await oznaczKwoteZaplacona(c, v2.id, true)).toEqual({ ok: true });
+      expect(await lista()).toBeUndefined();
+      await pazdziernik(95_000);
+      expect(await lista()).toEqual([{ ...wpis, doZaplatyGr: 95_000, zmiana: 'po_zaplacie' }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([

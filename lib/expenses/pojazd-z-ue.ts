@@ -13,7 +13,7 @@
  * serwerowych: stałą odmowy czyta też ekran eksportu.
  */
 
-import { monthRange, shiftMonth } from '@/lib/expenses/month';
+import { shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 export type StanPojazdu = 'czeka' | 'zalatwione' | 'zwykly';
@@ -98,7 +98,7 @@ export async function czytajPojazdyZUe(client: unknown, tenantId: string, od: st
 }
 
 /** Czy sprawę zamyka biuro (00258); biuro bez dostępu do firmy się nie liczy. */
-async function zamykaBiuro(client: unknown, tenantId: string): Promise<boolean> {
+export async function zamykaBiuro(client: unknown, tenantId: string): Promise<boolean> {
   const { data, error } = await (client as KlientBazy).rpc('pojazd_z_ue_zamyka_biuro', { p_tenant: tenantId });
   if (error || typeof data !== 'boolean') throw new Error(`Nie można odczytać biura firmy: ${error?.message ?? 'zła odpowiedź'}`);
   return data;
@@ -109,8 +109,9 @@ export const ODMOWA_POJAZDU_Z_UE = 'Samochód z innego kraju UE: ';
 
 /**
  * Powód braku: który dokument, co z kwotami i co dalej (bez trybu rozkazującego, NZ-TRESC-04).
- * 14 dni to VAT-10, VAT-23 i zapłata VAT przy nowym samochodzie (reguła R-0095-v7); które
- * terminy dotyczą tego zakupu, powie dopiero Z-095.
+ * 14 dni to VAT-10, VAT-23 i zapłata VAT u klienta zwolnionego z VAT przy nowym samochodzie (reguła R-0095-v7).
+ * U rozliczającego VAT co miesiąc VAT-23 dotyczy też używanego, ale do 25. dnia następnego miesiąca. Które
+ * terminy dotyczą tego zakupu, mówi biuru lib/ksiegowosc/pojazd-z-ue-terminy.ts (Z-095).
  */
 export function powodPojazduZUe(p: Pick<PojazdZUe, 'data' | 'dokument'>, zBiurem: boolean): string {
   const dalej = zBiurem
@@ -152,6 +153,48 @@ export async function brakiPojazdow(
   return czekaja.map((p) => ({ dzien: p.data, dokument: p.dokument, komunikat: powodPojazduZUe(p, zBiurem) }));
 }
 
+const DZIEN = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Pierwszy miesiąc (RRRR-MM), którego VAT może dotyczyć zakup: zwykle miesiąc przed fakturą. Fakty od biura
+ * (Z-095) mogą go tylko cofnąć: nowy samochód odebrany 10.01 z fakturą z 20.03 należy do stycznia (art. 20 ust. 9
+ * ustawy o VAT). Bez faktów i przy złej wartości zostaje miesiąc przed fakturą.
+ */
+async function pierwszeMiesiaceVat(client: unknown, tenantId: string, pojazdy: readonly PojazdZUe[]): Promise<ReadonlyMap<string, string>> {
+  const zFaktami = wiersze<{ expense_id: string; fakty?: { odbior?: unknown; faktura?: unknown } | null }>(
+    await (client as KlientBazy).from('pojazdy_z_ue').select('expense_id, fakty').eq('tenant_id', tenantId).in('stan', ['czeka', 'zalatwione']),
+  );
+  const fakty = new Map(zFaktami.map((w) => [w.expense_id, w.fakty]));
+  return new Map(pojazdy.map((p) => {
+    const f = fakty.get(p.expenseId);
+    const zFaktow = [f?.odbior, f?.faktura].filter((d): d is string => typeof d === 'string' && DZIEN.test(d)).map((d) => d.slice(0, 7));
+    return [p.expenseId, [shiftMonth(p.data.slice(0, 7), -1), ...zFaktow].sort()[0]!];
+  }));
+}
+
+/**
+ * Miesiące z `miesiace` (RRRR-MM), za które nie ma kwot VAT, i samochody, przez które ich nie ma: najpierw z fakturą
+ * w tym miesiącu, potem z późniejszą. Jedna lista dla odmowy strony VAT i JPK_V7M (`bezPojazdowZUe`) i dla Pulpitu (Z-122).
+ */
+export async function miesiaceBezVatPojazdow(
+  client: unknown,
+  tenantId: string,
+  miesiace: readonly string[],
+  odczytane?: readonly PojazdZUe[],
+): Promise<ReadonlyMap<string, readonly PojazdZUe[]>> {
+  const pojazdy = odczytane ?? (await czytajPojazdyZUe(client, tenantId, '0001-01-01', '9999-12-31'));
+  const zFakturaPo = (p: PojazdZUe, miesiac: string) => p.data.slice(0, 7) > miesiac;
+  const pozniejsze = pojazdy.filter((p) => miesiace.some((m) => zFakturaPo(p, m)));
+  const odMiesiaca = pozniejsze.length > 0 ? await pierwszeMiesiaceVat(client, tenantId, pozniejsze) : new Map<string, string>();
+  const wynik = new Map<string, readonly PojazdZUe[]>();
+  for (const m of miesiace) {
+    const zTego = pojazdy.filter((p) => p.data.slice(0, 7) === m);
+    const zPozniejszych = pozniejsze.filter((p) => zFakturaPo(p, m) && odMiesiaca.get(p.expenseId)! <= m);
+    if (zTego.length + zPozniejszych.length > 0) wynik.set(m, [...zTego, ...zPozniejszych]);
+  }
+  return wynik;
+}
+
 /** Odmowa odczytu okresu (JPK_V7M, eksport KPiR) z powodu samochodu z UE; powód jest w treści. */
 export class PojazdZUeError extends Error {
   constructor(powod: string) {
@@ -169,9 +212,12 @@ export class PojazdZUeError extends Error {
  * Przy `vat` (JPK_V7M i kwoty VAT) zatrzymuje też załatwiony oraz miesiąc przed fakturą.
  * Obowiązek podatkowy nie jest późniejszy niż faktura, a bywa wcześniejszy: przy nowym samochodzie
  * w dniu odbioru, przy innym 15. dnia miesiąca po dostawie (odbiór 10.01, faktura 20.03: 15.02).
- * Wystarcza jeden miesiąc wstecz, bo sprzedawca z UE wystawia fakturę najpóźniej 15. dnia miesiąca
- * po dostawie (art. 222 dyrektywy 2006/112/WE). Fakturę spóźnioną ponad ten termin rozpozna dzień
- * odbioru, który zbierze Z-095; wtedy zostanie jeden właściwy miesiąc.
+ * Bez faktów wystarcza jeden miesiąc wstecz, bo sprzedawca z UE wystawia fakturę najpóźniej 15. dnia miesiąca
+ * po dostawie (art. 222 dyrektywy 2006/112/WE). Fakturę spóźnioną ponad ten termin pokazuje dzień odbioru
+ * z faktów (`pierwszeMiesiaceVat`).
+ *
+ * Fakty od biura (Z-095) braku nigdy nie zdejmują, także marża i zakup od osoby prywatnej: żadna
+ * zatwierdzona reguła nie mówi, kiedy takiego zakupu nie trzeba wykazać w VAT.
  */
 export async function bezPojazdowZUe<T extends { id?: unknown }>(
   client: unknown,
@@ -185,8 +231,12 @@ export async function bezPojazdowZUe<T extends { id?: unknown }>(
   const [brak] = await brakiPojazdow(client, tenantId, okresu);
   if (brak) throw new PojazdZUeError(brak.komunikat);
   if (vat && okresu[0]) throw new PojazdZUeError(powodVatPojazduZUe(okresu[0]));
-  const wczesniejszy = vat && pojazdy.find((p) => p.data > doDnia && p.data <= monthRange(shiftMonth(doDnia.slice(0, 7), 1)).to);
-  if (wczesniejszy) throw new PojazdZUeError(powodVatPojazduZUe(wczesniejszy, true));
+  if (vat) {
+    // Okres VAT to jeden miesiąc (`monthRange`). Samochód z fakturą do `doDnia` zatrzymał go już wyżej, więc tu faktura jest późniejsza.
+    const miesiac = doDnia.slice(0, 7);
+    const [bezVat] = (await miesiaceBezVatPojazdow(client, tenantId, [miesiac], pojazdy)).get(miesiac) ?? [];
+    if (bezVat) throw new PojazdZUeError(powodVatPojazduZUe(bezVat, true));
+  }
   const zUe = new Set(okresu.map((p) => p.expenseId));
   return koszty.filter((k) => !zUe.has(String(k.id)));
 }

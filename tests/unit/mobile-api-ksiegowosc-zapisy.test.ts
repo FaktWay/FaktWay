@@ -73,6 +73,7 @@ import { dodajSpisAction, dodajWpisKpirAction, dodajWpisRecznyAction, usunSpisAc
 import { POST as wpisRoute } from '@/app/api/mobile/v1/ksiegowosc/ewidencja/wpisy/route';
 import { POST as wpisUsunRoute } from '@/app/api/mobile/v1/ksiegowosc/ewidencja/wpisy/[id]/usuniecie/route';
 import { POST as spisRoute } from '@/app/api/mobile/v1/ksiegowosc/ewidencja/spisy/route';
+import { POST as odpowiedziRoute } from '@/app/api/mobile/v1/ksiegowosc/odpowiedzi/route';
 import { POST as spisUsunRoute } from '@/app/api/mobile/v1/ksiegowosc/ewidencja/spisy/[id]/usuniecie/route';
 
 const b64url = (value: string) => Buffer.from(value).toString('base64url');
@@ -174,6 +175,7 @@ describe('brak i zły token', () => {
     ['POST /ewidencja/wpisy', wpisRoute, 'ksiegowosc/ewidencja/wpisy', WPIS],
     ['POST /ewidencja/wpisy/{id}/usuniecie', (r) => wpisUsunRoute(r, ctxId(ID)), `ksiegowosc/ewidencja/wpisy/${ID}/usuniecie`, undefined],
     ['POST /ewidencja/spisy', spisRoute, 'ksiegowosc/ewidencja/spisy', SPIS],
+    ['POST /odpowiedzi', odpowiedziRoute, 'ksiegowosc/odpowiedzi', { miesiac: '2026-10', rodzaj: 'okres_uslugi', dotyczy: 'faktura', dotyczyId: ID, odpowiedz: { okres: 'nie' } }],
     ['POST /ewidencja/spisy/{id}/usuniecie', (r) => spisUsunRoute(r, ctxId(ID)), `ksiegowosc/ewidencja/spisy/${ID}/usuniecie`, undefined],
   ];
   it.each(trasy)('%s: bez tokenu i z tokenem spoza GoTrue 401, bez zapisu i audytu', async (_n, trasa, sciezka, body) => {

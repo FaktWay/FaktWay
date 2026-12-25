@@ -173,7 +173,9 @@ describe('strony „Dziś” i „Klienci”', () => {
       error: null,
     };
     const html = renderToStaticMarkup(await Strona(adres()));
-    expect(html).toContain(naglowek === 'Dziś' ? '1 spółka: nie ma jeszcze kompletu dokumentów' : 'Liczba klientów: 1');
+    // Pierwsza odpowiedź serwera (Z-117): firmy już są, a stan dopiero się liczy.
+    expect(html).toContain(naglowek === 'Dziś' ? 'Liczymy stan klientów' : 'Liczba klientów: 1');
+    expect(html).toContain('Alfa');
     expect(html).not.toContain('role="alert"');
     expect(html).not.toContain('Biuro nie ma jeszcze klientów');
   });
@@ -265,9 +267,11 @@ describe('menu profilu', () => {
     return wynik;
   }
 
-  it('„Panel biura” stoi zaraz po „Moi klienci”', () => {
+  // Z-114: przedtem były obie pozycje, a „Moi klienci” prowadziły pracownika biura do panelu.
+  it('„Panel biura” stoi w miejscu „Moich klientów”', () => {
     const lista = adresy(true);
-    expect(lista[lista.indexOf('/moi-klienci') + 1]).toBe('/biuro');
+    expect(lista).not.toContain('/moi-klienci');
+    expect(lista).toEqual(adresy().map((href) => (href === '/moi-klienci' ? '/biuro' : href)));
   });
 
   it('bez dostępu nie ma pozycji', () => {

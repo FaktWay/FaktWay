@@ -1,6 +1,7 @@
-# Samochód z innego kraju UE (Z-093, reguła R-0095-v7)
+# Samochód z innego kraju UE (Z-093 i Z-095, reguła R-0095-v7)
 
-Kod: `lib/expenses/pojazd-z-ue.ts`, tabela `pojazdy_z_ue` i funkcje z migracji 00258.
+Kod: `lib/expenses/pojazd-z-ue.ts`, tabela `pojazdy_z_ue` i funkcje z migracji 00258. Fakty i terminy:
+`lib/ksiegowosc/pojazd-z-ue-{fakty,terminy}.ts`, migracja 00264. Usunięcie kosztu: migracja 00282 (Z-128).
 
 ## Co widzi klient
 
@@ -24,6 +25,22 @@ zostają bez kwot: FaktWay nie wykazuje nabycia z innego kraju UE, więc VAT do 
 wyszedłby za niski. To samo dotyczy miesiąca przed fakturą, bo przy wcześniejszym odbiorze
 VAT należy do tamtego miesiąca. Rozlicza się go poza FaktWay.
 „Zgadza się”, opis kosztu i „Uwzględnij w KPiR” sprawy nie zmieniają.
+
+## Usunięcie kosztu (migracja 00282)
+
+W firmie z biurem klient nie usunie kosztu, przy którym sprawa czeka: baza odmawia i mówi, że najpierw sprawę
+zamyka biuro. Pracownik biura zamyka ją albo wyłącza przełącznik przy koszcie i wtedy koszt da się usunąć.
+Gdy nikt z biura nie ma już dostępu do firmy, blokady nie ma. Usunięcie kosztu ze sprawą zostawia w dzienniku wpis
+`expense.eu_vehicle_deleted`: numer i data dokumentu, stan sprawy oraz kto i kiedy ją zamknął.
+
+## Fakty i terminy (biuro)
+
+W „Miesiącu klienta”, w miesiącu daty dokumentu, pracownik biura wpisuje fakty. Puste pole to „nie wiem”.
+Terminy są tylko w trzech grupach opisanych w `pojazd-z-ue-terminy.ts` i tylko, gdy auto nie jest na sprzedaż; w każdym innym przypadku ekran
+mówi, którego faktu brakuje, i że część terminów to tylko 14 dni. Fakty nie zamykają sprawy i nie
+odblokowują VAT ani JPK_V7M, także przy marży i zakupie od osoby prywatnej. Dzień odbioru dużo przed fakturą
+dokłada brak VAT od miesiąca odbioru. Pomyłkę (np. zły rok) poprawia się w tym samym formularzu.
+Gdy dwie osoby zapisują naraz, druga dostaje odmowę, a jej wpisane dane zostają w formularzu.
 
 ## Operator
 

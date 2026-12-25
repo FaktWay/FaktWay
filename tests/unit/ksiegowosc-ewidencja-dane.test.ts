@@ -34,11 +34,11 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
   ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
   widziKwotyBiura: async () => true,
-  firmaMaBiuro: async () => false,
+  firmaMaBiuro: async () => strona.zBiurem,
 }));
 
 // Strona i plik JPK_EWP (Z-018): obszar włączony, a baza strony to ta sama atrapa co w odczycie.
-const strona = vi.hoisted(() => ({ supabase: null as unknown, audyt: vi.fn(), rola: 'owner' }));
+const strona = vi.hoisted(() => ({ supabase: null as unknown, audyt: vi.fn(), rola: 'owner', zBiurem: false }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/wylacznik')>()),
   czyKsiegowoscWlaczona: async () => ({ wlaczony: true }),
@@ -89,7 +89,12 @@ function atrapa(dane: Dane) {
         return { data: w, count: w.length, error: null };
       }
       if (tabela === 'tenants') return { data: { nip: '1234563218' }, error: null };
-      if (tabela === 'tax_settlements' || tabela === 'sprzedaz_majatku') return { data: [], count: 0, error: null };
+      if (tabela === 'odpowiedzi_ksiegowe' && dane.wersje?.some((w) => w.najem)) {
+        // Z-074: o okres czynszu program pyta. Te testy są o progu i zasłanianiu, więc klient odpowiedział już „to nie usługa za okres”.
+        const o = (dane.faktury ?? []).map((f) => ({ id: `o-${String(f.id)}`, dotyczy: 'faktura', dotyczy_id: f.id, odpowiedz: { okres: 'nie' } }));
+        return { data: o, count: o.length, error: null };
+      }
+      if (['tax_settlements', 'sprzedaz_majatku', 'odpowiedzi_ksiegowe', 'recurring_invoices', 'zaliczki_wykonanie'].includes(tabela)) return { data: [], count: 0, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };
     const lancuch: Record<string, unknown> = new Proxy(
@@ -113,7 +118,7 @@ function atrapa(dane: Dane) {
   return { client: { from } as unknown as SupabaseClient, wywolania };
 }
 
-const PROFIL = { id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null, zus_inne_osoby: 'nie' };
+const PROFIL = { id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null, zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie' };
 
 function faktura(z: Record<string, unknown> = {}) {
   return {
@@ -138,7 +143,10 @@ describe('czytajEwidencje: zapytania jak w KPiR', () => {
     const { client, wywolania } = atrapa({ faktury: [faktura()], wersje: [PROFIL] });
     const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
     expect(wynik.ok).toBe(true);
-    const faktur = wywolania.filter((w) => w.tabela === 'invoices').slice(-9);
+    // Po zapytaniu o rok idą faktury z brzegów roku (Z-074), więc szukamy go po dacie, a nie na końcu.
+    const zapytania = wywolania.filter((w) => w.tabela === 'invoices');
+    const rok = zapytania.findIndex((w) => w.metoda === 'or' && String(w.args[0]).includes('correction_cause'));
+    const faktur = zapytania.slice(rok - 6, rok + 3);
     // Pierwsza strona po kluczu (QRY-07, sesja 33): COUNT i `limit`, bez OFFSET i bez `gt`.
     expect(faktur.map((w) => [w.metoda, ...w.args.slice(0, 2)])).toEqual([
       ['select', expect.stringContaining('fp:fa3_data->ksefMarkers->>fp'), { count: 'exact', head: false }],
@@ -304,13 +312,14 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
     expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.kwotaGr])).toEqual([['2026-03-10', -425_00]]);
   });
 
-  it('inna przyczyna albo brak przyczyny: dzień wystawienia korekty i zero odczytów faktury pierwotnej', async () => {
+  it('inna przyczyna albo brak przyczyny: dzień wystawienia korekty, choć faktura pierwotna jest z marca', async () => {
     for (const przyczyna of ['nowa_okolicznosc', 'blad_w_dniu_sprzedazy', null]) {
       const { client, wywolania } = atrapa({ faktury: [korekta({ correction_cause: przyczyna })], rodzice: [pierwotna()], wersje: [PROFIL] });
       const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
       if (!wynik.ok) throw new Error(wynik.komunikat);
       expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.uwagi])).toEqual([['2026-05-04', 'Korekta (różnica)']]);
-      expect(wywolania.some((w) => w.tabela === 'invoices' && w.metoda === 'in')).toBe(false);
+      // Z-074: okres faktury pierwotnej trzeba znać przy każdej korekcie, więc czytamy ją raz, po id.
+      expect(wywolania.filter((w) => w.tabela === 'invoices' && w.metoda === 'in').map((w) => w.args)).toEqual([['id', [pierwotna().id]]]);
     }
   });
 });
@@ -321,7 +330,8 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
     try {
       const dane = { faktury: [faktura()], wersje: [{ ...PROFIL, stawka_domyslna: 850, najem: true }] };
       const klient = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn() });
-      expect(klient.ok && klient.ewidencja.braki.map((b) => b.komunikat)).toEqual([expect.stringContaining('pokazujemy tylko biuru rachunkowemu')]);
+      // `zasloniety`: ekrany pomijają ten komunikat i piszą `zdanieZaslonietych` (test niżej).
+      expect(klient.ok && klient.ewidencja.braki).toEqual([expect.objectContaining({ zasloniety: true, komunikat: expect.stringContaining('(ryczałt) tutaj nie pokazujemy') })]);
       const biuro = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn(), kwotyDlaBiura: true });
       expect(biuro.ok && [biuro.ewidencja.braki, biuro.ewidencja.wiersze.map((w) => w.stawkaPb)]).toEqual([[], [850]]);
     } finally {
@@ -366,6 +376,17 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
         plik: { mozna: true, opis: expect.stringContaining('obejmuje też przychody z najmu') },
       });
       expect(telefon.wiersze.map((w: { dowod: string }) => w.dowod)).toEqual(['FV/0/2026']);
+      // Z-131: zdanie ewidencji sprzed zmiany zostaje co do słowa, z biurem i bez biura; komunikatu braku nie widać nigdzie.
+      const zdanie = 'Stawek przychodów z najmu (FV/1/2026) nie pokazujemy na ekranie firmy, więc nie ma ich w tej ewidencji, a sum za ten miesiąc nie podajemy.';
+      expect(html).toContain(zdanie);
+      expect(telefon.uwaga).toBe(zdanie);
+      expect(html + JSON.stringify(telefon)).not.toMatch(/biur|z tej części/i);
+      strona.zBiurem = true;
+      strona.supabase = atrapa(dane).client;
+      expect(renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never))).toBe(html);
+      const zBiurem = { ...(wywolujacy as object), db: atrapa(dane).client } as never;
+      expect(await (await ledgerForMobile(zBiurem, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json()).toEqual({ ...telefon, pytania: [] }); // pytań o fakturę firma z biurem nie dostaje
+      strona.zBiurem = false;
 
       // Prawdziwy brak (przychód z dnia bez ustawień) obok zasłoniętego wiersza dalej zabiera plik, na ekranie i przy pobraniu.
       const zBrakiem = { ...dane, wersje: [{ ...dane.wersje[0], valid_from: '2026-03-05' }] };
@@ -474,6 +495,8 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
       'lib/api/mobile/ksiegowosc-ksiegi.ts: czytajEwidencje, zasłonięte',
       'lib/ksiegowosc/ewidencja-dane.ts: zbudujEwidencje, decyzja o biurze',
       'lib/ksiegowosc/ewidencja-pliki.ts: czytajEwidencje, komplet',
+      // Z-074: zapis odpowiedzi bierze z odczytu same pytania, tak jak ekran.
+      'lib/ksiegowosc/ewidencja-zapis.ts: czytajEwidencje, zasłonięte',
       'lib/ksiegowosc/ten-miesiac-dane.ts: czytajEwidencje, decyzja o biurze',
     ]);
   });

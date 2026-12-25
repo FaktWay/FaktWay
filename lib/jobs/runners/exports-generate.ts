@@ -40,8 +40,9 @@ import {
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { exportScopeFor, UnknownExportFormatError, type ExportScope } from '@/lib/exports/export-scope';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
-import { ODMOWA_DUBLA_KOSZTU, ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { jestOdmowaDubla, ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { ODMOWA_POJAZDU_Z_UE, PojazdZUeError } from '@/lib/expenses/pojazd-z-ue';
+import { ODMOWA_ZAKUPU_Z_ZAGRANICY, ZakupZZagranicyError } from '@/lib/expenses/zakup-z-zagranicy';
 import { KosztBezPotwierdzonychZlotychError, ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import { MissingIssuerAddressError, readIssuerRegisteredAddress } from '@/lib/exports/issuer-address';
 import {
@@ -282,9 +283,11 @@ export async function onExportsGenerateExhausted(
     // FZ-042: odmowa przy koszcie w walucie bez potwierdzonych złotych ma w treści jego numer.
     failure.message.startsWith(ODMOWA_KOSZTU_W_WALUCIE) ||
     // FZ-022: odmowa przy tym samym dokumencie kosztu dwa razy ma w treści jego numer.
-    failure.message.startsWith(ODMOWA_DUBLA_KOSZTU) ||
+    jestOdmowaDubla(failure.message) ||
     // Z-093: samochód z innego kraju UE czeka na rozliczenie, w treści jest numer dokumentu.
     failure.message.startsWith(ODMOWA_POJAZDU_Z_UE) ||
+    // Z-101: zakup od firmy z zagranicy, w treści jest numer dokumentu.
+    failure.message.startsWith(ODMOWA_ZAKUPU_Z_ZAGRANICY) ||
     Object.values(SUSPENDED_EXPORT_FORMATS).includes(failure.message);
   const message = human
     ? failure.message
@@ -381,8 +384,10 @@ export async function runExportsGenerate(eventData: Parameters<typeof exportsGen
           throw new NonRetriableError(error.message);
         }
         // FZ-022: ten sam dokument kosztu dwa razy czeka na decyzję klienta w Kosztach.
+        // Z-077: podejrzenie dubla (`PodejrzanyDubelError`) dziedziczy po `ZdublowanyKosztError`.
         // Z-093: samochód z innego kraju UE czeka na biuro albo właściciela.
-        if (error instanceof ZdublowanyKosztError || error instanceof PojazdZUeError) {
+        // Z-101: VAT od zakupu z zagranicy rozlicza księgowa; ponowienie niczego nie zmieni.
+        if (error instanceof ZdublowanyKosztError || error instanceof PojazdZUeError || error instanceof ZakupZZagranicyError) {
           throw new NonRetriableError(error.message);
         }
         throw error;

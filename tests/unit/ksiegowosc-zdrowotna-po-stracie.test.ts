@@ -12,6 +12,7 @@ import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
 import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
 
 /**
  * Z-086: składka zdrowotna przy skali i podatku liniowym po miesiącu ze stratą
@@ -308,7 +309,7 @@ it('niezmiennik: kwota jest dokładnie wtedy, gdy strata z wcześniejszych miesi
 it('powód w kwocie klienta biura spełnia NZ-TRESC-04', async () => {
   miesiacKsiegi('2027-03', 1_000, 6_400);
   miesiacKsiegi('2027-04', 7_100);
-  const pozycja = kwotyKlienta(await czytaj('2027-05')).find((p) => p.rodzaj === 'zdrowotna');
+  const pozycja = kwotyKlienta(zeStanemPrzychodu(await czytaj('2027-05'))).find((p) => p.rodzaj === 'zdrowotna');
   // Powód silnika zostaje, nie zastępuje go ogólny „brak” z Z-102.
   expect(pozycja).toEqual(await zdrowotna('2027-05'));
   if (pozycja?.stan !== 'brak') throw new Error('oczekiwany brak');
@@ -371,6 +372,9 @@ it.each<[string, Forma, string, Dok[], number | string, number | string]>([
   // Zwykła sprzedaż 60 200 zł jest nad progiem; korekty auta (razem -300 zł) nie mogą jej pod niego ściągnąć.
   ['korekta idzie za oznaczoną fakturą, także korekta korekty', 'ryczalt', '2026-06',
     [zwykla('2026-01-10', 60_200), auto, { id: 'kor-1', dzien: '2026-06-10', zl: -200, do: 'auto' }, { id: 'kor-2', dzien: '2026-06-20', zl: -100, do: 'kor-1' }], 83_058, 83_058],
+  // Z-111, kryterium 9: sama druga korekta (-300 zł) zeszłaby pod próg, gdyby ją policzyć jak zwykłą sprzedaż.
+  ['korekta korekty -300 zł sama nie obniża progu', 'ryczalt', '2026-06',
+    [zwykla('2026-01-10', 60_200), auto, { id: 'kor-1', dzien: '2026-06-10', zl: -200, do: 'auto' }, { id: 'kor-2', dzien: '2026-06-20', zl: -300, do: 'kor-1' }], 83_058, 83_058],
   ['R-0042-v2: dochód 10 000 zł, w tym 4 000 zł ze sprzedaży maszyny', 'skala', '2026-05', kwiecien, 90_000, 54_000],
   ['ta sama sprzedaż', 'liniowy', '2026-05', kwiecien, 49_000, 43_254],
   ['koszt niezamortyzowanej części nie obniża dochodu', 'skala', '2026-05', zKosztem, 54_000, 90_000],
@@ -428,7 +432,7 @@ it('błąd bazy: żadnej kwoty i ponowienie zadania; przed wgraniem 00252 kwota 
 
 it('czego program nie wie: uwaga przy składkach z kwotą, każda o swojej podstawie, a zakres modułu mówi o zawieszeniu', async () => {
   const zus = expect.objectContaining({ rodzaj: 'zus_spoleczne', stan: 'kwota', uwaga: UWAGA_ZUS });
-  const uwagi = async () => kwotyKlienta(await czytaj('2026-05')).filter((p) => 'uwaga' in p);
+  const uwagi = async () => kwotyKlienta(zeStanemPrzychodu(await czytaj('2026-05'))).filter((p) => 'uwaga' in p);
   ustawKsiegi('ryczalt', [zwykla('2026-04-10', 10_000)], null);
   expect(await uwagi()).toEqual([zus, expect.objectContaining({ rodzaj: 'zdrowotna', stan: 'kwota', uwaga: UWAGA_ZDROWOTNEJ })]);
   // Oznaczona sprzedaż auta (Z-087) nie wchodzi do progu także u klienta biura, a uwaga zostaje; bez oznaczenia próg jest wyższy.

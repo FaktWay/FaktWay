@@ -33,6 +33,7 @@ import {
   type RodzajDopasowaniaPodatku,
   type RozstrzygniecieNaEkranie,
   type SposobPrzypisania,
+  zaplataPoPominieciu,
 } from '@/lib/import/bank/podatki';
 import { formatPaymentMoney } from '@/lib/invoices/invoice-payments';
 
@@ -125,7 +126,7 @@ function TaxLists({ data, canWrite }: { data: Extract<PrzelewyPodatkoweEkranu, {
           ) : null}
           <ul className="flex flex-col gap-3" aria-label="Przelewy do ZUS i urzędu skarbowego do sprawdzenia">
             {data.pending.map((op) => (
-              <TaxPendingRow key={op.id} op={op} canWrite={canWrite} />
+              <TaxPendingRow key={op.id} op={op} canWrite={canWrite} maBiuro={data.maBiuro} />
             ))}
           </ul>
         </>
@@ -144,7 +145,7 @@ function TaxLists({ data, canWrite }: { data: Extract<PrzelewyPodatkoweEkranu, {
   );
 }
 
-function TaxPendingRow({ op, canWrite }: { op: PrzelewNaEkranie; canWrite: boolean }) {
+function TaxPendingRow({ op, canWrite, maBiuro }: { op: PrzelewNaEkranie; canWrite: boolean; maBiuro: boolean | null }) {
   const firma = useFirmaKarty();
   const { pending, run } = useDecision();
   const [skipOpen, setSkipOpen] = useState(false);
@@ -208,8 +209,7 @@ function TaxPendingRow({ op, canWrite }: { op: PrzelewNaEkranie; canWrite: boole
               Pominąć przelew {money(-op.amountGrosze)} z {formatIsoDatePl(op.bookingDate)}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Usuniemy tytuł przelewu i dane odbiorcy, a przelewu nie da się potem potwierdzić. Zapłatę rozliczenia oznacza się wtedy w „Ten miesiąc”
-              przyciskiem „Zapłacone”.
+              Usuniemy tytuł przelewu i dane odbiorcy, a przelewu nie da się potem potwierdzić. {zaplataPoPominieciu(op.rodzaj, maBiuro)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -128,6 +128,12 @@ beforeEach(() => {
 });
 
 describe('strona „Ten miesiąc”', () => {
+  it('D36: przy kwotach stoi zdanie o zaliczkach, które czekają na fakturę rozliczającą', async () => {
+    const d = dane();
+    mocks.dane = { ...d, wynik: { ...d.wynik, czekajaceZaliczki: 'Poza przychodem są zaliczki: ZAL/7.' } };
+    expect(tekst(await strona())).toContain('Poza przychodem są zaliczki: ZAL/7.');
+  });
+
   it.each([
     ['zasłonięta zasadą biura, także gdy najem włączono w połowie miesiąca', brakDlaKlienta('ryczalt'), 'Przychodu tutaj nie podajemy; powód jest w zakładce „Ewidencja”.', 'lista jest w zakładce'],
     ['bez podpisu sekcji, jak przed Z-018', 'Liczby na 2026 r. (ryczałt) czekają na sprawdzenie przez księgową.', 'Ewidencja ma w tym miesiącu braki; lista jest w zakładce „Ewidencja”.', 'nie podajemy'],
@@ -351,6 +357,17 @@ describe('strona „Ten miesiąc”', () => {
     expect(t).toContain('Zatwierdzone (wersja 2: 1556,00 zł); wcześniejsza wersja jest zapłacona (1500,00 zł). Według bieżących danych tej pozycji nie liczymy (powód wyżej), więc dopłaty też nie.');
   });
 
+  it('Z-148: brak w ewidencji z miesiącem ma u klienta ten sam tekst co bez niego i żadnego przycisku', async () => {
+    const brak = 'Ewidencja przychodów ma braki w miesiącach: marzec 2026. Dopóki są, ryczałtu i progu zdrowotnej nie liczymy; lista jest w zakładce „Ewidencja”.';
+    const zBrakiem = (reszta: object) => dane([], [{ ok: false, rodzaj: 'ryczalt', termin, brak, ...reszta }, POZYCJE[1], POZYCJE[2]]);
+    mocks.dane = zBrakiem({});
+    const przed = await strona();
+    mocks.dane = zBrakiem({ miesiacBraku: '2026-03' });
+    expect(await strona()).toBe(przed);
+    expect(tekst(przed)).toContain(brak);
+    expect(przed).not.toContain('Otwórz Ewidencję');
+  });
+
   it('brak jednej pozycji: komunikat zamiast kwoty, kafel z wyjaśnieniem, reszta do zatwierdzenia', async () => {
     const pozycje = [POZYCJE[0], { ok: false, rodzaj: 'zus_spoleczne', termin, brak: 'Etap „Ulga na start” kończy się w trakcie miesiąca (wrzesień 2026).' }, POZYCJE[2]];
     mocks.dane = dane([], pozycje);
@@ -399,8 +416,8 @@ describe('odczyt „Ten miesiąc”', () => {
     expect(w).toMatchObject({ ok: false, rozliczenia: [] });
     expect(!w.ok && w.braki).toEqual([
       expect.stringContaining('(ryczałt) czekają na sprawdzenie przez księgową'),
-      expect.stringMatching(/\(składki ZUS\) pokazujemy tylko biuru rachunkowemu/),
-      expect.stringMatching(/\(składka zdrowotna\) pokazujemy tylko biuru rachunkowemu/),
+      expect.stringContaining('(składki ZUS) tutaj nie pokazujemy'),
+      expect.stringContaining('(składka zdrowotna) tutaj nie pokazujemy'),
     ]);
   });
 

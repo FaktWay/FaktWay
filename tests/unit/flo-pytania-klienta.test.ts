@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -30,6 +32,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 }));
 
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
+import { ANSWER_NOT_SAVED_MESSAGE } from '@/lib/flo/execute';
 import {
   czyPytanieDoKlienta,
   NIE_WIEM,
@@ -91,6 +94,73 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('najwyżej 5 otwartych pytań o przelew i auto w firmie (Z-135)', () => {
+  const przelewy = (ile: number) => Array.from({ length: ile }, (_, i): Pytanie => ({ ...PRZELEW, operacjaId: `op-${i + 1}` }) as Pytanie);
+
+  it('szóste nie powstaje; otwarte odświeża się dalej, a odpowiedź zwalnia miejsce', async () => {
+    expect((await zapytajKlienta(TENANT, [AUTO, ...przelewy(6)])).map((w) => w.status)).toEqual([...Array(5).fill('created'), 'limit', 'limit']);
+    expect(karty()).toHaveLength(5);
+    expect((await zapytajKlienta(TENANT, przelewy(6))).map((w) => w.status)).toEqual([...Array(4).fill('updated'), 'limit', 'limit']);
+
+    const [karta] = await listOpen(TENANT);
+    expect(await odpowiedz(karta!, { value: NIE_WIEM.id })).toEqual({ ok: true });
+    expect((await zapytajKlienta(TENANT, [przelewy(6)[5]!]))[0]!.status).toBe('created');
+  });
+
+  it('odpowiedź w trakcie zapisu dalej zajmuje miejsce, bo przerwany zapis otworzy pytanie ponownie', async () => {
+    await zapytajKlienta(TENANT, przelewy(5));
+    for (const status of ['approved', 'executing']) {
+      karty()[0]!.status = status;
+      expect((await zapytajKlienta(TENANT, [przelewy(6)[5]!]))[0]!.status).toBe('limit');
+    }
+  });
+
+  it('każdy, kto pyta o przelew albo auto, jest na tej liście, bo musi powiedzieć o wyniku `limit`', () => {
+    const pliki = ['app', 'lib', 'scripts', 'components'].flatMap((katalog) =>
+      readdirSync(katalog, { recursive: true, encoding: 'utf8' }).map((plik) => `${katalog}/${plik}`),
+    );
+    const wolajacy = pliki.filter((p) => /\.(ts|tsx|mjs)$/.test(p) && readFileSync(p, 'utf8').includes('zapytajKlienta('));
+    expect(wolajacy.sort()).toEqual([
+      // „Bank” mówi, ile przelewów zostało, a po odpowiedzi ten sam plik pokazuje je jeszcze raz (`wyciag-bez-dokumentu.test.ts`).
+      'app/actions/bank-statement.ts',
+      // Każdy wynik inny niż `created` i `updated` kończy skrypt i reset błędem.
+      'lib/demo/biuro/pytania.ts',
+      'lib/flo/functions/pytanie-klienta.ts',
+    ]);
+  });
+
+  it('pytania po terminie, innego rodzaju i innej firmy nie zajmują miejsca', async () => {
+    const obce = { status: 'open', payload: {}, expires_at: '2026-12-20T10:00:00.000Z', tenant_id: TENANT, kind: 'payment.unknown' };
+    for (let i = 0; i < 5; i++) {
+      karty().push(
+        { ...obce, id: `t-${i}`, topic_key: `t-${i}`, expires_at: NOW.toISOString() },
+        { ...obce, id: `r-${i}`, topic_key: `r-${i}`, kind: 'expense.rule' },
+        { ...obce, id: `f-${i}`, topic_key: `f-${i}`, tenant_id: 'ten-2' },
+      );
+    }
+    expect((await zapytajKlienta(TENANT, [PRZELEW]))[0]!.status).toBe('created');
+  });
+
+  it('błąd bazy w środku: wyjątek mówi, co już powstało, a ponowienie dokłada resztę bez drugiej karty', async () => {
+    const { client } = db;
+    m.client = { ...(client as object), from: (nazwa: 'flo_proposals') => {
+      if (nazwa === 'flo_proposals' && karty().length === 2) throw new Error('zerwane połączenie');
+      return client.from(nazwa);
+    } };
+    // Druga karta już jest w bazie, ale jej wyniku nie potwierdziliśmy.
+    await expect(zapytajKlienta(TENANT, przelewy(3))).rejects.toMatchObject({ name: 'PytaniaPrzerwane', message: 'zerwane połączenie', wyniki: [{ status: 'created' }] });
+    m.client = client;
+    expect((await zapytajKlienta(TENANT, przelewy(3))).map((w) => w.status)).toEqual(['updated', 'updated', 'created']);
+    expect(karty()).toHaveLength(3);
+  });
+
+  it('adres doklejony przez bank nie trafia do karty', async () => {
+    await zapytajKlienta(TENANT, [{ ...PRZELEW, odbiorca: 'JAN TESTOWY UL. POLNA 3 00-950 WARSZAWA' } as Pytanie]);
+    expect(karty()[0]!.payload).toMatchObject({ kontrahent: 'JAN TESTOWY' });
+    expect(JSON.stringify(karty())).not.toMatch(/POLNA|00-950|WARSZAWA/);
+  });
 });
 
 describe('pytanie od utworzenia do odpowiedzi', () => {
@@ -203,13 +273,70 @@ describe('pytanie, którego zapis odpowiedzi przerwano, i karta nie do odpowiedz
     expect(await zapytajKlienta(TENANT, [PRZELEW])).toEqual([{ status: 'in_progress', id: karta.id }]);
     expect(karty()).toHaveLength(1);
 
-    const puste = { listTenantIds: async () => [] } as unknown as FloTickSources;
+    const puste = { listTenantIds: async () => [], powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }) } as unknown as FloTickSources;
     await runFloTick(undefined, NOW, db.client, puste);
     expect(karty()[0]).toMatchObject({ status: 'open', approved_at: null, approved_by: null });
     const [wrocila] = await listOpen(TENANT);
     expect(czyPytanieDoKlienta(karty()[0] as never, null, NOW)).toBe(true);
     expect(await odpowiedz(wrocila!, { value: 'inne' })).toEqual({ ok: true });
     expect(karty()[0]!.status).toBe('done');
+  });
+
+  describe.each([['przelew', PRZELEW, 'prywatne'], ['auto', AUTO, 'pojazd_1']] as const)('baza oddaje błąd przy zamknięciu karty (%s, Z-052)', (_opis, pytanie, value) => {
+    /** `inna`: kartę zdążyła zamknąć inna odpowiedź. `wszedl`: zapis się udał, zginęła tylko odpowiedź bazy. */
+    function awaria(skutek: 'nic' | 'wszedl' | 'inna') {
+      const zdrowa = db.client;
+      m.client = {
+        from: (tabela: 'flo_proposals') => zdrowa.from(tabela),
+        rpc: async (fn: string, args: object) => {
+          if (skutek === 'wszedl') await zdrowa.rpc(fn as never, args as never);
+          if (skutek === 'inna') Object.assign(karty()[0]!, { status: 'done', executed_at: '2026-11-20T09:59:00.000Z' });
+          return { data: null, error: { message: 'zerwane połączenie' } };
+        },
+      };
+    }
+
+    it('zapis nie wszedł: pytanie od razu otwarte, w dzienniku „failed”, druga próba przechodzi', async () => {
+      const karta = await zadaj(pytanie);
+      awaria('nic');
+      expect(await odpowiedz(karta, { value })).toEqual({ ok: false, reason: 'blocked', message: ANSWER_NOT_SAVED_MESSAGE });
+      expect(karty()[0]).toMatchObject({ status: 'open', approved_at: null, approved_by: null });
+      expect(m.dziennik.map((w) => w.action)).toEqual(['flo.proposal.failed']);
+
+      m.client = db.client;
+      expect(await odpowiedz(karta, { value })).toEqual({ ok: true });
+      expect(m.dziennik.map((w) => w.action)).toEqual(['flo.proposal.failed', 'flo.proposal.executed']);
+    });
+
+    it('zapis wszedł: karta zamknięta z tą odpowiedzią i „ok”', async () => {
+      const karta = await zadaj(pytanie);
+      awaria('wszedl');
+      expect(await odpowiedz(karta, { value })).toEqual({ ok: true });
+      expect(karty()[0]!.status).toBe('done');
+      expect(m.dziennik).toMatchObject([{ action: 'flo.proposal.executed', metadata: { odpowiedz: value } }]);
+    });
+
+    it('zapis wszedł, a potem baza przestała odpowiadać: wpis „executed” zostaje dla biura', async () => {
+      const karta = await zadaj(pytanie);
+      const zdrowa = db.client;
+      let padla = false;
+      const blad = { data: null, error: { message: 'brak połączenia' } };
+      const martwe = { update: () => martwe, eq: () => martwe, select: async () => blad };
+      m.client = {
+        from: (tabela: 'flo_proposals') => (padla ? martwe : zdrowa.from(tabela)),
+        rpc: async (fn: string, args: object) => (await zdrowa.rpc(fn as never, args as never), (padla = true), blad),
+      };
+      await expect(odpowiedz(karta, { value })).rejects.toThrow('stan propozycji nie zapisany');
+      expect(karty()[0]!.status).toBe('done');
+      expect(m.dziennik).toMatchObject([{ action: 'flo.proposal.executed', metadata: { odpowiedz: value } }]);
+    });
+
+    it('kartę zamknęła inna odpowiedź: odmowa i brak wpisu „executed”', async () => {
+      const karta = await zadaj(pytanie);
+      awaria('inna');
+      expect(await odpowiedz(karta, { value })).toMatchObject({ ok: false, reason: 'blocked' });
+      expect(m.dziennik.map((w) => w.action)).toEqual(['flo.proposal.failed']);
+    });
   });
 
   it.each(['dismissed', 'expired', 'blocked'])('karta %s: odmowa bez zapisu zgody', async (status) => {

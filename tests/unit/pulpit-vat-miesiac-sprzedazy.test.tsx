@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FinanceCardProps } from '@/components/dashboard/finora/chart-finance';
 import type { StatisticsImpressionCardProps } from '@/components/dashboard/finora/statistics-impression-card';
+import type { ParsedInvoice } from '@/lib/import/fa3-parser';
 import type { PageContext } from '@/lib/supabase/page-context';
 
 import { withJsonAliases } from '../helpers/json-alias';
@@ -15,7 +16,18 @@ import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
  * stronie VAT. Prawdziwe: sloty, wspólny odczyt i `czytajVat`. Atrapa: baza w pamięci.
  */
 
-vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
+// O biuro pyta prawdziwe `lib/biuro/widok-kwot.ts`; atrapą jest baza pod klientem serwisowym (Z-119).
+const m = vi.hoisted(() => ({ biuro: {} as Record<string, Record<string, unknown>[]>, bladBiura: false, sentry: vi.fn() }));
+vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
+vi.mock('@/lib/supabase/admin', async () => {
+  const { memoryClient: klientBiura } = await import('./helpers/baza-w-pamieci');
+  return {
+    createAdminClient: () => {
+      if (m.bladBiura) throw new Error('baza nie odpowiada');
+      return klientBiura(m.biuro);
+    },
+  };
+});
 vi.mock('next/navigation', () => ({
   usePathname: () => '/dashboard',
   useRouter: () => ({ prefetch: () => {}, push: () => {}, refresh: () => {}, replace: () => {} }),
@@ -26,6 +38,7 @@ const sloty = await import('@/components/dashboard/finora/sloty');
 const { PulpitCardError } = await import('@/components/dashboard/pulpit/card-states');
 const { pulpitMonthlyFigures, pulpitVatLimit } = await import('@/lib/dashboard/sales-history');
 const { VAT_FA3_COLUMNS, vatMonths } = await import('@/lib/dashboard/vat-miesiecy');
+const { fa3ImportContent } = await import('@/lib/import/fa3-content');
 const { okresVatWiersza, wierszWOkresieVat } = await import('@/lib/exports/data-fetcher');
 const { czytajVat } = await import('@/lib/ksiegowosc/vat-dane');
 
@@ -95,6 +108,9 @@ const bezKwoty = (vat: Record<string, number | null>) => OKNO.filter((key) => va
 
 beforeEach(() => {
   n = 0;
+  m.biuro = {};
+  m.bladBiura = false;
+  m.sentry.mockClear();
   tables = { tenants: [{ id: T, vat_exemption_basis: null, business_started_on: null }], invoices: [], invoice_line_items: [], expenses: [] };
 });
 afterEach(() => vi.restoreAllMocks());
@@ -254,6 +270,68 @@ describe('faktura, której miesiąca VAT program nie ustala', () => {
   });
 });
 
+describe('Z-131: faktura z KSeF z dostawami w kilku dniach', () => {
+  /** `fa3_data` tak, jak zapisuje je import: treść z pliku liczy prawdziwe `fa3ImportContent`. */
+  const zKsef = (issueDate: string, dni: (string | undefined)[], o: Partial<ParsedInvoice> = {}): Row => {
+    const parsed = { invoiceType: 'regular', issueDate, lines: dni.map((saleDate, i) => ({ position: i + 1, ...(saleDate ? { saleDate } : {}) })), ...o } as unknown as ParsedInvoice;
+    const { saleDate, saleDates } = fa3ImportContent(parsed);
+    return { origin: 'ksef_import', sale_date: saleDate, net_total: 30_000, vat_total: 6_900, fa3_data: { annotations: {}, saleDates, parsed } };
+  };
+  const WYSTAWIONA = '2026-11-30';
+  const DNI = ['2026-11-03', '2026-11-10', '2026-11-17'];
+  const dodaj = (numer: string, issue: string, dni: (string | undefined)[], o?: Partial<ParsedInvoice>) => faktura(numer, issue, null, zKsef(issue, dni, o));
+
+  it.each<[string, (string | undefined)[], Partial<ParsedInvoice>]>([
+    ['dostawy 3, 10 i 17.11.2026', DNI, {}],
+    ['z P_6 z tego samego miesiąca', DNI, { saleDate: '2026-11-20' }],
+    ['pozycja bez daty: liczy się dzień wystawienia', [...DNI, undefined], {}],
+  ])('%s, faktura z 30.11: 6 900 zł w listopadzie na Pulpicie i na stronie VAT', async (_nazwa, dni, o) => {
+    dodaj('FV/1/11', WYSTAWIONA, dni, o);
+    expect((tables.invoices![0]!.fa3_data as { saleDates: Row }).saleDates.unclear).toBe(true);
+    const vat = await vatKarty();
+    expect(vat['2026-11']).toBe(6_900);
+    expect(bezKwoty(vat)).toEqual([]);
+    expect(await vatStrony()).toEqual(vat);
+    expect((await finanse()).props.vatNote).toBeUndefined();
+  });
+
+  it.each<[string, string, (string | undefined)[], Partial<ParsedInvoice>, string[]]>([
+    ['dostawy z 28.10 i 3.11', WYSTAWIONA, ['2026-10-28', '2026-11-03'], {}, ['2026-10', '2026-11']],
+    ['P_6 z października', WYSTAWIONA, DNI, { saleDate: '2026-10-31' }, ['2026-10', '2026-11']],
+    ['okres zamiast daty', WYSTAWIONA, DNI, { salePeriod: { from: '2026-11-01', to: '2026-11-30' } }, ['2026-11']],
+    ['nieczytelna data', WYSTAWIONA, [...DNI, undefined], { saleDateProblems: ['P_6A „31.11.2026”'] }, ['2026-11']],
+    ['dostawy z listopada na fakturze z 2.12', '2026-12-02', DNI, {}, ['2026-11', '2026-12']],
+  ])('%s: kwoty nie ma w tych samych miesiącach co dotąd', async (_nazwa, issue, dni, o, miesiace) => {
+    dodaj('FV/2/11', issue, dni, o);
+    expect(bezKwoty(await vatKarty())).toEqual(miesiace);
+    expect(bezKwoty(await vatStrony())).toEqual(miesiace);
+  });
+
+  it('faktura w euro i zapis sprzed `onlySeveralDays`: kwoty dalej nie ma, na Pulpicie i na stronie VAT', async () => {
+    const euro = zKsef(WYSTAWIONA, DNI, { currency: 'EUR', foreignCurrency: { code: 'EUR', lineRates: [], vatPln: {} } } as unknown as Partial<ParsedInvoice>);
+    faktura('FV/4/11', WYSTAWIONA, null, {
+      ...euro, currency: 'EUR', net_total: 100, vat_total: 23, gross_total: 123,
+      fa3_data: { ...(euro.fa3_data as Row), exchangeRate: { rate: 4.25 }, lines: [{ vatRate: '23', netAmount: 100, vatAmount: 23 }] },
+    });
+    expect([bezKwoty(await vatKarty()), bezKwoty(await vatStrony())]).toEqual([['2026-11'], ['2026-11']]);
+    tables.invoices = [];
+    const dawny = zKsef(WYSTAWIONA, DNI);
+    const { onlySeveralDays, ...saleDates } = (dawny.fa3_data as { saleDates: Row }).saleDates;
+    expect(onlySeveralDays).toBe(true);
+    faktura('FV/5/11', WYSTAWIONA, null, { ...dawny, fa3_data: { ...(dawny.fa3_data as Row), saleDates } });
+    expect([bezKwoty(await vatKarty()), bezKwoty(await vatStrony())]).toEqual([['2026-11'], ['2026-11']]);
+  });
+
+  it('metoda kasowa i korekta z kilkoma dniami dostaw: jak dotąd', async () => {
+    const zMetoda = zKsef(WYSTAWIONA, DNI);
+    faktura('FV/3/11', WYSTAWIONA, null, { ...zMetoda, fa3_data: { ...(zMetoda.fa3_data as Row), annotations: { cashMethod: 1 } } });
+    expect(bezKwoty(await vatStrony())).toEqual(['2026-11']);
+    tables.invoices = [];
+    faktura('KOR/1/11', WYSTAWIONA, null, { ...zKsef(WYSTAWIONA, DNI), invoice_kind: 'correction' });
+    expect(bezKwoty(await vatStrony())).toEqual(['2026-11']);
+  });
+});
+
 describe('miesiąc jak w Z-072, kwota jak dotąd', () => {
   const niejasna = { unclear: true, period: { from: '2026-12-01', to: '2027-02-10' }, lines: [{ ordinal: 1, date: '2026-11-20' }] };
   it.each<[string, Row, string[], string[]]>([
@@ -320,5 +398,60 @@ describe('miesiąc jak w Z-072, kwota jak dotąd', () => {
     const vat = await vatKarty();
     expect([vat['2027-01'], vat['2027-02']]).toEqual([97.75, 0]);
     expect((await finanse()).props.months.at(-1)!.revenue).toBe(425);
+  });
+});
+
+describe('Z-119: karta „VAT należny” w firmie z biurem', () => {
+  const ZDANIE = 'Kwotę VAT do zapłaty podaje biuro, bo liczy ją w swoim programie.';
+  const zBiurem = (flaga = true, tenant = T) => {
+    m.biuro = {
+      global_feature_flags: [{ flag: 'biuroEnabled', enabled: flaga }],
+      biuro_klienci: [{ tenant_id: tenant, biuro_id: 'biuro-A', created_at: '2026-09-10T08:00:00Z' }],
+    };
+  };
+  beforeEach(() => faktura('FV/1/02', '2027-02-03', '2027-02-01'));
+
+  it('zdanie o biurze stoi pod kartą, a kwoty, wykres i pozostałe napisy zostają', async () => {
+    zBiurem(true, 'inna-firma');
+    const bezBiura = (await kartaVat()).props;
+    expect(renderToStaticMarkup(await kartaVat())).not.toContain('biuro');
+    expect(bezBiura.valueTitle).toContain('230,00');
+    zBiurem();
+    const el = await kartaVat();
+    expect(renderToStaticMarkup(el)).toContain(ZDANIE);
+    const { dopisek, ...reszta } = el.props;
+    expect(dopisek).toContain(ZDANIE);
+    expect(reszta).toEqual(bezBiura);
+  });
+
+  it('obok zdania o miesiącu bez kwoty stoją oba', async () => {
+    faktura('FV/9/12', '2026-12-10', '2026-12-10', { fa3_data: { annotations: { cashMethod: 1 } } });
+    zBiurem();
+    const html = renderToStaticMarkup(await kartaVat());
+    expect(html).toContain('Nie pokazujemy VAT należnego za grudzień 2026');
+    expect(html).toContain(ZDANIE);
+  });
+
+  it('wyłączona flaga i nieudany odczyt biura: karta jak bez biura, a błąd idzie do Sentry', async () => {
+    zBiurem(false);
+    const wzor = (await kartaVat()).props;
+    expect(wzor).not.toHaveProperty('dopisek');
+    expect(m.sentry).not.toHaveBeenCalled();
+    zBiurem();
+    m.bladBiura = true;
+    expect((await kartaVat()).props).toEqual(wzor);
+    expect(m.sentry).toHaveBeenCalled();
+  });
+
+  it('firma zwolniona z VAT i dane przykładowe: bez zdania i bez pytania o biuro', async () => {
+    zBiurem();
+    m.bladBiura = true;
+    const przyklad = await karta<StatisticsImpressionCardProps>(sloty.VatSlot({ ...props(), tryb: 'przyklad' }));
+    expect(przyklad.props).not.toHaveProperty('dopisek');
+    tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT', business_started_on: '2020-01-01' }];
+    const limit = (await kartaVat()).props;
+    expect(limit.title).toBe('Limit VAT');
+    expect(limit).not.toHaveProperty('dopisek');
+    expect(m.sentry).not.toHaveBeenCalled();
   });
 });

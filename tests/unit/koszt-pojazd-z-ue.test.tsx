@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readdirSync, readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -121,4 +122,26 @@ it('koszt z KSeF i osoba bez uprawnień nie mają przełącznika, a błąd odczy
   expect(host.innerHTML).toBe('');
   await pokaz('blad');
   expect(tekst()).toContain('Nie udało się sprawdzić');
+});
+
+/**
+ * 00282 (Z-128) odmawia usunięcia w sesji klienta. Nowe miejsce z kluczem serwera ominęłoby odmowę,
+ * a w telefonie potrzebowałoby własnego zdania. Dziś telefon nie usuwa kosztów wcale.
+ */
+it('koszt usuwa tylko akcja strony, w sesji klienta', () => {
+  const USUWA = /from\(\s*['"]expenses['"][^;]{0,60}?\)\s*\.delete\(/;
+  const pliki = ['app', 'lib', 'mobile/src'].flatMap((katalog) =>
+    readdirSync(katalog, { recursive: true, encoding: 'utf8' }).filter((p) => /\.tsx?$/.test(p)).map((p) => `${katalog}/${p}`));
+  expect(pliki.filter((p) => USUWA.test(readFileSync(p, 'utf8')))).toEqual(['app/actions/expenses.ts']);
+  const akcja = readFileSync('app/actions/expenses.ts', 'utf8').split('export async function deleteExpenseAction')[1]!.split('export ')[0]!;
+  expect(akcja).toContain('requireUserAndActiveOrg()');
+  expect(akcja).not.toContain('createAdminClient');
+  // Jeden zapis w całej akcji: przed odmową bazy nic nie znika.
+  expect(akcja.match(/\bawait\b/g)).toHaveLength(2);
+
+  // Żadna funkcja bazy nie usuwa kosztów, a anonimizację dziennika definiują tylko 00052 i 00282.
+  const migracje = readdirSync('supabase/migrations').map((p) => [p, readFileSync(`supabase/migrations/${p}`, 'utf8')] as const);
+  const z = (wzor: RegExp) => migracje.filter(([, sql]) => wzor.test(sql)).map(([p]) => p.slice(0, 5));
+  expect(z(/DELETE\s+FROM\s+(?:ONLY\s+)?(?:public\.)?expenses\b/i)).toEqual([]);
+  expect(z(/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?anonymize_user_audit_logs/i)).toEqual(['00052', '00282']);
 });

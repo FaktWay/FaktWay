@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { zbudujEwidencje, type Ewidencja, type FakturaEwidencji, type WierszEwidencji } from '@/lib/ksiegowosc/ewidencja';
+import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { parametryRoku as parametryZPliku } from '@/lib/ksiegowosc/parametry';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { przyrostyZaplat, tenMiesiac, type Platnosc, type TenMiesiac, type WejscieMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
@@ -113,6 +114,15 @@ describe('ten miesiąc przy ryczałcie', () => {
     expect(w.wynik.zdrowotna).toEqual({ przychodNarastajacoGr: 2_821_171, prog: 'do 60 tys.', skladkaGr: 49_835 });
   });
 
+  it('D36: zaliczka bez faktury rozliczającej nie wchodzi do podatku, a wynik miesiąca o niej mówi', () => {
+    const zal = { ...faktura('2026-02-10', 400_000), id: 'zal', numer: 'ZAL/7', rodzaj: 'zaliczka' as const };
+    const w = tenMiesiac(wejscie({ faktury: [faktura('2026-02-28', 1_500_000), zal] }));
+    if (!w.ok) throw new Error(w.braki.join(' '));
+    expect([w.wynik.przychodGr, w.wynik.czekajaceZaliczki]).toEqual([1_500_000, expect.stringContaining('ZAL/7')]);
+    const bez = tenMiesiac(wejscie());
+    expect(bez.ok && bez.wynik.czekajaceZaliczki).toBeUndefined();
+  });
+
   it('nadwyżka odliczeń ze stycznia przechodzi na luty', () => {
     const w = tenMiesiac(
       wejscie({
@@ -152,6 +162,43 @@ describe('ten miesiąc przy ryczałcie', () => {
     const w = tenMiesiac(wejscie({ ewidencja: zBrakiem }));
     expect(kwoty(w)).toEqual([['ryczalt', 'brak'], ['zus_spoleczne', 192_676], ['zdrowotna', 'brak']]);
     expect(brakPozycji(w, 'ryczalt')).toContain('braki w miesiącach: styczeń 2026');
+  });
+
+  // Z-148: miesiąc idzie obok tekstu, a teksty (te same na „Ten miesiąc” i w telefonie) są jak przed zmianą.
+  describe('miesiąc pierwszego braku w księdze obok niezmienionego tekstu', () => {
+    const bezKursu = (dzien: string) => ({ ...faktura(dzien, 100_000), waluta: 'EUR' });
+    // Maj stoi w danych przed marcem.
+    const faktury = [bezKursu('2026-05-10'), bezKursu('2026-03-10'), bezKursu('2026-03-20')];
+    const braki = (w: TenMiesiac) => {
+      if (!w.ok) throw new Error(w.braki.join(' '));
+      return w.wynik.pozycje.flatMap((p) => (p.ok ? [] : [{ rodzaj: p.rodzaj, brak: p.brak, miesiacBraku: p.miesiacBraku }]));
+    };
+
+    it('ryczałt: ewidencja', () => {
+      const brak = 'Ewidencja przychodów ma braki w miesiącach: marzec 2026, maj 2026. Dopóki są, ryczałtu i progu zdrowotnej nie liczymy; lista jest w zakładce „Ewidencja”.';
+      expect(braki(tenMiesiac(wejscie({ miesiac: '2026-11', faktury })))).toEqual([
+        { rodzaj: 'ryczalt', brak, miesiacBraku: '2026-03' },
+        { rodzaj: 'zdrowotna', brak, miesiacBraku: '2026-03' },
+      ]);
+    });
+
+    it('skala: KPiR, a w styczniu KPiR poprzedniego roku', () => {
+      const wersje = [{ ...PROFIL, forma: 'skala' as const, stawkaDomyslna: null }];
+      const kpir = zbudujKpir({ rok: 2026, faktury, koszty: [], wpisy: [], wersje, kursy: new Map() });
+      const brak = 'KPiR ma braki w miesiącach: marzec 2026, maj 2026. Dopóki są, tej kwoty nie liczymy; lista jest w zakładce „Ewidencja”.';
+      expect(braki(tenMiesiac(wejscie({ miesiac: '2026-11', wersje, kpir: { rok: kpir, poprzedni: null } })))).toEqual([
+        { rodzaj: 'pit', brak, miesiacBraku: '2026-03' },
+        { rodzaj: 'zdrowotna', brak, miesiacBraku: '2026-03' },
+      ]);
+      const pusty = zbudujKpir({ rok: 2027, faktury: [], koszty: [], wpisy: [], wersje, kursy: new Map() });
+      const styczen = braki(tenMiesiac(wejscie({ miesiac: '2027-01', wersje, kpir: { rok: pusty, poprzedni: kpir } })));
+      expect(styczen.find((b) => b.rodzaj === 'zdrowotna')).toEqual({ rodzaj: 'zdrowotna', brak, miesiacBraku: '2026-03' });
+    });
+
+    it('inny powód nie ma miesiąca', () => {
+      const w = tenMiesiac(wejscie({ wersje: [PROFIL, { ...PROFIL, id: 'p2', validFrom: '2026-02-10', chorobowe: false }] }));
+      expect(w.ok && w.wynik.pozycje.filter((p) => !p.ok && 'miesiacBraku' in p)).toEqual([]);
+    });
   });
 
   it('zmiana ustawień ZUS w trakcie miesiąca to brak samych składek społecznych', () => {

@@ -89,6 +89,8 @@ const KLASY_FINORY: string[] = JSON.parse(
 const KLASY_DODANE = [
   'truncate',
   'min-w-0',
+  // Z-122: podpis „Odłóż na podatek” bywa długim powodem.
+  'text-center',
   // E12 (D-P): klasy plakietki „Dane przykładowe” (components/dashboard/demo-badge.tsx), jedyny nowy element.
   '[a]:hover:bg-secondary/80',
   'bg-amber-500/15',
@@ -171,7 +173,7 @@ describe('Przepływy przed weryfikacją KSeF: dane przykładowe przez te same lo
     // karty są pełne jak zawsze, a napisy te same co u prawdziwej firmy z oznaczonymi wpłatami.
     for (const text of [
       'Przepływy pieniężne', 'Suma wpływów', 'Suma kosztów', 'Tygodniowo', 'Miesięcznie', 'Rocznie',
-      'Odłóż na podatek', 'Szacunek PIT od 1 stycznia', 'Szacunek: liniowy, bez ZUS',
+      'Odłóż na podatek', 'Szacunek PIT od 1 stycznia', 'Szacunek: liniowy, bez ZUS i VAT',
       'Wpłynęło w tym miesiącu', 'Koszty w tym miesiącu (brutto)', 'wobec poprzedniego miesiąca',
       'Największe źródła przepływów', 'Spodziewane wpływy', 'Następne 30 dni', 'Termin ',
       'Ostatnia aktywność', 'Wpłata · ', 'Kontrahent', 'Kategoria', 'Status', 'Przykład',
@@ -434,7 +436,7 @@ describe('Adaptery: napisy w istniejących miejscach, liczba prawdziwa albo jej 
     const dane = adaptery.podatekProps({ amount: 8400, label: 'Szac. podatek od 1 stycznia', subtitle: '19% liniowy', fullYear: true }, 'prawdziwe');
     expect(dane).toMatchObject({ title: 'Odłóż na podatek', subtitle: 'Szacunek PIT od 1 stycznia', pct: 19 });
     expect(dane.lines.map((l) => l.replace(/\u00a0/g, ' '))).toEqual(['19%', '8,4 tys. zł', 'do odłożenia']);
-    expect(dane.caption).toBe('Szacunek: liniowy, bez ZUS');
+    expect(dane.caption).toBe('Szacunek: liniowy, bez ZUS i VAT');
   });
 
   it('limit zwolnienia z VAT: procent, kwota z limitu, prognoza', () => {

@@ -89,7 +89,7 @@ const StatisticsSavingsGoalCard = ({ title, subtitle, pct, lines, caption, class
             </PolarRadiusAxis>
           </RadialBarChart>
         </ChartContainer>
-        <span className='text-primary text-sm font-medium'>{caption}</span>
+        <span className='text-primary text-center text-sm font-medium'>{caption}</span>
       </CardContent>
     </Card>
   )

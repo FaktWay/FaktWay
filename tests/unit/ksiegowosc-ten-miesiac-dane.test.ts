@@ -202,7 +202,7 @@ describe('droga klienta (Z-018): te same scenariusze bez odbiorcy `biuro`', () =
   it('sekcje z podpisem to trzy braki z zasady biura, bez żadnej kwoty', async () => {
     expect(await czytaj(client, 't1', '2027-01')).toMatchObject({
       ok: false,
-      braki: [expect.stringContaining('(ryczałt) pokazujemy tylko biuru'), expect.stringContaining('pokazujemy tylko biuru'), expect.stringContaining('pokazujemy tylko biuru')],
+      braki: ['ryczałt', 'składki ZUS', 'składka zdrowotna'].map((sekcja) => `Kwot z tej części (${sekcja}) tutaj nie pokazujemy.`),
     });
   });
 
@@ -240,6 +240,18 @@ describe('bramka D7 dla każdej pozycji', () => {
     expect(zdrowotna).toMatchObject({ ok: false, brak: 'Stawki na 2027 r. czekają na sprawdzenie.' });
     expect(dane.wynik.zdrowotna).toBeNull();
     expect(dane.pozycje.filter((p) => p.ok).map((p) => p.rodzaj)).toEqual(['ryczalt', 'zus_spoleczne']);
+  });
+
+  it('Z-148: miesiąc braku w ewidencji dochodzi do biura, a powód „niesprawdzone” i zasada biura go nie mają', async () => {
+    const zBrakiem = { ...ewidencja(2027, []), braki: [{ dzien: '2027-01-10', dokument: 'FV/1', komunikat: 'Faktura FV/1 nie ma kursu.' }] };
+    mocks.ewidencja = { ok: true, ewidencja: zBrakiem, wersje: [PROFIL], wpisy: [] };
+    const miesiace = async (opcje: Parameters<typeof czytajTenMiesiac>[3] = {}) => {
+      const dane = await czytajTenMiesiac(client, 't1', '2027-01', opcje);
+      return dane.ok ? dane.pozycje.map((p) => [p.rodzaj, p.ok ? 'kwota' : p.miesiacBraku]) : dane;
+    };
+    mocks.brakujace = (rok, sekcje) => (sekcje[0] === 'zdrowotna' ? [{ sekcja: 'zdrowotna', powod: 'niesprawdzone', komunikat: `czeka: zdrowotna ${rok}` } as Brak] : []);
+    expect(await miesiace()).toEqual([['ryczalt', '2027-01'], ['zus_spoleczne', 'kwota'], ['zdrowotna', undefined]]);
+    expect(JSON.stringify(await miesiace({ odbiorca: 'klient' }))).not.toContain('miesiacBraku');
   });
 
   it('wszystkie sekcje niesprawdzone: braki zamiast kwot i bez czytania ewidencji', async () => {

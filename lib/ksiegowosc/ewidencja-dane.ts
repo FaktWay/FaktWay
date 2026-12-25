@@ -12,6 +12,15 @@
  * albo z 5 marca za sprzedaż z 28 grudnia to przychód roku poprzedniego
  * (F11-C3: do 11.11 okno kończyło się 60 dni po roku i faktura z marca ginęła
  * z obu lat).
+ *
+ * Usługa za okres (R-0039-v4, Z-074) jest przychodem ostatniego dnia okresu, więc
+ * dochodzą faktury wystawione poza rokiem: z roku poprzedniego (okres ma najwyżej
+ * rok) i styczniowe za grudzień (`fakturyZBrzegowRoku`). Okres zna tylko klient (`pytania-dane.ts`;
+ * tabela 00260 i zasady są na `main` od #1341).
+ *
+ * Księgą firmy z modułem jest ta ewidencja albo KPiR modułu. Stary raport KPiR i jego eksport (`lib/reports/kpir-data.ts`,
+ * `lib/exports/kpir-generator.ts`) to podgląd dokumentów według dat na fakturach i sam odsyła tutaj (decyzja D20,
+ * `odeslanie.ts`); zaliczek z Z-073 też nie przelicza.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -19,7 +28,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { formatBuyerAddress, type BuyerDataJson } from '@/lib/exports/data-fetcher';
 import type { RateLookup } from '@/lib/flo/nbp';
+import { klucz as kluczNumeruKsef } from '@/lib/biuro/kontrola-jpk';
+import { paczki, zapisyNumeru } from '@/lib/biuro/korygowane-faktury';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
+import { monthRange } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
@@ -32,6 +44,7 @@ import {
   type Ewidencja,
   type FakturaEwidencji,
   type NiepewnyImport,
+  type PominietaFaktura,
   type PrzyczynaKorekty,
   type KursPrzychodu,
   type ProgNajmu,
@@ -40,9 +53,11 @@ import {
 } from '@/lib/ksiegowosc/ewidencja';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
-import { czytajWersjeProfilu, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { czytajWersjeProfilu, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { miesiaceMozliwe, okresKorekty, type OkresFaktury, type Pytanie } from '@/lib/ksiegowosc/pytania';
+import { czytajPodstawyOkresu, firmaMaUslugiZaOkres, okresyFaktur, zakresFaktur, type DokumentOkresu } from '@/lib/ksiegowosc/pytania-dane';
 import { czytajWpisyReczne } from '@/lib/ksiegowosc/wpisy-reczne';
-import { firmaMaZaliczki, zaliczkiOkresowe, type BezPowiazaniaZaliczki, type RozliczoneZaliczki, type ZaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
+import { czytajDniWykonania, firmaMaZaliczki, POWOD_ZALICZKA_CZEKA, rozliczeniePrzedWykonaniem, zaliczkaCzeka, zaliczkaPrzedWykonaniem, zaliczkiOkresowe, type BezPowiazaniaZaliczki, type RozliczoneZaliczki, type ZaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
 import { nbpRateForCost } from '@/lib/nbp/client';
 import type { KsefEnvironment } from '@/types/ksef';
 
@@ -51,7 +66,7 @@ import type { KsefEnvironment } from '@/types/ksef';
  * brakiem (do usunięcia na liście); `wersje`: profil do podpowiedzi stawki.
  */
 export type WynikEwidencji =
-  | { ok: true; ewidencja: Ewidencja; wpisy: WpisReczny[]; wersje: WersjaProfilu[] }
+  | { ok: true; ewidencja: Ewidencja; wpisy: WpisReczny[]; wersje: WersjaProfilu[]; pytania: Pytanie[] }
   | { ok: false; komunikat: string };
 
 export interface OpcjeOdczytu {
@@ -84,7 +99,9 @@ const KOLUMNY_FAKTURY =
   'id, internal_number, issue_date, sale_date, net_total, invoice_kind, invoice_type, advance_invoice_ids, ' +
   `currency, ksef_number, buyer_data, fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt, origin, ${KOLUMNA_NUMERU_Z_ORYGINALU}, ` +
   'import_adnotacje:fa3_data->annotations, import_daty_niejasne:fa3_data->saleDates->>unclear, ' +
-  'import_rodzaj:fa3_data->parsed->>invoiceTypeCode, import_sumy_nieznane:fa3_data->>lineAmountTotalsUnknown, correction_cause, parent_invoice_id';
+  'import_rodzaj:fa3_data->parsed->>invoiceTypeCode, import_sumy_nieznane:fa3_data->>lineAmountTotalsUnknown, correction_cause, parent_invoice_id, ' +
+  'ksef_environment, recurring_invoice_id, recurring_period, import_okres:fa3_data->saleDates->period, ' +
+  'import_korygowane:fa3_data->parsed->correctedInvoices';
 const KAWALEK = 100;
 
 interface WierszFaktury {
@@ -113,21 +130,19 @@ interface WierszFaktury {
   /** D35 (00222). */
   correction_cause?: string | null;
   parent_invoice_id?: string | null;
+  ksef_environment?: string | null;
+  /** N1 (00154): szablon faktury cyklicznej i okres, na który ją wystawiono („2027-11”, „2027-Q4”, „2027”). */
+  recurring_invoice_id?: string | null;
+  recurring_period?: string | null;
+  /** `OkresFa` z pliku KSeF. */
+  import_okres?: unknown;
+  /** Faktury poprawiane korektą z importu (`DaneFaKorygowanej`, Z-090). */
+  import_korygowane?: unknown;
 }
 
 const PRZYCZYNY: readonly PrzyczynaKorekty[] = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc'];
 const przyczynaKorekty = (v: string | null | undefined): PrzyczynaKorekty | null =>
   PRZYCZYNY.find((p) => p === v) ?? null;
-
-/** Faktura pierwotna korekty: dzień przychodu przy błędzie rachunkowym (RP-KOR-01) i rodzaj, bo korekta zaliczki idzie za zaliczką (D36). */
-interface WierszPierwotnej {
-  id: string;
-  issue_date: string;
-  sale_date: string | null;
-  invoice_kind: string | null;
-  invoice_type: string | null;
-  parent_invoice_id: string | null;
-}
 
 /** Korekta z błędu rachunkowego bez odczytywalnej faktury pierwotnej: odczyt kończy się komunikatem z numerem korekty. */
 class BrakFakturyPierwotnej extends Error {
@@ -143,7 +158,6 @@ const komunikatBrakuPierwotnej = (numer: string) =>
   `Nie możemy ustalić okresu korekty ${numer}: wybrano błąd rachunkowy, ale nie znaleźliśmy faktury, której ona dotyczy. ` +
   'Nie pokazujemy niepełnych kwot. Zgłoś to w Pomocy z numerem korekty, a sprawdzimy powiązanie z fakturą pierwotną.';
 
-const KOLUMNY_PIERWOTNEJ = 'id, issue_date, sale_date, invoice_kind, invoice_type, parent_invoice_id';
 const MAKS_GLEBOKOSC_LANCUCHA = 5;
 
 interface Pierwotna {
@@ -157,62 +171,102 @@ interface Pierwotna {
 const importBezRodzaju = (w: WierszFaktury) => w.origin === 'ksef_import' && !w.import_rodzaj?.trim();
 
 /**
- * Faktura pierwotna korekt: dzień przychodu przy błędzie rachunkowym, a gdy firma
- * ma zaliczki, przy każdej korekcie także to, czy koryguje zaliczkę (D36). Idzie
- * po `parent_invoice_id` do pierwszej faktury, która nie jest korektą. Gdy nie
- * da się jej odczytać przy błędzie rachunkowym albo omyłce, rzuca (odczyt
- * ewidencji kończy się komunikatem, zamiast włożyć korektę w zły okres);
- * inna korekta w firmie z zaliczkami daje wtedy brak, a korekta z importu, która
- * faktury pierwotnej nie wskazuje, zależy od rodzaju z pliku (`bezPowiazania`).
+ * Wspólny warunek każdego odczytu faktur do księgi: sprzedaż firmy przyjęta w KSeF. Faktury spoza KSeF nie ma w księdze
+ * w żadnym roku, z okresem i bez niego; taki przychód to wpis ręczny.
+ */
+function przyjeteFaktury<Q>(zapytanie: Q, tenantId: string): Q {
+  type Filtr = { eq(kolumna: string, wartosc: string): Filtr };
+  return (zapytanie as unknown as Filtr).eq('tenant_id', tenantId).eq('direction', 'outgoing').eq('ksef_status', 'accepted') as unknown as Q;
+}
+
+/** Faktury firmy po numerze KSeF, który korekta z importu podaje w pliku; import nie zapisuje `parent_invoice_id`. */
+async function fakturyZPlikuKorekty(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, korekty: readonly WierszFaktury[], znane: readonly WierszFaktury[]): Promise<Map<string, WierszFaktury>> {
+  const numery = new Map<string, string>();
+  for (const k of korekty) {
+    const lista = Array.isArray(k.import_korygowane) ? (k.import_korygowane as { ksefNumber?: unknown }[]) : [];
+    // Korekta zbiorcza (kilka faktur) może poprawiać kilka okresów naraz, więc nie idzie za żadnym: zostaje pytanie.
+    if (lista.length === 1 && typeof lista[0].ksefNumber === 'string') numery.set(k.id, kluczNumeruKsef(lista[0].ksefNumber));
+  }
+  const poNumerze = new Map<string, WierszFaktury>();
+  const zapamietaj = (w: WierszFaktury) => {
+    if (w.ksef_number && rodzajFaktury(w.invoice_kind, w.invoice_type) !== 'korekta') poNumerze.set(kluczNumeruKsef(w.ksef_number), w);
+  };
+  znane.forEach(zapamietaj);
+  for (const paczka of paczki([...new Set(numery.values())].filter((n) => !poNumerze.has(n)))) {
+    const wiersze = await readCompletePagesByKey<WierszFaktury>('ewidencja: faktury z korekt z importu', async ({ afterId, limit, count, head }) => {
+      let q = przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined), tenantId)
+        .eq('ksef_environment', srodowisko)
+        .in('ksef_number', paczka.flatMap(zapisyNumeru));
+      if (afterId !== null) q = q.gt('id', afterId);
+      const w = await q.order('id', { ascending: true }).limit(limit);
+      return { data: w.data as WierszFaktury[] | null, count: w.count, error: w.error };
+    });
+    wiersze.forEach(zapamietaj);
+  }
+  return new Map([...numery].flatMap(([id, n]) => (poNumerze.has(n) ? [[id, poNumerze.get(n) as WierszFaktury] as const] : [])));
+}
+
+interface Pierwotne {
+  /** Faktura pierwotna po `id` korekty; bez wpisu: nie ma jej albo nie da się odczytać. */
+  faktury: Map<string, WierszFaktury>;
+  dni: Map<string, Pierwotna>;
+}
+
+/**
+ * Faktury pierwotne korekt: idzie po `parent_invoice_id` do pierwszej faktury, która
+ * nie jest korektą (za jej okresem idzie korekta, Z-074). Do tego dzień przychodu przy
+ * błędzie rachunkowym, a gdy firma ma zaliczki, przy każdej korekcie także to, czy
+ * koryguje zaliczkę (D36). Gdy faktury pierwotnej nie da się odczytać przy błędzie
+ * rachunkowym albo omyłce, rzuca (odczyt ewidencji kończy się komunikatem, zamiast
+ * włożyć korektę w zły okres); inna korekta w firmie z zaliczkami daje wtedy brak,
+ * a korekta z importu, która faktury pierwotnej nie wskazuje, zależy od rodzaju
+ * z pliku (`bezPowiazania`). Korekta z brzegu roku bez faktury pierwotnej do tego roku nie należy.
  */
 async function dniPierwotne(
   client: SupabaseClient,
   tenantId: string,
   srodowisko: KsefEnvironment,
-  wiersze: WierszFaktury[],
-): Promise<Map<string, Pierwotna>> {
-  const wynik = new Map<string, Pierwotna>();
-  const korekty = wiersze.filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta');
-  const bledy = korekty.filter((w) => przyczynaKorekty(w.correction_cause) === 'blad_rachunkowy');
-  const mozeZaliczki = korekty.length > bledy.length && korekty.some((w) => w.parent_invoice_id || importBezRodzaju(w)) && (await firmaMaZaliczki(client, tenantId, srodowisko));
-  const potrzebne = mozeZaliczki ? korekty : bledy;
-  if (potrzebne.length === 0) return wynik;
-  const znane = new Map<string, WierszPierwotnej>();
-  let kolejka = [...new Set(potrzebne.map((w) => w.parent_invoice_id).filter((id): id is string => !!id))];
+  wiersze: readonly WierszFaktury[],
+  zBrzegow: readonly WierszFaktury[],
+): Promise<Pierwotne> {
+  const wynik: Pierwotne = { faktury: new Map(), dni: new Map() };
+  const wszystkie = [...wiersze, ...zBrzegow].filter(czyKorekta);
+  const znane = new Map([...wiersze, ...zBrzegow].map((w) => [w.id, w]));
+  let kolejka = wszystkie.flatMap((w) => (w.parent_invoice_id ? [w.parent_invoice_id] : []));
   for (let g = 0; g < MAKS_GLEBOKOSC_LANCUCHA && kolejka.length > 0; g++) {
-    const nastepna: string[] = [];
-    for (let i = 0; i < kolejka.length; i += KAWALEK) {
-      const { data, error } = await client
-        .from('invoices')
-        .select(KOLUMNY_PIERWOTNEJ)
-        .eq('tenant_id', tenantId)
-        .in('id', kolejka.slice(i, i + KAWALEK));
+    for (const kawalek of kawalki([...new Set(kolejka)].filter((id) => !znane.has(id)))) {
+      const { data, error } = await client.from('invoices').select(KOLUMNY_FAKTURY).eq('tenant_id', tenantId).in('id', kawalek);
       if (error) throw new Error(`faktury pierwotne korekt: ${error.message}`);
-      for (const r of (data ?? []) as unknown as WierszPierwotnej[]) {
-        znane.set(r.id, r);
-        if (rodzajFaktury(r.invoice_kind, r.invoice_type) === 'korekta' && r.parent_invoice_id && !znane.has(r.parent_invoice_id)) {
-          nastepna.push(r.parent_invoice_id);
-        }
-      }
+      for (const r of (data ?? []) as unknown as WierszFaktury[]) znane.set(r.id, r);
     }
-    kolejka = [...new Set(nastepna)];
+    kolejka = kolejka.flatMap((id) => {
+      const r = znane.get(id);
+      return r && czyKorekta(r) && r.parent_invoice_id ? [r.parent_invoice_id] : [];
+    });
   }
-  for (const w of potrzebne) {
+  for (const w of wszystkie) {
     let r = w.parent_invoice_id ? znane.get(w.parent_invoice_id) : undefined;
-    for (let g = 0; r && rodzajFaktury(r.invoice_kind, r.invoice_type) === 'korekta' && g < MAKS_GLEBOKOSC_LANCUCHA; g++) {
-      r = r.parent_invoice_id ? znane.get(r.parent_invoice_id) : undefined;
-    }
-    if (!r || rodzajFaktury(r.invoice_kind, r.invoice_type) === 'korekta') {
-      if (przyczynaKorekty(w.correction_cause) !== 'blad_rachunkowy') {
+    for (let g = 0; r && czyKorekta(r) && g < MAKS_GLEBOKOSC_LANCUCHA; g++) r = r.parent_invoice_id ? znane.get(r.parent_invoice_id) : undefined;
+    if (r && !czyKorekta(r)) wynik.faktury.set(w.id, r);
+  }
+
+  const zRoku = new Set(wiersze.map((w) => w.id));
+  const zBledem = (w: WierszFaktury) => przyczynaKorekty(w.correction_cause) === 'blad_rachunkowy';
+  const mozeZaliczki = wszystkie.some((w) => !zBledem(w)) && wszystkie.some((w) => w.parent_invoice_id || importBezRodzaju(w)) && (await firmaMaZaliczki(client, tenantId, srodowisko));
+  for (const w of mozeZaliczki ? wszystkie : wszystkie.filter(zBledem)) {
+    const r = wynik.faktury.get(w.id);
+    if (!r) {
+      if (!zBledem(w)) {
         // „Nie wiem, co koryguje” to nie „zwykłą fakturę”: korekta zaliczki nie zmienia przychodu (D36).
-        if (w.parent_invoice_id) wynik.set(w.id, { dzien: w.issue_date, zaliczka: 'nieodczytana' });
-        else if (importBezRodzaju(w)) wynik.set(w.id, { dzien: w.issue_date, zaliczka: 'nieznana' });
+        if (w.parent_invoice_id) wynik.dni.set(w.id, { dzien: w.issue_date, zaliczka: 'nieodczytana' });
+        else if (importBezRodzaju(w)) wynik.dni.set(w.id, { dzien: w.issue_date, zaliczka: 'nieznana' });
         continue;
       }
+      if (!zRoku.has(w.id)) continue;
       throw new BrakFakturyPierwotnej(w.id, (numerDokumentu(w) ?? w.ksef_number ?? w.id).trim());
     }
-    wynik.set(w.id, {
-      dzien: kpirSaleEventDate({ saleDate: r.sale_date, issueDate: r.issue_date }),
+    wynik.dni.set(w.id, {
+      dzien: dzienFaktury(r),
       zaliczka: r.invoice_kind === 'advance' ? 'wystawiona' : zaliczkaAlboRozliczenieZImportu(r) ? 'z_importu' : null,
     });
   }
@@ -231,6 +285,11 @@ function niepewnyImport(w: WierszFaktury): NiepewnyImport | null {
   if (prawda(w.import_sumy_nieznane)) return 'sumy';
   return null;
 }
+
+const czyKorekta = (w: WierszFaktury) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta';
+/** Dzień przychodu faktury z samych dat. */
+const dzienFaktury = (w: Pick<WierszFaktury, 'sale_date' | 'issue_date'>) => kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
+const walutaFaktury = (w: WierszFaktury) => (w.currency ?? 'PLN').trim().toUpperCase() || 'PLN';
 
 interface WierszPozycji {
   id: string;
@@ -265,8 +324,10 @@ function zaliczkaAlboRozliczenieZImportu(w: Pick<WierszFaktury, 'invoice_kind' |
  * z pliku i bez powiązań (`normalizeInvoiceKindForInsert`), więc nie wiadomo,
  * czy zaliczka jest już przychodem ani jaka jest pełna kwota zamówienia (D36).
  */
-function bezPowiazania(w: WierszFaktury, pierwotna: Pierwotna | undefined, przeszkoda: RozliczoneZaliczki['przeszkoda']): BezPowiazaniaZaliczki | null {
+function bezPowiazania(w: WierszFaktury, pierwotna: Pierwotna | undefined, przeszkoda: RozliczoneZaliczki['przeszkoda'], wykonana = false): BezPowiazaniaZaliczki | null {
   if (rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta') {
+    // Z-107: bez faktury rozliczającej pełną kwotę zamówienia mają same zaliczki. Dziś baza korekty zaliczki nie przyjmuje (00118).
+    if (pierwotna?.zaliczka === 'wystawiona' && wykonana) return 'korekta_wykonanej';
     if (pierwotna?.zaliczka === 'nieznana') return 'korekta_nieznana';
     if (pierwotna?.zaliczka === 'nieodczytana') return 'korekta_nieodczytana';
     if (pierwotna) return pierwotna.zaliczka === 'z_importu' ? 'korekta' : null;
@@ -340,6 +401,8 @@ export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {
     return { brak: `Brak progu najmu w parametrach na ${rok} r., więc stawki nie ustalimy.` };
   }
   // Po sprawdzeniu liczb: bez nich pliku też nie będzie, więc to brak, a nie zasłonięcie.
+  // Tego zdania nie czyta żadna firma: strona i telefon pomijają braki z `zasloniety` i piszą `zdanieZaslonietych`,
+  // takie samo z biurem i bez biura (Z-131 go nie zmienia). Dlatego jest neutralne i nie wymaga pytania o biuro.
   if (!jawny) return { brak: brakDlaKlienta('ryczalt'), zasloniety: true };
   return { progGr, stawkaNajmuPb, stawkaPonadProgPb };
 }
@@ -396,35 +459,133 @@ function zWierszaFaktury(
   w: WierszFaktury,
   zaliczki: ZaliczkiOkresowe,
   zeStawkami: ReadonlyMap<string, NonNullable<FakturaEwidencji['pozycje']>>,
-  pierwotne: ReadonlyMap<string, Pierwotna>,
+  pierwotne: Pierwotne,
+  okres: OkresFaktury | null,
 ): FakturaEwidencji {
-  const pierwotna = pierwotne.get(w.id);
+  const pierwotna = pierwotne.dni.get(w.id);
   const rozliczenie = zaliczki.rozliczenia.get(w.id);
-  const numer = (numerDokumentu(w) ?? w.ksef_number ?? '').replace(/\s+/g, ' ').trim() || 'faktura bez numeru';
+  // Zaliczka do paragonu jest w raporcie kasy ze swojego miesiąca, więc wpisany dzień jej nie przesuwa.
+  const fp = isReceiptInvoiceColumns(w.fp_paragon, w.fp);
+  const niepelna = zaliczki.nieCalaCena.get(w.id);
+  const wpisany = fp ? null : (zaliczki.wykonanaDnia.get(w.id) ?? niepelna ?? null);
+  // Dnia przed otrzymaniem zaliczki i części ceny baza nie przyjmuje (00279). Gdyby jednak były, brak stoi w dniu wykonania, nie wcześniej
+  // niż dzień samej faktury: tak trafia do roku, który tę zaliczkę czyta, i nie zostaje w zamkniętym miesiącu jej otrzymania.
+  const zlyWpis = wpisany === null ? null : niepelna ? 'nie_cala_cena' : wpisany < (w.sale_date ?? w.issue_date) ? 'zly_dzien' : null;
+  const zDat = kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
   return {
     id: w.id,
-    numer,
+    numer: numerFaktury(w),
     dataWystawienia: w.issue_date,
     dataSprzedazy: w.sale_date,
     rodzaj: rodzajFaktury(w.invoice_kind, w.invoice_type),
     przyczynaKorekty: przyczynaKorekty(w.correction_cause),
     dzienPierwotny: przyczynaKorekty(w.correction_cause) === 'blad_rachunkowy' ? (pierwotna?.dzien ?? null) : null,
     nettoGr: doGroszy(w.net_total),
-    waluta: (w.currency ?? 'PLN').trim().toUpperCase() || 'PLN',
+    waluta: walutaFaktury(w),
     numerKsef: w.ksef_number,
-    fp: isReceiptInvoiceColumns(w.fp_paragon, w.fp),
+    fp,
     niepewnyImport: niepewnyImport(w),
     kontrahent: { ...kontrahentJpk(w.buyer_data), ...nazwaIAdres(w.buyer_data) },
     rozliczoneZaliczkiGr: rozliczenie?.wPrzychodzie.kwotaGr ?? 0,
     zaliczkiPozaPrzychodem: rozliczenie?.pozaPrzychodem ?? null,
     zaliczkaRozliczonaDnia: zaliczki.rozliczonaDnia.get(w.id) ?? null,
+    zaliczkaWykonanaDnia: zlyWpis && wpisany && wpisany < zDat ? zDat : wpisany,
     korektaZaliczki: pierwotna?.zaliczka === 'wystawiona',
-    bezPowiazania: bezPowiazania(w, pierwotna, rozliczenie?.przeszkoda ?? null),
+    bezPowiazania: zlyWpis ?? bezPowiazania(w, pierwotna, rozliczenie?.przeszkoda ?? null, zaliczki.wykonanaDnia.has(pierwotne.faktury.get(w.id)?.id ?? '')),
     pozycje: zeStawkami.get(w.id) ?? null,
+    okres,
   };
 }
 
-export type FakturyRoku = { ok: true; faktury: FakturaEwidencji[]; kursy: Map<string, KursPrzychodu> } | { ok: false; komunikat: string };
+const numerFaktury = (w: WierszFaktury) => (numerDokumentu(w) ?? w.ksef_number ?? '').replace(/\s+/g, ' ').trim() || 'faktura bez numeru';
+
+/**
+ * Faktury wystawione poza rokiem, których okres może się w nim kończyć, czyli okno
+ * z `miesiaceMozliwe`: z roku poprzedniego, ze sprzedażą w tym roku i ze stycznia
+ * następnego (odpowiedzi spoza okna nie ma, `pozaOknem`). Są wśród nich też ich korekty. Zostają faktury z tego środowiska KSeF i bez
+ * środowiska: o tych drugich decyduje wołający.
+ */
+async function fakturyZBrzegowRoku(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, rok: number, znane: ReadonlySet<string>): Promise<WierszFaktury[]> {
+  const zakres = zakresFaktur(rok);
+  const wynik = new Map<string, WierszFaktury>();
+  const czytaj = async (warunek: (q: ZapytanieFaktur) => ZapytanieFaktur) => {
+    const wiersze = await readCompletePagesByKey<WierszFaktury>('ewidencja: faktury z brzegów roku', async ({ afterId, limit, count, head }) => {
+      let q = warunek(
+        przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined), tenantId) as unknown as ZapytanieFaktur,
+      );
+      if (afterId !== null) q = q.gt('id', afterId);
+      const w = await q.order('id', { ascending: true }).limit(limit);
+      return { data: w.data as WierszFaktury[] | null, count: w.count, error: w.error };
+    });
+    for (const w of wiersze) if (!znane.has(w.id) && (!w.ksef_environment || w.ksef_environment === srodowisko)) wynik.set(w.id, w);
+  };
+
+  // Wystawione w roku, później ze sprzedażą z roku i późne błędy rachunkowe czyta główne zapytanie (`czytajFakturyRoku`).
+  await czytaj((q) => q.lt('issue_date', zakres.sprzedazOd).or(`issue_date.gte.${zakres.wystawioneOd},sale_date.gte.${zakres.sprzedazOd}`));
+  if (todayInWarsaw() > zakres.sprzedazDo) await czytaj((q) => q.gt('issue_date', zakres.sprzedazDo).or(`issue_date.lte.${zakres.wystawioneDo}`));
+  // Faktura sprzed zakresu (sprzedaż po latach): razem z nią wszystko, co wystawiono po niej, bo mogą to być jej korekty (`korektaRoku`).
+  const najstarsza = [...wynik.values()].reduce((min, w) => (w.issue_date < min ? w.issue_date : min), zakres.wystawioneOd);
+  if (najstarsza < zakres.wystawioneOd) await czytaj((q) => q.lt('issue_date', zakres.wystawioneOd).or(`issue_date.gte.${najstarsza}`));
+  return [...wynik.values()];
+}
+
+/** Własny, wąski typ zapytania: łańcuch typów supabase-js przekazywany przez funkcję przepełnia pamięć `tsc`. */
+interface ZapytanieFaktur extends PromiseLike<{ data: unknown[] | null; count: number | null; error: { message: string } | null }> {
+  lt(kolumna: string, wartosc: string): ZapytanieFaktur;
+  gt(kolumna: string, wartosc: string): ZapytanieFaktur;
+  or(warunki: string): ZapytanieFaktur;
+  order(kolumna: string, opcje: { ascending: boolean }): ZapytanieFaktur;
+  limit(ile: number): ZapytanieFaktur;
+}
+
+function okresZPliku(w: WierszFaktury): DokumentOkresu['okresZPliku'] {
+  const o = w.import_okres as { from?: unknown; to?: unknown } | null | undefined;
+  return o && typeof o === 'object' && typeof o.from === 'string' && typeof o.to === 'string' ? { od: o.from, do: o.to } : null;
+}
+
+/** Moduł liczy od 2026 r. (00166). */
+const PIERWSZY_ROK = 2026;
+
+/**
+ * Czy faktura ma pozycję ze stawką najmu (do progu albo ponad nim) przy najmie włączonym w ustawieniach.
+ * Liczą się ustawienia z miesiąca faktury i z sąsiednich: czynsz za styczeń z fakturą z grudnia ma pytanie także wtedy,
+ * gdy najem albo pierwsze ustawienia zaczynają się 1 stycznia, a czynsz z dołu, gdy najem właśnie się skończył.
+ */
+function maNajem(w: WierszFaktury, wersje: readonly WersjaProfilu[], pozycje: FakturaEwidencji['pozycje'] | undefined): boolean {
+  const dni = miesiaceMozliwe({ dataWystawienia: w.issue_date, dataSprzedazy: w.sale_date }, 'szablon').flatMap((m) => Object.values(monthRange(m)));
+  const zNajmem = new Set(dni.map((d) => wersjaNa(wersje, d)).filter((v): v is WersjaProfilu => v?.najem === true));
+  if (zNajmem.size === 0) return false;
+  // Czynsz ze stycznia za grudzień: parametrów nowego roku może jeszcze nie być, więc stawki z ostatniego roku, który je ma,
+  // a przy fakturze sprzed pierwszego roku modułu z tego pierwszego.
+  const lata = Array.from({ length: Math.max(1, Number(w.issue_date.slice(0, 4)) - PIERWSZY_ROK + 1) }, (_, i) => PIERWSZY_ROK + i).reverse();
+  const liczby = lata.map((rok) => parametryRoku(rok)?.ryczalt.liczby).find((l) => l != null && l.stawka8_5.wartosc !== null);
+  const stawki = [liczby?.stawka8_5.wartosc, liczby?.stawkaPonadProg8_5.wartosc].filter((x): x is number => typeof x === 'number');
+  return [...zNajmem].some((v) => (pozycje ?? [{ stawkaRyczaltu: null }]).some((p) => stawki.includes(stawkaRyczaltuPozycji(p.stawkaRyczaltu, v) ?? -1)));
+}
+
+/** Czy okres faktury z brzegu może wypaść w czytanym roku: inaczej do tego roku nie należy. */
+const wRokuOkresu = (o: OkresFaktury | undefined, rok: number): boolean => !!o && (o.stan === 'dzien' ? [o.dzien] : o.miesiace).some((x) => x.startsWith(String(rok)));
+
+/** Bez czekających zaliczek pola nie ma, więc wynik księgi jest wtedy taki jak przed Z-107. */
+type ZaliczkiZPoprzednichLat = { czekajaceZPoprzednichLat?: PominietaFaktura[] };
+
+export type FakturyRoku = { ok: true; faktury: FakturaEwidencji[]; kursy: Map<string, KursPrzychodu>; pytania: Pytanie[] } & ZaliczkiZPoprzednichLat | { ok: false; komunikat: string };
+
+/**
+ * Zaliczki przyjęte w KSeF przed początkiem roku (Z-107): z dniem wykonania w tym roku są jego przychodem, a te, które dalej
+ * czekają, wymienia zdanie w „Ten miesiąc” i przy pliku JPK.
+ */
+async function zaliczkiSprzedRoku(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, od: string): Promise<WierszFaktury[]> {
+  return readCompletePagesByKey<WierszFaktury>('ewidencja: zaliczki z poprzednich lat', async ({ afterId, limit, count, head }) => {
+    let q = przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined), tenantId)
+      .eq('ksef_environment', srodowisko)
+      .eq('invoice_kind', 'advance')
+      .lt('issue_date', od);
+    if (afterId !== null) q = q.gt('id', afterId);
+    const w = await q.order('id', { ascending: true }).limit(limit);
+    return { data: w.data as WierszFaktury[] | null, count: w.count, error: w.error };
+  });
+}
 
 /**
  * Faktury sprzedaży roku z kursami NBP: wspólny odczyt ewidencji przychodów
@@ -462,12 +623,7 @@ export async function czytajFakturyRoku(
 
   try {
     const wiersze = await readCompletePagesByKey<WierszFaktury>('ewidencja: faktury', async ({ afterId, limit, count, head }) => {
-      let q = client
-        .from('invoices')
-        .select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined)
-        .eq('tenant_id', tenantId)
-        .eq('direction', 'outgoing')
-        .eq('ksef_status', 'accepted')
+      let q = przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined), tenantId)
         .eq('ksef_environment', srodowisko)
         .gte('issue_date', od)
         // D35: korekta z błędu rachunkowego wystawiona później należy do okresu pierwotnego.
@@ -476,13 +632,78 @@ export async function czytajFakturyRoku(
       const wynik = await q.order('id', { ascending: true }).limit(limit);
       return { data: wynik.data as WierszFaktury[] | null, count: wynik.count, error: wynik.error };
     });
-    const [zaliczki, zeStawkami, pierwotne] = await Promise.all([
-      zaliczkiOkresowe(client, tenantId, srodowisko, wiersze),
-      pozycjeZeStawkami(client, wiersze.map((w) => w.id)),
-      dniPierwotne(client, tenantId, srodowisko, wiersze),
+    const [{ odpowiedzi, wzory, noclegi }, wersje] = await Promise.all([
+      czytajPodstawyOkresu(client, tenantId),
+      opcje.wersje ?? czytajWersjeProfilu(client, tenantId),
     ]);
-    const faktury = wiersze.map((w) => zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne));
-    return { ok: true, faktury, kursy: await kursy(faktury, rok, opcje.kurs ?? nbpRateForCost) };
+    const [wpisaneDni, stareZaliczki] = await Promise.all([czytajDniWykonania(client, tenantId), zaliczkiSprzedRoku(client, tenantId, srodowisko, od)]);
+    // Zaliczka i rozliczenie to nie usługa za okres, więc wśród faktur dołączonych z brzegów roku ich nie ma (`okresyFaktur`).
+    const zaliczki = await zaliczkiOkresowe(client, tenantId, srodowisko, [...wiersze, ...stareZaliczki], wpisaneDni);
+    const wykonaneWRoku = stareZaliczki.filter((w) => (zaliczki.wykonanaDnia.get(w.id) ?? zaliczki.nieCalaCena.get(w.id))?.startsWith(String(rok)));
+    const zBrzegow = await fakturyZBrzegowRoku(client, tenantId, srodowisko, rok, new Set(wiersze.map((w) => w.id)));
+    const pierwotne = await dniPierwotne(client, tenantId, srodowisko, wiersze, zBrzegow);
+    const korektyBezFaktury = [...wiersze, ...zBrzegow].filter((w) => czyKorekta(w) && !pierwotne.faktury.has(w.id));
+    const zPliku = await fakturyZPlikuKorekty(client, tenantId, srodowisko, korektyBezFaktury, [...wiersze, ...zBrzegow]);
+    const poprawiane = new Map([...pierwotne.faktury, ...zPliku]);
+    // Korekta zaliczki i rozliczenia ma własne zasady (D36), a błąd rachunkowy bez faktury pierwotnej kończy odczyt wcześniej.
+    const bezFaktury = new Set(korektyBezFaktury.flatMap((w) => (zPliku.has(w.id) || pierwotne.dni.has(w.id) || bezPowiazania(w, undefined, null) ? [] : [w.id])));
+    const poId = new Map([...poprawiane.values(), ...zBrzegow, ...wiersze].map((w) => [w.id, w]));
+    const wszystkie = [...poId.values()];
+    const zeStawkami = await pozycjeZeStawkami(client, [...new Set([...wszystkie, ...wykonaneWRoku].map((w) => w.id))]);
+    const { okresy, pytania } = await okresyFaktur(
+      tenantId,
+      // Rok i jego brzegi (`fakturyZBrzegowRoku`); faktur z przyszłą datą wystawienia nie ma, więc koniec zakresu jest zawsze spełniony.
+      { rok, przeczytane: zakresFaktur(rok), uslugiZaOkres: bezFaktury.size > 0 && (await firmaMaUslugiZaOkres(client, tenantId, { odpowiedzi, wzory }, wersje)), noclegi },
+      wszystkie.map((w) => ({
+        id: w.id,
+        numer: numerFaktury(w),
+        dataWystawienia: w.issue_date,
+        dataSprzedazy: w.sale_date,
+        // Import z niepewną datą albo sumą też ma pytanie: okres mówi, w którym miesiącu stoi brak z `niepewnyImport`.
+        rodzaj:
+          isReceiptInvoiceColumns(w.fp_paragon, w.fp) || zaliczkaAlboRozliczenieZImportu(w)
+            ? null
+            : bezFaktury.has(w.id) ? 'korekta' : rodzajFaktury(w.invoice_kind, w.invoice_type) === 'zwykla' ? 'faktura' : null,
+        najem: maNajem(w, wersje, zeStawkami.get(w.id)),
+        szablon: w.recurring_invoice_id ?? null,
+        okresCykliczny: w.recurring_period ?? null,
+        okresZPliku: okresZPliku(w),
+      })),
+      [...poprawiane].map(([id, pierwotna]) => {
+        const k = poId.get(id) as WierszFaktury;
+        return { id, dataWystawienia: k.issue_date, bladRachunkowy: przyczynaKorekty(k.correction_cause) === 'blad_rachunkowy', pierwotna: pierwotna.id };
+      }),
+      odpowiedzi,
+      wzory,
+    );
+    // Z-132: rozliczenie wystawione przed wykonaniem i jego zaliczki mają brak, a nie przychód; paragon jest w raporcie kasy.
+    for (const w of wszystkie) {
+      if (isReceiptInvoiceColumns(w.fp_paragon, w.fp)) continue;
+      const rozliczenie = rodzajFaktury(w.invoice_kind, w.invoice_type) === 'rozliczenie' || zaliczkaAlboRozliczenieZImportu(w) === 'rozliczenie';
+      const okres = rozliczenie ? rozliczeniePrzedWykonaniem(numerFaktury(w), w) : zaliczkaPrzedWykonaniem(zaliczki.przedWykonaniem.get(w.id), w);
+      if (okres) okresy.set(w.id, okres);
+    }
+    // Korekta idzie za rozliczeniem, jak za zwykłą fakturą; korekta zaliczki przychodu nie zmienia w żadnym miesiącu.
+    for (const [id, pierwotna] of poprawiane) {
+      const rozliczenie = okresy.get(pierwotna.id);
+      const k = poId.get(id);
+      if (!k || rozliczenie?.stan !== 'przed_wykonaniem' || rozliczenie.dokument !== 'rozliczenie') continue;
+      const okres = okresKorekty({ dataWystawienia: k.issue_date, bladRachunkowy: przyczynaKorekty(k.correction_cause) === 'blad_rachunkowy' }, rozliczenie);
+      if (okres?.stan === 'przed_wykonaniem') okresy.set(id, { ...okres, dokument: 'korekta' });
+    }
+    const dolaczone = zBrzegow.filter((w) => wRokuOkresu(okresy.get(w.id), rok));
+    if (dolaczone.some((w) => !w.ksef_environment)) return { ok: false, komunikat: KOMUNIKAT_SRODOWISKO };
+    const doFaktury = (w: WierszFaktury) => zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne, okresy.get(w.id) ?? null);
+    // Zbiory się nie nakładają (wystawione od początku roku albo przed nim), a klucz po `id` pilnuje, żeby tak zostało.
+    const bezPowtorzen = (lista: WierszFaktury[]) => [...new Map(lista.map((w) => [w.id, w])).values()];
+    const faktury = bezPowtorzen([...wiersze, ...dolaczone, ...wykonaneWRoku]).map(doFaktury);
+    // Zaliczka z grudnia z fakturą ze stycznia (art. 106i ust. 2 ustawy o VAT) jest w `wiersze`, ale jej dzień należy do poprzedniego roku.
+    const czekajaceZPoprzednichLat = bezPowtorzen([...stareZaliczki, ...wiersze])
+      .map(doFaktury)
+      .filter((f) => zaliczkaCzeka(f) && dzienPrzychodu(f) < od)
+      .map((f) => ({ numer: f.numer, dzien: dzienPrzychodu(f), powod: POWOD_ZALICZKA_CZEKA }))
+      .sort((a, b) => a.dzien.localeCompare(b.dzien) || a.numer.localeCompare(b.numer, 'pl'));
+    return { ok: true, faktury, kursy: await kursy(faktury, rok, opcje.kurs ?? nbpRateForCost), pytania, ...(czekajaceZPoprzednichLat.length > 0 ? { czekajaceZPoprzednichLat } : {}) };
   } catch (e) {
     console.error('[ewidencja] odczyt', e instanceof Error ? e.message : e);
     if (e instanceof BrakFakturyPierwotnej) return { ok: false, komunikat: komunikatBrakuPierwotnej(e.numerKorekty) };
@@ -505,9 +726,13 @@ export async function czytajEwidencje(
     ]);
     return {
       ok: true,
-      ewidencja: zbudujEwidencje({ rok, faktury: faktury.faktury, wpisy, wersje, kursy: faktury.kursy, najem: progNajmuZParametrow(rok, opcje.kwotyDlaBiura === true || opcje.doPliku === true) }),
+      ewidencja: {
+        ...zbudujEwidencje({ rok, faktury: faktury.faktury, wpisy, wersje, kursy: faktury.kursy, najem: progNajmuZParametrow(rok, opcje.kwotyDlaBiura === true || opcje.doPliku === true) }),
+        ...(faktury.czekajaceZPoprzednichLat ? { czekajaceZPoprzednichLat: faktury.czekajaceZPoprzednichLat } : {}),
+      },
       wpisy,
       wersje,
+      pytania: faktury.pytania,
     };
   } catch (e) {
     console.error('[ewidencja] odczyt', e instanceof Error ? e.message : e);

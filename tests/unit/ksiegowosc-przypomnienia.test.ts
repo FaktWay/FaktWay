@@ -135,13 +135,16 @@ describe('o czym przypominać', () => {
     expect(niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje, profil: PROFIL })).toEqual([{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
   });
 
-  it('Z-071: brak składek z silnika liczy się tylko w miesiącu bez pozycji; pozycje mają pierwszeństwo', () => {
+  it('Z-071, Z-113: o składkach społecznych po uldze mówi silnik, w miesiącu bez pozycji i z brakiem przy pozycji; policzone 0 zł milczy', () => {
     const w = { grupy: ['zus'] as const, rozliczenia: [], profil: { ...PROFIL, zusEtap: 'ulga_na_start' as const, zusOd: '2026-01-01' } };
     const zdrowotna = { rodzaj: 'zdrowotna', kwotaGr: null };
     expect(niezaplacone({ ...w, pozycje: null, brakSkladekSpolecznych: true })).toEqual([{ rodzaj: 'zus_spoleczne', kwotaGr: null }, zdrowotna]);
     expect(niezaplacone({ ...w, pozycje: null, brakSkladekSpolecznych: false })).toEqual([zdrowotna]);
     const pozycje = [szkic('zus_spoleczne', 0), szkic('zdrowotna', 49_835)];
     expect(niezaplacone({ ...w, pozycje, brakSkladekSpolecznych: true })).toEqual([{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
+    // Sekcja ZUS bez podpisu: brak przy pozycji nie znaczy, że składki są należne.
+    const zBrakiem: PozycjaZeSkrotem[] = [{ ok: false, rodzaj: 'zus_spoleczne', termin: null, brak: 'Sekcja czeka na podpis.' }, szkic('zdrowotna', 49_835)];
+    expect(niezaplacone({ ...w, pozycje: zBrakiem, brakSkladekSpolecznych: false })).toEqual([{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
   });
 });
 
@@ -342,11 +345,37 @@ describe('FZ-030: brak w bieżących danych po zatwierdzeniu', () => {
       rozliczenia: [wersja('zus_spoleczne', 0)],
       pozycje: [brak('zus_spoleczne'), szkic('zdrowotna', 49_835)],
       profil: { ...PROFIL, zusEtap: 'ulga_na_start', zusOd: '2026-01-01' },
+      brakSkladekSpolecznych: true,
     });
     expect(wynik).toEqual([{ rodzaj: 'zus_spoleczne', kwotaGr: null }, { rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
   });
 
   it('VAT 0 zł zatwierdzony, a VAT w szkicu to brak: przypomnienie o VAT bez kwoty (stanu JPK_V7M przy braku nie sprawdzamy)', () => {
     expect(niezaplacone({ grupy: ['vat'], rozliczenia: [wersja('vat', 0)], pozycje: [brak('vat')], profil: PROFIL })).toEqual([{ rodzaj: 'vat', kwotaGr: null }]);
+  });
+});
+
+describe('Z-112: zdania w miesiącu, który prowadzi biuro', () => {
+  const termin = terminDla({ rodzaj: 'zus', rok: 2026, miesiac: 11 })!;
+  const tresc = (pozycje: Parameters<typeof trescTerminu>[0]['pozycje']) => trescTerminu({ miesiac: '2026-11', termin, dni: 1, pozycje }).tresc;
+  /** Listy form z NZ-TRESC-01 i NZ-TRESC-04 (tests/filtr/niezmienniki/braki.test.ts). */
+  const ROZKAZ = /(?<!\p{L})(?:zapłać\p{L}*|musisz|należy|sprawdź|podaj|wpisz|zapytaj|skontaktuj|pamiętaj|oznacz|zaznacz)(?!\p{L})/iu;
+
+  it('kwotę podaje biuro: osobne zdanie obok zdania o zapłacie, także dla pozycji po oznaczonej zapłacie', () => {
+    const t = tresc([{ rodzaj: 'zdrowotna', kwotaGr: null }, { rodzaj: 'ryczalt', kwotaGr: null, zdanie: 'biuro' }, { rodzaj: 'vat', kwotaGr: null, poZaplacie: true, zdanie: 'biuro' }]);
+    expect(t).toBe('Jutro, 21.12.2026, mija termin za listopad 2026. Bez oznaczonej zapłaty: składka zdrowotna. Kwotę podaje biuro: ryczałt, VAT.');
+  });
+
+  it('nie wiadomo, czy miesiąc prowadzi biuro: sam termin, bez kwoty z modułu i bez słów o zapłacie', () => {
+    const pozycje = niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje: [szkic('zus_spoleczne', 192_676), szkic('zdrowotna', 83_058)], profil: PROFIL, biuro: 'nieznane' });
+    expect(tresc(pozycje)).toBe('Jutro, 21.12.2026, mija termin za listopad 2026. Rozliczenia z tym terminem: składki społeczne, składka zdrowotna.');
+  });
+
+  it('NZ-TRESC-04: bez trybu rozkazującego i długich myślników', () => {
+    for (const zdanie of ['biuro', 'sam-termin'] as const) {
+      const t = tresc([{ rodzaj: 'pit', kwotaGr: null, zdanie }]);
+      expect(t).not.toMatch(ROZKAZ);
+      expect(t).not.toMatch(/[—–]/);
+    }
   });
 });

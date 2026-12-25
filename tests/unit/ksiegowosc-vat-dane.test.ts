@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Wysylka } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
 
@@ -24,6 +24,16 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@sentry/nextjs', () => mocks.sentry);
+const biuro = vi.hoisted(() => ({ tabele: {} as Record<string, Record<string, unknown>[]>, blad: false }));
+vi.mock('@/lib/supabase/admin', async () => {
+  const { memoryClient } = await import('./helpers/baza-w-pamieci');
+  return {
+    createAdminClient: () => {
+      if (biuro.blad) throw new Error('baza nie odpowiada');
+      return memoryClient(biuro.tabele);
+    },
+  };
+});
 vi.mock('@/lib/exports/data-fetcher', async (orig) => ({
   ...(await orig<typeof import('@/lib/exports/data-fetcher')>()),
   fetchInvoicesForExport: async () => {
@@ -61,8 +71,14 @@ vi.mock('@/lib/ksiegowosc/wpisy-reczne', async (orig) => ({
 const sentry = mocks.sentry;
 const { czytajVat, nadwyzkaZAdresu } = await import('@/lib/ksiegowosc/vat-dane');
 
+const bezKosztow: Record<string, unknown> = {};
+for (const m of ['select', 'eq', 'is', 'or', 'order']) bezKosztow[m] = () => bezKosztow;
+bezKosztow.limit = async () => ({ data: [], count: 0, error: null });
+
 const client = {
   from: (tabela: string) => {
+    // Z-101: firma zwolniona pyta jeszcze o zakupy z zagranicy; tu ich nie ma.
+    if (tabela === 'expenses' || tabela === 'zakupy_z_zagranicy') return bezKosztow;
     if (tabela !== 'tax_settlements') throw new Error(tabela);
     const l: Record<string, unknown> = {};
     for (const m of ['select', 'eq', 'in']) {
@@ -125,6 +141,46 @@ describe('nadwyżka z poprzedniej deklaracji (P_39)', () => {
     // Najwyższa wersja rozliczeń VAT tej firmy za wrzesień i październik, jednym zapytaniem.
     // F11-A6 (11.11): także czas zatwierdzenia, bo z dwóch zatwierdzeń wygrywa nowsze.
     expect(mocks.filtry).toEqual(['select:okres, wersja, migawka, zatwierdzone_o', 'eq:tenant_id,t1', 'eq:rodzaj,vat', 'in:okres,2026-09-01,2026-10-01', 'order:wersja']);
+  });
+
+  describe('Z-132: wrzesień rozliczyło biuro, które potem odeszło', () => {
+    const wierszBiura = (zmiany: object = {}) => ({ tenant_id: 't1', miesiac: '2026-09-01', zatwierdzono_o: '2026-10-10T10:00:00Z', kwoty_wyslano_o: null, dokumenty_komplet_o: null, ...zmiany });
+    const ustaw = (biuro_miesiace: object[], flaga = true) =>
+      void (biuro.tabele = { global_feature_flags: [{ flag: 'biuroEnabled', enabled: flaga }], biuro_klienci: [], biuro_miesiace: biuro_miesiace as Record<string, unknown>[] });
+    beforeEach(() => void (mocks.rozliczenia = [wrzesien(120_000)]));
+    afterEach(() => void Object.assign(biuro, { tabele: {}, blad: false }));
+
+    it('październik nie bierze nadwyżki z ukrytej wersji klienta, tylko o nią pyta; wpisana kwota działa', async () => {
+      ustaw([wierszBiura()]);
+      expect(await czytajVat(client, 't1', '2026-10', null)).toMatchObject({ ok: true, nadwyzka: null, wynik: null });
+      expect(await czytajVat(client, 't1', '2026-10', 0)).toMatchObject({ nadwyzka: { zl: 0, zrodlo: 'klient' }, wynik: { ok: true } });
+      mocks.rozliczenia = [wrzesien(120_000), pazdziernik(50_000)];
+      expect(await czytajVat(client, 't1', '2026-10', null)).toMatchObject({ nadwyzka: { zl: 500, zrodlo: 'ten_miesiac' } });
+    });
+
+    it('sam komplet dokumentów, inny miesiąc, inna firma i wyłączony panel biura: nadwyżka jak dotąd', async () => {
+      for (const [wiersze, flaga] of [
+        [[wierszBiura({ zatwierdzono_o: null, dokumenty_komplet_o: '2026-10-10T10:00:00Z' })], true],
+        [[wierszBiura({ miesiac: '2026-08-01' }), wierszBiura({ tenant_id: 't2' })], true],
+        [[wierszBiura()], false],
+      ] as const) {
+        ustaw([...wiersze], flaga);
+        expect(await czytajVat(client, 't1', '2026-10', null)).toMatchObject({ nadwyzka: { zl: 1200, zrodlo: 'zatwierdzone' } });
+      }
+    });
+
+    it('nie wiadomo, czy wrzesień rozliczyło biuro: błąd odczytu, a nie dawna nadwyżka', async () => {
+      const { BLAD_ODCZYTU_VAT } = await import('@/lib/ksiegowosc/vat-dane');
+      const flagi = await import('@/lib/feature-flags/global-flags');
+      vi.spyOn(flagi, 'getGlobalFlagForExecution').mockResolvedValue(true);
+      try {
+        biuro.blad = true;
+        expect(await czytajVat(client, 't1', '2026-10', null)).toEqual({ ok: false, komunikat: BLAD_ODCZYTU_VAT });
+        expect(sentry.captureException).toHaveBeenCalled();
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
   });
 
   it('wpis klienta wygrywa z zatwierdzonym rozliczeniem, a deklaracja przyjęta przez MF z obydwoma', async () => {

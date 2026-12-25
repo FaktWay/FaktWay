@@ -1,19 +1,20 @@
 /**
- * Lista kontrolna miesiąca klienta (Z-029): osiem wierszy, każdy ze stanem
- * i zdaniem z liczbami. Funkcja czysta na danych z `miesiac-klienta-dane.ts`.
+ * Lista kontrolna miesiąca klienta (Z-029, Z-037): dziewięć wierszy, każdy ze
+ * stanem i zdaniem z liczbami. Funkcja czysta na danych z `miesiac-klienta-dane.ts`.
  *
  * „brak” to brak danych albo błąd odczytu, nigdy zero ani „ok”.
  */
 
-import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import { powodyBrakow } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { kosztyDoOpisania, PROGI } from '@/lib/biuro/wyjatki';
+import { powodPonowienia, skladkiMiesiaca, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
 import { shiftMonth } from '@/lib/expenses/month';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { formatTimestampDatePl } from '@/lib/format/iso-date';
 import { countLabel, plural, type PluralForms } from '@/lib/i18n/plural';
 
-export type IdWiersza = 'dokumenty' | 'pytania' | 'sprzedaz' | 'koszty' | 'bank' | 'zmiana' | 'wyliczenie' | 'zatwierdzenie';
+export type IdWiersza = 'dokumenty' | 'pytania' | 'sprzedaz' | 'koszty' | 'bank' | 'zmiana' | 'kontrola_jpk' | 'wyliczenie' | 'zatwierdzenie';
 export type StanWiersza = 'ok' | 'uwaga' | 'brak';
 
 export interface WierszListy {
@@ -38,6 +39,7 @@ const WIERSZE: readonly [IdWiersza, string, (d: DaneKlienta) => Ocena][] = [
   ['koszty', 'Koszty', koszty],
   ['bank', 'Bank', bank],
   ['zmiana', 'Co się zmieniło', (d) => zNieprzyjetymi(d, zmiana(d))],
+  ['kontrola_jpk', 'Z Twoim programem', kontrolaJpk],
   ['wyliczenie', 'Wyliczenie', wyliczenie],
   ['zatwierdzenie', 'Zatwierdzenie', zatwierdzenie],
 ];
@@ -154,18 +156,49 @@ function porownanie(teraz: number, przedtem: number): string {
 
 const duzaZmiana = (teraz: number, przedtem: number) => Math.abs(teraz - przedtem) * 100 > Math.abs(przedtem) * PROGI.duzaZmianaProc;
 
+/** Dzień chwili z bazy w Polsce, np. „2 grudnia 2026”. */
+const dzienSlownie = (chwila: string) =>
+  new Intl.DateTimeFormat('pl-PL', { timeZone: 'Europe/Warsaw', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(chwila));
+
+/** Ostatnia zapisana kontrola pliku JPK_V7M. Nie blokuje zatwierdzenia miesiąca (`przeszkody` jej nie czytają). */
+function kontrolaJpk(d: DaneKlienta): Ocena {
+  if (!d.kontrolaJpk.ok) return ['brak', d.kontrolaJpk.komunikat];
+  if (d.kontrolaJpk.dane === null) return ['brak', 'Pliku JPK_V7M za ten miesiąc nikt jeszcze nie sprawdzał.'];
+  const { wynik: w, doszlo } = d.kontrolaJpk.dane;
+  const kiedy = `sprawdzono ${dzienSlownie(w.kiedy)}`;
+  const zgodne = w.tryb === 'ocena' ? `${w.zgodnych} z ${w.faktur} zgodne` : `W pliku z tą samą kwotą: ${w.zgodnych} z ${w.faktur}`;
+  const zdania = [`${w.faktur === 0 ? 'Nie było faktur z KSeF do porównania' : zgodne}, ${kiedy}.`];
+  const szczegoly = ([['błędy', w.bledow], ['niezgodne kwoty', w.niezgodnych_kwot], ['do sprawdzenia', w.do_sprawdzenia], ['wiersze pliku do sprawdzenia', w.wierszy_do_sprawdzenia], ['informacje', w.informacji]] as const)
+    .flatMap(([co, ile]) => (ile > 0 ? [`${co}: ${ile}`] : []))
+    .join(', ');
+  if (szczegoly) zdania.push(`${szczegoly[0]!.toUpperCase()}${szczegoly.slice(1)}.`);
+  // Spółkę i działalność sprawdza inna reguła i inaczej liczy faktury miesiąca, więc `doszlo` też nic by nie znaczyło.
+  const innaRegula = (d.rodzaj === 'spolka') !== (w.tryb === 'ocena');
+  if (innaRegula) zdania.push('Od tej kontroli zmienił się rodzaj klienta, wgraj plik jeszcze raz.');
+  else if (doszlo === null) zdania.push('Nie udało się sprawdzić, czy po kontroli doszły faktury.');
+  else if (doszlo > 0) zdania.push(`Po kontroli ${plural(doszlo, ['doszła', 'doszły', 'doszło'])} ${countLabel(doszlo, FAKTURY)}, wgraj plik jeszcze raz.`);
+  else if (doszlo < 0) zdania.push('Po kontroli zmieniła się lista faktur tego miesiąca, wgraj plik jeszcze raz.');
+  // Każda faktura musi być zgodna albo, w ocenie spółki, mieć samą informację. Zerowe liczby różnic to za mało.
+  const bezRoznic = w.faktur > 0 && w.zgodnych + (w.tryb === 'ocena' ? w.informacji : 0) === w.faktur && w.wierszy_do_sprawdzenia === 0;
+  return [bezRoznic && doszlo === 0 && !innaRegula ? 'ok' : 'uwaga', zdania.join(' ')];
+}
+
 function wyliczenie(d: DaneKlienta): Ocena {
   if (!d.wyliczenie.ok) return ['brak', d.wyliczenie.komunikat];
   if (d.wyliczenie.dane === null) return ['brak', 'Składek właściciela nie liczymy dla spółki.'];
-  const skladki = kwotyKlienta(d.wyliczenie.dane).filter((p) => p.stan !== 'liczy_program');
-  const braki = skladki.flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
-  const policzone = skladki.length - braki.length;
-  if (braki.length === 0) return ['ok', `Policzone składki: ${policzone} z ${skladki.length}.`];
-  return [policzone > 0 ? 'uwaga' : 'brak', `Policzone składki: ${policzone} z ${skladki.length}. ${[...new Set(braki)].join(' ')}`];
+  const skladki = skladkiMiesiaca(d);
+  const policzone = skladki.filter((p) => p.stan === 'kwota').length;
+  const zBiura = skladkiZBiurem(d).filter((s) => s.biuro !== null).length;
+  const ile = `Policzone składki: ${policzone} z ${skladki.length}${zBiura > 0 ? `, w tym ${zBiura} z programu biura` : ''}.`;
+  if (policzone === skladki.length) return ['ok', ile];
+  return [policzone > 0 ? 'uwaga' : 'brak', `${ile} ${powodyBrakow(skladki).join(' ')}`];
 }
 
 function zatwierdzenie(d: DaneKlienta): Ocena {
   if (!d.zapis.ok) return ['brak', d.zapis.komunikat];
   const kiedy = d.zapis.dane?.zatwierdzono_o;
-  return kiedy ? ['ok', `Miesiąc zatwierdzony ${formatTimestampDatePl(kiedy)}.`] : ['uwaga', 'Miesiąc nie jest jeszcze zatwierdzony.'];
+  if (!kiedy) return ['uwaga', 'Miesiąc nie jest jeszcze zatwierdzony.'];
+  if (!d.zatwierdzone.ok) return ['brak', d.zatwierdzone.komunikat];
+  const powod = powodPonowienia(d);
+  return [powod === null ? 'ok' : 'uwaga', `Miesiąc zatwierdzony ${formatTimestampDatePl(kiedy)}.${powod === null ? '' : ` ${powod}`}`];
 }

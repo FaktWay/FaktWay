@@ -149,7 +149,7 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
       const { data: updated, error } = await createAdminClient().from('upo_receipts')
         // Z-010: licznik rośnie najwyżej o jeden na zlecenie (ponowienia zadania
         // niosą to samo `attemptsBefore`); wpis zamyka tylko błąd z listy trwałych.
-        .update({ status: 'failed', ...failedUpoAttempt({ current: receipt.download_attempts,
+        .update({ status: 'failed', last_attempt_at: new Date().toISOString(), ...failedUpoAttempt({ current: receipt.download_attempts,
           attemptsBefore: data.attemptsBefore, attempt: ctx.attempt, error: downloadResult.error, errorCode: downloadResult.errorCode }) })
         .eq('id', upoRecord.id).eq('tenant_id', tenantId)
         .eq('invoice_id', invoiceId).eq('ksef_number', ksefNumber)
@@ -176,7 +176,7 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
     if (attempts === receipt.download_attempts && !exhausted) return;
     const { error } = await createAdminClient().from('upo_receipts')
       // Kod po limicie znika, gdy zapis się uda (`finalize-upo-record`).
-      .update({ download_attempts: attempts,
+      .update({ download_attempts: attempts, last_attempt_at: new Date().toISOString(),
         ...(exhausted ? { last_error: `${UPO_RETRY_EXHAUSTED}: KSeF oddał UPO, ale zapis pliku się nie udał` } : {}) })
       .eq('id', upoRecord.id).eq('tenant_id', tenantId)
       .eq('invoice_id', invoiceId).eq('ksef_number', ksefNumber)

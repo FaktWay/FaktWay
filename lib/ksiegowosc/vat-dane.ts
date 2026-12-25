@@ -13,17 +13,21 @@
  * a bez niego P_39 z zatwierdzonego rozliczenia VAT tego miesiąca (kwota
  * wpisana przy zatwierdzeniu). Poprzedni miesiąc ma pierwszeństwo przed
  * migawką tego: jego korekta zmienia P_39, więc ten miesiąc dostaje nową
- * wersję. Bez żadnej z nich kwot nie ma (fail-closed): zgadnięte 0 zł
+ * wersję. Gdy poprzedni miesiąc rozliczyło biuro, które potem odeszło (Z-132),
+ * jego deklaracja mogła mieć inne P_62 niż dawna wersja klienta, więc ta wersja
+ * się nie liczy. Bez żadnej z nich kwot nie ma (fail-closed): zgadnięte 0 zł
  * zawyżyłoby VAT do wpłaty.
  */
 
 import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { brakVatOdBiura, VAT_POLICZYLO_BIURO } from '@/lib/biuro/widok-kwot';
 import { fetchInvoicesForExport, type FetchedInvoiceData } from '@/lib/exports/data-fetcher';
 import { exportScopeFor } from '@/lib/exports/export-scope';
+import { odmowaPlikuJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
-import { ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { PodejrzanyDubelError, ZdublowanyKosztError, type ParaKosztow } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { KosztBezPotwierdzonychZlotychError } from '@/lib/expenses/ocr-currency-review';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
@@ -31,6 +35,7 @@ import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting
 import type { createAdminClient } from '@/lib/supabase/admin';
 
 import { PojazdZUeError } from '@/lib/expenses/pojazd-z-ue';
+import { ZakupZZagranicyError, zdanieDlaZwolnionej } from '@/lib/expenses/zakup-z-zagranicy';
 import { vatMiesiaca, type VatMiesiaca } from './vat';
 import { czytajWpisyKpir, czytajWpisyReczne, NAZWY_RODZAJOW_WPISU, type RodzajWpisu } from './wpisy-reczne';
 import { srodowiskoMf } from './wysylka-jpk/certyfikaty';
@@ -46,6 +51,8 @@ export type DaneVat =
       /** P_39 w pełnych złotych i skąd jest; null: nieznana, kwot nie ma. */
       nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } | null;
       wynik: VatMiesiaca | null;
+      /** Kwota jest, ale pliku JPK_V7M nie będzie (Z-131): powód z numerem faktury, zamiast formularza pliku i wysyłki. */
+      odmowaPliku?: string;
       /** Wysyłki za ten miesiąc, od najnowszej. */
       wysylki: Wysylka[];
     }
@@ -54,6 +61,8 @@ export type DaneVat =
       komunikat: string;
       /** Zwolnienie podmiotowe (art. 113): VAT nie dotyczy firmy, to nie błąd odczytu. */
       zwolniona?: true;
+      /** O co zapytać, gdy zatrzymuje podejrzenie dubla kosztu (Z-077). */
+      paryKosztow?: readonly ParaKosztow[];
     };
 
 export const BLAD_ODCZYTU_VAT =
@@ -78,7 +87,8 @@ export async function czytajVat(
   // FIR-01: zakres jak eksport JPK_V7M (cała sprzedaż z korektami i koszty).
   const scope = exportScopeFor('jpk_v7m');
   let zwolnienie: string | null;
-  let odczyt: FetchedInvoiceData | PojazdZUeError;
+  let odczyt: FetchedInvoiceData | PojazdZUeError | ZakupZZagranicyError | PodejrzanyDubelError;
+  let zdanieZwolnionej: string | null;
   let wysylki: Wysylka[];
   let zatwierdzone: NadwyzkiZatwierdzone;
   let przychodyReczne: PrzychodReczny[];
@@ -97,14 +107,16 @@ export async function czytajVat(
         },
         client as unknown as ReturnType<typeof createAdminClient>,
       ).catch((e: unknown) => {
-        // Z-093: samochód z innego kraju UE czeka; najpierw jednak zwolnienie z VAT, które rozstrzyga niżej.
-        if (e instanceof PojazdZUeError) return e;
+        // Z-093 i Z-101: samochód z innego kraju UE albo zakup z zagranicy; najpierw jednak zwolnienie z VAT, które rozstrzyga niżej.
+        // Z-077: tak samo podejrzenie dubla, bo zwolnionej firmy o VAT nie pytamy.
+        if (e instanceof PojazdZUeError || e instanceof ZakupZZagranicyError || e instanceof PodejrzanyDubelError) return e;
         throw e;
       }),
       czytajWysylki(client, tenantId, [`${miesiac}-01`, `${poprzedni}-01`]),
       nadwyzkiZatwierdzone(client, tenantId, poprzedni, miesiac),
       czytajPrzychodyReczne(client, tenantId, from, to),
     ]);
+    zdanieZwolnionej = isSubjectiveVatExemption(zwolnienie) ? await zdanieDlaZwolnionej(client, tenantId, from, to) : null;
   } catch (e) {
     if (e instanceof KsefExpenseCurrencyNotSupportedError) return { ok: false, komunikat: KOMUNIKAT_WALUTA_VAT };
     // FZ-042: koszt w walucie bez potwierdzonych złotych (numer i wyjście w treści).
@@ -116,9 +128,11 @@ export async function czytajVat(
     return { ok: false, komunikat: BLAD_ODCZYTU_VAT };
   }
   if (isSubjectiveVatExemption(zwolnienie)) {
-    return { ok: false, komunikat: 'Firma korzysta ze zwolnienia z VAT (art. 113), więc nie składa JPK_V7M.', zwolniona: true };
+    const komunikat = 'Firma korzysta ze zwolnienia z VAT (art. 113), więc nie składa JPK_V7M.';
+    return { ok: false, komunikat: zdanieZwolnionej ? `${komunikat} ${zdanieZwolnionej}` : komunikat, zwolniona: true };
   }
-  if (odczyt instanceof PojazdZUeError) return { ok: false, komunikat: odczyt.message };
+  if (odczyt instanceof PojazdZUeError || odczyt instanceof ZakupZZagranicyError) return { ok: false, komunikat: odczyt.message };
+  if (odczyt instanceof PodejrzanyDubelError) return { ok: false, komunikat: odczyt.message, paryKosztow: odczyt.pary };
   const dane = odczyt;
   // F11-A1: sprzedaż z wpisów ręcznych (raport z kasy, inny dowód) nie ma
   // stawki VAT, a JPK_V7M jej nie wykazuje, więc kwoty VAT byłyby zaniżone.
@@ -128,6 +142,14 @@ export async function czytajVat(
 
   const srodowisko = srodowiskoMf();
   const zMf = srodowisko ? nadwyzkaPrzyjetej(wysylki, `${poprzedni}-01`, srodowisko) : null;
+  if (zMf === null && nadwyzkaKlienta === null && zatwierdzone.poprzedni !== null) {
+    try {
+      if ((await brakVatOdBiura(tenantId, poprzedni)) === VAT_POLICZYLO_BIURO) zatwierdzone = { ...zatwierdzone, poprzedni: null };
+    } catch (e) {
+      Sentry.captureException(e, { tags: { area: 'ksiegowosc.vat' }, extra: { tenantId, miesiac, krok: 'nadwyzka-dawne-biuro' } });
+      return { ok: false, komunikat: BLAD_ODCZYTU_VAT };
+    }
+  }
   const nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } | null =
     zMf !== null
       ? { zl: zMf, zrodlo: 'mf' }
@@ -135,12 +157,15 @@ export async function czytajVat(
         ? { zl: nadwyzkaKlienta, zrodlo: 'klient' }
         : zZatwierdzonych(zatwierdzone);
 
+  const wynik = nadwyzka ? vatMiesiaca({ sprzedaz: dane.issuedInvoices, koszty: dane.expenses }, nadwyzka.zl) : null;
+  const odmowaPliku = wynik?.ok ? odmowaPlikuJpkV7m({ issuedInvoices: dane.issuedInvoices, expenses: dane.expenses }) : null;
   return {
     ok: true,
     miesiac,
     dane,
     nadwyzka,
-    wynik: nadwyzka ? vatMiesiaca({ sprzedaz: dane.issuedInvoices, koszty: dane.expenses }, nadwyzka.zl) : null,
+    wynik,
+    ...(odmowaPliku ? { odmowaPliku } : {}),
     wysylki: wysylki.filter((w) => w.okres === `${miesiac}-01`),
   };
 }

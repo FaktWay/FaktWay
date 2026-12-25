@@ -286,6 +286,17 @@ describe('trafność per rodzaj', () => {
 // Liczby dla panelu
 // ═══════════════════════════════════════════════════════════════
 
+describe('cisza, która nie jest odmową (Z-052)', () => {
+  it.each([
+    ['silence_subject', 0],
+    ['not_now', 1],
+    ['never', 1],
+    ['never_subject', 1],
+  ])('„%s”: w liczbie wszystkich, w odrzuconych %i, w przyjętych nigdy', (dismissed_reason, dismissed) => {
+    expect(countProposals([{ status: 'dismissed', dismissed_reason }])).toMatchObject({ total: 1, accepted: 0, dismissed });
+  });
+});
+
 describe('sześć liczb panelu', () => {
   const proposals = [
     { kind: 'payment.chase', status: 'done', dismissed_reason: null },

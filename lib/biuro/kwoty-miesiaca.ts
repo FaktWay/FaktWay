@@ -16,29 +16,45 @@
  *   gdy nieznane składki nie mogą go zmienić (`progNiepewny`).
  * - Zwolnienia ze składki zdrowotnej (art. 82 ust. 8-9b ustawy o świadczeniach
  *   opieki zdrowotnej, t.j. Dz.U. 2025 poz. 1461): przy etacie obok i małym
- *   ryczałcie „brak” (`mozliweZwolnienie`), o pozostałych mówi `uwaga`, także
+ *   ryczałcie „brak” (`mozliweZwolnienie`), chyba że według ustawień pensja
+ *   jest w tym roku wyższa niż najniższa (Z-111). O pozostałych mówi `uwaga`, także
  *   o części etatu z niską pensją, bo taki klient ma w ustawieniach inny etap.
- * - Kwota składek ZUS też ma `uwaga` (`UWAGA_ZUS`): podstawę zgłasza klient,
- *   a program zna tylko najniższą. Zero przy etacie obok zależy od pensji.
+ * - Kwota składek ZUS też ma `uwaga` (`UWAGA_ZUS`). Jest tylko od najniższej
+ *   podstawy, przy odpowiedzi „nie” na pytanie o wyższą (Z-111). Zero przy etacie obok zależy od pensji.
  * - Kwota składki zdrowotnej ma `uwaga`: program pomija tylko oznaczoną
  *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
  *   wyboru przychodu z poprzedniego roku ani składek wyższych niż pełne
  *   za samego klienta (Z-102).
+ * - Przychód od stycznia (Z-121): gdy biuro prowadzi firmę dopiero od środka
+ *   roku i nie potwierdziło przychodu sprzed współpracy, składka zdrowotna
+ *   przy ryczałcie ma „brak”. Wyjątek: znany przychód już jest ponad
+ *   najwyższym progiem.
+ * - Zaliczka bez dnia wykonania zamówienia (Z-125) nie jest w przychodzie żadnego
+ *   miesiąca. Gdy z wartością takich zamówień próg byłby inny, składka zdrowotna
+ *   przy ryczałcie ma „brak”, dopóki biuro nie wpisze dnia albo nie sprawdzi zaliczki.
+ * - Stawki roku bez podpisu (Z-114): zdanie modułu jest dla klienta, więc biuro
+ *   dostaje własne. Stawki sprawdza FaktWay, nie księgowa w biurze.
+ * - Kwota wpisana przez biuro z jego programu (Z-103) dochodzi dopiero w `kwota-biura.ts`.
  * - `termin` to dzień po przesunięciu na dzień roboczy, taki przyjmuje
  *   `biuro_zatwierdz_miesiac` (00245).
  */
 
 import { RODZAJE_KWOT, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
-import { formatPlnPlain } from '@/lib/flo/money';
-import { parametryRoku, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
+import type { PrzychodNiepewny, PrzychodOdStycznia } from '@/lib/biuro/przychod-od-stycznia';
+import { monthLabel } from '@/lib/expenses/month';
+import { formatMoneyPlain, formatPlnPlain } from '@/lib/flo/money';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
+import { brakujace, NAZWY_SEKCJI, PARAMETRY, parametryRoku, SEKCJE, type NazwaSekcji, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
+import { pensjaWyzszaNizNajnizsza, zdanieOPensji } from '@/lib/ksiegowosc/skladki-pytania';
 import type { WynikMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
+import type { ZaliczkaBezDnia } from '@/lib/ksiegowosc/zaliczki';
 import { procentGr } from '@/lib/ksiegowosc/zus';
 
 export const LICZY_PROGRAM = 'liczy Twój program';
 /** To samo zdanie co w lib/ksiegowosc/zus.ts przy braku stopy; zgodność sprawdza ksiegowosc-odbior-miesiaca.test.ts. */
 const BRAK_FUNDUSZU_PRACY = 'Kwoty składek społecznych nie pokazujemy, bo składka na Fundusz Pracy czeka na potwierdzenie.';
-const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
+export const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
 /**
  * Czego program nie wie o podstawie składki zdrowotnej (Z-087, Z-102): ekran
  * pokazuje to przy kwocie, a biuro sprawdza przed zatwierdzeniem. Kwotę ma tu
@@ -54,13 +70,13 @@ export const UWAGA_ZDROWOTNEJ =
   'Nie wiemy też, czy klient ma emeryturę lub rentę, umiarkowany albo znaczny stopień niepełnosprawności, niski zasiłek macierzyński albo etat (także część etatu) z pensją nie wyższą niż najniższa. Wtedy, najczęściej przy małym przychodzie, tej składki może nie być.';
 /**
  * Czego program nie wie o składkach ZUS (ustawa o systemie ubezpieczeń
- * społecznych, t.j. Dz.U. 2026 poz. 1474). Liczy od najniższej podstawy, a klient
- * mógł zgłosić wyższą (art. 18 ust. 8, art. 18a ust. 1). Mniej albo zero:
+ * społecznych, t.j. Dz.U. 2026 poz. 1474). Wyższą podstawę (art. 18 ust. 8,
+ * art. 18a ust. 1) wyklucza odpowiedź w ustawieniach (Z-111). Mniej albo zero:
  * zasiłek (art. 9 ust. 1c, art. 18 ust. 9 i 10), wakacje składkowe (art. 17a),
  * emerytura lub renta (art. 9 ust. 5), niepełny miesiąc działalności.
  */
 export const UWAGA_ZUS =
-  'Liczymy od najniższej podstawy. Nie wiemy, czy klient zgłosił do ZUS wyższą, czy w tym miesiącu miał prawo do zasiłku albo korzystał z wakacji składkowych, czy ma emeryturę lub rentę ani czy działalność była zawieszona albo zakończona. ' +
+  'Liczymy od najniższej podstawy, bo w ustawieniach podatkowych na pytanie o wyższą jest odpowiedź „nie”. Nie wiemy, czy klient w tym miesiącu miał prawo do zasiłku albo korzystał z wakacji składkowych, czy ma emeryturę lub rentę ani czy działalność była zawieszona albo zakończona. ' +
   'Każda z tych rzeczy może zmienić tę kwotę, także do zera.';
 /** Zero przy etacie obok: przy pensji poniżej płacy minimalnej składki z działalności są obowiązkowe (art. 9 ust. 1a tej ustawy). */
 export const UWAGA_ZERO_PRZY_ETACIE =
@@ -68,18 +84,74 @@ export const UWAGA_ZERO_PRZY_ETACIE =
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
+/** Firma z wyłączonym modułem księgowości (Z-133): powód przy obu składkach. */
+export const BEZ_WYLICZENIA = 'FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.';
 const BEZ_POZYCJI = 'Nie udało się policzyć tej składki, więc kwoty nie pokazujemy.';
+
+interface StawkiBezPodpisu {
+  rok: number;
+  sekcja: NazwaSekcji;
+}
 
 export type PozycjaSkladki =
   /** `termin`: RRRR-MM-DD. */
   | { rodzaj: RodzajKwoty; stan: 'kwota'; kwotaGr: number; termin: string; uwaga?: string }
-  | { rodzaj: RodzajKwoty; stan: 'brak'; powod: string };
+  /**
+   * `stawki`: powodem jest brak podpisu tych sekcji roku. `miesiacBraku` (RRRR-MM): powodem są
+   * braki w księdze, od tego miesiąca (Z-148). `doPotwierdzenia`: kwotę odda potwierdzenie
+   * przychodu przez biuro (wyjątek „Przychód od stycznia”). `zaliczki`: kwotę oddadzą dni
+   * wykonania albo sprawdzenie tych zaliczek (Z-125).
+   */
+  | {
+      rodzaj: RodzajKwoty;
+      stan: 'brak';
+      powod: string;
+      stawki?: readonly StawkiBezPodpisu[];
+      miesiacBraku?: string;
+      doPotwierdzenia?: PrzychodNiepewny;
+      zaliczki?: readonly ZaliczkaDoSprawdzenia[];
+    };
 
 export type PozycjaKlienta =
   | PozycjaSkladki
   | { rodzaj: 'podatek_dochodowy' | 'vat'; stan: 'liczy_program'; tekst: typeof LICZY_PROGRAM };
 
-export function kwotyKlienta(dane: DaneMiesiaca): PozycjaKlienta[] {
+/** `klucz`: „Sprawdzone” w `biuro_miesiace.sprawdzone_wyjatki`. `trwa`: miesiąc się nie skończył, więc sprawdzenie działa tylko do jego końca. */
+export type ZaliczkaDoSprawdzenia = ZaliczkaBezDnia & { klucz: string; trwa: boolean };
+/** Zaliczki bez dnia wykonania, których biuro nie sprawdziło w tym miesiącu (Z-125); przy innej formie niż ryczałt lista jest pusta. */
+export type ZaliczkiBezDnia = { stan: 'odczytane'; niesprawdzone: readonly ZaliczkaDoSprawdzenia[] } | { stan: 'nieodczytane' };
+
+/** Wynik modułu z tym, czego moduł nie wie o przychodzie. Oba pola są obowiązkowe: bez nich nie wiadomo, czy próg składki zdrowotnej jest dobry. */
+export type WyliczenieKlienta = Extract<DaneMiesiaca, { ok: false }> | (Extract<DaneMiesiaca, { ok: true }> & { przychodOdStycznia: PrzychodOdStycznia; zaliczkiBezDnia: ZaliczkiBezDnia });
+
+export const BRAK_ODCZYTU_POCZATKU =
+  'Kwoty składki zdrowotnej nie pokazujemy, bo nie udało się sprawdzić, od kiedy biuro prowadzi firmę i czy w FaktWay jest cały jej przychód od stycznia. Tę kwotę ma program biura.';
+
+export const BRAK_ODCZYTU_ZALICZEK =
+  'Kwoty składki zdrowotnej nie pokazujemy, bo nie udało się sprawdzić, czy są zaliczki bez dnia wykonania zamówienia. Tę kwotę ma program biura.';
+
+/** Zaliczka w zdaniu: numer, dzień i kwota. */
+export const opisZaliczki = ({ numer, dzien, nettoGr, waluta }: ZaliczkaBezDnia) =>
+  `${numer} z ${formatIsoDatePl(dzien)} ${nettoGr === null ? 'bez czytelnej kwoty' : `na ${formatMoneyPlain(nettoGr / 100, waluta)} netto`}`;
+
+/** Tyle zaliczek w zdaniu; wszystkie są na liście „Do obejrzenia”. */
+const MAKS_ZALICZEK = 5;
+
+function brakZaliczek(zaliczki: readonly ZaliczkaDoSprawdzenia[], progGr: number): string {
+  const jedna = zaliczki.length === 1;
+  const reszta = zaliczki.length - MAKS_ZALICZEK;
+  const lista = `${zaliczki.slice(0, MAKS_ZALICZEK).map(opisZaliczki).join(', ')}${reszta > 0 ? ` i jeszcze ${reszta}` : ''}`;
+  return (
+    `Kwoty składki zdrowotnej nie pokazujemy, bo przychód od stycznia może być ponad progiem ${zl(progGr)}: ${jedna ? 'zaliczka' : 'zaliczki'} ${lista} ` +
+    `${jedna ? 'nie ma' : 'nie mają'} dnia wykonania zamówienia, więc ${jedna ? 'jej' : 'ich'} nie liczymy. ${jedna ? 'Czeka' : 'Czekają'} na liście „Do obejrzenia”, a kwotę składki ma program biura.`
+  );
+}
+
+export const brakPrzychodu = ({ rok, odMiesiaca }: PrzychodNiepewny) =>
+  `Kwoty składki zdrowotnej nie pokazujemy, bo jej próg zależy od przychodu od 1 stycznia ${rok}, a biuro prowadzi firmę w FaktWay od rozliczenia za ${monthLabel(odMiesiaca)} ` +
+  'i nie wiemy, czy jest tu cały wcześniejszy przychód. Potwierdzenie przychodu czeka na liście „Do obejrzenia”, a kwotę ma program biura.';
+
+export function kwotyKlienta(dane: WyliczenieKlienta): PozycjaKlienta[] {
   return [
     ...RODZAJE_KWOT.map((rodzaj) => skladka(dane, rodzaj)),
     { rodzaj: 'podatek_dochodowy', stan: 'liczy_program', tekst: LICZY_PROGRAM },
@@ -87,17 +159,61 @@ export function kwotyKlienta(dane: DaneMiesiaca): PozycjaKlienta[] {
   ];
 }
 
-function skladka(dane: DaneMiesiaca, rodzaj: RodzajKwoty): PozycjaSkladki {
-  const brak = (powod: string): PozycjaSkladki => ({ rodzaj, stan: 'brak', powod });
-  if (!dane.ok) return brak(dane.braki.join(' ') || BEZ_POZYCJI);
+const SEKCJA: Readonly<Record<RodzajKwoty, NazwaSekcji>> = { zus_spoleczne: 'zus', zdrowotna: 'zdrowotna' };
+
+/** Odczyt miesiąca oddaje same zdania, więc powód „niesprawdzone” poznajemy po całym zdaniu z `brakujace`. */
+function stawkiBezPodpisu(komunikat: string): StawkiBezPodpisu | null {
+  for (const rok of Object.keys(PARAMETRY).map(Number)) {
+    const brak = brakujace(rok, SEKCJE).find((b) => b.powod === 'niesprawdzone' && b.komunikat === komunikat);
+    if (brak) return { rok, sekcja: brak.sekcja };
+  }
+  return null;
+}
+
+/** Jedno zdanie dla biura, każda sekcja raz, także przy kilku latach (w styczniu zdrowotna przy skali jest z poprzedniego roku). */
+function zdanieStawek(wszystkie: readonly StawkiBezPodpisu[]): string {
+  const stawki = wszystkie.filter((s, i) => wszystkie.findIndex((t) => t.rok === s.rok && t.sekcja === s.sekcja) === i);
+  const lata = [...new Set(stawki.map((s) => s.rok))].map(
+    (rok) => `na ${rok} r. (${stawki.filter((s) => s.rok === rok).map((s) => NAZWY_SEKCJI[s.sekcja]).join(' i ')})`,
+  );
+  return `Stawki ${lata.join(' i ')} sprawdza jeszcze FaktWay, więc ${stawki.length > 1 ? 'tych kwot' : 'tej kwoty'} na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.`;
+}
+
+/** Powody braków do jednego wiersza, każdy raz; stawki bez podpisu przy obu składkach to jedno zdanie. */
+export function powodyBrakow(pozycje: readonly PozycjaKlienta[]): string[] {
+  const braki = pozycje.flatMap((p) => (p.stan === 'brak' ? [p] : []));
+  const stawki = braki.flatMap((p) => p.stawki ?? []);
+  return [...new Set(braki.map((p) => (p.stawki ? zdanieStawek(stawki) : p.powod)))];
+}
+
+function skladka(dane: WyliczenieKlienta, rodzaj: RodzajKwoty): PozycjaSkladki {
+  const brakStawek = (stawki: readonly StawkiBezPodpisu[]): PozycjaSkladki => ({ rodzaj, stan: 'brak', powod: zdanieStawek(stawki), stawki });
+  const brak = (powod: string): PozycjaSkladki => {
+    const stawki = stawkiBezPodpisu(powod);
+    return stawki === null ? { rodzaj, stan: 'brak', powod } : brakStawek([stawki]);
+  };
+  if (!dane.ok) {
+    // Miesiąc bez żadnej kwoty: braki są tu wszystkich sekcji naraz. Składka bierze tylko swój, bo np. brak roku
+    // zdrowotnej nie dotyczy ZUS, a zdania o cudzych stawkach bez podpisu pomija.
+    const wlasny = dane.braki.find((b) => stawkiBezPodpisu(b)?.sekcja === SEKCJA[rodzaj]);
+    if (wlasny !== undefined) return brak(wlasny);
+    const inne = dane.braki.filter((b) => stawkiBezPodpisu(b) === null).join(' ');
+    if (inne) return brak(inne);
+    const cudze = dane.braki.flatMap((b) => stawkiBezPodpisu(b) ?? []);
+    return cudze.length > 0 ? brakStawek(cudze) : brak(BEZ_POZYCJI);
+  }
   const poz = dane.pozycje.find((p) => p.rodzaj === rodzaj);
   if (!poz) return brak(BEZ_POZYCJI);
-  if (!poz.ok) return brak(poz.brak);
+  if (!poz.ok) {
+    const pozycja = brak(poz.brak);
+    return poz.miesiacBraku && pozycja.stan === 'brak' ? { ...pozycja, miesiacBraku: poz.miesiacBraku } : pozycja;
+  }
   // Reszta ponad część bez Funduszu Pracy to Fundusz Pracy; nieznana część też zatrzymuje kwotę.
   if (rodzaj === 'zus_spoleczne' && poz.kwotaGr !== (poz.spoleczneBezFpGr ?? 0)) return brak(BRAK_FUNDUSZU_PRACY);
   if (rodzaj === 'zdrowotna') {
-    const powod = brakZdrowotnej(dane.wynik);
-    if (powod !== null) return brak(powod);
+    const powod = brakZdrowotnej(dane);
+    if (typeof powod === 'string') return brak(powod);
+    if (powod !== null) return { rodzaj, stan: 'brak', ...powod };
   }
   if (!poz.termin) return brak(BEZ_TERMINU);
   const uwaga = rodzaj === 'zdrowotna' ? UWAGA_ZDROWOTNEJ : uwagaZus(poz.kwotaGr, dane.wynik.profil.zusEtap);
@@ -110,19 +226,32 @@ function uwagaZus(kwotaGr: number, etap: WynikMiesiaca['profil']['zusEtap']): st
   return etap === 'etat_obok' ? UWAGA_ZERO_PRZY_ETACIE : null;
 }
 
-/** Dlaczego kwota składki zdrowotnej z silnika nie wychodzi do klienta biura; `null`: wychodzi. */
-function brakZdrowotnej({ miesiac, profil, przychodGr: przychodMiesiacaGr, zdrowotna }: WynikMiesiaca): string | null {
+type BrakDoSprawdzenia = Pick<Extract<PozycjaSkladki, { stan: 'brak' }>, 'powod' | 'doPotwierdzenia' | 'zaliczki'>;
+
+/** Dlaczego kwota składki zdrowotnej z silnika nie wychodzi do klienta biura: sam powód albo powód, który biuro może usunąć; `null`: wychodzi. */
+function brakZdrowotnej({ wynik, przychodOdStycznia, zaliczkiBezDnia }: Extract<WyliczenieKlienta, { ok: true }>): string | BrakDoSprawdzenia | null {
+  const { miesiac, profil, przychodGr: przychodMiesiacaGr, zdrowotna } = wynik;
   if (profil.forma !== 'ryczalt') return BRAK_ZDROWOTNEJ_OD_DOCHODU;
   // Przy ryczałcie progi i kwoty są z roku kalendarzowego, także w styczniu (`rokZdrowotnej`).
   const parametry = parametryRoku(Number(miesiac.slice(0, 4)));
   if (!zdrowotna || !parametry) return BEZ_POZYCJI;
-  if (profil.zusEtap === 'etat_obok') {
+  if (przychodOdStycznia.stan === 'nieodczytany') return BRAK_ODCZYTU_POCZATKU;
+  if (zaliczkiBezDnia.stan === 'nieodczytane') return BRAK_ODCZYTU_ZALICZEK;
+  if (profil.zusEtap === 'etat_obok' && !pensjaWyzszaNizNajnizsza(profil, miesiac)) {
     const powod = mozliweZwolnienie(przychodMiesiacaGr, parametry.zus);
-    if (powod !== null) return powod;
+    if (powod !== null) return `${powod} ${zdanieOPensji(profil, miesiac)}`;
   }
   const przychodGr = zdrowotna.przychodNarastajacoGr;
   const progGr = progNiepewny(przychodGr, Number(miesiac.slice(5, 7)), parametry);
-  if (progGr === null) return null;
+  if (progGr === null) {
+    // Ponad najwyższym progiem nieznany przychód już nic nie zmieni.
+    const najwyzszyGr = parametry.zdrowotna.liczby.progRyczaltu300Tys.wartosc;
+    if (najwyzszyGr !== null && przychodGr > najwyzszyGr) return null;
+    if (przychodOdStycznia.stan === 'niepewny') return { powod: brakPrzychodu(przychodOdStycznia), doPotwierdzenia: przychodOdStycznia };
+    const zaliczki = zaliczkiBezDnia.niesprawdzone;
+    const progZaliczekGr = progZZaliczkami(przychodGr, zaliczki, parametry);
+    return progZaliczekGr === null ? null : { powod: brakZaliczek(zaliczki, progZaliczekGr), zaliczki };
+  }
   return (
     `Przychód od stycznia po odjęciu znanych nam składek społecznych to ${zl(przychodGr)}, czyli ponad próg ${zl(progGr)}. ` +
     'Klient mógł zapłacić ich więcej, a wtedy przychód może zmieścić się w tym progu, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.'
@@ -135,7 +264,7 @@ const zl = (gr: number) => formatPlnPlain(gr / 100);
  * Etat obok i ryczałt: art. 82 ust. 9b zwalnia ze składki z działalności, gdy
  * podstawa z etatu jest „nie wyższa niż minimalne wynagrodzenie”, a przychody
  * z działalności są „w wysokości nie wyższej niż 50 % minimalnego
- * wynagrodzenia”. Pensji program nie zna, więc mały przychód miesiąca to
+ * wynagrodzenia”. Bez odpowiedzi, że pensja jest wyższa (Z-111), mały przychód miesiąca to
  * „brak”. Ustęp 9b nie mówi, za jaki okres liczyć przychód; miesiąc jest
  * wykładnią (składka jest miesięczna, art. 79 ust. 2). Bez podpisanej płacy
  * minimalnej (D7) nie wiadomo, który przychód jest mały, więc „brak” ma każdy.
@@ -166,6 +295,15 @@ function progNiepewny(przychodGr: number, miesiecy: number, { zdrowotna, zus }: 
   const najnizszyGr = przychodGr - pelneSkladkiGr(miesiecy, zus);
   for (const { wartosc: progGr } of [zdrowotna.liczby.progRyczaltu300Tys, zdrowotna.liczby.progRyczaltu60Tys]) {
     if (progGr !== null && przychodGr > progGr && najnizszyGr <= progGr) return progGr;
+  }
+  return null;
+}
+
+/** Pierwszy próg, pod którym jest przychód, a z wartością zamówień z tych zaliczek byłby ponad nim; `null`: próg jest ten sam. */
+function progZZaliczkami(przychodGr: number, zaliczki: readonly ZaliczkaBezDnia[], { zdrowotna }: ParametryRoku): number | null {
+  const doGr = zaliczki.reduce((razem, z) => razem + (z.przychodDoGr ?? Infinity), przychodGr);
+  for (const { wartosc: progGr } of [zdrowotna.liczby.progRyczaltu60Tys, zdrowotna.liczby.progRyczaltu300Tys]) {
+    if (progGr !== null && przychodGr <= progGr && doGr > progGr) return progGr;
   }
   return null;
 }

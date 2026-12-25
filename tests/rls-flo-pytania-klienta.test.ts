@@ -200,6 +200,53 @@ describe.skipIf(!hasDatabase)('pytania biura z wyborem odpowiedzi na bazie (Z-02
     expect(await zapytajKlienta(ORG, [PRZELEW])).toEqual([{ status: 'answered', id: karta!.id }]);
   });
 
+  it.each([
+    ['zapis wszedł, zginęła tylko odpowiedź bazy', true],
+    ['zapis nie wszedł', false],
+  ])('baza oddaje błąd przy zamknięciu karty: %s (Z-052)', async (_opis, wszedl) => {
+    await zapytajKlienta(ORG, [PRZELEW]);
+    const [karta] = await listOpen(ORG);
+    const wiersz = async () => (await ok(admin.from('flo_proposals').select('*').eq('id', karta!.id).single())).data;
+    const przed = await wiersz();
+    m.dziennik.length = 0;
+    m.client = {
+      from: (tabela: string) => admin.from(tabela),
+      rpc: async (fn: string, args: object) => {
+        if (wszedl) expect((await ok(admin.rpc(fn, args))).data).toBe(true);
+        return { data: null, error: { message: 'zerwane połączenie' } };
+      },
+    };
+    try {
+      expect(await odpowiedz(karta!, 'prywatne')).toMatchObject({ ok: wszedl });
+    } finally {
+      m.client = admin;
+    }
+
+    if (!wszedl) {
+      // Cały wiersz jak przed odpowiedzią, więc druga próba nie ma czego sprzątać.
+      expect(await wiersz()).toEqual(przed);
+      expect(m.dziennik.map((w) => w.action)).toEqual(['flo.proposal.failed']);
+      m.dziennik.length = 0;
+      expect(await odpowiedz(karta!, 'prywatne')).toEqual({ ok: true });
+    }
+    expect((await wiersz())!.status).toBe('done');
+    expect(m.dziennik).toMatchObject([{ action: 'flo.proposal.executed', metadata: { odpowiedz: 'prywatne' } }]);
+  });
+
+  it('12 przelewów przy jednym otwartym pytaniu o auto, dwa żądania naraz: te same 4 pytania i ani jednego więcej (Z-135)', async () => {
+    const expenseId = await koszt();
+    await zapytajKlienta(ORG, [{ rodzaj: 'expense.vehicle', expenseId, pojazdy: ['Skoda', 'Bus'] }]);
+    const przelewy = Array.from({ length: 12 }, (_, i): Pytanie => ({ ...PRZELEW, operacjaId: `v1:${i}`, kwotaGr: 120_000 - i }) as Pytanie);
+    const wyniki = await Promise.all([1, 2].map(() => zapytajKlienta(ORG, przelewy)));
+
+    const { data } = await ok(admin.from('flo_proposals').select('topic_key').eq('tenant_id', ORG).eq('kind', 'payment.unknown').order('topic_key'));
+    expect(data!.map((k) => k.topic_key)).toEqual([0, 1, 2, 3].map((i) => `payment.unknown:v1:${i}`));
+    for (const wynik of wyniki) {
+      expect(wynik.slice(0, 4).every((w) => w.status === 'created' || w.status === 'updated')).toBe(true);
+      expect(wynik.slice(4).map((w) => w.status)).toEqual(Array(8).fill('limit'));
+    }
+  });
+
   it('dwie różne odpowiedzi naraz: „ok” słyszy najwyżej ta, która jest zapisana', async () => {
     await zapytajKlienta(ORG, [PRZELEW]);
     const [karta] = await listOpen(ORG);

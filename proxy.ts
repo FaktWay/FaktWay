@@ -43,13 +43,16 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
+  // Poza proxy są pliki z `public/` (w katalogu głównym oraz w `brand/`, `icons/` i `marketing/`),
+  // pliki Nexta (`_next`) i trasy wgrywania wymienione niżej. Reszta tras aplikacji idzie przez
+  // proxy. Nowy katalog w `public/` dopisz w matcherze (`tests/unit/wgrywanie-proxy-matcher.test.ts`).
   // Lista rozszerzeń musi obejmować KAŻDY typ pliku serwowany z `public/`.
   // Czego tu nie ma, to leci przez bramkę auth i kończy przekierowaniem na
   // `/login` — dla obrazka widać to od razu, dla wideo objawia się tylko
   // cichym błędem dekodera w przeglądarce.
   //
   // Trasy wgrywania (`/api/uploads/expense`, `/api/uploads/import`,
-  // `/api/uploads/logo`, `/api/uploads/faktura-pdf`, `/share-target`, od M9 aplikacji mobilnej
+  // `/api/uploads/logo`, `/api/uploads/faktura-pdf`, `/api/uploads/jpk-v7m`, `/share-target`, od M9 aplikacji mobilnej
   // `/api/mobile/v1/wydatki/zdjecie`; same te adresy, bez podścieżek) też omijają proxy
   // (plan skalowania, sesja 31): na ścieżce z matchera Next czyta CAŁE ciało
   // żądania i trzyma w pamięci jego kopię do 10 MiB, zanim trasa ruszy, a
@@ -59,7 +62,7 @@ export const config = {
   // `authenticateMobileRequest`). Nowa trasa wgrywania: dopisz ją tu i w
   // `tests/unit/wgrywanie-proxy-matcher.test.ts`, który pilnuje bramki.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|icons/|api/uploads/(?:expense|import|logo|faktura-pdf)/?$|api/mobile/v1/wydatki/zdjecie/?$|share-target/?$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|mp4|webm|mov|woff|woff2)$).*)',
+    '/((?!_next/static|_next/image|api/uploads/(?:expense|import|logo|faktura-pdf|jpk-v7m)/?$|api/mobile/v1/wydatki/zdjecie/?$|share-target/?$|(?:(?:brand|icons|marketing)/)?[^/]+\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|mp4|webm|mov|woff|woff2)$).*)',
     // Tunel PostHog w całości, także pliki z rozszerzeniem z listy wyżej
     // i każdy zapis wielkości liter (Next przepisuje `/Ingest/…` tak samo):
     // tylko proxy zdejmuje z niego ciasteczka (`lib/telemetry-tunnel.ts`).

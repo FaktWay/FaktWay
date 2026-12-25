@@ -278,6 +278,18 @@ describe('porownajZJpk: wiersze bez numeru KSeF', () => {
   });
 });
 
+describe('porownajZJpk: kontekst do oceny korekt (Z-092)', () => {
+  it('faktura z kontekstu ma swój wiersz bez numeru KSeF, a do listy, różnic i liczb nie wchodzi', () => {
+    const dawna = zakup(1, { numerKsef: nr(1, '20260928'), dataWystawienia: '2026-09-28' });
+    const p = plik([], [wierszZ(dawna, { oznaczenie: { rodzaj: 'BFK' } })]);
+    const w = porownajZJpk(firma([], { kontekst: [dawna, { ...dawna, vatGr: null }] }), p);
+    if (!w.ok) throw new Error(w.komunikat);
+    expect(w.dopasowanie.kontekst).toMatchObject([{ faktura: { numerKsef: dawna.numerKsef, vatGr: 2_300 }, wiersze: [], tenSamDokument: { lp: 1, rejestr: 'zakupy' } }]);
+    expect(w).toMatchObject({ dopasowanie: { faktury: [] }, roznice: [], liczby: { razem: 0 } });
+    expect(porownaj([], p).dopasowanie).not.toHaveProperty('kontekst');
+  });
+});
+
 describe('porownajZJpk: ta sama faktura dwa razy w bazie', () => {
   it('liczy się raz; różne kwoty kopii to kwota do sprawdzenia', () => {
     const f = faktura(1);

@@ -1,0 +1,152 @@
+'use client';
+
+import { useId, useState } from 'react';
+import { toast } from 'sonner';
+
+import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
+import { zatwierdzMiesiacAction } from '@/app/actions/biuro-miesiac';
+import { Button } from '@/components/ui/button';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import type { ZmianaDokumentu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
+import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca';
+import type { OdpowiedziBiura, Ponowienie, PytanieDoBiura } from '@/lib/biuro/zatwierdzenie';
+
+/** Tyle dokumentów zmienionych po zatwierdzeniu stoi na liście; dalej jest sama liczba. */
+const NA_LISCIE = 10;
+
+/**
+ * „Zatwierdź miesiąc” z powodami, dla których jeszcze nie można. Przycisk oddaje tylko skrót
+ * danych z ekranu i odpowiedzi biura: kwoty i wszystkie warunki serwer liczy jeszcze raz.
+ */
+export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pytania, zatwierdzony }: {
+  tenantId: string;
+  miesiac: string;
+  nazwa: string;
+  /** `null`, gdy części danych nie odczytano; powód jest wtedy w `przeszkody`. */
+  skrot: string | null;
+  przeszkody: readonly string[];
+  pytania: readonly PytanieDoBiura[];
+  zatwierdzony: { kto: string; kiedy: string; ponowienie: Ponowienie | null; granica: string | null; wyslany: boolean } | null;
+}) {
+  const [odpowiedzi, setOdpowiedzi] = useState<OdpowiedziBiura>({});
+  const [zapisuje, setZapisuje] = useState(false);
+  const id = useId();
+  const doZatwierdzenia = zatwierdzony === null || zatwierdzony.ponowienie !== null;
+  const gotowe = skrot !== null && przeszkody.length === 0 && pytania.every((p) => odpowiedzi[p.id] === 'nie');
+
+  const zatwierdz = async () => {
+    if (skrot === null) return;
+    setZapisuje(true);
+    try {
+      const wynik = await zatwierdzMiesiacAction({ tenantId, miesiac, skrot, odpowiedzi });
+      if (!wynik.success) toast.error(wynik.error);
+    } catch {
+      // Akcja nie doszła do serwera albo odpowiedź nie wróciła; drugie kliknięcie z tymi samymi kwotami nic nie psuje.
+      toast.error('Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.');
+    } finally {
+      setZapisuje(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="zatwierdzenie" className="flex flex-col gap-2">
+      <h2 id="zatwierdzenie" className="text-sm font-medium">Zatwierdzenie miesiąca</h2>
+      <div className="bg-card flex flex-col gap-4 border px-4 py-3 text-sm">
+        {zatwierdzony ? (
+          <p className="[overflow-wrap:anywhere]">
+            Miesiąc zatwierdzony {zatwierdzony.kiedy}. Zatwierdza: {zatwierdzony.kto}.
+            {zatwierdzony.ponowienie ? ` ${zatwierdzony.ponowienie.powod}` : null}
+          </p>
+        ) : null}
+        {zatwierdzony?.ponowienie && zatwierdzony.ponowienie.zmiany.length > 0 ? (
+          <Zmiany tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} ponowienie={zatwierdzony.ponowienie} wyslany={zatwierdzony.wyslany} />
+        ) : null}
+        {zatwierdzony?.granica ? <p className="text-muted-foreground">{zatwierdzony.granica}</p> : null}
+        {doZatwierdzenia ? (
+          <>
+            {pytania.map((p) => (
+              <div key={p.id} className="flex flex-col gap-2">
+                <p id={`${id}-${p.id}`}>{p.tresc}</p>
+                <RadioGroup
+                  aria-labelledby={`${id}-${p.id}`}
+                  className="flex gap-6"
+                  value={odpowiedzi[p.id] ?? null}
+                  onValueChange={(wartosc) => setOdpowiedzi((o) => ({ ...o, [p.id]: wartosc as 'tak' | 'nie' }))}
+                >
+                  {(['tak', 'nie'] as const).map((wartosc) => (
+                    <label key={wartosc} className="flex min-h-8 items-center gap-2 [@media(pointer:coarse)]:min-h-11">
+                      <RadioGroupItem value={wartosc} />
+                      {wartosc === 'tak' ? 'Tak' : 'Nie'}
+                    </label>
+                  ))}
+                </RadioGroup>
+                {odpowiedzi[p.id] === 'tak' ? <p role="status">{p.gdyTak}</p> : null}
+              </div>
+            ))}
+            <Powody id={`${id}-powody`} naglowek="Nie można jeszcze zatwierdzić:" powody={przeszkody} />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                className="[@media(pointer:coarse)]:h-11"
+                disabled={!gotowe || zapisuje}
+                aria-describedby={przeszkody.length > 0 ? `${id}-powody` : undefined}
+                onClick={() => void zatwierdz()}
+              >
+                {zapisuje ? 'Zatwierdzam…' : zatwierdzony ? 'Zatwierdź ponownie' : 'Zatwierdź miesiąc'}
+              </Button>
+              <span className="text-muted-foreground">Zatwierdzenie nie wysyła kwot klientowi.</span>
+            </div>
+          </>
+        ) : (
+          // Listy mają wtedy przy firmie „Do decyzji” z tym samym powodem (Z-117).
+          <Powody id={`${id}-powody`} naglowek="Po zatwierdzeniu doszło:" powody={przeszkody} />
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Ubyły dokument mówi o tym w tytule. */
+const STANY: Record<ZmianaDokumentu['stan'], string> = { doszedl: 'Dodano. ', zmieniony: 'Zmieniono. ', ubyl: '' };
+
+/** Dokumenty, które zmieniły się po zatwierdzeniu, i oba wyjścia (Z-149). */
+function Zmiany({ tenantId, miesiac, nazwa, ponowienie: { zmiany, inneKwoty }, wyslany }: { tenantId: string; miesiac: string; nazwa: string; ponowienie: Ponowienie; wyslany: boolean }) {
+  const wyslij = wyslany ? 'wyślij klientowi poprawkę' : 'wyślij kwoty klientowi';
+  const reszta = zmiany.length - NA_LISCIE;
+  return (
+    <div className="flex flex-col gap-3">
+      <ul aria-label="Dokumenty zmienione po zatwierdzeniu" className="divide-y border">
+        {zmiany.slice(0, NA_LISCIE).map((z) => (
+          <li key={z.klucz} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
+            <div className="min-w-60 flex-1 [overflow-wrap:anywhere]">
+              <p className="font-medium">{z.tytul}</p>
+              <p className="text-muted-foreground">{`${STANY[z.stan]}Kwota ${z.rodzaj === 'koszt' ? 'brutto' : 'netto'}: ${z.kwota}`}</p>
+            </div>
+            {z.link ? (
+              <OtworzFirme organizationId={tenantId} nazwa={nazwa} cel={`${z.link}?${PARAMETR_MIESIACA}=${miesiac}`} tekst="Otwórz dokument" etykieta={`Otwórz dokument: ${z.tytul}`} />
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {reszta > 0 ? <p>{`Zmienionych dokumentów jest więcej, jeszcze ${reszta}.`}</p> : null}
+      <p>
+        {inneKwoty
+          ? `Sprawdź, czy kwoty z części „Kwoty” obejmują te dokumenty, a potem zatwierdź ponownie i ${wyslij}.`
+          : `Gdy kwoty się nie zmieniły, zatwierdź ponownie${wyslany ? ': klient nie dostanie nic nowego' : ' i wyślij kwoty klientowi'}. ` +
+            `Gdy są inne, wpisz je w części „Kwoty”, zatwierdź ponownie i ${wyslij}.`}
+      </p>
+    </div>
+  );
+}
+
+function Powody({ id, naglowek, powody }: { id: string; naglowek: string; powody: readonly string[] }) {
+  if (powody.length === 0) return null;
+  return (
+    <div id={id} className="flex flex-col gap-1">
+      <p className="font-medium">{naglowek}</p>
+      <ul className="flex list-disc flex-col gap-1 pl-5">
+        {powody.map((p) => <li key={p}>{p}</li>)}
+      </ul>
+    </div>
+  );
+}

@@ -107,8 +107,8 @@ describe('zapis oryginału faktury otrzymanej', () => {
   });
 
   it.each<[string, PlikFa3, unknown]>([
-    ['pozycje z różnymi dniami', { pozycje: [{ stawka: '23', dzien: '2027-01-28' }, { stawka: '23', dzien: '2027-01-29' }] }, { unclear: true, lines: [{ ordinal: 1, date: '2027-01-28' }, { ordinal: 2, date: '2027-01-29' }] }],
-    ['dzień wspólny i inny dzień pozycji', { dostawa: '<P_6>2027-01-29</P_6>', pozycje: [{ stawka: '23', dzien: '2027-01-28' }] }, { unclear: true, lines: [{ ordinal: 1, date: '2027-01-28' }] }],
+    ['pozycje z różnymi dniami', { pozycje: [{ stawka: '23', dzien: '2027-01-28' }, { stawka: '23', dzien: '2027-01-29' }] }, { unclear: true, onlySeveralDays: true, lines: [{ ordinal: 1, date: '2027-01-28' }, { ordinal: 2, date: '2027-01-29' }] }],
+    ['dzień wspólny i inny dzień pozycji', { dostawa: '<P_6>2027-01-29</P_6>', pozycje: [{ stawka: '23', dzien: '2027-01-28' }] }, { unclear: true, onlySeveralDays: true, lines: [{ ordinal: 1, date: '2027-01-28' }] }],
     ['okres zamiast dnia', { dostawa: '<OkresFa><P_6_Od>2027-01-01</P_6_Od><P_6_Do>2027-01-31</P_6_Do></OkresFa>' }, { unclear: true, period: { from: '2027-01-01', to: '2027-01-31' } }],
     ['nieczytelna data', { dostawa: '<P_6>2027-13-45</P_6>' }, { unclear: true }],
     ['ten sam dzień w każdej pozycji', { pozycje: [{ stawka: '23', dzien: '2027-01-29' }, { stawka: '8', dzien: '2027-01-29' }] }, { day: '2027-01-29', lines: [{ ordinal: 1, date: '2027-01-29' }, { ordinal: 2, date: '2027-01-29' }] }],
@@ -191,10 +191,10 @@ describe('inbox-backfill: wcześniejsze faktury z plików w magazynie', () => {
     await przebieg();
     expect(fa3(1).inboxContent).toMatchObject({ saleDates: { day: '2027-01-29' }, invoiceTypeCode: 'VAT' });
     expect(fa3(2).inboxContent).toMatchObject({ correctedInvoices: [{ ksefNumber: nr(7, '20261210') }] });
-    // Przy fakturze z importu dochodzi tylko lista: pozycje i adnotacje, z których powstaje JPK, zostają.
+    // Przy fakturze z importu dochodzą tylko lista i pozycje korekty (Z-092): `lines` i adnotacje, z których powstaje JPK, zostają.
     const { _ksefContent, ...trzecia } = fa3(3);
     expect(_ksefContent).toBe('ok');
-    expect(trzecia).toEqual({ ...wczesniej, parsed: { ...wczesniej.parsed, correctedInvoices: [{ number: 'S/1', issueDate: '2026-12-10', ksefNumber: nr(8, '20261210') }, { number: 'S/2', issueDate: '2026-12-11', withoutKsefNumber: true }] } });
+    expect(trzecia).toEqual({ ...wczesniej, parsed: { ...wczesniej.parsed, correctedInvoices: [{ number: 'S/1', issueDate: '2026-12-10', ksefNumber: nr(8, '20261210') }, { number: 'S/2', issueDate: '2026-12-11', withoutKsefNumber: true }], correctionLines: [{ name: 'Towar 1', vatRate: '23', net: '1000.00' }] } });
     expect(fa3(4).parsed).toMatchObject({ correctedInvoices: [{ number: 'Z/9' }] });
     expect(bezTresci()).toEqual(kolumny);
 

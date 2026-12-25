@@ -54,6 +54,8 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/profil')>()),
   czytajWersjeProfilu: async () => mocks.profil,
 }));
+// Firma bez biura; miesiąc, który prowadzi biuro, sprawdza tests/unit/biuro-widok-kwot.test.tsx (Z-112).
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()), miesiacProwadziBiuro: async () => false }));
 vi.mock('@/lib/push/sender', () => ({
   sendPushToTenant: async (tenantId: string, type: string, payload: Record<string, unknown>) => {
     if (mocks.bladPusha) throw mocks.bladPusha;
@@ -89,6 +91,11 @@ const baza = {
       const l: Record<string, unknown> = {};
       for (const m of ['select', 'eq', 'in', 'order']) l[m] = () => l;
       l.limit = async () => (mocks.bladJpk ? { data: null, error: mocks.bladJpk } : { data: mocks.wysylkiJpk, error: null });
+      return l;
+    }
+    if (tabela === 'global_feature_flags') {
+      // Flaga `biuroEnabled` bez wiersza, czyli wyłączona: firmy z biurem sprawdza ksiegowosc-terminy-klient-biura.test.ts (Z-138).
+      const l = { select: () => l, eq: () => l, maybeSingle: async () => ({ data: null, error: null }) };
       return l;
     }
     if (tabela !== 'tax_notifications') throw new Error(`nieoczekiwana tabela ${tabela}`);
@@ -172,7 +179,7 @@ describe('F11-B1: składki społeczne po końcu ulgi na start', () => {
   it('lipiec po uldze: przypomnienie wymienia składki społeczne (bez kwoty), a nie tylko ryczałt i zdrowotną', async () => {
     mocks.dzis = '2026-08-15';
     mocks.profil = [{ ...PROFIL, zusEtap: 'ulga_na_start', zusOd: '2026-01-01' }];
-    mocks.dane = { ...POLICZONE, pozycje: [pozycja('ryczalt', 120_000), brak, pozycja('zdrowotna', 49_835)] };
+    mocks.dane = { ...POLICZONE, pozycje: [pozycja('ryczalt', 120_000), brak, pozycja('zdrowotna', 49_835)], brakSkladekSpolecznych: true };
     expect(await runKsiegowoscTerminy(ctx)).toMatchObject({ terminy: 1, wyslane: 1 });
     expect(mocks.pushe[0].payload.body).toContain('składki społeczne');
   });
@@ -313,7 +320,8 @@ describe('cron.ksiegowosc-miesiac', () => {
       payload: {
         title: 'Rozliczenie za październik 2026 jest wyliczone',
         url: '/reports/ten-miesiac?month=10&year=2026',
-        tag: 'ksiegowosc-2026-10-wyliczone',
+        // Z-129: tag ma firmę, więc powiadomienia dwóch firm stoją obok siebie.
+        tag: 'ksiegowosc-t1-2026-10-wyliczone',
       },
     });
     expect(mocks.wpisy.get('t1|2026-10|wyliczone')).toMatchObject({ status: 'sent', wynik: { push: 1 } });

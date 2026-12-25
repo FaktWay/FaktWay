@@ -10,7 +10,7 @@ poprzednich. Na ekranach biura wychodzi z tego:
 
 | Firmy | Stan w miesiącu demo |
 |---|---|
-| 31 działalności | gotowe do zatwierdzenia |
+| 31 działalności | gotowe do zatwierdzenia: mają obie składki i nic do obejrzenia |
 | 9 działalności | czekają na odpowiedź klienta: od 1 do 3 pytań |
 | 5 działalności | do decyzji biura: koszt od nowego dostawcy albo wyraźnie większy niż zwykle |
 | 12 spółek | dokumenty oznaczone jako kompletne |
@@ -19,6 +19,11 @@ poprzednich. Na ekranach biura wychodzi z tego:
 Firmy są oznaczone jako połączone z KSeF, ale nie mają danych logowania, więc nic się za nie z KSeF nie
 łączy. Numery KSeF są zmyślone, a plików XML i zdjęć kosztów nie ma: pobranie
 oryginału faktury demo się nie uda, a przy koszcie ze zdjęcia nie widać zdjęcia. Pytania do klientów są ważne rok.
+
+Składek, których FaktWay nie liczy, gotowym działalnościom brakuje, więc skrypt wpisuje je jako kwoty z programu biura:
+zdrowotną przy skali i podatku liniowym, a społeczne wszystkim, dopóki stawki ZUS na ten rok nie mają podpisu księgowej.
+Przykład do pokazania to „Auto Serwis Gaźnikowo” (skala) ze składką zdrowotną 858,94 zł. Kwoty zdrowotnej są zmyślone.
+Pozostałe działalności tych kwot nie mają: po sprawdzeniu kosztów biuro wpisuje je samo.
 
 ## Firma z kontem klienta
 
@@ -64,7 +69,7 @@ Skrypt czyta `.env.local`. Zmienna ustawiona w powłoce ma pierwszeństwo.
 | `DATABASE_URL` | `--reset` (połączenie Postgres z tą samą bazą) |
 | `R2_*` | `--logo` i `--reset`, gdy biuro ma logo |
 
-Baza musi mieć migracje do 00254.
+Baza musi mieć migracje do 00271.
 
 ## Polecenia
 
@@ -108,6 +113,22 @@ pnpm tsx scripts/demo/biuro-demo.ts --reset
 
 Gdy ktoś dopisał do biura demo inne firmy, reset odmawia i podaje ich nazwy. Z `--takze-dopisane`
 usuwa też je, razem z ich danymi. Reset idzie w jednej transakcji: przy błędzie nic nie znika.
+
+## Reset w tle
+
+To samo przywracanie działa też jako zadanie workera (kolejka `biuro.demo-reset.requested`), bez terminala i bez
+haseł. Przycisk doda ekran „Dane demo” (Z-055). Zadanie usuwa i wpisuje to samo co polecenie bez opcji, a nazwa i logo
+biura oraz konta zostają, więc osoba prowadząca pokaz nie jest wylogowana. Biuro musi już istnieć: zakłada je skrypt.
+
+- **Działa tylko poza produkcją.** Aplikacja i worker potrzebują `APP_ENV` ze znacznikiem środowiska testowego
+  (`lib/security/environment.ts`). Serwer bez znacznika liczy się jak produkcja i zadanie odmawia. Worker potrzebuje też `KSEF_ENV`.
+- **Najwyżej jeden reset naraz.** Drugie zlecenie nie trafia do kolejki. Blokada nie obejmuje skryptu z terminala:
+  nie uruchamiaj go w trakcie resetu.
+- **„Trwa” od kilku minut** znaczy zwykle, że worker nie działa albo właśnie wstaje. Zadanie przerwane razem
+  z workerem wraca samo po 1 do 4 minut i zaczyna od zera.
+- **„Moduł zatrzymany globalnie (killKsiegowosc)”**: przy zatrzymanej księgowości stany firm byłyby inne. Reset odmawia
+  i niczego nie usuwa. Wyłącz stop na bazie testowej (`/admin/flags`) i uruchom go jeszcze raz.
+- **Błąd** ma powód z listy niżej, a inny tekst to błąd techniczny. Po błędzie w trakcie część dokumentów może zniknąć: uruchom reset jeszcze raz.
 
 ## Kiedy skrypt odmawia
 

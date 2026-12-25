@@ -5,11 +5,12 @@
  * dnia miesiąca po miesiącu pliku; zakupy z numerem KSeF z miesiąca pliku;
  * każdą fakturę, której numer jest w pliku, choćby z dawnego miesiąca; korekty
  * wystawione do dziś, bo mogą dotyczyć tych faktur. 15. dzień to termin faktury
- * z art. 106i ust. 1 ustawy o VAT. Faktury spóźnionej, której nie ma też w pliku,
+ * z art. 106i ust. 1 ustawy o VAT. Do oceny korekt z miesiąca pliku i z samego
+ * pliku czytamy też faktury, które one poprawiają, i dawniejsze korekty tych
+ * faktur: idą do `kontekst`, poza listę do porównania (Z-092). Faktury spóźnionej, której nie ma też w pliku,
  * ten odczyt nie widzi: pokaże ją kontrola pliku za miesiąc wystawienia.
  *
- * Nic w aplikacji jeszcze tego nie woła. Pierwsza będzie trasa wgrania pliku
- * z ekranu kontroli (Z-032), która ma już odczytany plik.
+ * Woła to trasa wgrania pliku z ekranu kontroli (`kontrola-jpk-plik.ts`), która ma już odczytany plik.
  *
  * Klient z sesji użytkownika: o tym, czyje faktury widać, decyduje RLS. Błąd
  * odczytu rzuca, bo lista niepełna wyglądałaby jak lista różnic. Faktury bez
@@ -20,12 +21,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
-import { klucz, poczatekOdczytu, type FakturaKsef, type FakturyFirmy, type KwotyGr, type TrescFaktury } from '@/lib/biuro/kontrola-jpk';
+import { dzienNumeru, klucz, poczatekOdczytu, type FakturaKsef, type FakturyFirmy, type KwotyGr, type TrescFaktury } from '@/lib/biuro/kontrola-jpk';
 import { celeKorekt, czyKorekta, paczki, zapisyNumeru, type WierszKorekty } from '@/lib/biuro/korygowane-faktury';
+import { pozycjeZFaktway, pozycjeZPliku, zmianaPozycji, type PozycjaKorekty, type ZmianaPozycji } from '@/lib/biuro/pozycje-korekty';
 import { shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
+import { correctionStatesOf } from '@/lib/exports/data-fetcher';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
+import type { CorrectionLine } from '@/lib/import/fa3-parser';
 import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
 import type { PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
@@ -42,7 +46,8 @@ const KOLUMNY =
   'file_type:fa3_data->parsed->>invoiceTypeCode, metadata_type:fa3_data->>invoiceType, file_lines:fa3_data->parsed->lines, ' +
   'annotations:fa3_data->annotations, annotation_problems:fa3_data->annotationProblems, sale_dates:fa3_data->saleDates, ' +
   'seller_country:seller_data->address->>countryCode, buyer_country:buyer_data->address->>countryCode, ' +
-  'corrected:fa3_data->parsed->correctedInvoices, inbox_content:fa3_data->inboxContent';
+  'corrected:fa3_data->parsed->correctedInvoices, correction_lines:fa3_data->parsed->correctionLines, corrected_period:fa3_data->parsed->>correctedPeriod, correction_type, ' +
+  'lines_before:special_data->correctionData->linesBefore, lines_after:special_data->correctionData->linesAfter, inbox_content:fa3_data->inboxContent';
 
 interface WierszFaktury extends WierszKorekty {
   ksef_number: string;
@@ -75,6 +80,12 @@ interface WierszFaktury extends WierszKorekty {
   sale_dates: unknown;
   seller_country: string | null;
   buyer_country: string | null;
+  /** Pozycje korekty z pliku (`CorrectionLine`), a przy korekcie z FaktWay jej rodzaj i pozycje przed korektą i po niej. */
+  correction_lines: unknown;
+  corrected_period: string | null;
+  correction_type: string | null;
+  lines_before: unknown;
+  lines_after: unknown;
   /** Treść z oryginału faktury ze skrzynki KSeF (`lib/ksef/inbox-content.ts`); jej pola trafiają do pól wyżej w `zTresciaSkrzynki`. */
   inbox_content: unknown;
 }
@@ -129,7 +140,7 @@ function zTresciaSkrzynki(w: WierszFaktury): WierszFaktury {
   const tekst = (v: unknown) => (typeof v === 'string' ? v : null);
   return {
     ...w,
-    file_type: tekst(t.invoiceTypeCode), file_lines: t.lines, corrected: t.correctedInvoices ?? null,
+    file_type: tekst(t.invoiceTypeCode), file_lines: t.lines, corrected: t.correctedInvoices ?? null, correction_lines: t.correctionLines ?? null, corrected_period: tekst(t.correctedPeriod),
     annotations: t.annotations ?? null, annotation_problems: t.annotationProblems ?? null, sale_dates: t.saleDates ?? null,
     margin: tekst(obiekt(t.annotations)?.marginScheme), ksef_fp: obiekt(t.ksefMarkers)?.fp === true ? 'true' : null,
     seller_country: tekst(obiekt(t.seller)?.countryCode), buyer_country: tekst(obiekt(t.buyer)?.countryCode),
@@ -167,6 +178,20 @@ function tresc(w: WierszFaktury): TrescFaktury | null {
   };
 }
 
+/** Co korekta zmienia w pozycjach (Z-092). Korekta kwotowa i anulowanie z FaktWay mają w dokumencie same różnice. */
+function zmiana(w: WierszFaktury, kwotyKorekty: KwotyGr): ZmianaPozycji | null {
+  let pozycje: PozycjaKorekty[] = [];
+  if (w.origin !== 'app') {
+    pozycje = Array.isArray(w.correction_lines) ? pozycjeZPliku(w.correction_lines as CorrectionLine[]) : [];
+  } else if (w.correction_type === 'before_after') {
+    const stany = correctionStatesOf(w.lines_before, w.lines_after);
+    pozycje = stany ? [...pozycjeZFaktway(stany.before, true), ...pozycjeZFaktway(stany.after)] : [];
+  } else if (w.correction_type === 'amount_change' || w.correction_type === 'cancellation') {
+    pozycje = Array.isArray(w.fx_lines) ? pozycjeZFaktway(w.fx_lines as Parameters<typeof pozycjeZFaktway>[0]) : [];
+  }
+  return zmianaPozycji(pozycje, kwotyKorekty);
+}
+
 // ─── Odczyt ─────────────────────────────────────────────────────
 
 /**
@@ -196,13 +221,14 @@ export async function czytajFakturyFirmy(
   const przyjete = () => client.from('invoices').select(KOLUMNY).eq('tenant_id', tenantId).eq('ksef_status', 'accepted').not('ksef_number', 'is', null);
   type Zapytanie = ReturnType<typeof przyjete>;
   const odczytane = new Map<string, WierszFaktury>();
-  const czytaj = async (co: string, zawez: (q: Zapytanie) => Zapytanie) => {
+  const kontekst = new Map<string, WierszFaktury>();
+  const czytaj = async (co: string, zawez: (q: Zapytanie) => Zapytanie, dokad = odczytane) => {
     const strony = await readAllById<WierszFaktury>(`${co} do kontroli JPK`, (afterId, limit) => {
       let zapytanie = zawez(przyjete());
       if (afterId) zapytanie = zapytanie.gt('id', afterId);
       return zapytanie.order('id', { ascending: true }).limit(limit).returns<WierszFaktury[]>();
     });
-    for (const w of strony) odczytane.set(w.id, zTresciaSkrzynki(w));
+    for (const w of strony) if (dokad === odczytane || !odczytane.has(w.id)) dokad.set(w.id, zTresciaSkrzynki(w));
   };
 
   await czytaj('sprzedaż', (q) => q.eq('ksef_environment', environment).eq('direction', 'outgoing').gte('issue_date', od).lte('issue_date', doDnia));
@@ -220,26 +246,56 @@ export async function czytajFakturyFirmy(
   const najwczesniej = [...odczytane.values()].reduce((dzien, w) => (w.issue_date < dzien ? w.issue_date : dzien), od);
   await czytaj('korekty', (q) => q.eq('ksef_environment', environment).gte('issue_date', najwczesniej).lte('issue_date', dzis).or(FILTR_KOREKT));
 
+  const poId = (mapa: Map<string, WierszFaktury>) => [...mapa.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const wiersze = poId(odczytane);
+  let korygowane = await celeKorekt(client, { tenantId, environment }, wiersze);
+
+  // Do oceny korekty (Z-092) trzeba znać jej fakturę i każdą inną korektę tej faktury, także sprzed zakresu wyżej.
+  const poprawiane = new Set(wiersze.flatMap((w) => {
+    const cele = korygowane.get(w.id);
+    const wPlikuAlboMiesiacu = zPliku.has(klucz(w.ksef_number)) || w.issue_date.startsWith(miesiac) || dzienNumeru(w.ksef_number)?.startsWith(miesiac);
+    return cele && !cele.niepelne && cele.numery.length === 1 && wPlikuAlboMiesiacu ? [klucz(cele.numery[0])] : [];
+  }));
+  const znane = new Set(wiersze.map((w) => klucz(w.ksef_number)));
+  for (const numery of paczki([...poprawiane].filter((n) => !znane.has(n)))) {
+    await czytaj('poprawiane faktury', (q) => q.eq('ksef_environment', environment).in('ksef_number', numery.flatMap(zapisyNumeru)), kontekst);
+  }
+  const odKorekt = [...kontekst.values()].reduce((dzien, w) => (w.issue_date < dzien ? w.issue_date : dzien), najwczesniej);
+  if (odKorekt < najwczesniej) {
+    await czytaj('dawniejsze korekty', (q) => q.eq('ksef_environment', environment).gte('issue_date', odKorekt).lte('issue_date', najwczesniej).or(FILTR_KOREKT), kontekst);
+  }
+
   // Faktura bez środowiska wypadłaby z odczytów wyżej bez słowa, więc kontrola obejmuje te same faktury.
   // Pole `wybor` ta funkcja ma od Z-072; z niego korzysta też odczyt po okresie VAT w `lib/exports/data-fetcher.ts`.
-  await assertAcceptedInvoiceEnvironmentComplete(client, {
-    tenantId, periodStart: najwczesniej, periodEnd: dzis, direction: 'both', environment,
+  const sprawdzSrodowisko = (poczatek: string) => assertAcceptedInvoiceEnvironmentComplete(client, {
+    tenantId, periodStart: poczatek, periodEnd: dzis, direction: 'both', environment,
     wybor: {
-      filtry: [`issue_date.gte.${najwczesniej},ksef_number.like.__________-${miesiacZNumeru}*`],
+      filtry: [`issue_date.gte.${poczatek},ksef_number.like.__________-${miesiacZNumeru}*`],
       nalezy: (r) => {
         const dane = obiekt(r.fa3_data);
         const rodzaj = { ...r, file_type: (obiekt(dane?.parsed)?.invoiceTypeCode as string | undefined) ?? null, metadata_type: (dane?.invoiceType as string | undefined) ?? null };
-        if (czyKorekta(rodzaj) && r.issue_date >= najwczesniej && r.issue_date <= dzis) return true;
+        if (czyKorekta(rodzaj) && r.issue_date >= poczatek && r.issue_date <= dzis) return true;
         return r.direction === 'outgoing' ? r.issue_date >= od && r.issue_date <= doDnia : (r.ksef_number ?? '').slice(11, 17) === miesiacZNumeru;
       },
     },
   });
+  await sprawdzSrodowisko(najwczesniej);
+  if (odKorekt < najwczesniej) {
+    try {
+      await sprawdzSrodowisko(odKorekt);
+    } catch (blad) {
+      // Dawna korekta bez środowiska może dotyczyć tej samej faktury, więc korekty dawnych faktur zostają bez oceny.
+      if (!(blad instanceof AcceptedInvoiceEnvironmentIncompleteError)) throw blad;
+      kontekst.clear();
+    }
+  }
+  if (kontekst.size > 0) korygowane = await celeKorekt(client, { tenantId, environment }, [...wiersze, ...poId(kontekst)]);
 
-  const wiersze = [...odczytane.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
-  const korygowane = await celeKorekt(client, { tenantId, environment }, wiersze);
-  const zaliczki = await fetchSettledAdvancesTotals(client, tenantId, wiersze.filter((w) => w.direction === 'outgoing'));
+  const zaliczki = await fetchSettledAdvancesTotals(client, tenantId, [...wiersze, ...kontekst.values()].filter((w) => w.direction === 'outgoing'));
 
-  const faktury = wiersze.map((w): FakturaKsef => {
+  const doPorownania = (w: WierszFaktury): FakturaKsef => {
+    const kwotyFaktury = kwoty(w, zaliczki.get(w.id));
+    const korekta = czyKorekta(w);
     const sprzedaz = w.direction === 'outgoing';
     return {
       kierunek: sprzedaz ? 'sprzedaz' : 'zakupy',
@@ -249,16 +305,17 @@ export async function czytajFakturyFirmy(
       nipKontrahenta: sprzedaz ? w.buyer_nip : w.seller_nip,
       dataWystawienia: w.issue_date,
       dataSprzedazy: dataSprzedazy(w),
-      ...kwoty(w, zaliczki.get(w.id)),
+      ...kwotyFaktury,
       tresc: tresc(w),
-      korekta: czyKorekta(w),
+      korekta,
       korygowaneNumeryKsef: korygowane.get(w.id)?.numery ?? [],
       korygujeNieznana: korygowane.get(w.id)?.niepelne ?? false,
+      ...(korekta ? { zmianaPozycji: zmiana(w, kwotyFaktury), korektaOkresu: Boolean(w.corrected_period) } : {}),
     };
-  });
+  };
   const rodzaj = (klient.data as Pick<BiuroKlientRow, 'rodzaj'> | null)?.rodzaj;
   return {
-    nip: (firma.data as { nip: string | null }).nip, miesiac, faktury,
+    nip: (firma.data as { nip: string | null }).nip, miesiac, faktury: wiersze.map(doPorownania), kontekst: poId(kontekst).map(doPorownania),
     rodzaj: rodzaj === 'spolka' || rodzaj === 'dzialalnosc' ? rodzaj : null,
   };
 }

@@ -2,7 +2,7 @@ import { liczba, nieznana } from './liczba';
 import type { ParametryRoku } from './typy';
 import {
   BEZ_ZAPOWIEDZI_ZMIAN,
-  BRAK_REGULY_FUNDUSZU_PRACY,
+  BRAK_STOPY_FUNDUSZU_PRACY,
   LIMIT_VAT,
   ODCZYT_SKLADEK,
   ODLICZENIE_ZDROWOTNEJ,
@@ -172,7 +172,7 @@ export const PARAMETRY_2027: ParametryRoku = {
         'Rok składkowy od 1.04.2027 do 31.03.2028: stopy dla grup działalności na ten rok jeszcze nie ustalono. ' +
           'Rozporządzenie sprawdza się w marcu 2027 r.',
       ),
-      stopaFunduszPracy: nieznana('pb', BRAK_REGULY_FUNDUSZU_PRACY),
+      stopaFunduszPracy: nieznana('pb', BRAK_STOPY_FUNDUSZU_PRACY),
       ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:

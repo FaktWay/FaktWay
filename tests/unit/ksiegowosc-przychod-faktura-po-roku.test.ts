@@ -25,6 +25,7 @@ const porownaj = (op: string, v: unknown, wartosc: string): boolean => {
   const s = String(v);
   if (op === 'lte') return s <= wartosc;
   if (op === 'gte') return s >= wartosc;
+  if (op === 'lt') return s < wartosc;
   if (op === 'eq') return s === wartosc;
   throw new Error(`atrapa: nieznany operator ${op}`);
 };
@@ -49,6 +50,7 @@ function atrapa(faktury: Wiersz[], wersje: Wiersz[]): SupabaseClient {
       }
       if (tabela === 'invoice_line_items') return { data: [], count: 0, error: null };
       if (tabela === 'tax_profiles') return { data: wersje, error: null };
+      if (['odpowiedzi_ksiegowe', 'recurring_invoices', 'zaliczki_wykonanie'].includes(tabela)) return { data: [], count: 0, error: null };
       if (tabela === 'ledger_manual_entries') return { data: [], count: 0, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };
@@ -61,6 +63,7 @@ function atrapa(faktury: Wiersz[], wersje: Wiersz[]): SupabaseClient {
             if (prop === 'select' && (args[1] as { head?: boolean } | undefined)?.head) stan.head = true;
             if (prop === 'eq') stan.warunki.push((w) => porownaj('eq', w[args[0] as string], String(args[1])));
             if (prop === 'gte') stan.warunki.push((w) => porownaj('gte', w[args[0] as string], String(args[1])));
+            if (prop === 'lt') stan.warunki.push((w) => porownaj('lt', w[args[0] as string], String(args[1])));
             if (prop === 'lte') stan.warunki.push((w) => porownaj('lte', w[args[0] as string], String(args[1])));
             if (prop === 'or') stan.warunki.push(warunekLub(String(args[0])));
             return lancuch;
@@ -72,6 +75,9 @@ function atrapa(faktury: Wiersz[], wersje: Wiersz[]): SupabaseClient {
   };
   return { from } as unknown as SupabaseClient;
 }
+
+// Z-074: faktura z grudnia za sprzedaż ze stycznia ma pytanie o okres, a wtedy odczyt sprawdza, czy firma ma biuro.
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<object>()), firmaMaBiuro: async () => false }));
 
 const PROFIL = { id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null };
 

@@ -317,6 +317,7 @@ describe('P-03 — wszystkie konta', () => {
       expenseMissing: { readRecentExpenses: async () => [], readGlobalKill: async () => false },
       invoiceMissing: sources().value,
       onboarding: { readAccount: async () => null },
+      powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
     });
 
     expect(ruleRun(result, 'invoice.draft')).toEqual({

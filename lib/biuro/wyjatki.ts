@@ -6,10 +6,13 @@
  * `biuro_sprawdz_wyjatek` i do dziennika, więc nie ma w nim NIP-u ani nazw.
  */
 
-import { formatMoneyPlain } from '@/lib/flo/money';
+import { kwotyKlienta, opisZaliczki, type ZaliczkaDoSprawdzenia } from '@/lib/biuro/kwoty-miesiaca';
+import { formatMoneyPlain, formatPlnPlain } from '@/lib/flo/money';
+import { monthLabel, monthRange } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
-import type { DaneKlienta, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
+import { kwotaSlownie } from './dokumenty-po-zatwierdzeniu';
+import type { DaneKlienta, DaneStanu, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
@@ -39,10 +42,7 @@ export interface WynikWyjatkow {
   bledy: string[];
 }
 
-function kwotaKosztu(k: Pick<KosztKlienta, 'bruttoGr' | 'waluta'>): string {
-  if (k.bruttoGr === null) return 'bez czytelnej kwoty';
-  return k.waluta ? formatMoneyPlain(k.bruttoGr / 100, k.waluta) : `${formatMoneyPlain(k.bruttoGr / 100, 'PLN').replace(/ zł$/, '')} w nieustalonej walucie`;
-}
+const kwotaKosztu = (k: Pick<KosztKlienta, 'bruttoGr' | 'waluta'>) => kwotaSlownie({ kwotaGr: k.bruttoGr, waluta: k.waluta });
 
 /** Nieopisane koszty, o które nikt nie pyta klienta. Ta sama reguła w wierszu „koszty” i w wyjątkach. */
 export function kosztyDoOpisania(koszty: readonly KosztKlienta[], oKtorePytamy: ReadonlySet<string>): KosztKlienta[] {
@@ -59,9 +59,8 @@ function podwojonaMediana(kwotyGr: readonly number[]): number {
 
 type Powod = { etykieta: string; zdanie: string };
 
-export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
-  // Korekty spółki nic tu nie zmieniają: jej miesiąca program nie rozlicza.
-  const sprzedaz = dane.rodzaj === 'spolka' ? null : dane.sprzedaz;
+export function wyjatki(dane: DaneStanu): WynikWyjatkow {
+  const sprzedaz = sprzedazDoObejrzenia(dane);
   const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
   const pytamy = new Set(dane.pytania.ok ? dane.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
   const { miesiac: koszty, historia } = dane.koszty.ok ? dane.koszty.dane : { miesiac: [], historia: [] };
@@ -69,9 +68,11 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
 
   const doOpisania = new Set(kosztyDoOpisania(koszty, pytamy).map((k) => k.id));
   const nipyHistorii = historia.flatMap((k) => k.nip ?? []);
-  const znaneNipy = nipyHistorii.length >= PROGI.minKosztowHistorii ? new Set(nipyHistorii) : null;
+  // Kosztów spółki program nie ocenia (Z-037): zostaje opis i odpowiedź „nie wiem”.
+  const zHistoria = dane.rodzaj !== 'spolka';
+  const znaneNipy = zHistoria && nipyHistorii.length >= PROGI.minKosztowHistorii ? new Set(nipyHistorii) : null;
   const kwotyHistorii = historia.flatMap((k) => (k.waluta === 'PLN' && k.bruttoGr !== null ? [k.bruttoGr] : []));
-  const mediana2 = kwotyHistorii.length >= PROGI.minKosztowHistorii ? podwojonaMediana(kwotyHistorii) : null;
+  const mediana2 = zHistoria && kwotyHistorii.length >= PROGI.minKosztowHistorii ? podwojonaMediana(kwotyHistorii) : null;
 
   const lista: Wyjatek[] = [];
   for (const k of koszty) {
@@ -114,12 +115,29 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
     });
   }
 
-  // Dokument na 0 zł (np. korekta danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji.
-  if (sprzedaz?.ok) lista.push(...sprzedaz.dane.bezPrzyjeciaWRoku.filter((f) => f.nettoGr !== 0).map(wyjatekBezPrzyjecia));
-  if (sprzedaz?.ok) lista.push(...sprzedaz.dane.korektyBezPrzyczyny.filter((k) => k.nettoGr !== 0).map(wyjatekKorekty));
+  lista.push(...wyjatkiSprzedazy(dane), ...wyjatekPrzychodu(dane), ...wyjatkiZaliczek(dane));
+  return { otwarte: bezSprawdzonych(lista, dane.zapis), bledy };
+}
 
-  const sprawdzone = (dane.zapis.ok && dane.zapis.dane?.sprawdzone_wyjatki) || [];
-  return { otwarte: lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz))), bledy };
+/** Korekty i faktury spółki nic nie zmieniają: jej miesiąca program nie rozlicza. */
+const sprzedazDoObejrzenia = ({ rodzaj, sprzedaz }: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>) => (rodzaj === 'spolka' ? null : sprzedaz);
+
+/** Dokument na 0 zł (np. korekta danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji. */
+function wyjatkiSprzedazy(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>): Wyjatek[] {
+  const sprzedaz = sprzedazDoObejrzenia(dane);
+  if (!sprzedaz?.ok) return [];
+  const { bezPrzyjeciaWRoku, korektyBezPrzyczyny } = sprzedaz.dane;
+  return [...bezPrzyjeciaWRoku.filter((f) => f.nettoGr !== 0).map(wyjatekBezPrzyjecia), ...korektyBezPrzyczyny.filter((k) => k.nettoGr !== 0).map(wyjatekKorekty)];
+}
+
+function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis']): Wyjatek[] {
+  const sprawdzone = (zapis.ok && zapis.dane?.sprawdzone_wyjatki) || [];
+  return lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz)));
+}
+
+/** Niesprawdzone faktury, przez które policzona składka może być za niska albo za wysoka, choć kwota się nie zmieniła. Nieodczytaną część wykrywa wołający. */
+export function sprzedazDoSprawdzenia(dane: Pick<DaneKlienta, 'miesiac' | 'rodzaj' | 'sprzedaz' | 'zapis' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
+  return bezSprawdzonych([...wyjatkiSprzedazy(dane), ...wyjatkiZaliczek(dane)], dane.zapis);
 }
 
 /**
@@ -138,13 +156,77 @@ function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
   };
 }
 
-/** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF, ale też po powrocie do szkicu: szkiców tu nie ma. */
+/**
+ * Tylko wtedy, gdy potwierdzenie odda kwotę składki zdrowotnej (Z-121). Kwota wpisana przez biuro z jego programu
+ * (Z-103) zastępuje kwotę FaktWay, więc nie ma wtedy czego potwierdzać.
+ */
+function wyjatekPrzychodu({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
+  if (!wyliczenie.ok || wyliczenie.dane === null || zdrowotnaBiura(kwotyBiura)) return [];
+  return kwotyKlienta(wyliczenie.dane).flatMap((p) =>
+    p.stan === 'brak' && p.doPotwierdzenia
+      ? [{
+          klucz: p.doPotwierdzenia.klucz,
+          tytul: 'Przychód od stycznia',
+          powod:
+            `Biuro prowadzi firmę w FaktWay od rozliczenia za ${monthLabel(p.doPotwierdzenia.odMiesiaca)}, a próg składki zdrowotnej zależy od przychodu od 1 stycznia ${p.doPotwierdzenia.rok}. Sprawdź przychód sprzed współpracy, z kasy, z innego programu i z drugiej działalności na ryczałcie. ` +
+            `Oznacz jako sprawdzone tylko wtedy, gdy to wszystko jest w FaktWay: potwierdzenie działa w każdym miesiącu ${p.doPotwierdzenia.rok} roku. W innym razie wpisz przy składce zdrowotnej kwotę ze swojego programu.`,
+          link: `/reports/ewidencja?year=${miesiac.slice(0, 4)}&month=${Number(miesiac.slice(5, 7))}`,
+        }]
+      : [],
+  );
+}
+
+const zdrowotnaBiura = (kwotyBiura: DaneKlienta['kwotyBiura']) => kwotyBiura.ok && kwotyBiura.dane.some((k) => k.rodzaj === 'zdrowotna');
+
+/**
+ * Zaliczki bez dnia wykonania (Z-125), także te, które progu w tym miesiącu nie zmieniają: w następnym mogą. Nie ma ich, gdy
+ * kwotę zdrowotnej wpisało biuro i gdy „brak” ma inny powód, którego sprawdzenie zaliczki nie usunie.
+ */
+function wyjatkiZaliczek({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
+  if (!wyliczenie.ok || !wyliczenie.dane?.ok || wyliczenie.dane.zaliczkiBezDnia.stan !== 'odczytane' || zdrowotnaBiura(kwotyBiura)) return [];
+  const zdrowotna = kwotyKlienta(wyliczenie.dane).find((p) => p.rodzaj === 'zdrowotna');
+  const zalezy = zdrowotna?.stan === 'kwota' || (zdrowotna?.stan === 'brak' && (zdrowotna.zaliczki ?? zdrowotna.doPotwierdzenia) !== undefined);
+  return zalezy ? wyliczenie.dane.zaliczkiBezDnia.niesprawdzone.map((z) => wyjatekZaliczki(z, miesiac)) : [];
+}
+
+function wyjatekZaliczki(z: ZaliczkaDoSprawdzenia, miesiac: string): Wyjatek {
+  const poczatekRoku = `${miesiac.slice(0, 4)}-01-01`;
+  // Zamówienie wykonane w poprzednim roku to przychód tamtego roku, więc progu tego roku nie zmienia.
+  const wPoprzednimRoku = z.dzien < poczatekRoku ? `, wykonano je przed ${formatIsoDatePl(poczatekRoku)}` : '';
+  return {
+    klucz: z.klucz,
+    tytul: `Zaliczka bez dnia wykonania: ${z.numer}`,
+    powod:
+      `Nie wiemy, kiedy wykonano zamówienie z zaliczki ${opisZaliczki(z)}, więc nie ma jej w przychodzie, a od przychodu od początku roku zależy składka zdrowotna. ${skadDzien(z)} ` +
+      'Jeśli zamówienie wykonano, a dnia nie da się wpisać, wpisz przy składce zdrowotnej kwotę ze swojego programu. ' +
+      `Oznacz jako sprawdzone tylko wtedy, gdy do ${formatIsoDatePl(monthRange(miesiac).to)} zamówienia nie wykonano${wPoprzednimRoku} albo zaliczkę zwrócono.${z.trwa ? ' Miesiąc jeszcze trwa, więc po jego zakończeniu zapytamy jeszcze raz.' : ''}`,
+    link: `/invoices/${z.id}`,
+  };
+}
+
+/** Te same przypadki co pole na stronie faktury (`stanWykonania`): dzień wpisuje się tylko przy całej cenie w złotych. */
+function skadDzien({ waluta, calaCena, zamowienieGr, zImportu }: ZaliczkaDoSprawdzenia): string {
+  if (zImportu) return 'Zaliczka jest z importu, więc dnia wykonania nie da się wpisać, a wartości całego zamówienia nie znamy.';
+  if (waluta !== 'PLN') return 'Zaliczka jest w walucie obcej, więc dnia wykonania nie da się wpisać.';
+  if (calaCena) return 'Jeśli je wykonano, wpisz ten dzień na stronie faktury.';
+  const zamowienie = zamowienieGr === null ? 'Faktura nie podaje wartości zamówienia' : `To część ceny, całe zamówienie to ${formatPlnPlain(zamowienieGr / 100)} brutto`;
+  return `${zamowienie}, więc dzień wykonania poda faktura rozliczająca przyjęta w KSeF.${zamowienieGr === null ? '' : ' Gdy zaliczki razem obejmują całą cenę, wpisz go na stronie faktury.'}`;
+}
+
+const OPIS_BEZ_PRZYJECIA = {
+  wyslana: { tytul: 'Faktura bez przyjęcia w KSeF', stan: 'nie jest przyjęta w KSeF' },
+  cofniety: { tytul: 'Faktura cofnięta do szkicu', stan: 'wróciła do szkicu po nieudanej wysyłce do KSeF' },
+  dawny: { tytul: 'Stary szkic faktury', stan: 'jest starym szkicem i nie wiemy, czy była już wysyłana do KSeF' },
+} as const;
+
+/** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF i po usunięciu szkicu. */
 function wyjatekBezPrzyjecia(f: FakturaBezPrzyjecia): Wyjatek {
+  const opis = OPIS_BEZ_PRZYJECIA[f.szkic ?? 'wyslana'];
   return {
     klucz: `nieprzyjeta:${f.id}:${f.nettoGr ?? 'brak'}`,
-    tytul: `Faktura bez przyjęcia w KSeF: ${f.numer}`,
+    tytul: `${opis.tytul}: ${f.numer}`,
     powod:
-      `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} nie jest przyjęta w KSeF, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
+      `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} ${opis.stan}, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
       'Oznacz ją jako sprawdzoną tylko wtedy, gdy tej sprzedaży nie było albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay. W innym razie nie oznaczaj jej, a kwotę składki zdrowotnej weź ze swojego programu.',
     link: `/invoices/${f.id}`,
   };
@@ -167,7 +249,7 @@ function kluczKosztu(k: KosztKlienta, odpowiedzi: readonly NieWiem[]): string {
 
 /**
  * Zapisany klucz obejmuje wyjątek o tym samym koszcie i kwocie, gdy ma wszystkie jego odpowiedzi.
- * Może mieć ich więcej: dziennik z odpowiedziami kasuje się po 12 miesiącach, a sprawdzony koszt ma nie wracać.
+ * Może mieć ich więcej: klient mógł potem odpowiedzieć inaczej, a sprawdzony koszt ma nie wracać.
  */
 function obejmuje(zapisany: string, klucz: string): boolean {
   if (zapisany === klucz) return true;

@@ -10,9 +10,11 @@ import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
 import { PasekMarki } from '@/komponenty/pasek-marki';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { PulpitKonta } from '@/komponenty/pulpit-konta';
+import { WierszPytan } from '@/komponenty/wiersz-pytan';
 import { dataKrotka, kwota } from '@/lib/format';
 import { useKontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
+import { usePytania } from '@/stan/pytania';
 import { useKolory } from '@/wyglad/kolory';
 import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 
@@ -33,6 +35,7 @@ function PulpitPrzyklad() {
   const router = useRouter();
   const kolory = useKolory();
   const { koszty } = useStanFaktur();
+  const pytania = usePytania();
   const r = RAPORT_MIESIACA;
   const zysk = r.przychodNetto - r.koszty;
   const doPrzejrzenia = koszty.filter((k) => k.doOpisania);
@@ -78,6 +81,7 @@ function PulpitPrzyklad() {
           naglowek="Do przejrzenia"
           naglowekAkcja={{ tytul: 'Koszty', onPress: () => router.push('/koszty') }}
           stopka={doPrzejrzenia.length > 0 ? 'Dotknij, żeby przypisać kategorię i kolumnę KPiR.' : undefined}>
+          <WierszPytan pytania={pytania} />
           {doPrzejrzenia.length > 0 ? (
             doPrzejrzenia.map((k) => (
               <Wiersz

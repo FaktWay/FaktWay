@@ -121,7 +121,7 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
       '15 spółek: 12 ma komplet dokumentów',
     ]);
 
-    const grupa = tresc().getByRole('region', { name: 'Czeka na odpowiedź (9)' });
+    const grupa = tresc().getByRole('region', { name: 'Czeka na klienta (9)' });
     czekajaca = await grupa.getByRole('link').first().innerText();
     expect(czekajaca).not.toBe('');
   });
@@ -132,11 +132,10 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Klienci' })).toBeVisible();
     await expect(tresc().getByText('Liczba klientów: 60', { exact: true })).toBeVisible();
 
-    await wybierz('Stan', 'Czeka na odpowiedź');
+    await wybierz('Stan', 'Czeka na klienta');
     await expect(tresc().getByText('Pokazano 9 z 60 klientów', { exact: true })).toBeVisible();
     await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: do zrobienia');
-    // Nieopisany koszt mają tu tylko firmy z pytaniem o niego: czeka wtedy na klienta, a nie na przegląd biura (00254).
-    await expect(wiersz(czekajaca).locator('[data-etap="przeglad"]')).toHaveText('Przegląd: zrobione');
+    await expect(wiersz(czekajaca).locator('[data-etap="dokumenty"]')).toHaveText('Dokumenty: zrobione');
   });
 
   test('zmiana miesiąca zmienia dane i zostaje po przejściu na „Dziś”', async () => {
@@ -145,14 +144,15 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await page.waitForURL((url) => url.pathname === '/biuro/klienci' && url.searchParams.get('miesiac') === poprzedni);
     await expect(tresc().getByText(`Wszyscy klienci biura, ${monthLabel(poprzedni)}.`)).toBeVisible();
     // Pytanie należy do miesiąca swojego kosztu (00254), a koszty z pytań są tylko w miesiącu demo.
-    await expect(wiersz(czekajaca).locator('[data-etap="przeglad"]')).toHaveText('Przegląd: zrobione');
+    await expect(wiersz(czekajaca).locator('[data-etap="zatwierdzenie"]')).toHaveText('Zatwierdzenie: do zrobienia');
     await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: zrobione');
 
     await kliknij(menu().getByRole('link', { name: 'Dziś', exact: true }));
     await page.waitForURL((url) => url.pathname === '/biuro' && url.searchParams.get('miesiac') === poprzedni);
     await expect(tresc().getByText(`Sprawy klientów biura, ${monthLabel(poprzedni)}.`)).toBeVisible();
     await expect(tresc().locator('[data-podsumowanie] p')).toHaveText([
-      '45 działalności: 45 gotowych, 0 czeka na odpowiedź, 0 do Twojej decyzji',
+      // W ostatnim miesiącu historii demo każda działalność ma koszt od nowego dostawcy; kosztów spółek program nie ocenia (Z-037).
+      '45 działalności: 0 gotowych, 0 czeka na odpowiedź, 45 do Twojej decyzji',
       '15 spółek: żadna nie ma jeszcze kompletu dokumentów',
     ]);
   });
