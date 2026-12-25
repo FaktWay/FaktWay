@@ -736,7 +736,7 @@ async function pollTenantInbox(
         return { skipped: true as const };
       }
 
-      const result = await sendPushToTenant(tenantId, 'inbox_new', {
+      const result = await zPonowieniemOdczytu(() => sendPushToTenant(tenantId, 'inbox_new', {
         title:
           n === 1
             ? 'Nowa faktura w skrzynce KSeF'
@@ -744,7 +744,7 @@ async function pollTenantInbox(
         body,
         url: '/inbox',
         tag: `inbox-new-${tenantId}`,
-      });
+      }));
       if (result.sent > 0) signalledAt = new Date().toISOString();
       return result;
     });
@@ -784,3 +784,21 @@ async function pollTenantInbox(
     return finish(newInvoices.length, newlyAddedInvoices.length);
 }
 
+/** Przerwy przed drugą i trzecią próbą pusha po nieudanym odczycie. */
+const PRZERWY_ODCZYTU_MS = [500, 2_000];
+
+/**
+ * Z-129: ponowienie całego zadania pusha by nie odzyskało, bo faktura nie jest już wtedy nowa. `PushReadError` leci zawsze
+ * przed pierwszą wysyłką, więc ponawiamy sam push i nikt nie dostaje go dwa razy. Inny błąd i trzecia porażka idą do `bestEffort`.
+ */
+async function zPonowieniemOdczytu<W>(wyslij: () => Promise<W>): Promise<W> {
+  for (const przerwa of PRZERWY_ODCZYTU_MS) {
+    try {
+      return await wyslij();
+    } catch (e) {
+      if (!(e instanceof Error) || e.name !== 'PushReadError') throw e;
+      await new Promise((dalej) => setTimeout(dalej, przerwa));
+    }
+  }
+  return wyslij();
+}

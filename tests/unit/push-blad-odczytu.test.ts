@@ -49,6 +49,7 @@ function client() {
         select: () => q,
         update: (p: Row) => { patch = p; return q; },
         eq: (k: string, v: unknown) => { filters.push((r) => r[k] === v); return q; },
+        maybeSingle: async () => { const { data, error } = run(); return { data: (data as Row[] | null)?.[0] ?? null, error }; },
         in: (k: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[k])); return q; },
         then: <A, B>(ok: (v: ReturnType<typeof run>) => A, fail?: (e: unknown) => B) => Promise.resolve(run()).then(ok, fail),
       };

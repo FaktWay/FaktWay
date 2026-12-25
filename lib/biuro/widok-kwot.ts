@@ -114,6 +114,19 @@ export async function widziKwotyBiura(tenantId: string, userId: string): Promise
 }
 
 /**
+ * Które z podanych osób pracują w biurze tej firmy (Z-129); pusty zbiór, gdy panel biura jest wyłączony albo firma nie ma
+ * biura. Pracownik innego biura jest tu zwykłym członkiem firmy, jak w dzwonku (00273). Błąd odczytu rzuca.
+ */
+export async function pracownicyBiuraFirmy(tenantId: string, osoby: readonly string[]): Promise<ReadonlySet<string>> {
+  const biuroId = await biuroFirmy(tenantId);
+  if (biuroId === null || osoby.length === 0) return new Set();
+  const admin = createAdminClient() as unknown as SupabaseClient;
+  const { data, error } = await admin.from('biuro_pracownicy').select('user_id').eq('biuro_id', biuroId).in('user_id', [...osoby]);
+  if (error) throw new Error(`Nie udało się odczytać pracowników biura firmy: ${error.message}`);
+  return new Set((data ?? []).map((w) => (w as { user_id: string }).user_id));
+}
+
+/**
  * Czy miesiąc (`RRRR-MM`) prowadzi biuro (Z-065): od pierwszego miesiąca, który biuro rozlicza w dniu powiązania
  * (`domyslnyMiesiacBiura`), a wcześniejszy tylko wtedy, gdy biuro go zatwierdziło albo oznaczyło komplet dokumentów.
  * Sam wiersz w `biuro_miesiace` nie wystarcza (Z-119): zakłada go też „Sprawdzone” przy jednym wyjątku (00244).
