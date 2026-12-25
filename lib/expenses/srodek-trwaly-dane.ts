@@ -178,10 +178,10 @@ export async function srodkiTrwale(
     return q.order('id', { ascending: true }).limit(limit);
   });
   const decyzje = new Map(zapisane.map((d) => [d.expense_id, d]));
-  const doOceny = (k: KosztDoProgu) => decyzje.has(k.id) || (czyRzecz(k) && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR);
-  const drogie = nowe.filter(doOceny);
+  const drogi = (k: KosztDoProgu) => czyRzecz(k) && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR;
+  const drogie = nowe.filter(drogi);
   const mozeKorekta = nowe.filter((k) => czyRzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null));
-  const zakupy = mozeKorekta.length === 0 ? [] : (await drogieZakupyFirmy(client, tenantId)).filter((k) => doOceny(k) && (k.is_deductible || decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly'));
+  const zakupy = mozeKorekta.length === 0 ? [] : (await drogieZakupyFirmy(client, tenantId)).filter((k) => drogi(k) && (k.is_deductible || decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly'));
   if (drogie.length === 0 && zakupy.length === 0) return new Map();
 
   const profil = wersje ?? (await wersjeFirmy(client, tenantId));
@@ -200,17 +200,19 @@ export async function srodkiTrwale(
       return przyZakupie !== undefined && przyZakupie.srodek_trwaly !== d.srodek_trwaly && (przyZakupie.srodek_trwaly_o ?? '') > (d.srodek_trwaly_o ?? '');
     });
   const zKpir = (k: KosztDoProgu) => ['skala', 'liniowy'].includes(wersjaNa(profil, k.issue_date)?.forma ?? '');
-  const stan = (k: KosztDoProgu): StanZakupu | null => {
-    if (!zKpir(k)) return null;
+  /** Decyzja, jeśli dalej obowiązuje; inaczej koszt czeka. Wołaj tylko dla kosztu, którego próg dotyczy. */
+  const zDecyzji = (k: KosztDoProgu): StanZakupu => {
     const d = decyzje.get(k.id);
-    if (d && !nieaktualna(k, d) && groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount)) return d.srodek_trwaly;
-    return czyRzecz(k) && ponadProg(k) ? 'czeka' : null;
+    return d && !nieaktualna(k, d) && groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount) ? d.srodek_trwaly : 'czeka';
   };
+  const powyzejProgu = (k: KosztDoProgu) => czyRzecz(k) && ponadProg(k);
+  const wstrzymany = (z: KosztDoProgu) => zKpir(z) && powyzejProgu(z) && zDecyzji(z) !== 'zwykly_koszt';
+  // Decyzja przy koszcie, który nie jest ani zakupem powyżej progu, ani korektą wstrzymanego zakupu, nic nie zmienia.
   const wynik = new Map<string, { stan: StanZakupu; korekta: boolean }>();
   for (const k of new Set([...drogie, ...mozeKorekta])) {
-    const s = stan(k);
-    const korekta = zKpir(k) && jestKorekta(k) && wczesniejszeTegoSprzedawcy(k).some((z) => ['czeka', 'srodek_trwaly'].includes(stan(z) ?? ''));
-    if (s || korekta) wynik.set(k.id, { stan: s ?? 'czeka', korekta });
+    if (!zKpir(k)) continue;
+    const korekta = jestKorekta(k) && wczesniejszeTegoSprzedawcy(k).some(wstrzymany);
+    if (korekta || powyzejProgu(k)) wynik.set(k.id, { stan: zDecyzji(k), korekta });
   }
   return wynik;
 }

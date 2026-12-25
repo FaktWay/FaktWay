@@ -177,6 +177,17 @@ describe('działa jak dotąd', () => {
     expect(await czeka(zakup(12_000, { issue_date: '2027-01-01' }), 'liniowy')).toBe(true);
   });
 
+  it.each([
+    ['koszt za 500 zł', zakup(500)],
+    ['towar, kategoria od klienta', zakup(12_000, { kpir_column: 'col_10' })],
+    ['ujemny koszt bez zakupu powyżej progu', zakup(-500)],
+  ])('decyzja przy koszcie, którego próg nie dotyczy, nic nie zmienia: %s', async (_opis, k) => {
+    for (const d of ['srodek_trwaly', 'zwykly_koszt']) {
+      tabele.pojazdy_z_ue = [decyzja(d, k.gross_amount as number)];
+      expect(await czeka(k)).toBe(false);
+    }
+  });
+
   it('ryczałt i koszt poza KPiR', async () => {
     expect((await kpir('ryczalt')).braki.map((b) => b.komunikat).join()).not.toContain('10 000 zł');
     tabele.expenses = [zakup(12_000, { is_deductible: false })];

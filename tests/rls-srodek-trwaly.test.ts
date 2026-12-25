@@ -165,8 +165,12 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
 
   it('odwrotna kolejność: po decyzji sprawa samochodu z innego kraju UE dalej powstaje, a decyzja zostaje', async () => {
     const k = await koszt(SAMA, { source: 'ocr_photo' });
-    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
     const u = await jako('wlasciciel', SAMA);
+    const naEkranie = async () => (await u.rpc('pojazd_z_ue_stan', { p_expense_id: k })).data;
+    const przed = await naEkranie();
+    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
+    expect(przed).toMatchObject([{ stan: 'zwykly' }]);
+    expect(await naEkranie()).toEqual(przed);
     const oznacz = async (stan: string) => (await u.rpc('pojazd_z_ue_zapisz', { p_expense_id: k, p_stan: stan })).data;
     expect(await oznacz('czeka')).toBe('zapisano');
     expect(await zapisane(k)).toMatchObject({ stan: 'czeka', srodek_trwaly: 'zwykly_koszt' });
