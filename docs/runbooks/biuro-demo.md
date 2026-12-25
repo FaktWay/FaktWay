@@ -123,6 +123,7 @@ na telefon opisze je zadanie Z-048.
 
 1. Aplikacja, worker i Redis działają na bazie testowej (lokalnie `pnpm dev` i `pnpm worker:dev`). Bez workera nie działa
    reset z ekranu, a bez Redisa klient nie zaloguje się w telefonie.
+   `pnpm dev` liczy stany 60 firm nawet minutę i przy tym gubi odczyty. Na pokaz używaj buildu produkcyjnego (kilka sekund).
 2. Włącz obie flagi globalne w bazie testowej (ekran `/admin/flags` ich nie ma). Panel widzi zmianę do minuty później:
 
    ```sql

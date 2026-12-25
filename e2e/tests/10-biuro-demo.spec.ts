@@ -40,7 +40,7 @@ const SPOLKA = FIRMY_DEMO[NR_SPOLKI_JPK]!;
 /** Działalność na skali, której biuro wpisało zdrowotną z własnego programu (Z-103). */
 const DRUGA = 'Auto Serwis Gaźnikowo';
 
-/** „Dziś”, „Klienci” i wysyłka liczą stan wielu firm. Build produkcyjny robi to w sekundy, a `next dev` na zajętym komputerze nawet w pół minuty. */
+/** „Dziś”, „Klienci” i wysyłka liczą stan wielu firm. Build produkcyjny robi to w sekundy, a `next dev` nawet w minutę. */
 const expect = szybkie.configure({ timeout: 60_000 });
 
 test.describe('Scenariusz demo', () => {
