@@ -85,6 +85,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'biuro.approval_questions_answered': 'Biuro odpowiedziało na pytania przed zatwierdzeniem miesiąca',
   'biuro.amount_entered': 'Biuro wpisało kwotę składki ze swojego programu',
   'biuro.amount_withdrawn': 'Biuro wycofało wpisaną kwotę składki',
+  'biuro.jpk_checked': 'Biuro porównało plik JPK_V7M z fakturami z KSeF',
   'biuro.month_approved': 'Biuro zatwierdziło kwoty za miesiąc',
   'biuro.amounts_sent': 'Biuro wysłało kwoty do zapłaty',
   'biuro.amount_paid_marked': 'Oznaczono kwotę od biura jako zapłaconą albo to cofnięto',
@@ -246,6 +247,8 @@ export const ACTION_LABELS: Record<string, string> = {
   // Księgowa i operator.
   'accountant.portal_export': 'Księgowa wygenerowała eksport w portalu',
   'admin.flag.toggled': 'Operator FaktWay zmienił dostępność funkcji w firmie',
+  'admin.biuro.client_attached': 'Operator FaktWay połączył firmę z biurem rachunkowym',
+  'admin.biuro.client_detached': 'Operator FaktWay odłączył firmę od biura rachunkowego',
   'admin.user.force_logout': 'Operator FaktWay wylogował użytkownika',
   'admin.user.password_reset_triggered': 'Operator FaktWay wysłał link do zmiany hasła',
   // FLO.
