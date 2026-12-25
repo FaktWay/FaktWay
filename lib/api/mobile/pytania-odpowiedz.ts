@@ -152,7 +152,7 @@ export async function answerQuestionFromMobile(caller: MobileCaller, pytanieId: 
 
   if (!isUuid(pytanieId)) return odmowa(404, 'not_found', BRAK);
   const id = pytanieId.toLowerCase();
-  if (!(await czyPytaniaWlaczone())) return odmowa(422, 'question_refused', WYLACZONE);
+  if (!(await czyPytaniaWlaczone(caller, org.tenantId))) return odmowa(422, 'question_refused', WYLACZONE);
   if (!mayApproveProposal(org.role)) return odmowa(403, 'forbidden', 'Na pytania od biura odpowiada właściciel albo administrator firmy.');
   const tresc = await readJsonBody(request, headers, { maxBytes: 10_000, tooLarge: 'Treść jest za długa do wysłania z telefonu.' });
   if (!tresc.ok) return tresc.response;

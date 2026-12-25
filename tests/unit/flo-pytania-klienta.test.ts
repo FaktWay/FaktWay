@@ -204,7 +204,7 @@ describe('pytanie, którego zapis odpowiedzi przerwano, i karta nie do odpowiedz
     expect(await zapytajKlienta(TENANT, [PRZELEW])).toEqual([{ status: 'in_progress', id: karta.id }]);
     expect(karty()).toHaveLength(1);
 
-    const puste = { listTenantIds: async () => [] } as unknown as FloTickSources;
+    const puste = { listTenantIds: async () => [], powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }) } as unknown as FloTickSources;
     await runFloTick(undefined, NOW, db.client, puste);
     expect(karty()[0]).toMatchObject({ status: 'open', approved_at: null, approved_by: null });
     const [wrocila] = await listOpen(TENANT);
