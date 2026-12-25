@@ -19,6 +19,7 @@ const m = vi.hoisted(() => ({
   pytania: true as boolean | Error,
   agentWylaczony: false,
   dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
+  przedZapisem: null as (() => void) | null,
 }));
 
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
@@ -47,7 +48,9 @@ vi.mock('@/lib/rate-limit', async (orig) => ({
 
 import { POST } from '@/app/api/mobile/v1/biuro/pytania/[id]/odpowiedz/route';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
+import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import type { FloProposalRow } from '@/lib/flo/db-types';
+import { MUTE_AFTER_DISMISSALS } from '@/lib/flo/decisions';
 import { factsFromPayload, fingerprintOf, vehicleFacts } from '@/lib/flo/fingerprint';
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { buildExpenseReviewProposal } from '@/lib/flo/functions/expense-review';
@@ -169,6 +172,10 @@ const pojazd = () => {
 };
 
 const wiersz = (id: string) => db.tables.flo_proposals.find((k) => k.id === id)!;
+const licznikiSprawy = (karta: FloProposalRow) => {
+  const { accepted, dismissed } = db.tables.flo_decisions.find((d) => d.kind === karta.topic_key)!;
+  return { accepted, dismissed };
+};
 const zatwierdzenia = () => m.dziennik.filter((w) => w.action === 'flo.proposal.executed');
 /** Wszystko, co odpowiedź mogłaby zapisać. */
 const stan = () => structuredClone([db.tables.flo_proposals, db.tables.flo_approvals, db.tables.flo_decisions, db.tables.expenses, db.tables.categorization_rules, m.dziennik]);
@@ -196,11 +203,12 @@ beforeEach(() => {
   m.pytania = true;
   m.agentWylaczony = false;
   m.dziennik = [];
+  m.przedZapisem = null;
   db = createFakeDb({
     flo_kind_flags: ['expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle'].map((kind) => ({
       tenant_id: ORG_A, kind, enabled: true, reason: 'test',
     })),
-  });
+  }, () => m.przedZapisem?.());
   m.client = db.client;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(TERAZ);
@@ -238,17 +246,21 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
   });
 
   it.each(RODZAJE)('%s: ta sama odpowiedź dwa razy naraz zapisuje jedną decyzję i oba razy daje 200', async (_opis, utworz, id, _inna, status) => {
+    // Wzorzec: jedno żądanie. Dwa naraz mają zostawić dokładnie te same liczniki.
+    const sama = structuredClone(utworz());
+    expect((await odpowiedz(sama, id)).status).toBe(200);
+    const wzorzec = licznikiSprawy(sama);
+    // „Nie mam tych dokumentów” ucisza sprawę od razu, więc jedna odpowiedź wpisuje od razu próg ciszy.
+    expect(wzorzec).toEqual({ accepted: status === 'done' ? 1 : 0, dismissed: id === 'nie_mam_dokumentow' ? MUTE_AFTER_DISMISSALS : 0 });
     for (const drugi of ['owner', 'admin'] as const) {
+      db.tables.flo_decisions.length = 0;
       const karta = structuredClone(utworz());
       m.dziennik = [];
       const statusy = (await Promise.all([odpowiedz(karta, id), odpowiedz(karta, id, drugi)])).map((r) => r.status);
       expect(statusy).toEqual([200, 200]);
       expect(wiersz(karta.id).status).toBe(status);
       expect(zatwierdzenia()).toHaveLength(status === 'done' ? 1 : 0);
-      const sprawa = db.tables.flo_decisions.find((d) => d.kind === karta.topic_key);
-      expect(sprawa).toMatchObject({ accepted: status === 'done' ? 1 : 0 });
-      // Druga para dotyczy nowej karty o tej samej sprawie: licznik od zera.
-      db.tables.flo_decisions.length = 0;
+      expect(licznikiSprawy(karta)).toEqual(wzorzec);
     }
   });
 
@@ -319,9 +331,46 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     expect(zatwierdzenia().map((w) => w.metadata.odpowiedz)).toEqual([statusy[0] === 200 ? 'prywatne' : 'podwykonawca']);
   });
 
+  /** Wykonanie przerwane po zużyciu zgody: karta `approved`, zgoda z tą samą chwilą. */
+  function przerwana(karta: Parameters<typeof dodajKarte>[0], input: { value: string } | null): FloProposalRow {
+    const chwila = '2026-12-20T09:00:00.000Z';
+    const wynik = dodajKarte(karta, { status: 'approved', approved_at: chwila, approved_by: SUB.owner });
+    db.tables.flo_approvals.push({
+      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wynik.id, user_id: SUB.owner, snapshot: { input }, consumed_at: chwila, expires_at: '2026-12-20T09:30:00.000Z',
+    });
+    return wynik;
+  }
+
+  it('reguła zatwierdzona na stronie i przerwana: „zawsze_tak” z telefonu jej nie domyka i nie gubi reguły', async () => {
+    const karta = structuredClone(przerwana(regula(), null));
+    const przed = stan();
+    expect(await wynik(await odpowiedz(karta, 'zawsze_tak'))).toEqual([409, 'question_closed']);
+    expect(stan()).toEqual(przed);
+    // Ta sama zgoda ponowiona na stronie dalej tworzy regułę.
+    expect(await approveFloProposal({ tenantId: ORG_A, userId: SUB.owner, role: 'owner' }, karta.id, proposalApprovalVersion(karta))).toEqual({ ok: true });
+    expect(db.tables.categorization_rules).toHaveLength(1);
+  });
+
+  it('karta zamknięta po zmianie treści: ta sama odpowiedź do starej wersji to 409, nie potwierdzenie', async () => {
+    const stara = structuredClone(dodajKarte(przelew()));
+    Object.assign(wiersz(stara.id), { title: 'Inna kwota' });
+    const nowa = structuredClone(wiersz(stara.id)) as unknown as FloProposalRow;
+    expect(await wynik(await odpowiedz(nowa, 'prywatne'))).toEqual(ZAPISANA);
+    expect(await wynik(await odpowiedz(stara, 'prywatne'))).toEqual([409, 'question_closed']);
+    expect(await wynik(await odpowiedz(nowa, 'prywatne'))).toEqual(JUZ_BYLA);
+  });
+
+  it('karta zmieniona w trakcie zapisu: 409 z odświeżeniem listy, a nie 503 do ponawiania', async () => {
+    const karta = structuredClone(dodajKarte(przelew()));
+    m.przedZapisem = () => void Object.assign(wiersz(karta.id), { title: 'Inna kwota' });
+    expect(await wynik(await odpowiedz(karta, 'prywatne'))).toEqual([409, 'question_closed']);
+    expect(wiersz(karta.id).status).toBe('open');
+    expect(zatwierdzenia()).toEqual([]);
+  });
+
   it.each([
-    ['koszt', () => dodajKarte(przeglad(dodajKoszt()), { status: 'approved' }), 'zgadza_sie'],
-    ['reguła', () => dodajKarte(regula(), { status: 'approved' }), 'zawsze_tak'],
+    ['koszt', () => przerwana(przeglad(dodajKoszt()), null), 'zgadza_sie'],
+    ['reguła', () => przerwana(regula(), { value: 'zawsze_tak' }), 'zawsze_tak'],
   ] as const)('przerwane wykonanie (%s): ta sama odpowiedź je domyka, stara wersja i inna odpowiedź to 409', async (_opis, utworz, id) => {
     const karta = structuredClone(utworz());
     const przed = stan();

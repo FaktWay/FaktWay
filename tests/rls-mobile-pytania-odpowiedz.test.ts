@@ -33,6 +33,7 @@ import { createMobileDbClient } from '@/lib/api/mobile/db';
 import { answerQuestionFromMobile } from '@/lib/api/mobile/pytania-odpowiedz';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloProposalRow } from '@/lib/flo/db-types';
+import { MUTE_AFTER_DISMISSALS } from '@/lib/flo/decisions';
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { buildExpenseReviewProposal } from '@/lib/flo/functions/expense-review';
 import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
@@ -155,7 +156,8 @@ describe.skipIf(!hasDatabase)('Z-052: odpowiedź z aplikacji na prawdziwym Postg
   it.each([
     ['zawsze_tak', () => karta(regula()), 'pytaj_za_kazdym_razem', { accepted: 1, dismissed: 0 }],
     ['pytaj_za_kazdym_razem', () => karta(regula()), 'zawsze_tak', { accepted: 0, dismissed: 0 }],
-    ['nie_mam_dokumentow', () => karta(braki()), 'zgadza_sie', { accepted: 0, dismissed: 2 }],
+    // Próg ciszy (`MUTE_AFTER_DISMISSALS`), nie dwa zapisy: jedno żądanie daje tyle samo, test niżej.
+    ['nie_mam_dokumentow', () => karta(braki()), 'zgadza_sie', { accepted: 0, dismissed: MUTE_AFTER_DISMISSALS }],
     ['prywatne', przelew, 'nie_wiem', { accepted: 1, dismissed: 0 }],
   ] as const)('„%s” cztery razy naraz: jedna decyzja, same 200, księgi bez zmian; inna odpowiedź 409', async (id, utworz, inna, decyzja) => {
     await ok(admin.from('tax_profiles').insert({
@@ -179,6 +181,12 @@ describe.skipIf(!hasDatabase)('Z-052: odpowiedź z aplikacji na prawdziwym Postg
     expect(await odpowiedz(pytanie, inna)).toBe(409);
     expect(await decyzje()).toEqual(po);
   }, 30_000);
+
+  it('jedno „Nie mam tych dokumentów” wpisuje ten sam licznik co cztery naraz', async () => {
+    const pytanie = await karta(braki());
+    expect(await odpowiedz(pytanie, 'nie_mam_dokumentow')).toBe(200);
+    expect(await decyzje()).toEqual([{ kind: pytanie.topic_key, accepted: 0, dismissed: MUTE_AFTER_DISMISSALS }]);
+  });
 
   it('„Zgadza się” oznacza koszt jako opisany', async () => {
     const expenseId = await koszt();

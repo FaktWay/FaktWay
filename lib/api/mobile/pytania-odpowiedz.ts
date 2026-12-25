@@ -28,7 +28,7 @@ import { isFloProposalKind } from '@/types/flo';
  * `dismissFloProposal`.
  *
  * Ponowienie po zerwanym połączeniu: o wyniku rozstrzyga karta, nie to, kto wygrał.
- * Zamknięta z tą samą odpowiedzią daje 200 bez zapisu, z inną 409.
+ * Zamknięta z tą samą odpowiedzią daje 200 bez zapisu, z inną albo po zmianie treści 409.
  */
 
 type Karta = FloProposalRow;
@@ -60,8 +60,27 @@ async function czytajKarte({ db }: MobileCaller, tenantId: string, id: string): 
   return karta && (RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(karta.kind) ? karta : null;
 }
 
+/**
+ * Id odpowiedzi ze zgody zużytej w tej chwili. Wykonawca wpisuje tę samą chwilę do zgody i do
+ * karty (`approved_at` przy przejęciu, `executed_at` przy zamknięciu), więc zgoda z innej próby
+ * nie pasuje. `null`: takiej zgody nie ma albo jest bez wyboru, jak zgoda ze strony na regułę.
+ */
+async function wyborZeZgody({ db }: MobileCaller, karta: Karta, chwila: string | null): Promise<string | null> {
+  const { data, error } = await db
+    .from('flo_approvals')
+    .select('id, consumed_at, snapshot')
+    .eq('tenant_id', karta.tenant_id)
+    .eq('proposal_id', karta.id);
+  if (error) throw new MobileUpstreamError('biuro.pytania.zgoda');
+  const zgoda = (data as Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[]).find(
+    (z) => z.consumed_at !== null && Date.parse(z.consumed_at) === Date.parse(chwila ?? ''),
+  );
+  const wybor = (zgoda?.snapshot.input as { value?: unknown } | null | undefined)?.value;
+  return typeof wybor === 'string' ? wybor : null;
+}
+
 /** Id odpowiedzi, z którą zamknięto kartę, także na stronie. `null`: zamknęło ją coś innego. */
-async function zapisanaOdpowiedz({ db }: MobileCaller, karta: Karta): Promise<string | null> {
+async function zapisanaOdpowiedz(caller: MobileCaller, karta: Karta): Promise<string | null> {
   if (karta.status === 'dismissed') {
     if (karta.kind === 'expense.missing' && karta.dismissed_reason === 'never_subject') return ID_ODPOWIEDZI.nieMamDokumentow;
     if (karta.kind === 'expense.rule' && karta.dismissed_reason === 'silence_subject') return ID_ODPOWIEDZI.pytajZaKazdymRazem;
@@ -70,31 +89,22 @@ async function zapisanaOdpowiedz({ db }: MobileCaller, karta: Karta): Promise<st
   if (karta.status !== 'done') return null;
   if (karta.kind === 'expense.review') return ID_ODPOWIEDZI.zgadzaSie;
   if (karta.kind === 'expense.rule') return ID_ODPOWIEDZI.zawszeTak;
-  if (!maWyborOdpowiedzi(karta.kind)) return null;
-
-  const { data, error } = await db
-    .from('flo_approvals')
-    .select('id, consumed_at, snapshot')
-    .eq('tenant_id', karta.tenant_id)
-    .eq('proposal_id', karta.id);
-  if (error) throw new MobileUpstreamError('biuro.pytania.zgoda');
-  // Wykonawca zużywa zgodę i zamyka kartę z tym samym czasem, więc zgoda z innej próby nie pasuje.
-  const zgoda = (data as Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[]).find(
-    (z) => z.consumed_at !== null && Date.parse(z.consumed_at) === Date.parse(karta.executed_at ?? ''),
-  );
-  const wybor = (zgoda?.snapshot.input as { value?: unknown } | null | undefined)?.value;
-  return typeof wybor === 'string' ? wybor : null;
+  return maWyborOdpowiedzi(karta.kind) ? wyborZeZgody(caller, karta, karta.executed_at) : null;
 }
 
 /**
  * Karta `approved`: zgoda jest, a wykonanie nie doszło do końca (`flo.tick` podnosi
  * tak przerwane). Ta sama odpowiedź ją domyka, zamiast czekać na termin karty.
+ * Reguła tylko po „Zawsze tak” z telefonu: zgoda ze strony ma utworzyć regułę, a domknięcie
+ * stąd zamknęłoby kartę bez niej. Taką kartę ponawia się na stronie.
  */
-function doDokonczenia(karta: Karta, odpowiedz: string): boolean {
+async function doDokonczenia(caller: MobileCaller, karta: Karta, odpowiedz: string): Promise<boolean> {
   if (karta.status !== 'approved') return false;
+  if (karta.kind === 'expense.review') return odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
   return (
-    (karta.kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie) ||
-    (karta.kind === 'expense.rule' && odpowiedz === ID_ODPOWIEDZI.zawszeTak)
+    karta.kind === 'expense.rule' &&
+    odpowiedz === ID_ODPOWIEDZI.zawszeTak &&
+    (await wyborZeZgody(caller, karta, karta.approved_at)) === odpowiedz
   );
 }
 
@@ -150,8 +160,10 @@ export async function answerQuestionFromMobile(caller: MobileCaller, pytanieId: 
     if (!karta) return odmowa(404, 'not_found', BRAK);
 
     const wykonywana = karta.status === 'executing';
-    const doPonowienia = doDokonczenia(karta, odpowiedz);
-    if (karta.status !== 'open' && !wykonywana && !doPonowienia) {
+    const zamknieta = !['open', 'approved', 'executing'].includes(karta.status);
+    // Także po własnej próbie i przy zamkniętej: odpowiedź dotyczyła treści, której już nie ma.
+    if (proposalApprovalVersion(karta) !== wersja) return odmowa(409, 'question_closed', zamknieta ? ZAMKNIETE : ZMIENIONE);
+    if (karta.status !== 'open' && !wykonywana && !(await doDokonczenia(caller, karta, odpowiedz))) {
       const zapisana = await zapisanaOdpowiedz(caller, karta);
       return zapisana === odpowiedz ? sukces(true) : odmowa(409, 'question_closed', ZAMKNIETE);
     }
@@ -164,7 +176,6 @@ export async function answerQuestionFromMobile(caller: MobileCaller, pytanieId: 
       continue;
     }
 
-    if (doPonowienia && proposalApprovalVersion(karta) !== wersja) return odmowa(409, 'question_closed', ZMIENIONE);
     if (karta.status === 'open') {
       const teraz = new Date();
       const [pytanie] = await czytajPytania(caller, org.tenantId, teraz, id);
