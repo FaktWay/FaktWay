@@ -12,8 +12,14 @@ export default defineConfig({
   // Path alias `@/*` zgodny z tsconfig.json (`baseUrl: ".", paths: { "@/*": ["./*"] }`).
   // Bez tego testy nie mogą importować z `@/lib/...` — vitest sam tego nie czyta z tsconfig.
   resolve: {
+    // Hooki aplikacji (`mobile/src/stan`) mają działać na tym samym Reakcie co test: po instalacji
+    // paczek w `mobile/` leży tam druga kopia, a w CI strony nie ma żadnej.
+    dedupe: ['react'],
     alias: {
       '@': resolve(__dirname, '.'),
+      // Paczek aplikacji CI strony nie instaluje; test hooka podstawia własne zachowanie przez `vi.mock`.
+      'expo-router': resolve(__dirname, 'tests/stubs/aplikacja.ts'),
+      'react-native': resolve(__dirname, 'tests/stubs/aplikacja.ts'),
       // `server-only` rzuca wyjątek poza warunkiem `react-server` (ustawianym
       // przez Next.js, a w workerze hakiem lib/jobs/server-only-hook.mjs — RUN-01).
       // Testy jobów importują kod serwerowy, więc podstawiamy pusty moduł.
