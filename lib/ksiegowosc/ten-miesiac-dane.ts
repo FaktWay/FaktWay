@@ -89,6 +89,11 @@ export type DaneMiesiaca = {
       pozycje: PozycjaZeSkrotem[];
       /** Skrót wartości parametrów (bez opisów), do audytu i kolumny `parametry_wersja`. */
       parametryWersja: string;
+      /**
+       * Z-141: VAT ma tę samą kwotę co ostatnia wersja, ale nadwyżkę, która bez wpisu klienta byłaby nieznana, właśnie wpisał klient.
+       * Zatwierdza się wtedy mimo tego samego skrótu: bez nowej wersji program pytałby o nią przy każdym otwarciu i w kolejnym miesiącu.
+       */
+      wpisanaNadwyzkaDoZapisania?: true;
       /** Wszystkie wersje rozliczeń tego miesiąca, rosnąco. */
       rozliczenia: Rozliczenie[];
       /** Zapłaty spoza wyliczenia (K7.2): zapłacone w tym miesiącu i jeszcze bez daty zapłaty. */
@@ -276,16 +281,37 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   zglosAlarmy(kontrola.alarmy, { tenantId, straznik: 'ten-miesiac' });
   const sprawdzony = bezKwot(bezD7, new Set(kontrola.alarmy.map((a) => a.rodzaj)), kontrola.pozycje);
 
+  const pozycje = kontrola.pozycje.map((poz) => zeSkrotem(miesiac, poz));
+
   return {
     ok: true,
     wynik: sprawdzony,
-    pozycje: kontrola.pozycje.map((poz) => zeSkrotem(miesiac, poz)),
+    pozycje,
+    ...(await wpisanaNadwyzka(client, tenantId, miesiac, pozycje, wiersze.rozliczenia)),
     parametryWersja: skrotParametrow(miesiac, forma),
     ...zapisane,
     ...powodVat,
     ...(opcje.dlaPrzypomnienia ? polaPrzypomnienia({ tenantId, miesiac, pytanieOVat, vat, policz: (zVat) => policz(zVat, ksiegi.wejscie) }) : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
+}
+
+/**
+ * Pole `wpisanaNadwyzkaDoZapisania`. Drugi odczyt VAT, bez wpisu klienta, jest tylko przy kwotach równych ostatniej wersji:
+ * zwykły miesiąc ma nadwyżkę także bez wpisu, więc nic się w nim nie zmienia. Nieudany odczyt niczego nie dokłada, a kwoty
+ * z wpisem klienta zostają (wpis w Sentry robi `czytajVat`).
+ */
+async function wpisanaNadwyzka(
+  client: SupabaseClient,
+  tenantId: string,
+  miesiac: string,
+  pozycje: readonly PozycjaZeSkrotem[],
+  rozliczenia: readonly Rozliczenie[],
+): Promise<{ wpisanaNadwyzkaDoZapisania?: true }> {
+  const vat = pozycje.find((p) => p.rodzaj === 'vat');
+  if (!vat?.ok || vat.szczegoly?.zrodloNadwyzki !== 'klient' || aktualne(rozliczenia).get('vat')?.wejsciaHash !== vat.wejsciaHash) return {};
+  const bezWpisu = await czytajVat(client, tenantId, miesiac, null);
+  return bezWpisu.ok && !bezWpisu.nadwyzka ? { wpisanaNadwyzkaDoZapisania: true } : {};
 }
 
 /** Dane ksiąg dla silnika: ewidencja albo KPiR, według formy, i sprzedaż poza składką zdrowotną. */
@@ -571,10 +597,13 @@ export const PO_KONCU_MIESIACA = 'Miesiąc zatwierdza się po jego zakończeniu,
 /** Czy miesiąc już się skończył (zatwierdza się dopiero wtedy). */
 export const miesiacZakonczony = (miesiac: string, dzis: string) => monthRange(miesiac).to < dzis;
 
-/** Rozliczenia do zatwierdzenia: policzone pozycje ze skrótem innym niż ostatnia wersja. */
+/** Rozliczenia do zatwierdzenia: policzone pozycje ze skrótem innym niż ostatnia wersja i VAT z `wpisanaNadwyzkaDoZapisania`. */
 export function doZatwierdzenia(dane: Extract<DaneMiesiaca, { ok: true }>): PozycjaPoliczona[] {
   const ostatnie = aktualne(dane.rozliczenia);
-  return dane.pozycje.filter((p): p is PozycjaPoliczona => p.ok && ostatnie.get(p.rodzaj)?.wejsciaHash !== p.wejsciaHash);
+  return dane.pozycje.filter(
+    (p): p is PozycjaPoliczona =>
+      p.ok && (ostatnie.get(p.rodzaj)?.wejsciaHash !== p.wejsciaHash || (p.rodzaj === 'vat' && dane.wpisanaNadwyzkaDoZapisania === true)),
+  );
 }
 
 /**

@@ -53,7 +53,8 @@ vi.mock('@/components/ksiegowosc/vat-akcje', () => ({
 const { default: VatPage } = await import('@/app/(dashboard)/reports/vat/page');
 const { monthForMobile } = await import('@/lib/api/mobile/ksiegowosc');
 const { vatForMobile } = await import('@/lib/api/mobile/ksiegowosc-vat');
-const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+const { niezaplacone } = await import('@/lib/ksiegowosc/przypomnienia');
+const { czytajTenMiesiac, doZatwierdzenia, zaplacono } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { zatwierdzMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-zapis');
 const { BLAD_ODCZYTU_VAT, czytajVat } = await import('@/lib/ksiegowosc/vat-dane');
 const { pobierzJpkV7m } = await import('@/lib/ksiegowosc/vat-plik');
@@ -198,23 +199,65 @@ describe('grudzień zatwierdzony z nadwyżką 1 200 zł, a potem bez kwoty VAT',
     expect(await vat()).toMatchObject({ nadwyzka: { zl: 900, zrodlo: 'ten_miesiac' } });
   });
 
-  it('inna kwota wpisana w styczniu i zatwierdzona: ani styczeń, ani luty już nie pytają', async () => {
+  describe('zatwierdzenie nadwyżki wpisanej przez klienta', () => {
+    /** Styczeń ze sprzedażą 10 000 zł i 2 300 zł VAT: po odjęciu 1 200 zł do zapłaty jest 1 100 zł. */
+    beforeEach(() => {
+      m.tables.invoices = [{
+        id: 'f1', tenant_id: T, direction: 'outgoing', invoice_kind: 'regular', ksef_status: 'accepted', ksef_environment: 'test', origin: 'faktway', internal_number: 'FV/1/01',
+        ksef_number: '1234567890-20270115-0100A0B0C0D1-AF', currency: 'PLN', issue_date: '2027-01-15', sale_date: '2027-01-15',
+        buyer_data: { name: 'Klient', nip: '5252241585' }, seller_data: {}, net_total: 10_000, vat_total: 2_300, gross_total: 12_300, fa3_data: null,
+      }];
+      m.tables.invoice_line_items = [{
+        id: 'li1', invoice_id: 'f1', tenant_id: T, ordinal: 1, name: 'Usługa', unit: 'usł.', quantity: 1, unit_price_net: 10_000, net_amount: 10_000, vat_rate: '23', vat_amount: 2_300,
+      }];
+    });
     const zatwierdz = async (nadwyzkaVat: number | null) => {
       const dane = await tenMiesiac(nadwyzkaVat);
       const skroty = Object.fromEntries(dane.pozycje.flatMap((p) => (p.ok ? [[p.rodzaj, p.wejsciaHash]] : [])));
+      const przed = m.tables.tax_settlements!.length;
       const wynik = await zatwierdzMiesiac({ client: await baza(), tenantId: T, userId: 'u-1' }, { miesiac: '2027-01', skroty, nadwyzkaVat });
-      // Czas i status nadaje baza (DEFAULT), której tu nie ma.
-      const wiersz = m.tables.tax_settlements!.at(-1)!;
-      Object.assign(wiersz, { zatwierdzone_o: `2027-02-0${String(wiersz.wersja)}T10:00:00Z`, status: 'zatwierdzone' });
+      // Czas i status nadaje baza (DEFAULT), której tu nie ma; że tak robi, sprawdza rls-ksiegowosc-rozliczenia.test.ts.
+      for (const w of m.tables.tax_settlements!.slice(przed)) Object.assign(w, { zatwierdzone_o: `2027-02-0${String(w.wersja)}T10:00:00Z`, status: 'zatwierdzone', zaplacone_o: null });
       return wynik;
     };
-    expect(await zatwierdz(null)).toMatchObject({ success: true });
-    dodajSamochod();
-    expect(await vat()).toMatchObject({ nadwyzka: null });
-    expect(await vat('2027-02')).toMatchObject({ nadwyzka: null, powodNadwyzki: { miesiac: '2026-12' } });
-    expect(await zatwierdz(900)).toMatchObject({ success: true, nowe: 1 });
-    expect(await vat()).toMatchObject({ nadwyzka: { zl: 900, zrodlo: 'ten_miesiac' }, wynik: { ok: true } });
-    expect(await vat('2027-02')).toMatchObject({ nadwyzka: { zl: 900, zrodlo: 'zatwierdzone' }, wynik: { ok: true } });
+    const vatDoZatwierdzenia = async (zl: number | null) => doZatwierdzenia(await tenMiesiac(zl)).some((p) => p.rodzaj === 'vat');
+    const wersjeVat = () => m.tables.tax_settlements!.filter((w) => w.rodzaj === 'vat' && w.okres === '2027-01-01');
+
+    it.each([1200, 900])('klient wpisuje %d zł i zatwierdza: styczeń i luty już nie pytają', async (zl) => {
+      expect(await zatwierdz(null)).toMatchObject({ success: true });
+      dodajSamochod();
+      expect(await vat()).toMatchObject({ nadwyzka: null });
+      expect(await vat('2027-02')).toMatchObject({ nadwyzka: null, powodNadwyzki: { miesiac: '2026-12' } });
+      expect(await vatDoZatwierdzenia(zl)).toBe(true);
+      expect(await zatwierdz(zl)).toEqual({ success: true, nowe: 1 });
+      expect(await vat()).toMatchObject({ nadwyzka: { zl, zrodlo: 'ten_miesiac' }, wynik: { ok: true, doZaplatyGr: (2_300 - zl) * 100 } });
+      expect(await vat('2027-02')).toMatchObject({ nadwyzka: { zl: 0, zrodlo: 'zatwierdzone' }, wynik: { ok: true } });
+      // Ponowny wpis tej samej kwoty niczego nie dopisuje.
+      expect([await vatDoZatwierdzenia(zl), await vatDoZatwierdzenia(null)]).toEqual([false, false]);
+      expect(await zatwierdz(zl)).toEqual({ success: true, nowe: 0 });
+      expect(wersjeVat()).toHaveLength(2);
+      // Także po wersji, która przepisała kwotę klienta.
+      m.tables.tax_settlements!.push({ ...wersjeVat()[1]!, id: 'v3', wersja: 3, migawka: { ...(wersjeVat()[1]!.migawka as Row), szczegoly: { zrodloNadwyzki: 'ten_miesiac' } } });
+      expect(await vatDoZatwierdzenia(zl)).toBe(false);
+    });
+
+    it('zapłacony VAT: po zatwierdzeniu tej samej kwoty zapłata zostaje, a do dopłaty i do przypomnienia nie ma nic', async () => {
+      await zatwierdz(null);
+      Object.assign(wersjeVat()[0]!, { status: 'zaplacone', zaplacone_o: '2027-02-20' });
+      dodajSamochod();
+      expect(await zatwierdz(1200)).toEqual({ success: true, nowe: 1 });
+      expect(wersjeVat().map((w) => [w.wersja, w.kwota_gr, w.status, w.zaplacone_o])).toEqual([[1, 110_000, 'zaplacone', '2027-02-20'], [2, 110_000, 'zatwierdzone', null]]);
+      const dane = await tenMiesiac();
+      expect(zaplacono(dane.rozliczenia, 'vat')).toBe(110_000);
+      expect(niezaplacone({ grupy: ['vat'], rozliczenia: dane.rozliczenia, pozycje: dane.pozycje, profil: dane.wynik.profil })).toEqual([]);
+    });
+
+    it('zwykły miesiąc: wpisana kwota równa zatwierdzonej nie daje nic do zatwierdzenia', async () => {
+      await zatwierdz(null);
+      expect(await vatDoZatwierdzenia(1200)).toBe(false);
+      expect(await zatwierdz(1200)).toEqual({ success: true, nowe: 0 });
+      expect(wersjeVat()).toHaveLength(1);
+    });
   });
 
   it('plik za grudzień przyjęty przez MF: nadwyżka z deklaracji, a grudnia nie czytamy', async () => {
