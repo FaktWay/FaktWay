@@ -18,7 +18,7 @@ import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import type { BiuroOdpowiedz } from '@/lib/api/kontrakt-biuro';
 import type { PulpitOdpowiedz } from '@/lib/api/kontrakt-pulpit';
 import { dataKrotka, kwota } from '@/lib/format';
-import { inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTerminow } from '@/lib/pulpit';
+import { brakTerminow, inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTerminow, stopkaTerminow } from '@/lib/pulpit';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur, type Stan } from '@/stan/faktury';
 import { useTenMiesiac } from '@/stan/ksiegowosc';
@@ -73,8 +73,8 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   // Magazyny odczytów mają w kluczu konto i firmę (`kluczOdczytu`), więc po zmianie firmy nie widać kwot poprzedniej.
   const pulpit = useOdczyt<PulpitOdpowiedz>('pulpit');
   const ten = useTenMiesiac();
-  // Czy firmę prowadzi biuro, ma znaczenie tylko przy brakach w rozliczeniu.
-  const biuro = useOdczyt<BiuroOdpowiedz>(ten?.dane?.wlaczona && ten.dane.braki ? 'biuro' : null);
+  // Czy firmę prowadzi biuro, ma znaczenie tylko, gdy nie ma żadnej kwoty do zapłaty.
+  const biuro = useOdczyt<BiuroOdpowiedz>(brakTerminow(ten?.dane) === null ? null : 'biuro');
   const firma = konto.firma;
 
   // Listę wydatków odświeża samo `stan/dane.tsx`: po każdym zapisie kosztu i po powrocie do aplikacji.
@@ -111,7 +111,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
     );
   }
 
-  const { terminy, blad: bladTerminow, brak, odBiura } = stanTerminow(ten, biuro);
+  const { terminy, blad: bladTerminow, brak, odBiura, reszta } = stanTerminow(ten, biuro);
   return (
     <Ekran pasek={pasek}>
       <EkranListy gradient="pod-paskiem" onOdswiez={odswiez}>
@@ -126,27 +126,27 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
         <DoPrzejrzenia koszty={koszty} dane={dane} />
 
         {terminy.length > 0 ? (
-          <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} stopka={nieOdswiezono(bladTerminow)} bezKarty>
+          <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => router.push('/ksiegowosc') }} stopka={stopkaTerminow(reszta, nieOdswiezono(bladTerminow))} bezKarty>
             <KartyTerminow
               dzis={dzis}
               terminy={terminy.map((t) => ({ termin: t.termin, pozycje: t.pozycje.map((p, i) => ({ klucz: `${p.rodzaj}-${i}`, nazwa: p.nazwa, kwotaGr: p.kwotaGr })) }))}
               onPress={() => router.push('/ksiegowosc')}
             />
           </Sekcja>
+        ) : brak ? (
+          <Sekcja naglowek="Nadchodzące" stopka={nieOdswiezono(bladTerminow)}>
+            <Wiersz tytul="Terminów jeszcze nie liczymy" podtytul={brak} strzalka onPress={() => router.push('/ksiegowosc')} />
+          </Sekcja>
+        ) : odBiura ? (
+          // Bez przejścia do Księgowości: tam firma dostałaby prośbę o ustawienia, które prowadzi biuro.
+          <Sekcja naglowek="Nadchodzące" stopka={nieOdswiezono(bladTerminow)}>
+            <Wiersz tytul="Kwoty i terminy podaje Twoje biuro" podtytul={odBiura} />
+          </Sekcja>
         ) : bladTerminow ? (
           // Bez tego wiersza brak sekcji znaczyłby „nic do zapłaty”.
           <Sekcja naglowek="Nadchodzące">
             <Wiersz tytul="Nie udało się wczytać terminów" podtytul={bladTerminow} ikona="error-warning-line" ikonaKolor="ostrzezenie" />
             <Wiersz tytul="Spróbuj ponownie" akcja onPress={() => void Promise.all([ten?.odswiez(), biuro?.odswiez()])} />
-          </Sekcja>
-        ) : brak ? (
-          <Sekcja naglowek="Nadchodzące">
-            <Wiersz tytul="Terminów jeszcze nie liczymy" podtytul={brak} strzalka onPress={() => router.push('/ksiegowosc')} />
-          </Sekcja>
-        ) : odBiura ? (
-          // Bez przejścia do Księgowości: tam firma dostałaby prośbę o ustawienia, które prowadzi biuro.
-          <Sekcja naglowek="Nadchodzące">
-            <Wiersz tytul="Kwoty i terminy podaje Twoje biuro" podtytul={odBiura} />
           </Sekcja>
         ) : null}
 
