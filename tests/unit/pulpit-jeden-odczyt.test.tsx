@@ -662,7 +662,7 @@ describe('zapytania na wejście (QRY-02, QAL-05, QRY-05, QRY-07)', () => {
     expect(zapytania).toHaveLength(18);
   });
 
-  it('mikrofirma 40 FV/mies.: 36 → 30 zapytań; licznik COUNT tylko na pierwszej stronie i raz na końcu', async () => {
+  it('mikrofirma 40 FV/mies.: 36 → 23 zapytań; licznik COUNT tylko na pierwszej stronie i raz na końcu', async () => {
     const { zapytania } = await renderuj(scenariusz('mikrofirma: 40 faktur miesięcznie przez 24 miesiące'));
     const { rodzaje } = licznik(zapytania);
     // FZ-031 (D70): odczyt na kilku stronach jest czytany dwa razy (3 strony i licznik kontrolny, razy dwa).

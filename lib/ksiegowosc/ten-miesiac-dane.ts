@@ -224,7 +224,7 @@ export interface OpcjeMiesiaca {
   odbiorca?: OdbiorcaKwot;
   /** Tylko `ksiegowosc-terminy` (Z-018): dokłada `vatBiura` i `brakSkladekSpolecznych` (Z-071); bez opcji wynik ich nie ma. */
   dlaPrzypomnienia?: true;
-  /** Tylko karta „Odłóż na podatek” (Z-122): dokłada `vatWstrzymany`; bez opcji wynik go nie ma. */
+  /** Tylko karta „Odłóż na podatek”: dokłada `vatWstrzymany`. */
   dlaKarty?: true;
 }
 
