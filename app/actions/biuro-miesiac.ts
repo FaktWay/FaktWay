@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { logAuditWithResult } from '@/lib/audit/log';
+import { dokumentyDoZapisu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import { kwotaZPola, wpiszKwoteBiura, wycofajKwoteBiura } from '@/lib/biuro/kwota-biura';
 import { RODZAJE_KWOT, zatwierdzMiesiacKlienta, type Odmowa } from '@/lib/biuro/kwoty-zapis';
@@ -121,6 +122,7 @@ const zatwierdzenieSchema = z.object({
  * zatwierdzono: o tym mówi osobny wpis bazy (`biuro.month_approved`).
  * Kwotę wpisaną albo wycofaną między odczytem a zapisem baza zauważy i odmówi. Zmiana innych danych w tym ułamku
  * sekundy jest przyjętym ryzykiem: zapisują się kwoty z tego odczytu, a strona pokaże „Zatwierdź ponownie”, gdy są już inne.
+ * Razem z nimi zapisuje się lista dokumentów z tego samego odczytu, a dokumentu, który wpadł w trakcie, na niej nie ma (Z-149).
  */
 export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzenieSchema>): Promise<WynikSprawdzenia> {
   const parsed = zatwierdzenieSchema.safeParse(wejscie);
@@ -159,9 +161,12 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     }));
     if (!zapisano) return { success: false, error: BLAD_ZAPISU };
 
+    // Ze skrótem oba odczyty są udane; warunek jest dla typów.
+    if (!dane.koszty.ok || !dane.sprzedaz.ok) return { success: false, error: BLAD_ZAPISU };
+    const dokumenty = dokumentyDoZapisu({ koszty: dane.koszty.dane.miesiac, faktury: dane.sprzedaz.dane.faktury });
     // Kwoty swoich klientów ustala biuro, więc baza pilnuje tu granicy dostępu (przypisanie klienta i membership, 00245),
     // z firmy podanej w argumencie i osoby z sesji, nie z aktywnej firmy w nagłówku. Akcja chroni przed pomyłką.
-    const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane));
+    const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane), dokumenty);
     // Kwotę wpisano albo wycofano między odczytem a zapisem (00271).
     if (!zapis.ok && zapis.powod === 'zmienione') {
       revalidatePath(strona);

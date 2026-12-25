@@ -4,6 +4,7 @@
  * znaczy, że miesiąc da się zatwierdzić. Funkcja czysta, tylko na serwerze; przeglądarka dostaje `StanFirmy`.
  */
 
+import { BRAK_ODCZYTU_POCZATKU } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneStanu, Odczyt } from '@/lib/biuro/miesiac-klienta-dane';
 import { etapDokumentow, NIEZNANY, type StanFirmy, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import { brakZasadyBiura } from '@/lib/biuro/widok-kwot';
@@ -26,7 +27,7 @@ function awariaOdczytu(dane: DaneStanu): boolean {
   const wynik = dane.wyliczenie.ok ? dane.wyliczenie.dane : null;
   if (wynik === null) return false;
   const awariaModulu = wynik.ok ? wynik.bladOdczytuPoprzedniego : wynik.bladOdczytu || wynik.braki.some(brakZasadyBiura);
-  return skladkiMiesiaca(dane).some((s) => s.stan === 'brak' && (awariaModulu || brakZasadyBiura(s.powod)));
+  return skladkiMiesiaca(dane).some((s) => s.stan === 'brak' && (awariaModulu || brakZasadyBiura(s.powod) || s.powod === BRAK_ODCZYTU_POCZATKU));
 }
 
 /** Najpierw pytania: klient ma odpowiedzieć, zanim biuro zrobi cokolwiek innego. Dalej wygrywa pierwszy spełniony. */

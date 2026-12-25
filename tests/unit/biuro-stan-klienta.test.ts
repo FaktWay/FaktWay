@@ -7,7 +7,7 @@ import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 
-import { blad, dane, ok, SKLADKI, wyliczenie } from './helpers/miesiac-klienta';
+import { blad, dane, ok, SKLADKI, wyliczenie, zeStanemPrzychodu } from './helpers/miesiac-klienta';
 import { daneZWiersza, kwotyZatwierdzone } from './helpers/stan-klientow';
 
 /**
@@ -125,6 +125,14 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
     expect(policz({ ...spolka, ...komplet }, '2026-11', { koszty: awaria }).stan).toBe('nieznany');
   });
 
+  it('nieodczytany początek współpracy to „nieznany”, a przychód do potwierdzenia to „do decyzji” (Z-121)', () => {
+    const zPrzychodem = (stan: Parameters<typeof zeStanemPrzychodu>[1]) => ({ wyliczenie: ok(zeStanemPrzychodu(wyliczenie(), stan)) });
+    const zdrowotna = ok([{ rodzaj: 'zdrowotna' as const, kwotaGr: 1, kto: 'Osoba Testowa', kiedy: CZAS }]);
+    expect(policz({}, '2026-11', zPrzychodem({ stan: 'nieodczytany' })).stan).toBe('nieznany');
+    expect(policz({}, '2026-11', { ...zPrzychodem({ stan: 'nieodczytany' }), kwotyBiura: zdrowotna }).stan).toBe('gotowy');
+    expect(policz({}, '2026-11', zPrzychodem({ stan: 'niepewny', rok: '2026', odMiesiaca: '2026-10', klucz: 'k' })).stan).toBe('do_decyzji');
+  });
+
   it('zatwierdzenie bez zapisanych kwot wymaga ponowienia, a nie wysłania', () => {
     const zmiany = { zatwierdzone: ok({ ...kwotyZatwierdzone(), kwoty: [] }) };
     expect(policz(niewyslany, '2026-11', zmiany)).toMatchObject({ stan: 'do_ponownego', etapy: { zatwierdzenie: 'otwarte', kwoty: 'otwarte' } });
@@ -133,7 +141,7 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
   it('faktura spółki bez przyjęcia w KSeF i korekta bez przyczyny nie trafiają na jej listę „Do obejrzenia”', () => {
     const f = { id: 'f', numer: 'FV/1', dataWystawienia: '2026-11-10', nettoGr: 100, waluta: 'PLN' };
     const pusto = { liczba: 1, nettoGr: 100, bezKwoty: 0, nieprzyjete: 1 };
-    const sprzedaz = ok({ miesiac: pusto, poprzedni: pusto, korektyBezPrzyczyny: [f], bezPrzyjeciaWRoku: [{ ...f, szkic: null }] });
+    const sprzedaz = ok({ miesiac: pusto, poprzedni: pusto, faktury: [], korektyBezPrzyczyny: [f], bezPrzyjeciaWRoku: [{ ...f, szkic: null }] });
     expect(policz({ ...spolka, ...komplet }, '2026-11', { sprzedaz })).toMatchObject({ stan: 'gotowy', powod: null });
     expect(policz({}, '2026-11', { sprzedaz }).stan).toBe('do_decyzji');
   });

@@ -138,7 +138,7 @@ async function miesiacWBazie(tenant = A1) {
 }
 
 async function zatwierdz(k: KwotaDoZatwierdzenia[], tenant = A1, miesiac = MIESIAC): Promise<number> {
-  const wynik = await zatwierdzMiesiacKlienta(await jako('pracownik-a'), tenant, miesiac, k);
+  const wynik = await zatwierdzMiesiacKlienta(await jako('pracownik-a'), tenant, miesiac, k, { koszty: [], sprzedaz: [] });
   if (!wynik.ok) throw new Error(wynik.powod);
   return wynik.wersja;
 }
@@ -226,7 +226,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
   ] as const)('%s nie zatwierdzi ani nie wyśle kwot A1', async (osoba, org) => {
     await zatwierdz(kwoty(1));
     const c = await jako(osoba, org);
-    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(5))).toEqual({ ok: false, powod: 'brak_dostepu' });
+    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(5), { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'brak_dostepu' });
     const wynik = await wyslijKwotyKlientom(c, [A1], MIESIAC);
     expect(wynik.ok && Object.fromEntries(wynik.wyniki)).toEqual({ [A1]: 'brak_dostepu' });
     expect((await wBazie()).map((k) => [k.wersja, k.wyslano_o])).toEqual([[1, null], [1, null]]);
@@ -283,7 +283,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     await zatwierdz(kwoty(100));
     await zatwierdz(kwoty(200), A2);
     const biuroB = await jako('pracownik-b');
-    expect(await zatwierdzMiesiacKlienta(biuroB, B1, MIESIAC, kwoty(700))).toMatchObject({ ok: true });
+    expect(await zatwierdzMiesiacKlienta(biuroB, B1, MIESIAC, kwoty(700), { koszty: [], sprzedaz: [] })).toMatchObject({ ok: true });
     expect(await wyslijKwotyKlientom(biuroB, [B1], MIESIAC)).toMatchObject({ ok: true });
     expect(await tablica('pracownik-a')).toEqual({});
     await wyslij([A1]);
@@ -402,7 +402,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
 
   it('te same kwoty jeszcze raz: ta sama wersja, wysłanie zostaje; także przy dwóch kliknięciach naraz', async () => {
     const c = await jako('pracownik-a');
-    const naraz = await Promise.all([1, 2, 3].map(() => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100))));
+    const naraz = await Promise.all([1, 2, 3].map(() => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), { koszty: [], sprzedaz: [] })));
     expect(naraz).toEqual([1, 2, 3].map(() => ({ ok: true, wersja: 1 })));
     await wyslij();
     const [przed, miesiac] = [await wBazie(), await miesiacWBazie()];
@@ -417,10 +417,10 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     // Inny termin i powrót do poprzedniego to za każdym razem inne kwoty. Jednej składki bez drugiej baza nie przyjmie (00271).
     const [zus, zdrowotna] = kwoty(100);
     expect(await zatwierdz([zus, { ...zdrowotna, termin: '2026-12-22' }])).toBe(2);
-    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus])).toEqual({ ok: false, powod: 'odrzucone' });
+    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus], { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'odrzucone' });
     expect(await zatwierdz([zus, zdrowotna])).toBe(3);
     // Powtórzony rodzaj nie udaje wersji z dwiema pozycjami.
-    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus, zus])).toEqual({ ok: false, powod: 'odrzucone' });
+    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus, zus], { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'odrzucone' });
   });
 
   it.skipIf(!hasDirectDb)('„zapłacone” kliknięte w trakcie wysyłania nowej wersji nie trafia do starej', async () => {
@@ -461,7 +461,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
       expect(await wyslijB()).toBe('niezatwierdzony');
       expect((await wBazie()).every((k) => k.wyslano_o === null)).toBe(true);
       // Te same kwoty, ale odpowiada za nie inne biuro: nowa wersja.
-      expect(await zatwierdzMiesiacKlienta(b, A1, MIESIAC, kwoty(100))).toEqual({ ok: true, wersja: 2 });
+      expect(await zatwierdzMiesiacKlienta(b, A1, MIESIAC, kwoty(100), { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 2 });
       expect(await wyslijB()).toBe('wyslano');
       expect((await wBazie()).map((k) => [k.wersja, k.biuro_id])).toEqual([[1, BIURO_A], [1, BIURO_A], [2, BIURO_B], [2, BIURO_B]]);
     } finally {
@@ -481,7 +481,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
 
   it('równoległe zatwierdzenia dostają kolejne wersje, a równoległe wysłania jeden wpis', async () => {
     const c = await jako('pracownik-a');
-    const wyniki = await Promise.all([10, 20, 30, 40].map((k) => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(k))));
+    const wyniki = await Promise.all([10, 20, 30, 40].map((k) => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(k), { koszty: [], sprzedaz: [] })));
     expect(wyniki.map((w) => w.ok && w.wersja).sort()).toEqual([1, 2, 3, 4]);
     const wpisy = await ileWpisow('biuro.amounts_sent');
     await Promise.all([1, 2, 3].map(() => wyslij()));
