@@ -1,6 +1,7 @@
 import { ODMOWA_DUBLA_KOSZTU } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { ODMOWA_POJAZDU_Z_UE } from '@/lib/expenses/pojazd-z-ue';
 import { ODMOWA_SRODKA_TRWALEGO } from '@/lib/expenses/srodek-trwaly';
+import { ODMOWA_ZAKUPU_Z_ZAGRANICY } from '@/lib/expenses/zakup-z-zagranicy';
 import { ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import {
   isExportFormatSuspended,
@@ -108,6 +109,11 @@ export function exportFixFor(job: FixableJob): ExportFix | null {
   // Z-093 i Z-106: samochód z innego kraju UE i zakup powyżej 10 000 zł; decyzja jest przy tym koszcie.
   if ([ODMOWA_DUBLA_KOSZTU, ODMOWA_POJAZDU_Z_UE, ODMOWA_SRODKA_TRWALEGO].some((o) => message.startsWith(o))) {
     return { kind: 'link', label: 'Koszty', href: `/expenses?miesiac=${job.period_start.slice(0, 7)}` };
+  }
+  // Z-101: zakup od firmy z zagranicy; miesiąc z daty pierwszego dokumentu, bo grudzień może zatrzymać faktura ze stycznia.
+  if (message.startsWith(ODMOWA_ZAKUPU_Z_ZAGRANICY)) {
+    const [, , miesiac, rok] = / z (\d{2})\.(\d{2})\.(\d{4})/.exec(message) ?? [];
+    return { kind: 'link', label: 'Koszty', href: `/expenses?miesiac=${miesiac && rok ? `${rok}-${miesiac}` : job.period_start.slice(0, 7)}` };
   }
   const invoiceNumber = refusedInvoiceNumber(message);
   if (invoiceNumber) {

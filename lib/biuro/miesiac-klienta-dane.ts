@@ -300,6 +300,7 @@ interface WierszKosztu {
   document_type: string | null;
   kpir_column: string | null;
   category_label: string | null;
+  categorization_method: string | null;
   source: string;
   ksef_invoice_id: string | null;
   ocr_extracted_data: Json | null;
@@ -313,7 +314,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
     let q = client
       .from('expenses')
       .select(
-        'id, issue_date, seller_name, seller_nip, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, kpir_column, category_label, is_reviewed, is_deductible, source, ksef_invoice_id, ocr_extracted_data, ' +
+        'id, issue_date, seller_name, seller_nip, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, is_reviewed, is_deductible, source, ksef_invoice_id, ocr_extracted_data, ' +
           'faktura:invoices!expenses_ksef_invoice_id_fkey(currency)',
       )
       .eq('tenant_id', tenantId)

@@ -30,6 +30,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 }));
 
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
+import { ANSWER_NOT_SAVED_MESSAGE } from '@/lib/flo/execute';
 import {
   czyPytanieDoKlienta,
   NIE_WIEM,
@@ -210,6 +211,63 @@ describe('pytanie, którego zapis odpowiedzi przerwano, i karta nie do odpowiedz
     expect(czyPytanieDoKlienta(karty()[0] as never, null, NOW)).toBe(true);
     expect(await odpowiedz(wrocila!, { value: 'inne' })).toEqual({ ok: true });
     expect(karty()[0]!.status).toBe('done');
+  });
+
+  describe.each([['przelew', PRZELEW, 'prywatne'], ['auto', AUTO, 'pojazd_1']] as const)('baza oddaje błąd przy zamknięciu karty (%s, Z-052)', (_opis, pytanie, value) => {
+    /** `inna`: kartę zdążyła zamknąć inna odpowiedź. `wszedl`: zapis się udał, zginęła tylko odpowiedź bazy. */
+    function awaria(skutek: 'nic' | 'wszedl' | 'inna') {
+      const zdrowa = db.client;
+      m.client = {
+        from: (tabela: 'flo_proposals') => zdrowa.from(tabela),
+        rpc: async (fn: string, args: object) => {
+          if (skutek === 'wszedl') await zdrowa.rpc(fn as never, args as never);
+          if (skutek === 'inna') Object.assign(karty()[0]!, { status: 'done', executed_at: '2026-11-20T09:59:00.000Z' });
+          return { data: null, error: { message: 'zerwane połączenie' } };
+        },
+      };
+    }
+
+    it('zapis nie wszedł: pytanie od razu otwarte, w dzienniku „failed”, druga próba przechodzi', async () => {
+      const karta = await zadaj(pytanie);
+      awaria('nic');
+      expect(await odpowiedz(karta, { value })).toEqual({ ok: false, reason: 'blocked', message: ANSWER_NOT_SAVED_MESSAGE });
+      expect(karty()[0]).toMatchObject({ status: 'open', approved_at: null, approved_by: null });
+      expect(m.dziennik.map((w) => w.action)).toEqual(['flo.proposal.failed']);
+
+      m.client = db.client;
+      expect(await odpowiedz(karta, { value })).toEqual({ ok: true });
+      expect(m.dziennik.map((w) => w.action)).toEqual(['flo.proposal.failed', 'flo.proposal.executed']);
+    });
+
+    it('zapis wszedł: karta zamknięta z tą odpowiedzią i „ok”', async () => {
+      const karta = await zadaj(pytanie);
+      awaria('wszedl');
+      expect(await odpowiedz(karta, { value })).toEqual({ ok: true });
+      expect(karty()[0]!.status).toBe('done');
+      expect(m.dziennik).toMatchObject([{ action: 'flo.proposal.executed', metadata: { odpowiedz: value } }]);
+    });
+
+    it('zapis wszedł, a potem baza przestała odpowiadać: wpis „executed” zostaje dla biura', async () => {
+      const karta = await zadaj(pytanie);
+      const zdrowa = db.client;
+      let padla = false;
+      const blad = { data: null, error: { message: 'brak połączenia' } };
+      const martwe = { update: () => martwe, eq: () => martwe, select: async () => blad };
+      m.client = {
+        from: (tabela: 'flo_proposals') => (padla ? martwe : zdrowa.from(tabela)),
+        rpc: async (fn: string, args: object) => (await zdrowa.rpc(fn as never, args as never), (padla = true), blad),
+      };
+      await expect(odpowiedz(karta, { value })).rejects.toThrow('stan propozycji nie zapisany');
+      expect(karty()[0]!.status).toBe('done');
+      expect(m.dziennik).toMatchObject([{ action: 'flo.proposal.executed', metadata: { odpowiedz: value } }]);
+    });
+
+    it('kartę zamknęła inna odpowiedź: odmowa i brak wpisu „executed”', async () => {
+      const karta = await zadaj(pytanie);
+      awaria('inna');
+      expect(await odpowiedz(karta, { value })).toMatchObject({ ok: false, reason: 'blocked' });
+      expect(m.dziennik.map((w) => w.action)).toEqual(['flo.proposal.failed']);
+    });
   });
 
   it.each(['dismissed', 'expired', 'blocked'])('karta %s: odmowa bez zapisu zgody', async (status) => {

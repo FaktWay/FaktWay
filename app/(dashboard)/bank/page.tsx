@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { PowrotDoMiesiaca } from '@/components/biuro/powrot-do-miesiaca';
 import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import { BankView } from '@/components/bank/bank-view';
+import { powrotDoMiesiacaKlienta, type ParametryPowrotu } from '@/lib/biuro/powrot';
 import { canChangeExpensePayment } from '@/lib/expenses/zaplata-kosztu';
 import { matchInvoice, type MatchResult } from '@/lib/import/bank/dopasowanie';
 import { parseBankOperationsRpc } from '@/lib/import/bank/ekran';
@@ -42,7 +44,7 @@ interface BankReadRpc {
  * (`bank_expense_operations`, 00196). Propozycje dla przelewów do dostawców nie
  * są w bazie: liczy je akcja przy wgraniu pliku i trzyma ekran do decyzji.
  */
-export default async function BankPage() {
+export default async function BankPage({ searchParams }: { searchParams?: ParametryPowrotu }) {
   const { supabase, tenantId, role } = await getPageContext();
   const environment = requireConfiguredKsefEnvironment();
 
@@ -73,7 +75,8 @@ export default async function BankPage() {
     for (const op of data.pending) proposals[op.id] = matchInvoice(op, invoices);
   }
 
-  return (
+  const powrot = await powrotDoMiesiacaKlienta(tenantId, searchParams);
+  const bank = (
     <FirmaKarty id={tenantId}><BankView
       data={data}
       invoices={invoices}
@@ -84,5 +87,12 @@ export default async function BankPage() {
       expenses={await expensesRead}
       canWriteExpenses={canChangeExpensePayment(role)}
     /></FirmaKarty>
+  );
+  if (!powrot) return bank;
+  return (
+    <div className="flex flex-col gap-4">
+      <PowrotDoMiesiaca href={powrot} />
+      {bank}
+    </div>
   );
 }

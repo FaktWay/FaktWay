@@ -197,6 +197,10 @@ describe('zakup powyżej 10 000 zł (Z-106)', () => {
     expect(wynik([drogi({ srodekTrwaly: undefined })]).otwarte[0]!.tytul).toBe('Nietypowa kwota: Hurtownia Testowa');
   });
 
+  it('korekta ceny ma własny powód, a nie „zakup powyżej 10 000 zł”', () => {
+    expect(wynik([drogi({ bruttoGr: -123_000 })]).otwarte[0]!.powod).toMatch(/^Korekta -1 230,00 zł brutto z 10\.11\.2026 może dotyczyć zakupu powyżej 10 000 zł od tego sprzedawcy/);
+  });
+
   it('zamyka go decyzja, a „Sprawdzone” i opisanie kosztu nie', () => {
     expect(wynik([drogi()], PIEC, sprawdzony).otwarte).toHaveLength(1);
     expect(wynik([drogi({ opisany: false })]).otwarte.map((w) => w.tytul)).toEqual(['Czeka na decyzję, koszt do opisania: Hurtownia Testowa']);

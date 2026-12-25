@@ -6,6 +6,7 @@
  * `biuro_sprawdz_wyjatek` i do dziennika, więc nie ma w nim NIP-u ani nazw.
  */
 
+import { korektaCeny } from '@/lib/expenses/srodek-trwaly';
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
@@ -80,7 +81,9 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
     if (k.srodekTrwaly === 'czeka') {
       powody.push({
         etykieta: 'czeka na decyzję',
-        zdanie: `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} to zakup powyżej 10 000 zł. Do decyzji, czy to środek trwały, nie ma go w KPiR, a miesiąc nie ma kwot. Decyzję zapisuje się przy tym koszcie.`,
+        zdanie: korektaCeny(k.bruttoGr)
+          ? `Korekta ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} może dotyczyć zakupu powyżej 10 000 zł od tego sprzedawcy, który czeka na decyzję albo jest środkiem trwałym. Do decyzji nie ma jej w KPiR, a miesiąc nie ma kwot. Decyzję zapisuje się przy tej korekcie.`
+          : `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} to zakup powyżej 10 000 zł. Do decyzji, czy to środek trwały, nie ma go w KPiR, a miesiąc nie ma kwot. Decyzję zapisuje się przy tym koszcie.`,
       });
     }
     if (doOpisania.has(k.id)) {

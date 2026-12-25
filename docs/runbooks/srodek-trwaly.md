@@ -6,12 +6,19 @@ Kod: `lib/expenses/srodek-trwaly-dane.ts` (które koszty czekają) i `srodek-trw
 
 Dotyczy skali i podatku liniowego w firmie z włączonym modułem księgowości, kosztów od 1 stycznia 2027 r. Rzecz droższa niż 10 000 zł (netto u czynnego podatnika VAT, brutto u zwolnionego; VAT nieodliczony dolicza się do ceny) nie wchodzi do KPiR, a miesiąc ma brak „Zakup powyżej 10 000 zł: koszt {numer} z {data} czeka na decyzję …”. Tak samo odmawiają raport i eksport KPiR. VAT i JPK_V7M liczą się jak zwykle.
 
+Koszt, który rzeczą nie jest (paliwo, media, usługi obce i finansowe, czynsz, towary, wynagrodzenia), nie czeka, gdy kategorię wybrał człowiek. Kategoria od automatu i „Zgadza się” nie wystarczają, a reguła firmy po sprzedawcy zwalnia tylko towary i wynagrodzenia. Dlatego np. duży rachunek za prąd opisany przez automat czeka na jedno kliknięcie „Zwykły koszt” albo zmianę kategorii.
+
+Korekta ceny ma własną decyzję: czeka, gdy jest ujemna albo KSeF mówi, że to korekta, a od tego sprzedawcy jest wcześniejszy zakup, który czeka albo jest środkiem trwałym. Późniejsza, inna decyzja przy zakupie unieważnia decyzję przy korekcie.
+
+Czego program nie łapie: rzeczy z 2026 r. (wchodzą do KPiR w całości, trzeba je sprawdzić poza programem), zaliczki i faktury końcowej poniżej progu, kilku tańszych pozycji, które razem są jedną rzeczą, oraz korekty podnoszącej cenę spoza KSeF.
+
 ## Wyjście
 
 | Sytuacja | Kto i gdzie |
 |---|---|
 | Firma z biurem | pracownik biura: „Miesiąc klienta” → „Otwórz dokument” → karta „Zakup powyżej 10 000 zł” |
 | Firma bez biura albo z biurem, którego nikt nie ma już do niej dostępu | właściciel albo administrator, ta sama karta przy koszcie na stronie |
+| Korekta ceny | te same osoby, karta przy tej korekcie |
 | Pomyłka | ta sama osoba zmienia decyzję; po „Zwykły koszt” zmieniona kwota brutto czeka od nowa |
 
 Odpisów program nie liczy: dodaje się je wpisem ręcznym w KPiR.

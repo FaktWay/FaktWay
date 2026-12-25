@@ -19,7 +19,11 @@ const OPISY: Readonly<Record<StanZakupu, string>> = {
   srodek_trwaly: 'Środek trwały: ceny nie ma w kosztach. Odpisów FaktWay nie liczy, dodaje się je wpisem ręcznym w KPiR.',
 };
 
-/** Z-106: decyzja przy zakupie powyżej 10 000 zł. Zapisuje się od razu, osobno od formularza, żeby „Zapisz” jej nie zastępowało. */
+const OPIS_KOREKTY =
+  'Ta korekta może dotyczyć zakupu od tego samego sprzedawcy, który czeka na decyzję albo jest środkiem trwałym. Do decyzji nie ma jej w KPiR, a kwot za ten miesiąc nie liczymy. ' +
+  'Korekta zwykłego kosztu wejdzie do KPiR w całości, a korekty środka trwałego nie będzie w kosztach. VAT do odliczenia od tego nie zależy.';
+
+/** Z-106: decyzja przy zakupie powyżej 10 000 zł i przy korekcie jego ceny. Zapisuje się od razu, osobno od formularza, żeby „Zapisz” jej nie zastępowało. */
 export function SrodekTrwalyKarta({ tenantId, expenseId, decyzja }: { tenantId: string; expenseId: string; decyzja: DecyzjaPrzyKoszcie | 'blad' | null }) {
   const router = useRouter();
   const [zapisuje, startZapisu] = useTransition();
@@ -47,7 +51,7 @@ export function SrodekTrwalyKarta({ tenantId, expenseId, decyzja }: { tenantId: 
           <p>Nie udało się sprawdzić, czy ten koszt czeka na decyzję. Odśwież stronę.</p>
         ) : (
           <>
-            <p className="text-muted-foreground">{OPISY[decyzja.stan]}</p>
+            <p className="text-muted-foreground">{decyzja.stan === 'czeka' && decyzja.korekta ? OPIS_KOREKTY : OPISY[decyzja.stan]}</p>
             {decyzja.moze ? (
               <div className="flex flex-wrap gap-2">
                 {DECYZJE.filter((d) => d !== decyzja.stan).map((d) => (

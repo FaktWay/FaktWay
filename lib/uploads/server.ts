@@ -39,7 +39,7 @@ import { formatUploadSize, UPLOAD_BODY_LIMIT_BYTES, UPLOAD_FILE_LIMIT_LABEL } fr
  * w toaście, `/share-target` zamienia ją na komunikat na Kosztach.
  */
 
-export type UploadKind = 'expense' | 'import' | 'logo' | 'outside_ksef';
+export type UploadKind = 'expense' | 'import' | 'logo' | 'outside_ksef' | 'jpk_v7m';
 
 export type UploadRefusalReason =
   | 'bad_type'
@@ -77,7 +77,7 @@ export const UPLOAD_RATE_WINDOW_SECONDS = 600;
  * a nie człowieka; odczyty OCR ma osobno budżet AI firmy
  * (`lib/ai/tenant-ai-budget.ts`).
  */
-export const UPLOAD_RATE_LIMITS: Record<UploadKind, number> = { expense: 30, import: 10, logo: 10, outside_ksef: 20 };
+export const UPLOAD_RATE_LIMITS: Record<UploadKind, number> = { expense: 30, import: 10, logo: 10, outside_ksef: 20, jpk_v7m: 20 };
 
 /**
  * Budżet bajtów wgrań naraz w procesie web: cztery największe pliki albo
@@ -208,10 +208,13 @@ const RETRY_LATER_MESSAGES: ReadonlySet<string> = new Set([
  * | tokenu nie da się potwierdzić („Zaloguj się ponownie”) | 401 `unauthenticated`, jak `resolveApiUserAndActiveOrg`: ponowienie nic nie da |
  * | brak 2FA, brak firmy albo członkostwa | 403 `forbidden` |
  */
-export async function authorizeUpload(options: { maintenanceGate: boolean }): Promise<UploadRefusal | { ok: true; ctx: AuthContext }> {
-  let ctx: AuthContext;
+export async function authorizeUpload<T = AuthContext>(
+  /** `granica`: inna granica sesji, z tymi samymi odmowami (kontrola JPK bierze firmę z adresu, nie z ciasteczka). */
+  options: { maintenanceGate: boolean; granica?: () => Promise<T> },
+): Promise<UploadRefusal | { ok: true; ctx: T }> {
+  let ctx: T;
   try {
-    ctx = await requireUserAndActiveOrg();
+    ctx = await (options.granica ?? (requireUserAndActiveOrg as () => Promise<T>))();
   } catch (error) {
     if (!(error instanceof ActionAuthError)) throw error;
     if (error.message === 'Niezalogowany') {

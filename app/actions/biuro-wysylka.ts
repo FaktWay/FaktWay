@@ -38,7 +38,7 @@ function odmowaZBledu(e: unknown, komunikat: string): Odmowa {
   return { success: false, error: komunikat };
 }
 
-/** Ilu klientów dostanie kwoty za miesiąc, a ilu nie i dlaczego (Z-054). Niczego nie zapisuje. Woła ją okno na tablicy klientów (osobna zmiana). */
+/** Ilu klientów dostanie kwoty za miesiąc, a ilu nie i dlaczego (Z-054). Niczego nie zapisuje. */
 export async function podsumujWysylkeAction(wejscie: z.input<typeof podsumowanieSchema>): Promise<WynikPodsumowania> {
   const dane = podsumowanieSchema.safeParse(wejscie);
   if (!dane.success) return { success: false, error: ZLE_DANE };

@@ -49,6 +49,16 @@ export function kpirCostAmount(e: KpirCostInput): number {
   return round2(Number(e.net_amount ?? 0) + nonDeductedVat(e));
 }
 
+/**
+ * Kategoria „Reprezentacja” (także nadana przez Skrzynkę albo OCR, np. dla
+ * restauracji): wydatki na reprezentację, w tym usługi gastronomiczne, nie są
+ * kosztem uzyskania przychodu (art. 23 ust. 1 pkt 23 ustawy o PIT), więc nie
+ * wchodzą do KPiR ani JPK_PKPIR (F11-C2). Koszt zostaje w Kosztach.
+ */
+export function czyReprezentacja(kategoria: string | null): boolean {
+  return /^\s*reprezentacj/i.test(kategoria ?? '');
+}
+
 function round2(n: number): number {
   return roundToCents(n);
 }

@@ -44,6 +44,7 @@ import { ODMOWA_DUBLA_KOSZTU, ZdublowanyKosztError } from '@/lib/expenses/jeden-
 import { ODMOWA_POJAZDU_Z_UE, PojazdZUeError } from '@/lib/expenses/pojazd-z-ue';
 import { ODMOWA_SRODKA_TRWALEGO } from '@/lib/expenses/srodek-trwaly';
 import { SrodekTrwalyError } from '@/lib/expenses/srodek-trwaly-dane';
+import { ODMOWA_ZAKUPU_Z_ZAGRANICY, ZakupZZagranicyError } from '@/lib/expenses/zakup-z-zagranicy';
 import { KosztBezPotwierdzonychZlotychError, ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import { MissingIssuerAddressError, readIssuerRegisteredAddress } from '@/lib/exports/issuer-address';
 import {
@@ -289,6 +290,8 @@ export async function onExportsGenerateExhausted(
     failure.message.startsWith(ODMOWA_POJAZDU_Z_UE) ||
     // Z-106: zakup powyżej 10 000 zł czeka na decyzję, w treści jest numer dokumentu.
     failure.message.startsWith(ODMOWA_SRODKA_TRWALEGO) ||
+    // Z-101: zakup od firmy z zagranicy, w treści jest numer dokumentu.
+    failure.message.startsWith(ODMOWA_ZAKUPU_Z_ZAGRANICY) ||
     Object.values(SUSPENDED_EXPORT_FORMATS).includes(failure.message);
   const message = human
     ? failure.message
@@ -386,7 +389,8 @@ export async function runExportsGenerate(eventData: Parameters<typeof exportsGen
         }
         // FZ-022: ten sam dokument kosztu dwa razy czeka na decyzję klienta w Kosztach.
         // Z-093 i Z-106: samochód z innego kraju UE i zakup powyżej 10 000 zł czekają na biuro albo właściciela.
-        if (error instanceof ZdublowanyKosztError || error instanceof PojazdZUeError || error instanceof SrodekTrwalyError) {
+        // Z-101: VAT od zakupu z zagranicy rozlicza księgowa; ponowienie niczego nie zmieni.
+        if (error instanceof ZdublowanyKosztError || error instanceof PojazdZUeError || error instanceof SrodekTrwalyError || error instanceof ZakupZZagranicyError) {
           throw new NonRetriableError(error.message);
         }
         throw error;

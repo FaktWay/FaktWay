@@ -20,7 +20,7 @@ const { ActionAuthError } = await import('@/lib/supabase/auth-context');
 
 const FIRMA = '11111111-1111-4111-8111-111111111111';
 const KOSZT = '22222222-2222-4222-8222-222222222222';
-const DECYDUJE: DecyzjaPrzyKoszcie = { stan: 'czeka', brutto: 14_760, maBiuro: false, moze: true };
+const DECYDUJE: DecyzjaPrzyKoszcie = { stan: 'czeka', korekta: false, brutto: 14_760, maBiuro: false, moze: true };
 
 let host: HTMLElement;
 let root: Root;
@@ -59,10 +59,12 @@ it('czekający koszt ma dwie decyzje, a podjętą można zmienić', async () => 
 });
 
 it('kto nie decyduje, widzi, na kogo koszt czeka; błąd odczytu nie wygląda jak brak sprawy', async () => {
-  await pokaz({ stan: 'czeka', brutto: 14_760, maBiuro: true, moze: false });
+  await pokaz({ stan: 'czeka', korekta: false, brutto: 14_760, maBiuro: true, moze: false });
   expect([przyciski(), host.textContent]).toEqual([[], expect.stringContaining('Decyduje biuro rachunkowe.')]);
-  await pokaz({ stan: 'czeka', brutto: 14_760, maBiuro: false, moze: false });
+  await pokaz({ stan: 'czeka', korekta: false, brutto: 14_760, maBiuro: false, moze: false });
   expect(host.textContent).toContain('Decyduje właściciel albo administrator firmy.');
+  await pokaz({ ...DECYDUJE, korekta: true });
+  expect(host.textContent).toContain('Ta korekta może dotyczyć zakupu od tego samego sprzedawcy');
   await pokaz('blad');
   expect(host.textContent).toContain('Nie udało się sprawdzić');
   await pokaz(null);
@@ -87,6 +89,8 @@ it.each([
 it.each([true, false])('powód (z biurem: %s) mówi, co się stanie, bez trybu rozkazującego, a eksport odsyła z nim do Kosztów', (zBiurem) => {
   const powod = powodSrodkaTrwalego({ data: '2027-01-12', dokument: 'FV/12' }, zBiurem);
   expect(powod).toContain('koszt FV/12 z 12.01.2027 czeka na decyzję, czy to środek trwały');
-  expect(powod).not.toMatch(/\b(uzupełnij|wpisz|dodaj|sprawdź|zaznacz|wybierz|zdecyduj)\b|[—–]/i);
   expect(exportFixFor({ error_message: powod, status: 'failed', period_start: '2027-01-01', period_end: '2027-01-31', format: 'kpir' } as never)).toMatchObject({ href: '/expenses?miesiac=2027-01' });
+  const korekta = powodSrodkaTrwalego({ data: '2027-03-02', dokument: 'KOR/1', korekta: true }, zBiurem);
+  expect(korekta).toContain('Zakup powyżej 10 000 zł: korekta KOR/1 z 02.03.2027 może dotyczyć');
+  expect(`${powod} ${korekta}`).not.toMatch(/\b(uzupełnij|wpisz|dodaj|sprawdź|zaznacz|wybierz|zdecyduj)\b|[—–]/i);
 });
