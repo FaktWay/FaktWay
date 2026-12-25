@@ -8,7 +8,7 @@ import type { PlikJpkV7m, WierszSprzedazyJpkV7m, WierszZakupuJpkV7m } from '@/li
 const NIP = '1234567890';
 const KLIENT = '5252241585';
 const nr = (n: number, dzien: string) => `${NIP}-${dzien.replaceAll('-', '')}-010000${n.toString(16).toUpperCase().padStart(6, '0')}-AB`;
-const PELNE: Potwierdzenia = { spolka: true, sprzedaz: true, zakupy: true, wyjatki: [] };
+const PELNE: Potwierdzenia = { spolka: true, sprzedaz: true, zakupy: true, korekty: true, wyjatki: [] };
 
 const tresc = (dzien: string | null, o: Partial<TrescFaktury> = {}): TrescFaktury => ({
   rodzaj: 'VAT', dostawa: dzien === null ? 'brak' : { dzien }, stawki: ['23'], waluta: 'PLN',
@@ -198,6 +198,160 @@ describe('ocenJpk: zawsze „do sprawdzenia” z powodem', () => {
     for (const k of [korektaZ('2027-03-02', { korygowaneNumeryKsef: [nr(5, '2026-12-01')] }), korektaZ('2027-03-02', { nipKontrahenta: '1111111111', kontrahent: 'Ktoś inny' }), korektaZ('2027-03-02', { nipKontrahenta: null, kontrahent: 'Ktoś inny' }), korektaZ('2027-01-09'), korektaZ('2027-03-02', { kierunek: 'zakupy' })]) {
       expect(jedna(f, plik([wS(f)]), [k]).po.wynik).toBe('zgodne');
     }
+  });
+});
+
+/** Z-092, R-0092-v8: korekta zmniejszająca należy do miesiąca z jej numeru KSeF. */
+describe('ocenJpk: korekty', () => {
+  const W_DOL = { stawki: ['23'], wDol: true, innaStawka: false };
+  type Rejestr = 'sprzedaz' | 'zakupy';
+  const pierwotna = (kierunek: Rejestr, o: Partial<FakturaKsef> = {}) => (kierunek === 'zakupy'
+    ? zakup(1, { wyst: '2027-01-08', netto: 150_000, vat: 34_500 }, o)
+    : faktura(1, { wyst: '2026-12-10', netto: 150_000, vat: 34_500 }, o));
+  const korekta = (f: FakturaKsef, o: Partial<FakturaKsef> = {}, d: Partial<Dane> = {}) => faktura(9, { wyst: '2027-01-20', netto: -50_000, vat: -11_500, ...d }, {
+    kierunek: f.kierunek, numerDokumentu: 'KOR/9', korekta: true, tresc: tresc(null, { rodzaj: 'KOR' }), korygowaneNumeryKsef: [f.numerKsef], korygujeNieznana: false, zmianaPozycji: W_DOL, ...o,
+  });
+  interface Uklad { wPliku?: FakturaKsef[]; kontekst?: FakturaKsef[]; miesiac?: number; rok?: number; zmiana?: object }
+  function uklad(faktury: FakturaKsef[], { wPliku = [], kontekst = [], miesiac = 1, rok = 2027, zmiana = {} }: Uklad = {}) {
+    const p = plik(wPliku.filter((f) => f.kierunek === 'sprzedaz').map((f) => wS(f, f.korekta ? zmiana : {})), wPliku.filter((f) => f.kierunek === 'zakupy').map((f) => wZ(f, f.korekta ? zmiana : {})), miesiac);
+    p.naglowek.rok = rok;
+    const w = porownajZJpk({ nip: NIP, miesiac: `${rok}-${String(miesiac).padStart(2, '0')}`, faktury, kontekst, rodzaj: 'spolka' }, p);
+    if (!w.ok) throw new Error(w.komunikat);
+    return w.dopasowanie;
+  }
+  const wynikKorekty = (d: ReturnType<typeof uklad>, p: Potwierdzenia = PELNE) => ocenJpk(d, p).faktury.find((x) => x.numerDokumentu === 'KOR/9');
+
+  it('sprzedaż: korekta z 20.01.2027 do faktury z 10.12.2026 w pliku za styczeń, za grudzień i jej brak', () => {
+    const f = pierwotna('sprzedaz');
+    const k = korekta(f);
+    const styczen = uklad([f, k], { wPliku: [k] });
+    expect(wynikKorekty(styczen, BRAK_POTWIERDZEN)).toMatchObject({ wynik: 'do_sprawdzenia', czekaNa: ['spolka', 'sprzedaz', 'korekty'], ksef: { nettoGr: -50_000, vatGr: -11_500 } });
+    expect(wynikKorekty(styczen, { ...PELNE, korekty: false })).toMatchObject({ wynik: 'do_sprawdzenia', czekaNa: ['korekty'] });
+    expect(wynikKorekty(styczen)).toMatchObject({ wynik: 'zgodne', powody: [], czekaNa: [] });
+    expect(wynikKorekty(uklad([f, k], { wPliku: [f, k], miesiac: 12, rok: 2026 }))).toMatchObject({ wynik: 'blad', tytul: 'błąd: zły miesiąc', miesiac: '2027-01' });
+    const brak = uklad([f, k]);
+    expect(wynikKorekty(brak, BRAK_POTWIERDZEN)).toMatchObject({ wynik: 'do_sprawdzenia', tytul: 'brak w pliku, do sprawdzenia' });
+    expect(wynikKorekty(brak)).toMatchObject({ wynik: 'blad', tytul: 'błąd: brak w pliku' });
+    expect(wynikKorekty(uklad([f, k], { wPliku: [k], zmiana: { vatGr: -11_400 } }))).toMatchObject({ wynik: 'niezgodne_kwoty', inneKwoty: true });
+  });
+
+  it('zakup odliczony w styczniu i jego korekta: z nią „zgodne”, bez niej błąd, a nie informacja', () => {
+    const f = pierwotna('zakupy');
+    const k = korekta(f);
+    expect(wynikKorekty(uklad([f, k], { wPliku: [f, k] }))).toMatchObject({ wynik: 'zgodne', powody: [] });
+    const brak = wynikKorekty(uklad([f, k], { wPliku: [f] }))!;
+    expect(brak).toMatchObject({ wynik: 'blad', tytul: 'błąd: brak w pliku' });
+    expect(brak.powody).toContain('zmniejszenie odliczonego podatku jest obowiązkowe');
+    // W pliku za luty korekty ze stycznia nie wolno wykazać, choć sam zakup wolno by tam odliczyć.
+    expect(wynikKorekty(uklad([f, k], { wPliku: [k], miesiac: 2 }))).toMatchObject({ tytul: 'błąd: zły miesiąc', miesiac: '2027-01' });
+  });
+
+  it('o miesiącu mówi numer KSeF, a nie dzień wystawienia', () => {
+    const f = pierwotna('sprzedaz');
+    const k = korekta(f, { numerKsef: nr(9, '2027-02-01') }, { wyst: '2027-01-31' });
+    expect(wynikKorekty(uklad([f, k], { wPliku: [k], miesiac: 2 }))).toMatchObject({ wynik: 'zgodne' });
+    expect(wynikKorekty(uklad([f, k], { wPliku: [k] }))).toMatchObject({ kod: 'zly_miesiac', miesiac: '2027-02' });
+    // Nie ma jej w pliku za styczeń: przed potwierdzeniami do sprawdzenia, po nich to nie różnica.
+    expect(wynikKorekty(uklad([f, k]), BRAK_POTWIERDZEN)).toMatchObject({ wynik: 'do_sprawdzenia' });
+    expect(ocenJpk(uklad([f, k]), PELNE).pozaMiesiacem).toContainEqual(expect.objectContaining({ numerDokumentu: 'KOR/9', miesiac: '2027-02' }));
+  });
+
+  it('poprawiana faktura spoza zakresu odczytu wystarcza, a na listę nie wchodzi', () => {
+    const f = pierwotna('sprzedaz', { numerKsef: nr(1, '2026-03-10'), dataWystawienia: '2026-03-10', tresc: tresc('2026-03-10') });
+    const k = korekta(f);
+    const o = ocenJpk(uklad([k], { wPliku: [k], kontekst: [f] }), PELNE);
+    expect(o).toMatchObject({ liczby: { razem: 1, zgodne: 1 }, pozaMiesiacem: [], podsumowanie: '1 z 1 zgodne' });
+    const dawna = { ...korekta(f), numerKsef: nr(8, '2026-04-10'), dataWystawienia: '2026-04-10', numerDokumentu: 'KOR/8' };
+    expect(wynikKorekty(uklad([k], { wPliku: [k], kontekst: [f, dawna] }))?.powody.join()).toMatch(/ma korektę KOR\/8/);
+  });
+
+  /** Obie strony, chyba że przypadek dotyczy jednej. Po potwierdzeniach dalej „do sprawdzenia”, także bez korekty w pliku. */
+  type Zmiana = (f: FakturaKsef) => { f?: Partial<FakturaKsef>; k?: Partial<FakturaKsef>; dane?: Partial<Dane>; inne?: FakturaKsef[]; bez?: true; potwierdzenia?: Partial<Potwierdzenia> };
+  const OBA: Rejestr[] = ['sprzedaz', 'zakupy'];
+  const ZAWSZE: [nazwa: string, zmiana: Zmiana, powod: RegExp, strony?: Rejestr[]][] = [
+    ['korekta do zera', () => ({ dane: { netto: -150_000, vat: -34_500 } }), /do zera/],
+    ['druga korekta', (f) => ({ inne: [{ ...korekta(f), numerKsef: nr(8, '2027-01-25'), numerDokumentu: 'KOR/8' }] }), /ma korektę KOR\/8/],
+    ['korekta kontrahenta, której celu nie znamy', (f) => ({ inne: [{ ...korekta(f), numerKsef: nr(8, '2027-01-25'), numerDokumentu: 'KOR/8', korygowaneNumeryKsef: [], korygujeNieznana: true }] }), /nie wie, której faktury/],
+    ['korekta kilku faktur', (f) => ({ k: { korygowaneNumeryKsef: [f.numerKsef, nr(5, '2026-12-01')] } }), /kilka faktur/],
+    ['korekta tej faktury i nieznanej', () => ({ k: { korygujeNieznana: true } }), /kilka faktur/],
+    ['nieznana faktura pierwotna', () => ({ k: { korygowaneNumeryKsef: [], korygujeNieznana: true } }), /nie zna faktury/],
+    ['faktura pierwotna poza odczytem', () => ({ bez: true }), /nie zna faktury/],
+    ['faktura pierwotna spoza listy', (f) => ({ f: { tresc: { ...f.tresc!, metodaKasowa: true } } }), /wymaga sprawdzenia: .*metodą kasową/],
+    ['faktura pierwotna o nieznanej treści', () => ({ f: { tresc: null } }), /wymaga sprawdzenia: program nie zna treści/],
+    ['faktura pierwotna jest wyjątkiem', (f) => ({ potwierdzenia: { wyjatki: [f.numerKsef] } }), /potwierdzenie jej nie dotyczy/],
+    ['zmiana stawki', () => ({ k: { zmianaPozycji: { stawki: ['23', '8'], wDol: true, innaStawka: true } } }), /zmienia stawkę/],
+    ['stawka, której faktura nie ma', () => ({ k: { zmianaPozycji: { ...W_DOL, stawki: ['8'] } } }), /zmienia stawkę/],
+    ['jedna pozycja w górę', () => ({ k: { zmianaPozycji: { ...W_DOL, wDol: false } } }), /nie ma niższego netto i VAT/],
+    ['pozycji nie da się porównać', () => ({ k: { zmianaPozycji: null } }), /nie umie porównać pozycji/],
+    ['opust do wszystkich dostaw z okresu', () => ({ k: { korektaOkresu: true } }), /wszystkich dostaw z okresu/],
+    ['korekta samego VAT', () => ({ dane: { netto: 0 } }), /nie zmniejsza netto i VAT/],
+    ['treści korekty nie znamy', () => ({ k: { tresc: null } }), /treści tej korekty/],
+    ['korekta zaliczki', () => ({ k: { tresc: tresc(null, { rodzaj: 'KOR_ZAL' }) } }), /korekta zaliczki/],
+    ['korekta sprzed dostawy', (f) => ({ f: { tresc: { ...f.tresc!, dostawa: { dzien: '2027-01-25' } } } }), /nie po dniu dostawy/],
+    ['korekta z dnia dostawy', (f) => ({ f: { tresc: { ...f.tresc!, dostawa: { dzien: '2027-01-20' } } } }), /nie po dniu dostawy/],
+    ['numer KSeF z innego miesiąca niż wystawienie', () => ({ k: { numerKsef: nr(9, '2027-01-02') }, dane: { wyst: '2026-12-31' }, f: { numerKsef: nr(1, '2026-12-08'), dataWystawienia: '2026-12-08', tresc: tresc('2026-12-08') } }), /numer KSeF korekty jest z stycznia 2027/, ['zakupy']],
+  ];
+  it.each(ZAWSZE.flatMap(([nazwa, zmiana, powod, strony = OBA]) => strony.map((strona) => [nazwa, strona, zmiana, powod] as const)))('zawsze do sprawdzenia: %s (%s)', (_, strona, zmiana, powod) => {
+    const z = zmiana(pierwotna(strona));
+    const f = pierwotna(strona, z.f);
+    const k = korekta(f, z.k, z.dane);
+    const faktury = [...(z.bez ? [] : [f]), k, ...(z.inne ?? [])];
+    const zakupWPliku = strona === 'zakupy' && !z.bez ? [f] : [];
+    for (const wPliku of [[...zakupWPliku, k], zakupWPliku]) {
+      const w = wynikKorekty(uklad(faktury, { wPliku }), { ...PELNE, ...z.potwierdzenia })!;
+      expect(w).toMatchObject({ wynik: 'do_sprawdzenia', czekaNa: [] });
+      expect(w.powody.join('; ')).toMatch(powod);
+    }
+  });
+
+  it('inna kwota w korekcie zakupu, także za zły miesiąc: do sprawdzenia', () => {
+    const f = pierwotna('zakupy');
+    const k = korekta(f);
+    for (const miesiac of [1, 2]) {
+      expect(wynikKorekty(uklad([f, k], { wPliku: [f, k], miesiac, zmiana: { nettoGr: -40_000 } }))).toMatchObject({ wynik: 'do_sprawdzenia', tytul: 'inna kwota, do sprawdzenia', inneKwoty: true });
+    }
+  });
+
+  it('zakup odliczony w tym pliku częściowo albo jeszcze nieodliczony: korekta do sprawdzenia', () => {
+    const f = pierwotna('zakupy');
+    const k = korekta(f);
+    const d = uklad([f, k], { wPliku: [{ ...f, vatGr: 17_250 }, k] });
+    expect(wynikKorekty(d)?.powody.join()).toMatch(/inną kwotę/);
+    expect(wynikKorekty(uklad([f, k], { wPliku: [k] }))?.powody.join()).toMatch(/jeszcze nie odliczono/);
+  });
+
+  it('zakup odliczony razem z korektą dopiero w lutym: korekta w lutym jest dobra, więc nie „zły miesiąc”', () => {
+    const f = pierwotna('zakupy');
+    const k = korekta(f);
+    const w = wynikKorekty(uklad([f, k], { wPliku: [f, k], miesiac: 2 }))!;
+    expect(w).toMatchObject({ wynik: 'do_sprawdzenia', powody: ['poprawiany zakup odliczono dopiero w tym pliku, po miesiącu przesłania korekty'] });
+  });
+
+  it.each(['faktury', 'kontekst'] as const)('poprawiany zakup jest w pliku bez numeru KSeF (%s): do sprawdzenia', (gdzie) => {
+    const f = pierwotna('zakupy', { numerKsef: nr(1, '2026-12-28'), dataWystawienia: '2026-12-28', tresc: tresc('2026-12-28') });
+    const k = korekta(f);
+    const p = plik([], [wZ(k), wZ(f, { oznaczenie: { rodzaj: 'BFK' }, vatGr: 17_250 })]);
+    const w = porownajZJpk({ nip: NIP, miesiac: '2027-01', rodzaj: 'spolka', faktury: gdzie === 'faktury' ? [f, k] : [k], kontekst: gdzie === 'kontekst' ? [f] : [] }, p);
+    if (!w.ok) throw new Error(w.komunikat);
+    expect(wynikKorekty(w.dopasowanie)).toMatchObject({ wynik: 'do_sprawdzenia', powody: [expect.stringContaining('tym samym numerem dokumentu')] });
+  });
+
+  it('korekta wskazana jako wyjątek i wiersz z oznaczeniem: do sprawdzenia, a faktura pierwotna ma wynik jak w Z-088', () => {
+    const f = pierwotna('zakupy');
+    const k = korekta(f);
+    const d = uklad([f, k], { wPliku: [f, k] });
+    expect(wynikKorekty(d, { ...PELNE, wyjatki: [k.numerKsef] })).toMatchObject({ wynik: 'do_sprawdzenia', powody: ['biuro wskazało, że potwierdzenie nie dotyczy tej faktury'] });
+    expect(wynikKorekty(uklad([f, k], { wPliku: [f, k], zmiana: { typDokumentu: 'WEW' } }))?.wynik).toBe('do_sprawdzenia');
+    expect(ocenJpk(d, PELNE).faktury.find((x) => x.numerKsef === f.numerKsef)).toMatchObject({ wynik: 'do_sprawdzenia', powody: ['ta faktura ma korektę KOR/9 z 20.01.2027'] });
+    // Bez korekt o korekty nikt nie pyta, a zwykłe faktury ich potwierdzenia nie potrzebują.
+    expect(ocenJpk(uklad([f], { wPliku: [f] }), { ...PELNE, korekty: false })).toMatchObject({ liczby: { zgodne: 1 }, brakujePotwierdzen: [] });
+  });
+
+  it('kopie tej samej korekty: różne pozycje to pozycje nieznane', () => {
+    const f = pierwotna('sprzedaz');
+    const k = korekta(f);
+    expect(wynikKorekty(uklad([f, k, { ...k, zmianaPozycji: null }], { wPliku: [k] }))?.wynik).toBe('zgodne');
+    expect(wynikKorekty(uklad([f, k, { ...k, zmianaPozycji: { ...W_DOL, wDol: false } }], { wPliku: [k] }))?.powody.join()).toMatch(/nie umie porównać/);
   });
 });
 
