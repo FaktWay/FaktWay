@@ -91,6 +91,8 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return Response.json([{ organization_id: org, joined_at: '2026-10-01T00:00:00Z' }]);
   }
   if (url.pathname === '/rest/v1/users') return Response.json([{ last_active_tenant_id: org }]);
+  // Pyta o to tylko sesja ze znacznikiem biometrii (00276); osoba bez biura dostaje „nie”.
+  if (url.pathname === '/rest/v1/rpc/biuro_czeka_na_kod') return Response.json(false);
   throw new Error(`Nieoczekiwane żądanie w teście proxy: ${url.href}`);
 }
 

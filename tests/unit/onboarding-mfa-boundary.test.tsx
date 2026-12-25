@@ -338,6 +338,8 @@ describe('KSeF history pause', () => {
         : key === 'ksef.passkey_session' ? { value: marker } : undefined,
       set: mocks.setCookie,
     });
+    // Osoba bez biura: biuro_czeka_na_kod (00276) mówi „nie”.
+    mocks.rpc.mockResolvedValue({ data: false, error: null });
     await expect(setKsefHistoryPausedAction(pauseForm())).rejects.toThrow('redirect:/login/two-factor?redirect=%2Fimport-danych&potwierdzenie=1');
     expect(mocks.pause).not.toHaveBeenCalled();
     expect(mocks.revalidate).not.toHaveBeenCalled();
