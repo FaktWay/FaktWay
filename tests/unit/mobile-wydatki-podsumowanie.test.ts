@@ -52,7 +52,7 @@ const TOKEN = [
 
 /** Warunek PostgREST; nieznany zatrzymuje test. */
 function spelnia(w: Wiersz, kolumna: string, warunek: string): boolean {
-  const [, op, arg] = /^(\w+)\.(.*)$/s.exec(warunek) ?? [];
+  const [, op, arg] = /^(\w+)\.(.*)$/.exec(warunek) ?? [];
   const v = w[kolumna] ?? null;
   if (op === 'eq') return String(v) === arg;
   if (op === 'gte') return String(v) >= arg!;
