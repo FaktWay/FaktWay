@@ -53,6 +53,8 @@ const klient = vi.hoisted(() => {
   return {
     rpc: (nazwa: string) => {
       h.zapytania.push(nazwa);
+      // Funkcja z 00257 oddaje liczbę, a nie listę: biuro bez klientów to 0.
+      if (nazwa === 'biuro_klienci_bez_dostepu') return Promise.resolve({ data: 0, error: null });
       if (nazwa !== 'moje_biura') return Promise.resolve({ data: [], error: null });
       return Promise.resolve(h.biura()).then((o) => o ?? new Promise(() => {}));
     },

@@ -187,6 +187,21 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     expect(o.pytania).toHaveLength(await licznikBiura(FIRMA));
   });
 
+  it('zgoda, której wykonanie się nie udało (Z-124): token telefonu czyta ją z bazy i oddaje tylko odpowiedź, którą domknie', async () => {
+    const chwila = `${MIESIAC}-21T10:00:00Z`;
+    const regula = buildRuleProposal({ tenantId: FIRMA, sellerName: 'Hosting', sellerNip: null, categoryLabel: 'Oprogramowanie', kpirColumn: 'other_expenses', amounts: [100, 120] })!;
+    const przerwana = async (value: string | null) => {
+      const proposal_id = await karta(FIRMA, regula, { status: 'approved', approved_at: chwila });
+      await zapisz('flo_approvals', [{ proposal_id, tenant_id: FIRMA, user_id: id.klient, snapshot: { input: value && { value } }, consumed_at: chwila, expires_at: chwila }]);
+      return proposal_id;
+    };
+    const zTelefonu = await przerwana('zawsze_tak');
+    // Dawna zgoda ze strony, bez wartości: telefon jej nie domyka, więc wiersz zgody naprawdę został odczytany.
+    await przerwana(null);
+    const { pytania } = await lista('klient', FIRMA);
+    expect(pytania.map((p) => [p.id, p.odpowiedzi.map((o) => o.id)])).toEqual([[zTelefonu, ['zawsze_tak']]]);
+  });
+
   it('firma, której biuro nie prowadzi (Z-134): lista wyłączona i pusta, choć karty są', async () => {
     await karta(FIRMA, przeglad(FIRMA, await koszt(FIRMA)));
     await karta(DRUGA, przelew);

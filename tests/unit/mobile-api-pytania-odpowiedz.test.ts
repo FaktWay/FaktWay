@@ -382,6 +382,20 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     expect(db.tables.categorization_rules).toHaveLength(1);
   });
 
+  it('ponowienie przerwane przed zużyciem zgody (Z-124): liczy się poprzednia zgoda, więc telefon dalej domyka pytanie', async () => {
+    const karta = przerwana(regula(), { value: 'zawsze_tak' });
+    // Przejęcie wpisało nową chwilę, a zgoda się nie zużyła: żadna nie ma czasu z karty.
+    Object.assign(wiersz(karta.id), { approved_at: '2026-12-20T09:30:00.000Z' });
+    expect(await wynik(await odpowiedz(structuredClone(karta), 'zawsze_tak'))).toEqual(ZAPISANA);
+    expect(wiersz(karta.id).status).toBe('done');
+  });
+
+  it('proces padł, zanim zużył pierwszą zgodę (Z-124): nic się nie wykonało, więc odpowiedź z telefonu przechodzi', async () => {
+    const karta = structuredClone(dodajKarte(przeglad(dodajKoszt()), { status: 'approved', approved_at: '2026-12-20T09:30:00.000Z' }));
+    expect(await wynik(await odpowiedz(karta, 'zgadza_sie'))).toEqual(ZAPISANA);
+    expect(wiersz(karta.id).status).toBe('done');
+  });
+
   it.each([
     ['z poprawioną treścią', { editedBody: 'Inna kategoria' }],
     ['z inną wartością', { value: 'col_10' }],
@@ -401,7 +415,15 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
 
   it('strona zatwierdza regułę po odczycie karty przez telefon, a wykonanie pada: telefon jej nie przejmuje', async () => {
     const karta = structuredClone(dodajKarte(regula()));
-    m.przedZapisem = () => void (wiersz(karta.id).status === 'open' && Object.assign(wiersz(karta.id), { status: 'approved', approved_at: '2026-12-20T09:59:59.000Z' }));
+    const chwila = '2026-12-20T09:59:59.000Z';
+    m.przedZapisem = () => {
+      if (wiersz(karta.id).status !== 'open') return;
+      Object.assign(wiersz(karta.id), { status: 'approved', approved_at: chwila });
+      // Wykonawca rusza dopiero po zużyciu zgody, więc po jego błędzie zgoda ze strony już jest.
+      db.tables.flo_approvals.push({
+        id: uuid(++licznik), tenant_id: ORG_A, proposal_id: karta.id, user_id: SUB.owner, snapshot: { input: null }, consumed_at: chwila, expires_at: '2026-12-20T10:30:00.000Z',
+      });
+    };
     expect(await wynik(await odpowiedz(karta, 'zawsze_tak'))).toEqual([409, 'question_closed']);
     expect(wiersz(karta.id).status).toBe('approved');
     expect(zatwierdzenia()).toEqual([]);

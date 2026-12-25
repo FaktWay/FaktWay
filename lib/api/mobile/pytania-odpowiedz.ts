@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
-import { czyPytaniaWlaczone, czytajPytania, daneZgody, domykaZgode } from '@/lib/api/mobile/pytania';
+import { czyPytaniaWlaczone, czytajPytania, daneZgody, domykaZgode, zgodaZChwili } from '@/lib/api/mobile/pytania';
 import { mobileError, mobileJson, MobileUpstreamError } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
@@ -18,7 +18,7 @@ import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
 import { isKindEnabledForTenant } from '@/lib/flo/kind-switch';
 import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
 import { isUuid } from '@/lib/supabase/active-org';
-import { isFloProposalKind, type FloApproveInput } from '@/types/flo';
+import { isFloProposalKind } from '@/types/flo';
 
 /**
  * Odpowiedź klienta na pytanie od biura (Z-052). Przyjmuje tylko to, co klient widzi
@@ -61,19 +61,14 @@ async function czytajKarte({ db }: MobileCaller, tenantId: string, id: string): 
   return karta && (RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(karta.kind) ? karta : null;
 }
 
-/**
- * Co klient wpisał w zgodzie zużytej w tej chwili. Wykonawca wpisuje tę samą chwilę do zgody i do
- * karty (`approved_at` przy przejęciu, `executed_at` przy zamknięciu), więc zgoda z innej próby
- * nie pasuje. `{}`: zwykłe „tak” bez danych, jak zgoda ze strony na regułę. `null`: nie ma takiej zgody.
- */
-async function zgodaKarty({ db }: MobileCaller, karta: Karta, chwila: string | null): Promise<FloApproveInput | null> {
+async function zgodyKarty({ db }: MobileCaller, karta: Karta): Promise<Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[]> {
   const { data, error } = await db
     .from('flo_approvals')
     .select('id, consumed_at, snapshot')
     .eq('tenant_id', karta.tenant_id)
     .eq('proposal_id', karta.id);
   if (error) throw new MobileUpstreamError('biuro.pytania.zgoda');
-  return daneZgody(data as Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[], chwila);
+  return data as Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[];
 }
 
 /** Id odpowiedzi, z którą zamknięto kartę, także na stronie. `null`: zamknęło ją coś innego. */
@@ -86,7 +81,9 @@ async function zapisanaOdpowiedz(caller: MobileCaller, karta: Karta): Promise<st
   if (karta.status !== 'done') return null;
   if (karta.kind === 'expense.review') return ID_ODPOWIEDZI.zgadzaSie;
   if (karta.kind === 'expense.rule') return ID_ODPOWIEDZI.zawszeTak;
-  return maWyborOdpowiedzi(karta.kind) ? ((await zgodaKarty(caller, karta, karta.executed_at))?.value ?? null) : null;
+  if (!maWyborOdpowiedzi(karta.kind)) return null;
+  const zgoda = zgodaZChwili(await zgodyKarty(caller, karta), karta.executed_at);
+  return (zgoda && daneZgody(zgoda).value) ?? null;
 }
 
 /**
@@ -97,7 +94,7 @@ async function zapisanaOdpowiedz(caller: MobileCaller, karta: Karta): Promise<st
  * do `executing`, więc równoległe żądanie widzi „w toku” i czeka. Pytanie z wyborem wraca do `open`.
  */
 async function doDokonczenia(caller: MobileCaller, karta: Karta, odpowiedz: string): Promise<boolean> {
-  return karta.status === 'approved' && domykaZgode(karta.kind, await zgodaKarty(caller, karta, karta.approved_at), odpowiedz);
+  return karta.status === 'approved' && domykaZgode(karta, await zgodyKarty(caller, karta), odpowiedz);
 }
 
 /** Wyłącznik agenta i rodzaju, sprawdzany przed zgodą: wykonawca odmówiłby dopiero po jej zapisie. */

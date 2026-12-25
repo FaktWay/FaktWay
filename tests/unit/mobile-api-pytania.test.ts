@@ -328,17 +328,28 @@ describe('GET /api/mobile/v1/biuro/pytania: zgoda, której wykonanie się nie ud
     expect(await przyciski()).toEqual([ZGADZA_SIE]);
   });
 
-  it('koszt poprawiany na stronie ponawia się na stronie, a koszt bez kwoty w złotych dalej prosi o kwotę', async () => {
+  it('dawnej poprawki kosztu ze strony telefon nie domyka, a koszt bez kwoty w złotych dalej prosi o kwotę', async () => {
     przerwana(przeglad(dodajKoszt()), { value: 'col_10' });
     const kosztId = dodajKoszt({ gross_amount: 100, currency: 'EUR' });
     przerwana(przeglad(kosztId), null);
     expect((await lista()).pytania).toMatchObject([{ kosztId, pytanie: 'Ile ten wydatek kosztował w złotych?', odpowiedzi: [] }]);
   });
 
-  it('stały opis wraca tylko z odpowiedzią, którą telefon domknie; zgodę ze strony ponawia się na stronie', async () => {
+  it('stały opis wraca tylko z odpowiedzią, którą telefon domknie; dawnej zgody ze strony nie domyka', async () => {
     przerwana(regula(), { value: 'zawsze_tak' });
     przerwana(regula(), null);
     expect(await przyciski()).toEqual([[{ id: 'zawsze_tak', etykieta: 'Zawsze tak' }]]);
+  });
+
+  it('zgoda bez pary z chwilą na karcie: po przerwanym ponowieniu liczy się poprzednia, a bez żadnej nic się nie wykonało', async () => {
+    przerwana(regula(), { value: 'zawsze_tak' }, { approved_at: '2026-12-20T09:30:00.000Z' });
+    dodajKarte(przeglad(dodajKoszt()), { status: 'approved', approved_at: '2026-12-20T09:30:00.000Z' });
+    expect(await przyciski()).toEqual([[{ id: 'zawsze_tak', etykieta: 'Zawsze tak' }], ZGADZA_SIE]);
+  });
+
+  it('koszt już opisany, a nie zamknęła się tylko karta: klient nie dostaje tego pytania drugi raz', async () => {
+    przerwana(przeglad(dodajKoszt({ is_reviewed: true })), { value: 'zgadza_sie' });
+    expect(await przyciski()).toEqual([]);
   });
 
   it('po terminie nie ma jej na liście, a awaria odczytu zgód to 503', async () => {

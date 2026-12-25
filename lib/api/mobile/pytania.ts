@@ -32,7 +32,7 @@ import type { FloApproveInput } from '@/types/flo';
  * czekające (strona klienta, „Dziś” i tablica). Tylko odczyt; odpowiedź to Z-052.
  *
  * Zgoda, której wykonanie się nie udało (`approved`, Z-124), wraca na listę z odpowiedzią, którą
- * telefon może domknąć. Poprawkę kosztu i zgodę na stały opis ze strony ponawia się na stronie, więc ich tu nie ma.
+ * telefon może domknąć (`domykaZgode`).
  *
  * Zdania układa ten plik. Tytuł i treść karty pisze agent w pierwszej osobie,
  * dlatego nie wychodzą do klienta (D13).
@@ -175,30 +175,38 @@ function doPytania(karta: Karta, koszt: Koszt | null): PytanieOdBiura | null {
 
 const idKosztu = (karta: Karta): string | null => (isUuid(karta.payload?.expenseId) ? karta.payload.expenseId : null);
 
-/** Zgoda zużyta przy ostatnim przejęciu karty: wykonawca wpisuje tę samą chwilę do obu. `null`: nie ma takiej zgody. */
-export function daneZgody(zgody: readonly Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[], chwila: string | null): FloApproveInput | null {
-  const zgoda = zgody.find((z) => z.consumed_at !== null && Date.parse(z.consumed_at) === Date.parse(chwila ?? ''));
-  return zgoda ? ((zgoda.snapshot.input as FloApproveInput | null | undefined) ?? {}) : null;
-}
+type ZgodaKarty = Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>;
+
+/** Zgoda zużyta dokładnie w tej chwili: wykonawca wpisuje ją do zgody i do karty, więc zgoda z innej próby nie pasuje. */
+export const zgodaZChwili = (zgody: readonly ZgodaKarty[], chwila: string | null): ZgodaKarty | undefined =>
+  zgody.find((z) => z.consumed_at !== null && Date.parse(z.consumed_at) === Date.parse(chwila ?? ''));
+
+/** Co klient wpisał w zgodzie. `{}`: zwykłe „tak” bez danych. */
+export const daneZgody = (zgoda: ZgodaKarty): FloApproveInput => (zgoda.snapshot.input as FloApproveInput | null | undefined) ?? {};
 
 /**
- * Czy ta odpowiedź z telefonu domyka przerwaną zgodę z danymi `dane`.
+ * Czy ta odpowiedź z telefonu domyka kartę `approved`.
  * Koszt tylko po zgodzie na to samo: z telefonu albo zwykłym „tak” ze strony.
- * Reguła tylko po „Zawsze tak” z telefonu: zgoda ze strony ma utworzyć regułę, a domknięcie
- * stąd zamknęłoby kartę bez niej. Taką kartę ponawia się na stronie.
+ * Reguła tylko po „Zawsze tak” z telefonu: zgoda ze strony miała utworzyć regułę, a domknięcie
+ * stąd zamknęłoby kartę bez niej. Strona nie zbiera już zgód na pytania, więc to tylko dawne karty.
+ *
+ * Ponowienie przerwane między przejęciem karty a zużyciem zgody zostawia na karcie chwilę bez pary: liczy się wtedy
+ * ostatnia zużyta zgoda. Bez żadnej wykonawca nie ruszył (zaczyna po zużyciu zgody), więc nie ma czego gubić (Z-124).
  */
-export function domykaZgode(kind: string, dane: FloApproveInput | null, odpowiedz: string): boolean {
-  const koszt = kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
-  const regula = kind === 'expense.rule' && odpowiedz === ID_ODPOWIEDZI.zawszeTak;
-  if (!dane || (!koszt && !regula)) return false;
-  const { value, ...inne } = dane;
+export function domykaZgode(karta: Pick<Karta, 'kind' | 'approved_at'>, zgody: readonly ZgodaKarty[], odpowiedz: string): boolean {
+  const koszt = karta.kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
+  const regula = karta.kind === 'expense.rule' && odpowiedz === ID_ODPOWIEDZI.zawszeTak;
+  if (!koszt && !regula) return false;
+  const [ostatnia] = zgody.filter((z) => z.consumed_at !== null).sort((a, b) => Date.parse(b.consumed_at!) - Date.parse(a.consumed_at!));
+  if (!ostatnia) return true;
+  const { value, ...inne } = daneZgody(zgodaZChwili(zgody, karta.approved_at) ?? ostatnia);
   return Object.keys(inne).length === 0 && (value === odpowiedz || (koszt && value === undefined));
 }
 
 /** Pytanie z przerwaną zgodą i tylko tymi odpowiedziami, które ją domkną; `null`, gdy żadna. Koszt bez kwoty w złotych klient uzupełnia jak zwykle. */
-function zPrzerwanaZgoda(pytanie: PytanieOdBiura, dane: FloApproveInput | null): PytanieOdBiura | null {
+function zPrzerwanaZgoda(pytanie: PytanieOdBiura, karta: Karta, zgody: readonly ZgodaKarty[]): PytanieOdBiura | null {
   if (pytanie.odpowiedzi.length === 0) return pytanie;
-  const odpowiedzi = pytanie.odpowiedzi.filter((o) => domykaZgode(pytanie.rodzaj, dane, o.id));
+  const odpowiedzi = pytanie.odpowiedzi.filter((o) => domykaZgode(karta, zgody, o.id));
   return odpowiedzi.length > 0 ? { ...pytanie, odpowiedzi } : null;
 }
 
@@ -214,7 +222,7 @@ export async function czytajPytania({ db }: MobileCaller, tenantId: string, tera
   const koszty = await readAllByIdInList<Koszt>('koszty z pytań', karty.flatMap((k) => idKosztu(k) ?? []), (ids, afterId, limit) => {
     let q = db
       .from('expenses')
-      .select(`id, source, ksef_invoice_id, issue_date, seller_name, ${STORED_GROSS_COLUMNS}` as const)
+      .select(`id, source, ksef_invoice_id, is_reviewed, issue_date, seller_name, ${STORED_GROSS_COLUMNS}` as const)
       .eq('tenant_id', tenantId)
       .in('id', ids);
     if (afterId) q = q.gt('id', afterId);
@@ -238,7 +246,7 @@ export async function czytajPytania({ db }: MobileCaller, tenantId: string, tera
     .flatMap(({ karta, koszt }) => {
       const pytanie = doPytania(karta, koszt);
       if (!pytanie || karta.status === 'open') return pytanie ?? [];
-      return zPrzerwanaZgoda(pytanie, daneZgody(zgody.filter((z) => z.proposal_id === karta.id), karta.approved_at)) ?? [];
+      return zPrzerwanaZgoda(pytanie, karta, zgody.filter((z) => z.proposal_id === karta.id)) ?? [];
     });
 }
 

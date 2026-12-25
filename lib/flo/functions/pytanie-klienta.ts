@@ -45,7 +45,7 @@ export const RODZAJE_PYTAN_DO_KLIENTA = [
 
 /**
  * Stany karty, która czeka na klienta. `approved` to zgoda, której wykonanie się nie udało: `executeProposal`
- * oddaje kartę do ponownej zgody, więc dla biura to dalej pytanie bez odpowiedzi (Z-124).
+ * i `flo.tick` oddają kartę do ponownej zgody, więc dla biura to dalej pytanie bez odpowiedzi (Z-124).
  */
 export const STANY_CZEKAJACE = ['open', 'approved'] as const;
 
@@ -57,6 +57,8 @@ export interface KosztPytania {
   id: string;
   source: string;
   ksef_invoice_id: string | null;
+  /** Koszt jest już opisany. */
+  is_reviewed: boolean;
   /** `expense_ksef_copies.status = 'linked'`: dokumentem jest koszt z KSeF, nie ta kopia. */
   polaczonaKopia: boolean;
 }
@@ -82,7 +84,9 @@ export function czyPytanieDoKlienta(
     koszt.id === expenseId &&
     koszt.source !== 'ksef_inbox' &&
     koszt.ksef_invoice_id === null &&
-    !koszt.polaczonaKopia
+    !koszt.polaczonaKopia &&
+    // Zgoda się wykonała, a nie zamknęła się tylko karta: `flo.tick` oddaje ją jako `approved`, ale pytać nie ma już o co.
+    !(karta.status === 'approved' && koszt.is_reviewed)
   );
 }
 
@@ -285,7 +289,7 @@ async function kosztyPytan(tenantId: string, karty: readonly FloProposalRow[]): 
   // `types/database.ts` nie zna jeszcze `expense_ksef_copies`.
   const client = createAdminClient() as unknown as SupabaseClient;
   const [koszty, kopie] = await Promise.all([
-    client.from('expenses').select('id, source, ksef_invoice_id').eq('tenant_id', tenantId).in('id', ids),
+    client.from('expenses').select('id, source, ksef_invoice_id, is_reviewed').eq('tenant_id', tenantId).in('id', ids),
     client
       .from('expense_ksef_copies')
       .select('copy_expense_id')
@@ -299,7 +303,7 @@ async function kosztyPytan(tenantId: string, karty: readonly FloProposalRow[]): 
   return new Map(
     (koszty.data ?? []).map((k) => [
       k.id as string,
-      { id: k.id, source: k.source, ksef_invoice_id: k.ksef_invoice_id, polaczonaKopia: polaczone.has(k.id) },
+      { id: k.id, source: k.source, ksef_invoice_id: k.ksef_invoice_id, is_reviewed: k.is_reviewed, polaczonaKopia: polaczone.has(k.id) },
     ]),
   );
 }

@@ -411,6 +411,14 @@ describe('zgoda klienta, której wykonanie się nie udało (Z-124)', () => {
     expect(tablica).toBe('Brakuje: odpowiedzi na 1 pytanie.');
   });
 
+  it('koszt już opisany, a nie zamknęła się tylko karta: miesiąc nie czeka na klienta', async () => {
+    const opisany = u();
+    Object.assign(opisany.tabele!.expenses![0]!, { is_reviewed: true });
+    const { strona, dzis } = await ekrany(opisany);
+    expect(strona).toMatchObject({ przeszkody: [], doObejrzenia: [] });
+    expect(dzis.grupa).toBeNull();
+  });
+
   it.each<[string, Row]>([
     ['po ponownej zgodzie', { status: 'done', executed_at: '2026-12-10T11:00:00Z' }],
     ['w trakcie ponownego wykonania', { status: 'executing' }],

@@ -490,7 +490,7 @@ describe('czyPytanieDoKlienta', () => {
   const karta = (kind: string, payload: Record<string, unknown> = {}, pola: Record<string, unknown> = {}) =>
     ({ kind, payload, status: 'open', expires_at: '2026-12-01T00:00:00.000Z', ...pola }) as Parameters<typeof czyPytanieDoKlienta>[0];
   const koszt = (pola: Partial<KosztPytania> = {}): KosztPytania => ({
-    id: 'exp-1', source: 'manual', ksef_invoice_id: null, polaczonaKopia: false, ...pola,
+    id: 'exp-1', source: 'manual', ksef_invoice_id: null, is_reviewed: false, polaczonaKopia: false, ...pola,
   });
   const przeglad = karta('expense.review', { expenseId: 'exp-1' });
 
@@ -507,6 +507,9 @@ describe('czyPytanieDoKlienta', () => {
     ['koszt ze zdjęcia', przeglad, koszt({ source: 'ocr_photo' }), true],
     ['kopia niepołączona', przeglad, koszt({ source: 'import', polaczonaKopia: false }), true],
     ['kopia rozłączona', przeglad, koszt({ source: 'ocr_photo', polaczonaKopia: false }), true],
+    // Wykonanie się udało, a nie zamknęła się karta: `flo.tick` oddaje ją jako "approved" (Z-124).
+    ['koszt opisany, karta podniesiona po nieudanym zamknięciu', { ...przeglad, status: 'approved' }, koszt({ is_reviewed: true }), false],
+    ['koszt opisany, karta jeszcze otwarta', przeglad, koszt({ is_reviewed: true }), true],
     ['expense.rule', karta('expense.rule'), null, true],
     ['expense.missing', karta('expense.missing'), null, true],
     ['payment.unknown', karta('payment.unknown'), null, true],

@@ -200,7 +200,7 @@ describe('strony „Dziś” i „Klienci”', () => {
     });
   });
 
-  it('„Dziś” z klientami i po błędzie listy nie pyta o tych bez dostępu', async () => {
+  it('„Dziś” po błędzie listy nie pyta o klientów bez dostępu', async () => {
     mocks.stan = { data: null, error: { message: 'baza nie odpowiada' } };
     await Dzis(adres());
     expect(mocks.rpc).not.toHaveBeenCalledWith('biuro_klienci_bez_dostepu', expect.anything());
