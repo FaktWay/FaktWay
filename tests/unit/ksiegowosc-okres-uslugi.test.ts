@@ -246,7 +246,7 @@ describe('niezmiennik: faktura i korekta są w dokładnie jednym miesiącu, a be
           }
           // Brak ma dokładnie korekta wystawiona po końcu okresu z odpowiedzi.
           const [rokF, mcF] = wystawiona.split('-').map(Number);
-          const przesuniecie = { wystawienia: 0, poprzedni: -1, nastepny: 1 }[okresOdp] ?? 0;
+          const przesuniecie = okresOdp === 'poprzedni' ? -1 : okresOdp === 'nastepny' ? 1 : 0;
           const koniec = okresOdp === 'inny' ? dzien(wystawiona, dlugosc) : new Date(Date.UTC(rokF, mcF + przesuniecie, 0)).toISOString().slice(0, 10);
           const poOkresie = String(faktury[1].issue_date) > koniec;
           expect([wiersze.sort(), zBrakow.length > 0]).toEqual([poOkresie ? ['F'] : ['F', 'K'], poOkresie]);
