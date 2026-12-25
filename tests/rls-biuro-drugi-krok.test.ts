@@ -311,7 +311,10 @@ const SPIS_FUNKCJI: Record<string, string> = {
  */
 const PRZECZYTANE_RECZNIE = [
   'approve_join_request', 'biuro_klienci_bez_dostepu', 'biuro_pojazd_z_ue_zapisz_fakty', 'biuro_zmien_dane',
-  'change_membership_role', 'expense_acceptance_decide', 'expense_comment_add', 'expense_create_manual',
+  'change_membership_role',
+  // Bez kodu get_current_tenant_id() oddaje NULL i funkcja przerywa, zanim przeczyta członkostwo (Z-077).
+  'dubel_kosztu_zapisz',
+  'expense_acceptance_decide', 'expense_comment_add', 'expense_create_manual',
   'expense_document_request_resolve', 'has_org_role', 'is_member_of', 'moi_klienci_biura', 'moje_biura',
   'my_organizations_summary', 'odpowiedz_ksiegowa_zapisz', 'pojazd_z_ue_stan', 'pojazd_z_ue_zamyka_biuro',
   // Własne odejście z firmy działa w niej bez kodu, jak każde cofnięcie dostępu (00163); cudze idzie przez has_org_role.

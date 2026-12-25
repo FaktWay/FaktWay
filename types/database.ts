@@ -7595,6 +7595,7 @@ export type Database = {
           ksef_acceptance_timestamp: string
           ksef_environment: string | null
           ksef_number: string
+          last_attempt_at: string | null
           last_error: string | null
           status: Database["public"]["Enums"]["upo_status_enum"]
           tenant_id: string
@@ -7614,6 +7615,7 @@ export type Database = {
           ksef_acceptance_timestamp: string
           ksef_environment?: string | null
           ksef_number: string
+          last_attempt_at?: string | null
           last_error?: string | null
           status?: Database["public"]["Enums"]["upo_status_enum"]
           tenant_id: string
@@ -7633,6 +7635,7 @@ export type Database = {
           ksef_acceptance_timestamp?: string
           ksef_environment?: string | null
           ksef_number?: string
+          last_attempt_at?: string | null
           last_error?: string | null
           status?: Database["public"]["Enums"]["upo_status_enum"]
           tenant_id?: string

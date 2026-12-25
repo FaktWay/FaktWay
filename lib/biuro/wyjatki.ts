@@ -154,13 +154,20 @@ function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
   };
 }
 
-/** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF, ale też po powrocie do szkicu: szkiców tu nie ma. */
+const OPIS_BEZ_PRZYJECIA = {
+  wyslana: { tytul: 'Faktura bez przyjęcia w KSeF', stan: 'nie jest przyjęta w KSeF' },
+  cofniety: { tytul: 'Faktura cofnięta do szkicu', stan: 'wróciła do szkicu po nieudanej wysyłce do KSeF' },
+  dawny: { tytul: 'Stary szkic faktury', stan: 'jest starym szkicem i nie wiemy, czy była już wysyłana do KSeF' },
+} as const;
+
+/** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF i po usunięciu szkicu. */
 function wyjatekBezPrzyjecia(f: FakturaBezPrzyjecia): Wyjatek {
+  const opis = OPIS_BEZ_PRZYJECIA[f.szkic ?? 'wyslana'];
   return {
     klucz: `nieprzyjeta:${f.id}:${f.nettoGr ?? 'brak'}`,
-    tytul: `Faktura bez przyjęcia w KSeF: ${f.numer}`,
+    tytul: `${opis.tytul}: ${f.numer}`,
     powod:
-      `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} nie jest przyjęta w KSeF, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
+      `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} ${opis.stan}, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
       'Oznacz ją jako sprawdzoną tylko wtedy, gdy tej sprzedaży nie było albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay. W innym razie nie oznaczaj jej, a kwotę składki zdrowotnej weź ze swojego programu.',
     link: `/invoices/${f.id}`,
   };

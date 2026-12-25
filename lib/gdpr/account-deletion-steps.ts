@@ -31,7 +31,8 @@ export async function findUserDeletionForeignKeyBlockers(admin: AdminClient, use
 
 /**
  * Anonimizacja dziennika zdarzeń (00052): wpisy z `user_id` konta tracą
- * `user_id`, IP, przeglądarkę i metadane; samo zdarzenie zostaje. Polityka
+ * `user_id`, IP, przeglądarkę i metadane; samo zdarzenie zostaje. We wpisie o usunięciu
+ * kosztu za samochód z UE znika też „kto zamknął sprawę” (00282). Polityka
  * prywatności: „po usunięciu Konta wpisy są anonimizowane”. Nieodwracalne —
  * wołać tuż przed deleteUser. Rzuca `audit_anonymize_failed`.
  */

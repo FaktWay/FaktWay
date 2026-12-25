@@ -11,6 +11,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isMissingColumnError } from '@/lib/invoices/business-start';
+import { nazwaDlaOsobZWielomaFirmami } from '@/lib/push/odbiorcy';
 
 /** Limit odczytu PostgREST; pilotaż to kilka firm, więcej to sygnał, że pora na fan-out. */
 const LIMIT_FIRM = 1000;
@@ -66,8 +67,8 @@ export async function zamknij(
   if (error) throw new Error(`Nie można zamknąć powiadomienia: ${error.message}`);
 }
 
-/** Najwcześniej dołączony właściciel firmy: odbiorca maila z przypomnieniem. */
-export async function wlasciciel(admin: SupabaseClient, tenantId: string): Promise<{ userId: string; email: string } | null> {
+/** Najwcześniej dołączony właściciel firmy: odbiorca maila z przypomnieniem. `firma`: jej nazwa, tylko gdy ma więcej niż jedną aktywną (Z-129). */
+export async function wlasciciel(admin: SupabaseClient, tenantId: string): Promise<{ userId: string; email: string; firma?: string } | null> {
   const { data, error } = await admin
     .from('memberships')
     .select('user_id')
@@ -83,5 +84,7 @@ export async function wlasciciel(admin: SupabaseClient, tenantId: string): Promi
   const { data: konto, error: bladKonta } = await admin.auth.admin.getUserById(userId);
   if (bladKonta) throw new Error(`Nie można odczytać konta właściciela: ${bladKonta.message}`);
   const email = konto.user?.email;
-  return email ? { userId, email } : null;
+  if (!email) return null;
+  const firma = (await nazwaDlaOsobZWielomaFirmami(admin, tenantId, [userId])).get(userId);
+  return { userId, email, ...(firma ? { firma } : {}) };
 }
