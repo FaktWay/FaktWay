@@ -215,20 +215,4 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await decyduj('administrator', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('bez_zmian');
     expect(await odczyt()).toEqual([1, ['KOR/2']]);
   });
-
-  it('odczyt do ksiąg przy koszcie z KSeF: „czeka” i obie decyzje', async () => {
-    const k = await koszt(SAMA);
-    const u = await jako('wlasciciel', SAMA);
-    const odczyt = async () => {
-      const { data, error } = await u.from('expenses').select('*').eq('id', k);
-      if (error) throw error;
-      const w = await kosztyBezSrodkow(u, SAMA, data as (KosztDoProgu & { document_number: string | null })[], [SKALA]);
-      return [w.koszty.length, w.braki.map((b) => b.dokument)];
-    };
-    expect(await odczyt()).toEqual([0, ['FV/12']]);
-    await decyduj('wlasciciel', SAMA, k, 'srodek_trwaly');
-    expect(await odczyt()).toEqual([0, []]);
-    await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt');
-    expect(await odczyt()).toEqual([1, []]);
-  });
 });

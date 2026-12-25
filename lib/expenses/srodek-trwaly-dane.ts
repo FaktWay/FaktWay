@@ -3,10 +3,8 @@
  *
  * Środek trwały droższy niż próg trafia do ewidencji środków trwałych, a kosztem są odpisy. Program
  * nie odróżni go od zwykłego kosztu, więc do decyzji trzyma cenę poza KPiR, a miesiąc ma „brak”.
- * VAT do odliczenia od tej decyzji nie zależy. Decyzja stoi w `pojazdy_z_ue` (00268), a to, czy koszt
- * czeka, liczy się przy każdym odczycie z formy opodatkowania, kwoty, kolumny i kategorii.
- *
- * Ten PR wstrzymuje koszt w księdze modułu. Raport, eksport, Pulpit i „Miesiąc klienta” dokłada część 2 w tym samym wydaniu.
+ * VAT do odliczenia od tej decyzji nie zależy. Decyzja stoi w `pojazdy_z_ue` (00268), a to, czy koszt czeka, liczy się
+ * przy każdym odczycie. Raport, eksport, Pulpit i „Miesiąc klienta” dokłada część 2 w tym samym wydaniu.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
