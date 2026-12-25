@@ -18,7 +18,7 @@
 import { z } from 'zod';
 
 import type { PytanieTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
-import { monthLabel, shiftMonth } from '@/lib/expenses/month';
+import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { CORRECTION_CAUSES } from '@/lib/validators/invoice-validators';
 
@@ -224,7 +224,8 @@ const DO_KSIEGOWEJ = 'Miesiąc przychodu z takiej korekty ustala biuro rachunkow
 const ZMIANA = 'Odpowiedź można zmienić na stronie tej korekty.';
 
 /**
- * Odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta). Księgi liczą według odpowiedzi, a VAT jeszcze nie, więc odmawia.
+ * Odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta): nie wiadomo, która obowiązuje. Dopóki VAT nie
+ * liczy według odpowiedzi, księgi dają wtedy brak, a VAT odmawia.
  */
 export const sporPrzyczyn = (naKorekcie: string | null | undefined, odpowiedz: OdpowiedzKorekta | undefined): boolean =>
   odpowiedz !== undefined && odpowiedz.przyczyna !== przyczynaKorekty(naKorekcie);
@@ -240,6 +241,19 @@ export function miesiaceSporu(k: { dataWystawienia: string; sprzedaz: string | n
   const wynik = new Set([wystawienia, ...(k.sprzedaz === null ? [] : [sprzedazy])]);
   if (k.sprzedaz === null || odpowiedz.przyczyna === 'cofniecie_korekty') for (let m = sprzedazy; m < wystawienia; m = shiftMonth(m, 1)) wynik.add(m);
   return [...wynik].sort();
+}
+
+/** Brak zamiast kwoty w każdym możliwym miesiącu korekty ze sporną przyczyną, tak jak JPK_V7M odmawia wtedy pliku (D35: jedna przyczyna dla VAT i podatku dochodowego). */
+export function brakPrzySporze(k: { numer: string; dataWystawienia: string }, miesiace: readonly string[]): RozstrzygnietaKorekta {
+  return {
+    stan: 'brak',
+    braki: [...new Set(miesiace)].sort().map((m) => ({
+      dzien: m === miesiac(k.dataWystawienia) ? k.dataWystawienia : monthRange(m).to,
+      komunikat:
+        `Korekta ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ma w Księgowości zapisaną przyczynę, która nie zgadza się z samą korektą (jest tam inna albo nie ma żadnej). ` +
+        `Tego miesiąca (${monthLabel(m)}) FaktWay nie liczy, żeby przychód nie wszedł do złego miesiąca. ${DO_KSIEGOWEJ}`,
+    })),
+  };
 }
 
 export function ocenKorekte(k: DaneKorekty): OcenaKorekty {

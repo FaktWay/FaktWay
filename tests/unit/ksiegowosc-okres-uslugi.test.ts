@@ -232,19 +232,23 @@ describe('niezmiennik: faktura i korekta są w dokładnie jednym miesiącu, a be
           const odpowiedz: Record<string, string> = okresOdp === 'inny' ? { okres: 'inny', od: wystawiona, do: dzien(wystawiona, dlugosc) } : { okres: okresOdp };
           const wiersze: string[] = [];
           const zBrakow: string[] = [];
+          let dzienF = '';
           for (const rok of LATA) {
             const po = await ewidencja({ faktury, profil: 'ryczalt', odpowiedzi: [odp('f', odpowiedz)] }, rok);
             // Korekta usługi za okres (nie czynszu), wystawiona po jego końcu, ma brak zamiast kwoty (Z-076).
             for (const b of po.ewidencja.braki) expect([b.dokument, b.komunikat.includes('poprawia fakturę za okres')]).toEqual(['K', true]);
             zBrakow.push(...po.ewidencja.braki.map((b) => b.dokument));
             wiersze.push(...po.ewidencja.wiersze.map((w) => w.dowod));
+            dzienF = po.ewidencja.wiersze.find((w) => w.dowod === 'F')?.dataPrzychodu ?? dzienF;
             const bez = await ewidencja({ faktury, profil: 'ryczalt' }, rok);
             expect(bez.ewidencja.wiersze).toEqual([]);
             // Miesiąc, do którego przychód trafi po odpowiedzi, bez niej ma brak.
             const zBrakiem = new Set(bez.ewidencja.braki.map((b) => b.dzien.slice(0, 7)));
             for (const w of po.ewidencja.wiersze) expect(zBrakiem).toContain(w.dataPrzychodu.slice(0, 7));
           }
-          expect(wiersze.sort()).toEqual(zBrakow.length > 0 ? ['F'] : ['F', 'K']);
+          // Brak ma dokładnie korekta wystawiona po końcu okresu usługi, czyli po dniu jej przychodu.
+          const poOkresie = String(faktury[1].issue_date) > dzienF;
+          expect([wiersze.sort(), zBrakow.length > 0]).toEqual([poOkresie ? ['F'] : ['F', 'K'], poOkresie]);
         }),
         { numRuns: 60 },
       );
