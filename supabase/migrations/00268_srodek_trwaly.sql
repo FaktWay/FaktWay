@@ -13,6 +13,7 @@
 -- Wiersz założony tu ze stanem „zwykly” nie blokuje sprawy samochodu z innego kraju UE:
 -- wyzwalacz z 00258 działa przy INSERT kosztu, czyli przed decyzją, a pojazd_z_ue_zapisz (00261)
 -- robi ON CONFLICT DO UPDATE samego stanu. Obie kolejności: tests/rls-srodek-trwaly.test.ts.
+-- Listy spraw samochodów biorą tylko „czeka” i „zalatwione”, więc „zwykly” nigdzie samochodu nie udaje.
 -- ═══════════════════════════════════════════════════════════════
 
 ALTER TABLE public.pojazdy_z_ue
@@ -96,7 +97,7 @@ BEGIN
 END;
 $$;
 
--- Kolumny zmienia tylko funkcja wyżej. 00258 dało rolom samo SELECT; tu wprost, bo od tych kolumn zależy KPiR.
+-- Kolumny zmienia tylko funkcja wyżej. 00258 dało rolom samo SELECT, a inne zapisy (00258, 00261, 00264) też są SECURITY DEFINER.
 REVOKE INSERT, UPDATE ON public.pojazdy_z_ue FROM PUBLIC, anon, authenticated, service_role;
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).

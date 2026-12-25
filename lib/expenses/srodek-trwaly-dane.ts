@@ -71,7 +71,7 @@ function pozycjeZdjecia(odczyt: unknown, brutto: boolean): { pozycjeGr: (number 
  * jedna rzecz, nie suma faktury: udział pozycji w sumie razy kwota kosztu w złotych. Cały dokument liczy się, gdy pozycje
  * nie składają się na jego sumę (do grosza na pozycję), jest wśród nich rabat albo pozycji nie ma: koszt wpisany ręcznie
  * i faktura ze Skrzynki KSeF, z której program zapisuje tylko sumy. Kilku tańszych pozycji, które razem są jedną rzeczą
- * (części jednego serwera), program nie rozpozna: dwie rzeczy po 7 500 zł według Z-106 nie czekają.
+ * (części jednego serwera), program nie rozpozna: dwie rzeczy po 7 500 zł w osobnych pozycjach według Z-106 nie czekają.
  */
 function ponadProg(k: KosztDoProgu): boolean {
   const caloscGr = groszeZBazy(kpirCostAmount(k));
@@ -87,7 +87,9 @@ function ponadProg(k: KosztDoProgu): boolean {
 /**
  * Koszt, który rzeczą nie jest, nie czeka, ale tylko gdy kategorię wybrał człowiek. Automat bierze ją ze słów na
  * fakturze, więc panele fotowoltaiczne bywają „Energią”. „Zgadza się” i opisanie bez zmiany kategorii sprawy nie
- * zamykają (kryterium Z-106). Reguła firmy (`learned`) jest po sprzedawcy, więc zwalnia tylko kolumny 10 i 12.
+ * zamykają (kryterium Z-106). `manual` to wpis ręczny albo zapis ze zmianą: formularz pokazuje i zapisuje kategorię razem
+ * z kolumną, więc człowiek potwierdza obie. Reguła firmy (`learned`) jest po sprzedawcy, więc zwalnia tylko kolumny 10 i 12:
+ * hurtownia nie pyta o każdą dostawę towaru, ale maszyny od sprzedawcy z regułą „towary” program nie złapie.
  * Reprezentacji KPiR nie bierze w ogóle. Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
  */
 function czyRzecz(k: KosztDoProgu): boolean {
@@ -130,7 +132,7 @@ async function drogieZakupyFirmy(client: SupabaseClient, tenantId: string): Prom
   return zakupy.length === 0 ? [] : filterExpensesForKsefEnvironment(client, tenantId, requireConfiguredKsefEnvironment(), zakupy);
 }
 
-/** Po czym poznać tego samego sprzedawcę: NIP albo nazwa, bo zdjęcie bywa bez NIP. */
+/** Po czym poznać tego samego sprzedawcę: NIP albo nazwa, bo zdjęcie bywa bez NIP (inaczej zapisanej nazwy nie połączy). */
 function sprzedawca(k: KosztDoProgu): string[] {
   const nip = (k.seller_nip ?? '').replace(/\D/g, '');
   const nazwa = (k.seller_name ?? '').trim().toLowerCase();
@@ -167,7 +169,7 @@ export async function srodkiTrwale(
   tenantId: string,
   koszty: readonly KosztDoProgu[],
   wersje?: readonly WersjaProfilu[],
-): Promise<ReadonlyMap<string, StanZakupu>> {
+): Promise<ReadonlyMap<string, { stan: StanZakupu; korekta: boolean }>> {
   const client = baza as SupabaseClient;
   const nowe = koszty.filter((k) => k.issue_date >= OD_DNIA);
   if (nowe.length === 0) return new Map();
@@ -189,9 +191,12 @@ export async function srodkiTrwale(
     const tenSam = new Set(sprzedawca(k));
     return zakupy.filter((z) => z.id !== k.id && z.issue_date <= k.issue_date && sprzedawca(z).some((s) => tenSam.has(s)));
   };
-  // Czasy z bazy mają jeden format i strefę, więc porównuje się je jak napisy.
+  const mozeZKsef = [...mozeKorekta, ...zakupy].filter((k) => !ujemny(k) && k.ksef_invoice_id !== null && wczesniejszeTegoSprzedawcy(k).length > 0);
+  const zKsef = mozeZKsef.length === 0 ? new Set<string>() : await korektyKsef(client, tenantId, [...new Set(mozeZKsef.map((k) => k.ksef_invoice_id!))]);
+  const jestKorekta = (k: KosztDoProgu) => ujemny(k) || zKsef.has(k.ksef_invoice_id ?? '');
+  // Czasy z bazy mają jeden format i strefę, a „+” i „.” są przed cyframi, więc porównuje się je jak napisy.
   const nieaktualna = (k: KosztDoProgu, d: WierszDecyzji) =>
-    korektaCeny(k) &&
+    jestKorekta(k) &&
     wczesniejszeTegoSprzedawcy(k).some((z) => {
       const przyZakupie = decyzje.get(z.id);
       return przyZakupie !== undefined && przyZakupie.srodek_trwaly !== d.srodek_trwaly && (przyZakupie.srodek_trwaly_o ?? '') > (d.srodek_trwaly_o ?? '');
@@ -203,24 +208,16 @@ export async function srodkiTrwale(
     if (d && !nieaktualna(k, d) && groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount)) return d.srodek_trwaly;
     return czyRzecz(k) && ponadProg(k) ? 'czeka' : null;
   };
-  const wynik = new Map<string, StanZakupu>();
-  for (const k of drogie) {
+  const wynik = new Map<string, { stan: StanZakupu; korekta: boolean }>();
+  for (const k of new Set([...drogie, ...mozeKorekta])) {
     const s = stan(k);
-    if (s) wynik.set(k.id, s);
+    const korekta = zKpir(k) && jestKorekta(k) && wczesniejszeTegoSprzedawcy(k).some((z) => ['czeka', 'srodek_trwaly'].includes(stan(z) ?? ''));
+    if (s || korekta) wynik.set(k.id, { stan: s ?? 'czeka', korekta });
   }
-
-  const podejrzane = mozeKorekta.filter(
-    (k) => !wynik.has(k.id) && zKpir(k) && wczesniejszeTegoSprzedawcy(k).some((z) => ['czeka', 'srodek_trwaly'].includes(stan(z) ?? '')),
-  );
-  const doSprawdzenia = podejrzane.flatMap((k) => (!ujemny(k) && k.ksef_invoice_id ? [k.ksef_invoice_id] : []));
-  const korekty = doSprawdzenia.length === 0 ? new Set<string>() : await korektyKsef(client, tenantId, doSprawdzenia);
-  for (const k of podejrzane) if (ujemny(k) || korekty.has(k.ksef_invoice_id ?? '')) wynik.set(k.id, 'czeka');
   return wynik;
 }
 
 const ujemny = (k: KosztDoProgu) => (groszeZBazy(k.gross_amount) ?? 0) < 0;
-/** Sam zakup czeka tylko powyżej progu, więc czekający koszt do 10 000 zł brutto to korekta. */
-const korektaCeny = (k: KosztDoProgu) => (groszeZBazy(k.gross_amount) ?? Infinity) <= PROG_GR;
 
 /** Czy decyduje biuro: ta sama funkcja co przy samochodzie z UE (00258), bo to samo biuro ma dostęp do firmy. */
 async function decydujeBiuro(client: unknown, tenantId: string): Promise<boolean> {
@@ -237,13 +234,13 @@ export async function kosztyBezSrodkow<T extends KosztDoProgu & { document_numbe
   wersje?: readonly WersjaProfilu[],
 ): Promise<{ koszty: T[]; braki: { dzien: string; dokument: string; komunikat: string }[] }> {
   const stany = await srodkiTrwale(client, tenantId, koszty, wersje);
-  const czekaja = koszty.filter((k) => stany.get(k.id) === 'czeka');
+  const czekaja = koszty.filter((k) => stany.get(k.id)?.stan === 'czeka');
   const zBiurem = czekaja.length > 0 && (await decydujeBiuro(client, tenantId));
   return {
-    koszty: koszty.filter((k) => (stany.get(k.id) ?? 'zwykly_koszt') === 'zwykly_koszt'),
+    koszty: koszty.filter((k) => (stany.get(k.id)?.stan ?? 'zwykly_koszt') === 'zwykly_koszt'),
     braki: czekaja.map((k) => {
       const dokument = k.document_number?.trim() || 'bez numeru';
-      return { dzien: k.issue_date, dokument, komunikat: powodSrodkaTrwalego({ data: k.issue_date, dokument, korekta: korektaCeny(k) }, zBiurem) };
+      return { dzien: k.issue_date, dokument, komunikat: powodSrodkaTrwalego({ data: k.issue_date, dokument, korekta: stany.get(k.id)?.korekta }, zBiurem) };
     }),
   };
 }
@@ -252,12 +249,12 @@ export async function kosztyBezSrodkow<T extends KosztDoProgu & { document_numbe
 export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string, koszt: KosztDoProgu & { is_deductible: boolean }): Promise<DecyzjaPrzyKoszcie | 'blad' | null> {
   if (!koszt.is_deductible) return null;
   try {
-    const stan = (await srodkiTrwale(client, tenantId, [koszt])).get(koszt.id);
-    if (!stan) return null;
+    const wynik = (await srodkiTrwale(client, tenantId, [koszt])).get(koszt.id);
+    if (!wynik) return null;
     const { data, error } = await (client as { rpc(n: string, a: object): PromiseLike<{ data: unknown; error: { message: string } | null }> }).rpc('srodek_trwaly_prawo', { p_expense_id: koszt.id });
     const prawo = Array.isArray(data) ? (data[0] as { ma_biuro: boolean; moze: boolean } | undefined) : undefined;
     if (error || !prawo) throw new Error(error?.message ?? 'zła odpowiedź');
-    return { stan, korekta: korektaCeny(koszt), brutto: Number(koszt.gross_amount), maBiuro: prawo.ma_biuro, moze: prawo.moze };
+    return { ...wynik, brutto: Number(koszt.gross_amount), maBiuro: prawo.ma_biuro, moze: prawo.moze };
   } catch (e) {
     console.error('[koszty] środek trwały:', e instanceof Error ? e.message : e);
     return 'blad';

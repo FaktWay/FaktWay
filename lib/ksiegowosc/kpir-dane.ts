@@ -115,6 +115,7 @@ async function koszty(client: SupabaseClient, tenantId: string, rok: number, wer
   const doKsiegi = (await filterExpensesForKsefEnvironment(client, tenantId, srodowisko, wiersze)).filter(
     (w) => !czyReprezentacja(w.category_label) && !zUe.has(w.id),
   );
+  // Brak zatrzymuje sumy okresu tak jak samochód z UE. Koszt po decyzji przechodzi dalej kontrolę waluty niżej.
   const { koszty: widoczne, braki: drogie } = await kosztyBezSrodkow(client, tenantId, doKsiegi, await wersje);
   try {
     await assertKsefExpensesReadyForPln(widoczne, async (ids) => {

@@ -277,6 +277,13 @@ describe('korekta ceny zakupu powyżej 10 000 zł', () => {
     expect(await dokumenty()).toEqual({ koszty: ['KOR/1'], braki: [] });
     tabele.pojazdy_z_ue = [przyZakupie('srodek_trwaly', po), przyKorekcie('srodek_trwaly')];
     expect(await dokumenty()).toEqual({ koszty: [], braki: [] });
+    // Tak samo korekta z KSeF, która sama jest większa niż próg (+9 000 zł netto, 11 070 zł brutto); zwykły drugi zakup ma swoją decyzję.
+    tabele.expenses = [serwer, korekta(9_000, { source: 'ksef_inbox', ksef_invoice_id: 'f2' })];
+    tabele.pojazdy_z_ue = [przyZakupie('srodek_trwaly', po), { ...przyKorekcie('zwykly_koszt'), srodek_trwaly_brutto: 11_070 }];
+    fakturaKsef('f2', 'Kor');
+    expect((await kpir()).braki).toEqual([expect.objectContaining({ dokument: 'KOR/1', komunikat: expect.stringContaining('korekta KOR/1') })]);
+    fakturaKsef('f2');
+    expect(await dokumenty()).toEqual({ koszty: ['KOR/1'], braki: [] });
   });
 
   it('zakup z innego roku niż korekta też się liczy, a karta jest przy samej korekcie', async () => {
