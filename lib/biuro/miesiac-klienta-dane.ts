@@ -29,6 +29,9 @@ import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia } from '@/lib/biuro/zgody-odpowiedzi';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
+import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
+import type { StanZakupu } from '@/lib/expenses/srodek-trwaly';
+import { srodkiTrwale } from '@/lib/expenses/srodek-trwaly-dane';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import {
@@ -68,6 +71,8 @@ export interface KosztKlienta {
   /** `PLN` także po przeliczeniu kursem; inny kod to kwota bez kursu, `null` to waluta nieznana. */
   waluta: string | null;
   opisany: boolean;
+  /** Zakup powyżej 10 000 zł (Z-106): czeka na decyzję albo już ją ma. Bez pola: próg go nie dotyczy. */
+  srodekTrwaly?: { stan: StanZakupu; korekta: boolean };
   utworzono: string;
   /** Połączone z nim kopie z tego samego miesiąca, np. zdjęcie (Z-149): jako osobnych kosztów ich nie ma. */
   kopie: Pick<KosztKlienta, 'id' | 'utworzono' | 'bruttoGr' | 'waluta'>[];
@@ -417,6 +422,14 @@ interface WierszKosztu {
   seller_nip: string | null;
   gross_amount: number | string | null;
   is_reviewed: boolean;
+  is_deductible: boolean;
+  net_amount: number | string | null;
+  vat_amount: number | string | null;
+  vat_deductible_amount: number | string | null;
+  document_type: string | null;
+  kpir_column: string | null;
+  category_label: string | null;
+  categorization_method: string | null;
   source: string;
   ksef_invoice_id: string | null;
   ocr_extracted_data: Json | null;
@@ -431,7 +444,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
     let q = client
       .from('expenses')
       .select(
-        'id, issue_date, seller_name, seller_nip, gross_amount, is_reviewed, source, ksef_invoice_id, ocr_extracted_data, created_at, ' +
+        'id, issue_date, seller_name, seller_nip, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, is_reviewed, is_deductible, source, ksef_invoice_id, ocr_extracted_data, created_at, ' +
           'faktura:invoices!expenses_ksef_invoice_id_fkey(currency)',
       )
       .eq('tenant_id', tenantId)
@@ -440,6 +453,9 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<WierszKosztu[]>();
   });
+  const srodki = await srodkiTrwale(client, tenantId, wiersze.filter((w) => w.is_deductible && !kopie.has(w.id) && w.issue_date.slice(0, 7) === miesiac));
+  // Samochód z innego kraju UE ma swoją sprawę (Z-093), więc o środek trwały nie pytamy drugi raz.
+  const pojazdy = srodki.size > 0 ? await stanyPojazdow(client, tenantId) : new Map<string, never>();
   const kwota = (w: WierszKosztu) => ({ id: w.id, utworzono: w.created_at, bruttoGr: groszeZBazy(w.gross_amount), waluta: expenseAmountsCurrency(w, w.faktura?.currency) });
   const miesiacKosztu = new Map(wiersze.map((w) => [w.id, w.issue_date.slice(0, 7)]));
   const kopieKosztu = new Map<string, KosztKlienta['kopie']>();
@@ -457,6 +473,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
         dostawca: w.seller_name?.trim() || 'dostawca bez nazwy',
         nip: nip10(w.seller_nip),
         opisany: w.is_reviewed,
+        ...(srodki.has(w.id) && !pojazdy.has(w.id) ? { srodekTrwaly: srodki.get(w.id) } : {}),
         kopie: kopieKosztu.get(w.id) ?? [],
       }),
     )

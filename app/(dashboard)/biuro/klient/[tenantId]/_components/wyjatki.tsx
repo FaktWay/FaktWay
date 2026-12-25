@@ -33,7 +33,7 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy, zmienionePoZ
   const [zapisywane, setZapisywane] = useState<readonly string[]>([]);
   const zniknalO = useRef<number | null>(null);
   const naglowek = useRef<HTMLHeadingElement>(null);
-  const lista = otwarte.filter((w) => !sprawdzone.includes(w.klucz));
+  const lista = otwarte.filter((w) => w.czekaNaDecyzje || !sprawdzone.includes(w.klucz));
 
   const sprawdz = async (klucz: string) => {
     if (zniknalO.current !== null && Math.abs(terazMs() - zniknalO.current) < PO_ZAPISIE) return;
@@ -83,16 +83,18 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy, zmienionePoZ
                     etykieta={`${otworz(w.link)}: ${w.tytul}`}
                   />
                 )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="[@media(pointer:coarse)]:h-11"
-                  disabled={zapisywane.includes(w.klucz)}
-                  aria-label={`Sprawdzone: ${w.tytul}`}
-                  onClick={() => void sprawdz(w.klucz)}
-                >
-                  {zapisywane.includes(w.klucz) ? 'Zapisuję…' : 'Sprawdzone'}
-                </Button>
+                {w.czekaNaDecyzje ? null : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="[@media(pointer:coarse)]:h-11"
+                    disabled={zapisywane.includes(w.klucz)}
+                    aria-label={`Sprawdzone: ${w.tytul}`}
+                    onClick={() => void sprawdz(w.klucz)}
+                  >
+                    {zapisywane.includes(w.klucz) ? 'Zapisuję…' : 'Sprawdzone'}
+                  </Button>
+                )}
               </div>
             </li>
           ))}
