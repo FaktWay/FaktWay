@@ -6,13 +6,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
-import { etapy } from '@/lib/biuro/stan-miesiaca';
-import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { powodPonowienia, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
-import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
+import { stanyBiura } from './helpers/stany-biura';
 import { SKLADKI, wyliczenie } from './unit/helpers/miesiac-klienta';
 
 /**
@@ -297,9 +295,8 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
   it('bez danych dostępowych do KSeF: u klienta biura pokazowego dokumenty są w porządku, u zwykłego nie, na tablicy i na stronie tak samo', async () => {
     await koszt({ is_reviewed: true });
     const dokumenty = async () => {
-      const stan = await czytajStanMiesiaca((await m.klient(A1)) as unknown as KlientRpc, '2026-11');
-      if (!stan.ok) throw new Error(stan.powod);
-      return { tablica: etapy(stan.wiersze.find((w) => w.tenant_id === A1)!).dokumenty, strona: wiersz(await czytaj(), 'dokumenty').stan };
+      const { stany } = await stanyBiura((await m.klient(A1)) as SupabaseClient, '2026-11', TERAZ);
+      return { tablica: stany[A1]!.etapy!.dokumenty, strona: wiersz(await czytaj(), 'dokumenty').stan };
     };
     const pokazowe = async (demo: boolean) => expect((await admin.from('biura').update({ demo }).eq('id', BIURO_A)).error).toBeNull();
     expect(await dokumenty()).toEqual({ tablica: 'otwarte', strona: 'uwaga' });
