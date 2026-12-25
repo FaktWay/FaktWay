@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00267: pięć przyczyn korekty i pytanie o korektę (Z-076; reguły R-0031-v5,
+-- 00283: pięć przyczyn korekty i pytanie o korektę (Z-076; reguły R-0031-v5,
 -- R-0075-v7 i R-0039-v4, art. 14 ust. 1m ustawy o PIT, decyzja D35)
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Tylko dopuszcza nowe wartości: dwie przyczyny
@@ -11,8 +11,11 @@
 -- (cofnięcie wcześniejszej błędnej korekty).
 --
 -- DROP CONSTRAINT tylko z ponownym ADD: lista z 00222 i 00260 plus nowe wartości.
--- Funkcja jest z 00260; dochodzi rodzaj 'korekta', na który odpowiada też
--- księgowa firmy i który dotyczy tylko korekty sprzedaży.
+-- Funkcja jest z 00260 i żadna migracja od 00261 do 00282 jej nie zmieniała (00265
+-- i 00266 zmieniły same warunki CHECK). Dochodzą trzy rzeczy: rodzaj 'korekta' tylko
+-- dla korekty sprzedaży, odpowiedź księgowej firmy na ten rodzaj i odmowa dla
+-- rodzaju bez własnego CHECK. Rodzaje z 00265 i 00266 zapisują się jak dotąd
+-- (tests/rls-odpowiedzi-ksiegowe.test.ts, tests/rls-odliczenie-vat.test.ts).
 -- ═══════════════════════════════════════════════════════════════
 
 ALTER TABLE public.invoices

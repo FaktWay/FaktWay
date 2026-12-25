@@ -56,8 +56,8 @@ na polecenie właściciela (`AGENTS.md`, niezmiennik 4).
   statusem „unhealthy" i wycofaniem, mimo poprawnie działającego procesu.
 - **Zmienne środowiskowe mają bliźniaki `is_preview`.** Wyglądają jak duplikaty,
   ale nimi nie są. Produkcja używa `is_preview = false`.
-- **`proxy.ts` przepuszcza tylko wymienione rozszerzenia.** Czego nie ma we
-  wzorcu, leci przez bramkę auth i kończy przekierowaniem na `/login`.
+- **`proxy.ts` przepuszcza tylko pliki z `public/` o wymienionych rozszerzeniach**
+  (katalog główny, `brand/`, `icons/`, `marketing/`). Czego nie ma we wzorcu, leci przez bramkę auth i kończy przekierowaniem na `/login`.
   Dla wideo objawia się to wyłącznie cichym błędem dekodera.
 - **Lokalny `.env.local` celuje w lokalną bazę** (`http://127.0.0.1:54321`),
   nie w produkcję. To celowe. Od 23.10.2026 to Supabase w Dockerze (Colima)

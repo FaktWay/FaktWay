@@ -115,6 +115,7 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
               <div>
                 <h2 className="text-sm font-medium">Do zapłaty</h2>
                 <p className="text-muted-foreground text-xs">{podpisKwotMiesiaca(miesiac, true, dane.wynik.profil.forma)}</p>
+                {dane.wynik.czekajaceZaliczki ? <p className="text-sm">{dane.wynik.czekajaceZaliczki}</p> : null}
               </div>
               <ul className="flex flex-col gap-4" aria-label="Rozliczenia do zapłaty">
                 {dane.pozycje.map((p) => (

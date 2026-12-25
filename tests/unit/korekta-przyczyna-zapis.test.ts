@@ -1,4 +1,4 @@
-import { CORRECTION_CAUSES } from '@/lib/validators/invoice-validators';
+import { ISSUE_CORRECTION_CAUSES } from '@/lib/validators/invoice-validators';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MemoryTables } from './helpers/baza-w-pamieci';
@@ -72,11 +72,17 @@ beforeEach(() => {
 const zapisana = () => db.tables.invoices!.find((r) => r.invoice_kind === 'correction')!;
 
 describe('przyczyna korekty zapisana w kolumnie', () => {
-  it.each([...CORRECTION_CAUSES])('zapisuje %s', async (przyczyna) => {
+  it.each([...ISSUE_CORRECTION_CAUSES])('zapisuje %s', async (przyczyna) => {
     faktura();
     const r = await saveCorrectionDraftAction(payload({ correctionType: 'cancellation', correctionCause: przyczyna }), TENANT);
     if (!r.success) throw new Error(r.error);
     expect(zapisana().correction_cause).toBe(przyczyna);
+  });
+
+  it.each(['bledny_nip', 'cofniecie_korekty'])('nie zapisuje %s: ewidencja i KPiR jeszcze tej przyczyny nie liczą', async (przyczyna) => {
+    faktura();
+    expect((await saveCorrectionDraftAction(payload({ correctionType: 'cancellation', correctionCause: przyczyna }), TENANT)).success).toBe(false);
+    expect(db.tables.invoices).toHaveLength(1);
   });
 
   it('brak wyboru zapisuje null, a nieznana wartość jest odrzucona', async () => {

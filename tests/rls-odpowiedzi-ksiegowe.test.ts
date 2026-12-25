@@ -1,11 +1,16 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
+import { kluczNajmu, opcjeNajmu, RODZAJE_PYTAN_NAJMU } from '@/lib/ksiegowosc/najem-powiazani';
+import { czytajDaneNajmu } from '@/lib/ksiegowosc/najem-powiazani-dane';
 import { odczytajOdpowiedzOkres } from '@/lib/ksiegowosc/pytania';
 import { czytajPodstawyOkresu, firmaMaUslugiZaOkres } from '@/lib/ksiegowosc/pytania-dane';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+// Biuro firmy czyta klient serwisowy aplikacji, którego ten test nie ustawia; tu sprawdzamy same odpowiedzi.
+vi.mock('@/lib/biuro/widok-kwot', () => ({ firmaMaBiuro: async () => false }));
 
 /** 00260 na prawdziwej bazie (Z-074). `audit_logs` jest tylko do dopisywania (00052): firmy przez upsert, a testy liczą przyrost śladów. */
 const hasDatabase = ['URL', 'ANON_KEY', 'SERVICE_ROLE_KEY'].every((k) => process.env[`RLS_TEST_SUPABASE_${k}`]?.trim());
@@ -44,7 +49,7 @@ async function zaloguj(osoba: Osoba, firma: string): Promise<SupabaseClient> {
   return client;
 }
 
-const zapisz = async (osoba: Osoba, z: { id?: string; dotyczy?: string; firma?: string; odpowiedz?: object; rodzaj?: string } = {}) => {
+const zapisz = async (osoba: Osoba, z: { id?: string; rodzaj?: string; dotyczy?: string; firma?: string; odpowiedz?: object } = {}) => {
   const { data, error } = await klienci[osoba].rpc('odpowiedz_ksiegowa_zapisz', {
     p_firma: z.firma ?? FIRMA, p_rodzaj: z.rodzaj ?? 'okres_uslugi', p_dotyczy: z.dotyczy ?? 'faktura', p_dotyczy_id: z.id ?? FAKTURA, p_odpowiedz: z.odpowiedz ?? { okres: 'nastepny' },
   });
@@ -134,7 +139,7 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
     expect([await wBazie(), dodane]).toEqual([[], []]);
   });
 
-  it('pytanie o korektę (Z-076, 00267): odpowiada właściciel, administrator i księgowa firmy, inna firma i członek nie, a zmiana zostawia ślad', async () => {
+  it('pytanie o korektę (Z-076, 00283): odpowiada właściciel, administrator i księgowa firmy, inna firma i członek nie, a zmiana zostawia ślad', async () => {
     const KOREKTA = uuid('a8');
     const kor = (z: { odpowiedz?: object; firma?: string; id?: string; dotyczy?: string } = {}) => ({ rodzaj: 'korekta', id: KOREKTA, odpowiedz: { przyczyna: 'nowa_okolicznosc', okolicznosci: 'nie' }, ...z });
     bezBledu(await admin.from('invoices').delete().eq('id', KOREKTA));
@@ -168,6 +173,33 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
     } finally {
       await admin.from('invoices').delete().eq('id', KOREKTA);
     }
+  });
+
+  it('00265 (Z-016): każda odpowiedź o najmie z listy w kodzie zapisuje się ze śladem, a spoza listy nie', async () => {
+    const cele = { firma: '2027', nabywca: '2027:PL1234567890' } as const;
+    for (const rodzaj of RODZAJE_PYTAN_NAJMU) {
+      for (const dotyczy of ['firma', 'nabywca'] as const) {
+        const opcje = Object.keys(opcjeNajmu(rodzaj, dotyczy) ?? {});
+        for (const wybor of opcje) expect(await zapisz('owner', { rodzaj, dotyczy, id: cele[dotyczy], odpowiedz: { wybor } }), `${rodzaj} ${dotyczy} ${wybor}`).toEqual({ status: 'saved' });
+        for (const odpowiedz of [{ wybor: 'moze' }, {}, { wybor: 'nie_wiem', x: 1 }, ...(opcje.length === 0 ? [{ wybor: 'nie_wiem' }] : [])]) {
+          await expect(zapisz('owner', { rodzaj, dotyczy, id: cele[dotyczy], odpowiedz }), `${rodzaj} ${dotyczy}`).rejects.toMatchObject({ code: '23514' });
+        }
+      }
+    }
+    for (const id of ['2027:PL1', 'rok']) await expect(zapisz('owner', { rodzaj: 'najem_warunki', dotyczy: 'firma', id, odpowiedz: { wybor: 'tak' } })).rejects.toMatchObject({ code: '23514' });
+    expect(await zapisz('owner', { rodzaj: 'inne', dotyczy: 'firma', id: '2027', odpowiedz: { wybor: 'tak' } })).toEqual({ status: 'refused', code: 'kind' });
+    expect(await zapisz('ksiegowa', { rodzaj: 'najem_warunki', dotyczy: 'firma', id: '2027', odpowiedz: { wybor: 'tak' } })).toEqual({ status: 'refused', code: 'role' });
+    const dodane = await noweSlady(() => zapisz('admin', { rodzaj: 'najem_warunki', dotyczy: 'firma', id: '2027', odpowiedz: { wybor: 'tak' } }));
+    expect(dodane).toMatchObject([{ rodzaj: 'najem_warunki', dotyczyId: '2027', przed: { wybor: 'nie_wiem' }, po: { wybor: 'tak' } }]);
+
+    const dane = await czytajDaneNajmu(klienci.czlonek, FIRMA, 2027, [], [{ najem: true }]);
+    expect([...dane!.odpowiedzi].sort()).toEqual([
+      [kluczNajmu('najem_powiazanie', 'nabywca', cele.nabywca), 'nie_wiem'], [kluczNajmu('najem_warunki', 'firma', '2027'), 'tak'],
+      [kluczNajmu('najem_wlasnosc', 'firma', '2027'), 'nie_wiem'], [kluczNajmu('najem_wlasnosc', 'nabywca', cele.nabywca), 'nie_wiem'],
+    ]);
+    expect((await czytajDaneNajmu(klienci.obcy, FIRMA, 2027, [], [{ najem: true }]))!.odpowiedzi.size).toBe(0);
+    // Odpowiedzi o najmie nie mieszają się z odpowiedziami o okres.
+    expect((await czytajPodstawyOkresu(klienci.czlonek, FIRMA)).odpowiedzi.size).toBe(0);
   });
 
   it('granica roku przy 29 lutego taka sama jak w aplikacji', async () => {

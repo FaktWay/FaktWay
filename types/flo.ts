@@ -394,3 +394,13 @@ export interface FloApproveInput {
  * `scope: 'subject'` przy akcji `mute`.
  */
 export type FloDismissMode = 'not_now' | 'never' | 'never_subject';
+
+/** Przyjęcie odrzucenia albo powód, dla którego nic się nie zapisało. */
+export type FloDismissResult =
+  | { ok: true }
+  | {
+      ok: false;
+      /** Karta ma już decyzję (albo jej nie ma) / rola nie pozwala / odpowiedź spoza listy. */
+      reason: 'closed' | 'forbidden' | 'unknown_answer';
+      message: string;
+    };

@@ -49,7 +49,8 @@ export function pozycjeKorekty(koperta: unknown): DaneKorekty['pozycje'] {
   const pary = correctionLinePairs(przed, po);
   const roznice = przed.map((_, i) => {
     const para = pary.pairOf.get(i) ?? null;
-    return (para === null ? 0 : kwoty.after[para].netAmount) - kwoty.before[i].netAmount;
+    // W groszach: reszta z dodawania ułamków nie jest zmianą pozycji.
+    return Math.round(((para === null ? 0 : kwoty.after[para].netAmount) - kwoty.before[i].netAmount) * 100);
   });
   const zmienioneNazwy = renamedAfter(przed, po, pary.pairOf);
   if (pary.usedAfter.size < po.length || przed.some((_, i) => roznice[i] !== 0 && zmienioneNazwy.has(pary.pairOf.get(i) ?? -1))) return 'nowa';

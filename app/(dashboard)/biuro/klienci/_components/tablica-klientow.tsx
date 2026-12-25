@@ -16,6 +16,7 @@ import { czegoBrakuje } from './braki';
 import { Filtry, RODZAJE, STANY, filtrZAdresu } from './filtry';
 import { ETAPY, EtapNieDotyczy, KropkaEtapu } from './kropka-etapu';
 import { PrzyciskDokumenty } from './przycisk-dokumenty';
+import { WyslijKlientom } from './wyslij-klientom';
 
 const NAZWY_RODZAJU: Readonly<Record<BiuroStanMiesiacaRow['rodzaj'], string>> = {
   dzialalnosc: 'Działalność',
@@ -24,18 +25,34 @@ const NAZWY_RODZAJU: Readonly<Record<BiuroStanMiesiacaRow['rodzaj'], string>> = 
 
 type Wiersze = readonly BiuroStanMiesiacaRow[];
 
+/** Zapisane w tej karcie przeglądarki, zanim przyszedł nowy odczyt. */
+interface Zapisane {
+  dla: Wiersze;
+  komplet: Readonly<Record<string, boolean>>;
+  /** Firmy, którym właśnie wysłano kwoty. */
+  wyslane: readonly string[];
+}
+
 /**
  * Tablica miesiąca (Z-028). Wszyscy klienci są już na stronie, więc filtry
  * działają w przeglądarce, a adres tylko je pamięta: `replaceState` nie woła
  * serwera, a powrót z klienta oddaje ten sam widok. `trwa` rozstrzyga serwer.
  */
-export function TablicaKlientow({ wiersze, miesiac, trwa }: { wiersze: Wiersze; miesiac: string; trwa: boolean }) {
+export function TablicaKlientow({ wiersze, uKlientow, miesiac, trwa }: {
+  wiersze: Wiersze;
+  /** Zdanie o kwotach, które ma klient, według firmy; `null`: nie udało się ich odczytać. */
+  uKlientow: Readonly<Record<string, string>> | null;
+  miesiac: string;
+  trwa: boolean;
+}) {
   const pathname = usePathname();
   const parametry = useSearchParams();
   const pole = useRef<HTMLInputElement>(null);
   const [wpis, setWpis] = useState(parametry.get('szukaj') ?? '');
   // Zapisane przed nowym odczytem; nowe wiersze z serwera zawsze wygrywają.
-  const [zapisane, setZapisane] = useState<{ dla: Wiersze; komplet: Readonly<Record<string, boolean>> }>({ dla: wiersze, komplet: {} });
+  const [zapisane, setZapisane] = useState<Zapisane>({ dla: wiersze, komplet: {}, wyslane: [] });
+  // Tego wiersze z serwera nie niosą, więc zostaje do następnego wysłania albo zmiany miesiąca.
+  const [bezPowiadomienia, setBezPowiadomienia] = useState<{ miesiac: string; firmy: readonly string[] }>({ miesiac, firmy: [] });
 
   // Nowy adres (zakładka, miesiąc, wstecz) ustawia pole. `parametry` potrafią być
   // o literę za polem, dlatego czytamy pasek adresu.
@@ -63,12 +80,15 @@ export function TablicaKlientow({ wiersze, miesiac, trwa }: { wiersze: Wiersze; 
     pole.current?.focus();
   };
 
-  const komplet = zapisane.dla === wiersze ? zapisane.komplet : {};
-  const aktualne = wiersze.map((w) =>
-    w.tenant_id in komplet ? { ...w, dokumenty_komplet_o: komplet[w.tenant_id] ? 'zapisane' : null } : w,
-  );
+  const naTeWiersze = (s: Zapisane): Zapisane => (s.dla === wiersze ? s : { dla: wiersze, komplet: {}, wyslane: [] });
+  const { komplet, wyslane } = naTeWiersze(zapisane);
+  const aktualne = wiersze.map((w) => ({
+    ...w,
+    ...(w.tenant_id in komplet ? { dokumenty_komplet_o: komplet[w.tenant_id] ? 'zapisane' : null } : {}),
+    ...(wyslane.includes(w.tenant_id) ? { kwoty_wyslano_o: 'zapisane' } : {}),
+  }));
   const oznaczZapisane = (tenantId: string, wartosc: boolean) =>
-    setZapisane((s) => ({ dla: wiersze, komplet: { ...(s.dla === wiersze ? s.komplet : {}), [tenantId]: wartosc } }));
+    setZapisane((s) => ({ ...naTeWiersze(s), komplet: { ...naTeWiersze(s).komplet, [tenantId]: wartosc } }));
 
   const rodzaj = filtrZAdresu(RODZAJE, parametry.get('rodzaj'));
   const stan = filtrZAdresu(STANY, parametry.get('stan'));
@@ -91,6 +111,9 @@ export function TablicaKlientow({ wiersze, miesiac, trwa }: { wiersze: Wiersze; 
     href: `/biuro/klient/${w.tenant_id}?${PARAMETR_MIESIACA}=${miesiac}`,
     etapy: etapy(w),
     braki: czegoBrakuje(w, trwa),
+    // Po wysłaniu w tej karcie zdanie z serwera mówi jeszcze o poprzednich kwotach.
+    uKlienta: wyslane.includes(w.tenant_id) ? undefined : uKlientow?.[w.tenant_id],
+    bezPowiadomienia: bezPowiadomienia.miesiac === miesiac && bezPowiadomienia.firmy.includes(w.tenant_id),
     przycisk:
       // Działalność bez KSeF też: papierowe dokumenty to jedyna droga, żeby była gotowa.
       w.rodzaj === 'spolka' || !w.ksef_podlaczony || w.dokumenty_komplet_o !== null ? (
@@ -116,11 +139,27 @@ export function TablicaKlientow({ wiersze, miesiac, trwa }: { wiersze: Wiersze; 
         onRodzaj={(v) => zmienAdres({ rodzaj: v })}
         onStan={(v) => zmienAdres({ stan: v })}
       />
-      <p role="status" className="text-muted-foreground text-sm">
-        {zawezone
-          ? `Pokazano ${widoczne.length} z ${countLabel(wiersze.length, ['klienta', 'klientów', 'klientów'])}`
-          : `Liczba klientów: ${wiersze.length}`}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p role="status" className="text-muted-foreground text-sm">
+          {zawezone
+            ? `Pokazano ${widoczne.length} z ${countLabel(wiersze.length, ['klienta', 'klientów', 'klientów'])}`
+            : `Liczba klientów: ${wiersze.length}`}
+        </p>
+        {/* Kwoty zatwierdza się po końcu miesiąca, a spółkom ich się nie wysyła. */}
+        {!trwa && wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? (
+          <WyslijKlientom
+            miesiac={miesiac}
+            onWyslane={(wynik) => {
+              setZapisane((s) => ({ ...naTeWiersze(s), wyslane: [...naTeWiersze(s).wyslane, ...wynik.wyslane.map((f) => f.tenantId)] }));
+              setBezPowiadomienia({ miesiac, firmy: wynik.bezPowiadomienia.map((f) => f.tenantId) });
+            }}
+          />
+        ) : null}
+      </div>
+
+      {uKlientow === null && wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? (
+        <p className="text-sm">Nie udało się sprawdzić, jakie kwoty mają klienci i czy je zapłacili. Odśwież stronę za chwilę.</p>
+      ) : null}
 
       {pozycje.length === 0 ? (
         <Empty className="border">
@@ -149,6 +188,9 @@ interface Pozycja {
   href: string;
   etapy: EtapyFirmy;
   braki: string;
+  uKlienta: string | undefined;
+  /** Kwoty poszły, ale zapis powiadomienia się nie udał. */
+  bezPowiadomienia: boolean;
   przycisk: ReactNode;
 }
 
@@ -158,6 +200,18 @@ function OpisFirmy({ w }: { w: BiuroStanMiesiacaRow }) {
     <p className="text-muted-foreground tabular-nums">
       <span className="whitespace-nowrap">NIP {w.nip}</span> · {NAZWY_RODZAJU[w.rodzaj]}
     </p>
+  );
+}
+
+function UKlienta({ zdanie }: { zdanie: string | undefined }) {
+  return zdanie ? <span data-u-klienta className="text-muted-foreground block">{zdanie}</span> : null;
+}
+
+function BezPowiadomienia() {
+  return (
+    <span data-bez-powiadomienia className="block font-medium">
+      Kwoty wysłane, ale klient nie dostał powiadomienia.
+    </span>
   );
 }
 
@@ -183,7 +237,7 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {pozycje.map(({ w, href, etapy: stany, braki, przycisk }) => (
+          {pozycje.map(({ w, href, etapy: stany, braki, uKlienta, bezPowiadomienia, przycisk }) => (
             <TableRow key={w.tenant_id} className="h-14 cursor-pointer" onClick={(e) => otworz(e, href)}>
               <TableCell className="min-w-52 whitespace-normal">
                 <Link href={href} prefetch={false} className="font-medium [overflow-wrap:anywhere] hover:underline">
@@ -198,9 +252,13 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
               <TableCell className="whitespace-normal">
                 {/* Przycisk stoi obok zdania, a w wąskiej tabeli przechodzi pod nie. */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span data-braki className="min-w-40 flex-1">
-                    {braki}
-                  </span>
+                  <div className="min-w-40 flex-1">
+                    <span data-braki>
+                      {braki}
+                      {bezPowiadomienia ? <BezPowiadomienia /> : null}
+                    </span>
+                    <UKlienta zdanie={uKlienta} />
+                  </div>
                   {przycisk}
                 </div>
               </TableCell>
@@ -215,7 +273,7 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
 function Karty({ pozycje }: { pozycje: readonly Pozycja[] }) {
   return (
     <ul aria-label="Klienci" className="flex flex-col gap-3 lg:hidden">
-      {pozycje.map(({ w, href, etapy: stany, braki, przycisk }) => (
+      {pozycje.map(({ w, href, etapy: stany, braki, uKlienta, bezPowiadomienia, przycisk }) => (
         <li key={w.tenant_id} className="bg-card relative flex flex-col gap-3 border p-4 text-sm">
           <div className="min-w-0">
             <Link href={href} prefetch={false} className="font-medium break-words after:absolute after:inset-0">
@@ -224,6 +282,8 @@ function Karty({ pozycje }: { pozycje: readonly Pozycja[] }) {
             <OpisFirmy w={w} />
           </div>
           <p data-braki>{braki}</p>
+          <UKlienta zdanie={uKlienta} />
+          {bezPowiadomienia ? <BezPowiadomienia /> : null}
           <ul aria-label="Etapy" className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
             {ETAPY.map(({ etap, nazwa }) => {
               const stan = stany[etap];

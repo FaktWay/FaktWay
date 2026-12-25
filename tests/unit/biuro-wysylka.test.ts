@@ -11,14 +11,14 @@ import { id, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
  * i `app_notification_publish`), wynik modułu księgowości, i sesja; akcje, plan i powiadomienia są prawdziwe. Reguły samej bazy sprawdza `tests/rls-biuro-wysylka.test.ts`.
  */
 
-const m = vi.hoisted(() => ({ flaga: true, baza: null as unknown, sesja: vi.fn(), tenMiesiac: vi.fn(), revalidate: vi.fn() }));
+const m = vi.hoisted(() => ({ flaga: true, baza: null as unknown, sesja: vi.fn(), tenMiesiac: vi.fn(), revalidate: vi.fn(), modul: true }));
 
 vi.mock('next/navigation', () => ({ notFound: () => undefined }));
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidate }));
 vi.mock('@sentry/nextjs', () => ({ captureException: () => {} }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => m.flaga, getGlobalFlagForExecution: async () => m.flaga }));
 vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({ ...(await orig<object>()), czytajTenMiesiac: m.tenMiesiac }));
-vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: true }) }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.modul }) }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => m.baza, createClientForOrg: async () => m.baza }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.baza }));
 vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireVerifiedUser: m.sesja }));
@@ -39,6 +39,8 @@ let biura: string[];
 let bezDostepu: number | null;
 /** Dla tych firm zapis powiadomienia pada. */
 let padaPowiadomienie: Set<string>;
+/** Firmy, w których są tylko pracownicy biura (`biuro_firmy_z_odbiorca`, 00273). */
+let bezOdbiorcy: Set<string>;
 let padaRpc: Set<string>;
 /** Raz, tuż przed wysłaniem w bazie: tu test zmienia coś między planem a wysłaniem. */
 let przedWyslaniem: (() => void) | null;
@@ -102,6 +104,7 @@ function rpc(nazwa: string, a: Row) {
     przedWyslaniem = null;
     return wynik(wyslijWBazie(a.p_tenants as string[]));
   }
+  if (nazwa === 'biuro_firmy_z_odbiorca') return wynik((a.p_tenants as string[]).filter((f) => !bezOdbiorcy.has(f)));
   if (nazwa === 'app_notification_publish') {
     const firma = a.p_tenant_id as string;
     if (padaPowiadomienie.has(firma)) return Promise.resolve({ data: null, error: { message: 'awaria' } });
@@ -126,11 +129,13 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   m.flaga = true;
+  m.modul = true;
   tabele = { biuro_miesiace: [], biuro_kwoty: [], app_notifications: [], users: [] };
   klienci = [A, B, C, SPOLKA];
   biura = [BIURO];
   bezDostepu = 0;
   padaPowiadomienie = new Set();
+  bezOdbiorcy = new Set();
   padaRpc = new Set();
   przedWyslaniem = null;
   wywolania.mockReset();
@@ -229,6 +234,17 @@ describe('wysyłka', () => {
     expect(wpisy()).toEqual([[A, '2026-11:1'], [B, '2026-11:1']]);
     expect((await podsumuj()).bezPowiadomienia).toEqual([]);
   });
+
+  it('firma bez nikogo spoza biura nie jest zaległa, a awaria odczytu odbiorców nie udaje braku zaległości (Z-109)', async () => {
+    zatwierdz(A);
+    zatwierdz(B);
+    padaPowiadomienie = new Set([A, B]);
+    await wyslij((await podsumuj()).skrot);
+    bezOdbiorcy.add(A);
+    expect(await podsumuj()).toMatchObject({ juzWyslane: 2, bezPowiadomienia: ['Firma B'] });
+    padaRpc.add('biuro_firmy_z_odbiorca');
+    expect(await podsumujWysylkeAction({ miesiac: MIESIAC })).toMatchObject({ success: false });
+  });
 });
 
 describe('kto nie dostanie kwot', () => {
@@ -245,6 +261,33 @@ describe('kto nie dostanie kwot', () => {
         { powod: 'Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.', firmy: ['Firma C'] },
       ],
     });
+  });
+
+  it('nieudany odczyt danych do wyliczenia: obie kwoty biura wychodzą, bo od niego nie zależą, a kwota programu czeka i to nie jest „zmiana” (Z-133)', async () => {
+    zatwierdz(A);
+    zatwierdz(B);
+    tabele.biuro_kwoty_wpisane = [['zus_spoleczne', 42_086], ['zdrowotna', 49_835]].map(([rodzaj, kwota_gr]): Row => ({
+      id: `w-${rodzaj}`, biuro_id: BIURO, tenant_id: A, miesiac: '2026-11-01', rodzaj, kwota_gr, wpisal: null, wpisano_o: CZAS, wycofano_o: null,
+    }));
+    m.tenMiesiac.mockResolvedValue({ ok: false, braki: ['Nie udało się odczytać rozliczeń.'], rozliczenia: [], zaplatyReczne: [], bladOdczytu: true });
+    const plan = await podsumuj();
+    expect(plan.doWyslania).toEqual(['Firma A']);
+    expect(plan.pominieci).toContainEqual({ powod: 'Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.', firmy: ['Firma B'] });
+  });
+
+  it('moduł wyłączony po zatwierdzeniu: obie kwoty z programu biura wychodzą, a firma z kwotą programu czeka (Z-133)', async () => {
+    zatwierdz(A);
+    zatwierdz(B);
+    const wpisana = (tenant_id: string, rodzaj: string, kwota_gr: number): Row => ({
+      id: `w-${tenant_id}-${rodzaj}`, biuro_id: BIURO, tenant_id, miesiac: '2026-11-01', rodzaj, kwota_gr, wpisal: null, wpisano_o: CZAS, wycofano_o: null,
+    });
+    tabele.biuro_kwoty_wpisane = [wpisana(A, 'zus_spoleczne', 42_086), wpisana(A, 'zdrowotna', 49_835), wpisana(B, 'zdrowotna', 49_835)];
+    m.modul = false;
+    const plan = await podsumuj();
+    expect(plan.doWyslania).toEqual(['Firma A']);
+    expect(plan.pominieci).toContainEqual({ powod: 'Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.', firmy: ['Firma B'] });
+    expect(await wyslij(plan.skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A }] });
+    expect(m.tenMiesiac).not.toHaveBeenCalled();
   });
 
   it('nieczytelny zapis kwot to „nie udało się sprawdzić”, a nie zgoda na wysłanie', async () => {

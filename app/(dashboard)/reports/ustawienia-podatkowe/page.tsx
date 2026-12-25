@@ -53,6 +53,7 @@ export default async function UstawieniaPodatkowePage() {
       <Card>
         <CardContent>
           <UstawieniaPodatkoweForm
+            wersje={wersje}
             poczatkowa={poczatkowa}
             domyslnyOd={poczatkowa?.validFrom ?? domyslnyPoczatek(dzis, startDzialalnosci)}
             canEdit={canEdit}

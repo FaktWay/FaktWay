@@ -48,7 +48,7 @@ import {
 } from '@/lib/ksiegowosc/ewidencja';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { brakiOkresuFaktury, uwagaOkresu } from '@/lib/ksiegowosc/pytania';
-import { brakPowiazaniaZaliczki, uwagiRozliczenia, zaliczkaNieJestPrzychodem } from '@/lib/ksiegowosc/zaliczki';
+import { brakPowiazaniaZaliczki, pominietaPrzedWykonaniem, uwagaZaliczki, uwagiRozliczenia, zaliczkaNieJestPrzychodem } from '@/lib/ksiegowosc/zaliczki';
 
 // Ten sam tekst co w `ewidencja.ts`.
 const UWAGA_KOREKTA_BLAD_RACHUNKOWY =
@@ -290,6 +290,8 @@ export interface Kpir {
   wiersze: WierszKpir[];
   braki: BrakEwidencji[];
   pominiete: PominietaFaktura[];
+  /** Jak w ewidencji (Z-107): zaliczki z poprzednich lat, które dalej czekają na wykonanie. */
+  czekajaceZPoprzednichLat?: PominietaFaktura[];
 }
 
 export interface SumyKpir {
@@ -364,6 +366,8 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
       braki.push(...doKsiegi.map((b) => ({ ...b, dokument: f.numer })));
       continue;
     }
+    const przedWykonaniem = pominietaPrzedWykonaniem(f, rok);
+    if (przedWykonaniem) pominiete.push(przedWykonaniem);
     const dzien = dzienPrzychodu(f);
     if (!wRoku(dzien, rok)) continue;
     const nalezy = dzienKsiegi(wersje, dzien, `Faktura ${f.numer}`);
@@ -399,7 +403,7 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
     if (f.rodzaj === 'korekta') {
       uwagi.push(f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny ? UWAGA_KOREKTA_BLAD_RACHUNKOWY : 'Korekta (różnica)');
     }
-    if (f.rodzaj === 'zaliczka') uwagi.push('Zaliczka');
+    if (f.rodzaj === 'zaliczka') uwagi.push(uwagaZaliczki(f));
     uwagi.push(...uwagiRozliczenia(f, kwotaTekst), ...uwagaOkresu(f.okres, dzienZDat));
     if (f.waluta.toUpperCase() !== 'PLN') {
       const kurs = wejscie.kursy.get(kluczKursu(f.waluta, dzien));
