@@ -191,6 +191,8 @@ const EXPENSES = [
   expenseRow(EXPENSE_B, TENANT_B),
 ];
 const EXPENSE_INVOICE_CURRENCY = new Map([[EXPENSE_A_EUR, 'EUR']]);
+/** Fakty z 00291 przy koszcie `EXPENSE_A_MANUAL` (Z-142) albo awaria tego odczytu. */
+let taxFacts: 'zwykly' | 'samochod' | 'obcy_vat' | 'blad' | 'brak_wiersza' = 'zwykly';
 
 // ─── Atrapa PostgREST ───────────────────────────────────────────────────
 
@@ -286,6 +288,14 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return Response.json(ids.filter((id) => own.has(id) && EXPENSE_INVOICE_CURRENCY.has(id))
       .map((id) => ({ expense_id: id, currency: EXPENSE_INVOICE_CURRENCY.get(id) })));
   }
+  if (url.pathname === '/rest/v1/rpc/api_expense_tax_facts') {
+    if (taxFacts === 'blad') return Response.json({ code: '57014', message: 'statement timeout' }, { status: 500 });
+    const tenant = visibleTenant(claims, 'expenses:read');
+    const { p_expense_ids: ids } = JSON.parse(bodyText) as { p_expense_ids: string[] };
+    // Jak w 00291: wiersz dla każdego kosztu firmy klucza, także bez faktów.
+    return Response.json(EXPENSES.filter((row) => row.tenant_id === tenant && ids.includes(row.id) && taxFacts !== 'brak_wiersza')
+      .map((row) => ({ expense_id: row.id, eu_vehicle: row.id === EXPENSE_A_MANUAL && taxFacts === 'samochod', foreign_vat: row.id === EXPENSE_A_MANUAL && taxFacts === 'obcy_vat' })));
+  }
   return Response.json({ code: 'PGRST205', message: 'not exposed' }, { status: 404 });
 }
 
@@ -321,6 +331,7 @@ const dataPaths = () => recorded.filter((r) => !r.path.startsWith('/rest/v1/rpc/
 
 beforeEach(() => {
   vi.clearAllMocks();
+  taxFacts = 'zwykly';
   fake.sets.clear();
   fake.state.redisBroken = false;
   recorded = [];
@@ -648,6 +659,27 @@ describe('odczyt kosztów', () => {
     expect(byId.get(EXPENSE_A_EUR)).toMatchObject({ currency: 'EUR', review_status: 'unreviewed', invoice_id: INVOICE_A2 });
     // Bez potwierdzonej waluty faktury API nie twierdzi, że to złote.
     expect(byId.get(EXPENSE_A_UNKNOWN)).toMatchObject({ currency: null });
+  });
+
+  it.each([
+    ['zwykly', true, '23.00'],
+    ['samochod', false, '0.00'],
+    ['obcy_vat', true, '0.00'],
+  ] as const)('Z-142: %s: deductible %s, VAT do odliczenia %s, a kwoty dokumentu bez zmian', async (fakt, deductible, vat) => {
+    taxFacts = fakt;
+    const json = await body(await listExpenses(KEYS.a!.key));
+    const byId = new Map((json.data as { id: string }[]).map((row) => [row.id, row]));
+    expect(byId.get(EXPENSE_A_MANUAL)).toMatchObject({ deductible, vat_deductible_amount: vat, net_amount: '100.00', vat_amount: '23.00', gross_amount: '123.00' });
+    expect(byId.get(EXPENSE_A_UNKNOWN)).toMatchObject({ deductible: true, vat_deductible_amount: '23.00' });
+    const calls = recorded.filter((r) => r.path === '/rest/v1/rpc/api_expense_tax_facts');
+    expect(calls.map((c) => (c.body as { p_expense_ids: string[] }).p_expense_ids.length)).toEqual([3]);
+  });
+
+  it.each(['blad', 'brak_wiersza'] as const)('Z-142: odczyt faktów podatkowych: %s: trasa zwraca błąd, a nie zgaduje', async (awaria) => {
+    taxFacts = awaria;
+    const response = await listExpenses(KEYS.a!.key);
+    expect(response.status).toBeGreaterThanOrEqual(500);
+    expect(await response.text()).not.toMatch(/deductible|statement timeout/);
   });
 
   it('filtr statusu przeglądu idzie do bazy', async () => {

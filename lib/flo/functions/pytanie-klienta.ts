@@ -12,6 +12,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { MAX_AUT } from '@/lib/biuro/auta';
 import { powiadomOPytaniach } from '@/lib/biuro/powiadomienia';
 import { renderCopy } from '@/lib/flo/copy';
 import { FLO_DAILY_NEW_CARDS_CAP } from '@/lib/flo/daily-cap';
@@ -103,8 +104,8 @@ export const STANY_ZAJMUJACE_MIEJSCE = ['open', 'approved', 'executing'] as cons
 /** Temat karty przelewu: po kluczu operacji poznaje się, że pytanie już było. */
 export const tematPrzelewu = (operacjaId: string): string => `payment.unknown:${operacjaId}`;
 
-/** Z „Nie wiem” daje najwyżej sześć odpowiedzi. */
-const MAX_POJAZDOW = 5;
+/** Temat karty o auto: jeden na koszt, więc po nim poznaje się, że o ten koszt już pytano. */
+export const tematAuta = (expenseId: string): string => `expense.vehicle:${expenseId}`;
 
 /** Odpowiedź z listy na karcie albo `null`, gdy wartości nie ma lub jest spoza listy. */
 export function wybranaOdpowiedz(
@@ -152,8 +153,8 @@ export type WynikPytania =
   | { status: 'no_expense' }
   /**
    * Na odpowiedź czeka już `MAX_OTWARTYCH_Z_WYBOREM` innych pytań; tego nie zadaliśmy i nikt nie zada go sam.
-   * Wołający musi o tym powiedzieć i zapytać jeszcze raz po odpowiedzi. Zadania w tle tych pytań nie stawiają
-   * (`flo.tick` tylko otwiera przerwane): woła to skrypt biura demo, który przy `limit` kończy się błędem.
+   * Wołający musi o tym powiedzieć i zapytać jeszcze raz po odpowiedzi. Poranna reguła o autach
+   * (`expense-vehicle-producer.ts`) próbuje następnego dnia, a skrypt biura demo kończy się błędem.
    */
   | { status: 'limit' };
 
@@ -398,7 +399,7 @@ async function kartaPojazdu(
   return {
     tenantId,
     kind: 'expense.vehicle',
-    topicKey: `expense.vehicle:${pytanie.expenseId}`,
+    topicKey: tematAuta(pytanie.expenseId),
     ...renderCopy('expense.vehicle', {
       sprzedawca: koszt.seller_name.trim() || 'Koszt bez nazwy sprzedawcy',
       kwota: formatMoneyPlain(kwota, waluta),
@@ -448,8 +449,8 @@ function sprawdzPytanie(pytanie: Pytanie): void {
     return;
   }
   const nazwy = pytanie.pojazdy.map((nazwa) => nazwa.trim());
-  if (nazwy.length < 1 || nazwy.length > MAX_POJAZDOW || nazwy.includes('') || new Set(nazwy).size !== nazwy.length) {
-    throw new Error(`Pytanie o pojazd wymaga od 1 do ${MAX_POJAZDOW} różnych nazw`);
+  if (nazwy.length < 1 || nazwy.length > MAX_AUT || nazwy.includes('') || new Set(nazwy).size !== nazwy.length) {
+    throw new Error(`Pytanie o pojazd wymaga od 1 do ${MAX_AUT} różnych nazw`);
   }
 }
 

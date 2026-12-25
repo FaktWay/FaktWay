@@ -131,6 +131,8 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   zapytania.push({ tabela: nazwa, token });
   // Samochody z innego kraju UE (Z-093): żadnych.
   if (nazwa === 'pojazdy_z_ue') return Response.json([]);
+  // Odpowiedzi „VAT innego kraju” (Z-142): żadnych.
+  if (nazwa === 'zakupy_z_zagranicy') return Response.json([], { headers: { 'content-range': '*/0' } });
   if (nazwa in baza) return tabela(nazwa as keyof typeof baza, url, request);
   return Response.json({ message: `nieznana ścieżka ${url.pathname}` }, { status: 404 });
 }

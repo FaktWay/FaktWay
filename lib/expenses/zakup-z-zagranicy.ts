@@ -191,13 +191,30 @@ export async function czytajZakupyZZagranicy(client: unknown, tenantId: string, 
   return (await czytajOkres(client, tenantId, od, doDnia)).zakupy;
 }
 
+/** Komplet wierszy firmy albo wyjątek z początkiem `opis`. */
+function czytajWiersze<T extends { id: string }>(
+  client: unknown, tenantId: string, opis: string, tabela: 'expenses' | 'zakupy_z_zagranicy', kolumny: string, zawez: (q: Zapytanie) => Zapytanie,
+): Promise<T[]> {
+  return readCompletePagesByKey<T>(opis, async ({ afterId, limit, count, head }: KeysetPageQuery) => {
+    const q = zawez((client as KlientBazy).from(tabela).select(kolumny, count ? { count: 'exact', head } : undefined).eq('tenant_id', tenantId));
+    const wynik = await (afterId === null ? q : q.gt('id', afterId)).order('id', { ascending: true }).limit(limit);
+    return { ...wynik, data: wynik.data as T[] | null };
+  });
+}
+
+/**
+ * Koszty z odpowiedzią „VAT innego kraju” (Z-142): JPK_V7M nie ma ich w ewidencji zakupu (`odmowPrzyZakupieZZagranicy`),
+ * więc nie dają VAT do odliczenia także w Wydatkach i Analizach. Błąd odczytu rzuca, bo bez tej listy kwota byłaby za wysoka.
+ */
+export async function kosztyZObcymVat(client: unknown, tenantId: string): Promise<ReadonlySet<string>> {
+  const zapisy = await czytajWiersze<{ id: string; expense_id: string }>(
+    client, tenantId, 'Nie można odczytać zakupów z zagranicy', 'zakupy_z_zagranicy', 'id, expense_id', (q) => q.eq('odpowiedz', 'obcy_vat'));
+  return new Set(zapisy.map((z) => z.expense_id));
+}
+
 async function czytajOkres(client: unknown, tenantId: string, od: string, doDnia: string): Promise<{ zakupy: ZakupZZagranicy[]; obcyVat: ReadonlySet<string> }> {
   const czytaj = <T extends { id: string }>(tabela: 'expenses' | 'zakupy_z_zagranicy', kolumny: string, zawez: (q: Zapytanie) => Zapytanie) =>
-    readCompletePagesByKey<T>('zakupy z zagranicy', async ({ afterId, limit, count, head }: KeysetPageQuery) => {
-      const q = zawez((client as KlientBazy).from(tabela).select(kolumny, count ? { count: 'exact', head } : undefined).eq('tenant_id', tenantId));
-      const wynik = await (afterId === null ? q : q.gt('id', afterId)).order('id', { ascending: true }).limit(limit);
-      return { ...wynik, data: wynik.data as T[] | null };
-    });
+    czytajWiersze<T>(client, tenantId, 'zakupy z zagranicy', tabela, kolumny, zawez);
   // Dzień usługi sięga miesiąc wstecz: dostawa z poprzedniego miesiąca może dać VAT w tym (`miesiaceZakupu`).
   const poprzedni = `${shiftMonth(od.slice(0, 7), -1)}-01`;
   // Jeden odczyt po obu datach (Z-122: Pulpit czyta to przy każdym wejściu); bez dnia usługi zostaje sama data wystawienia. Koszt z datami

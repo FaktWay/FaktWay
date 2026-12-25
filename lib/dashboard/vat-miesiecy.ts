@@ -4,7 +4,7 @@ import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { monthLabel, monthRange } from '@/lib/expenses/month';
 import { czytajPojazdyZUe, miesiaceBezVatPojazdow, zamykaBiuro } from '@/lib/expenses/pojazd-z-ue';
 import { czytajZakupyZZagranicy, miesiaceZakupu } from '@/lib/expenses/zakup-z-zagranicy';
-import { okresVatWiersza, wierszWOkresieVat, type WierszOkresuVat } from '@/lib/exports/data-fetcher';
+import { fakturaDoParagonuWiersza, okresVatWiersza, wierszWOkresieVat, type WierszOkresuVat } from '@/lib/exports/data-fetcher';
 import { filtryOkresuVat } from '@/lib/exports/okres-vat';
 import { plural } from '@/lib/i18n/plural';
 import type { PageContext } from '@/lib/supabase/page-context';
@@ -44,11 +44,14 @@ export interface VatMonthAmounts {
   gross: number;
 }
 
+/** Faktura, przez którą miesiąc nie ma kwoty: numer, gdy nie wiadomo, z którego miesiąca jest jej VAT, albo faktura do paragonu (Z-142). */
+export type FakturaBezVat = string | { paragon: string };
+
 export interface VatMonth extends VatMonthAmounts {
-  /** Numery faktur, przez które miesiąc nie ma kwoty; puste: kwoty są pełne. */
-  bezMiesiaca: string[];
-  /** VAT faktur wystawionych w tym miesiącu, których miesiąca VAT program nie ustala. */
-  nieustalonyVat: number;
+  /** Faktury, przez które miesiąc nie ma kwoty; puste: kwoty są pełne. */
+  bezMiesiaca: FakturaBezVat[];
+  /** VAT faktur wystawionych w tym miesiącu, którego nie ma w `vat`: zabierają mu kwotę (`bezMiesiaca`) albo są do paragonu. Tylko dla firmy zwolnionej. */
+  vatPozaKwota: number;
 }
 
 function wierszOkresu(row: VatMonthRow): WierszOkresuVat {
@@ -65,6 +68,7 @@ function wierszOkresu(row: VatMonthRow): WierszOkresuVat {
 /**
  * Netto, VAT i brutto faktur w miesiącach VAT `months` („RRRR-MM”). `earlier` to faktury
  * wystawione przed oknem, bez kwot: każda, która należy do miesiąca okna, zabiera mu kwotę.
+ * Faktura do paragonu nie zwiększa żadnej z trzech kwot albo zabiera je miesiącowi (`fakturaDoParagonu`).
  */
 export function vatMonths<T extends VatMonthRow>(
   months: readonly string[],
@@ -72,21 +76,24 @@ export function vatMonths<T extends VatMonthRow>(
   earlier: readonly VatMonthRow[],
   amounts: (row: T) => VatMonthAmounts,
 ): Map<string, VatMonth> {
-  const out = new Map<string, VatMonth>(months.map((key) => [key, { net: 0, vat: 0, gross: 0, bezMiesiaca: [], nieustalonyVat: 0 }]));
+  const out = new Map<string, VatMonth>(months.map((key) => [key, { net: 0, vat: 0, gross: 0, bezMiesiaca: [], vatPozaKwota: 0 }]));
   const block = (row: VatMonthRow, wiersz: WierszOkresuVat) => {
     const numer = row.internal_number?.trim() || 'bez numeru';
+    const paragon = fakturaDoParagonuWiersza(wiersz) !== null;
+    const jest = (f: FakturaBezVat) => (paragon ? typeof f !== 'string' && f.paragon === numer : f === numer);
     for (const [key, month] of out) {
       const { from, to } = monthRange(key);
-      if (wierszWOkresieVat(wiersz, from, to) && !month.bezMiesiaca.includes(numer)) month.bezMiesiaca.push(numer);
+      if (wierszWOkresieVat(wiersz, from, to) && !month.bezMiesiaca.some(jest)) month.bezMiesiaca.push(paragon ? { paragon: numer } : numer);
     }
   };
   for (const row of rows) {
     const wiersz = wierszOkresu(row);
     const wynik = okresVatWiersza(wiersz);
-    if ('odmowa' in wynik) {
-      block(row, wiersz);
+    const paragon = fakturaDoParagonuWiersza(wiersz);
+    if ('odmowa' in wynik || paragon !== null) {
+      if (paragon !== 'bez_podatku') block(row, wiersz);
       const wystawienie = out.get(row.issue_date.slice(0, 7));
-      if (wystawienie) wystawienie.nieustalonyVat += amounts(row).vat;
+      if (wystawienie) wystawienie.vatPozaKwota += amounts(row).vat;
       continue;
     }
     const month = out.get(wynik.okres);
@@ -128,8 +135,8 @@ export async function fetchEarlierVatRows(
     .range(from, to));
 }
 
-/** Miesiące bez kwoty VAT i numery faktur, przez które jej nie ma: „RRRR-MM” → numery. */
-export type VatBezMiesiaca = Readonly<Record<string, readonly string[]>>;
+/** Miesiące bez kwoty VAT i faktury, przez które jej nie ma: „RRRR-MM” → faktury. */
+export type VatBezMiesiaca = Readonly<Record<string, readonly FakturaBezVat[]>>;
 
 /** Miesiące bez kwoty z wyniku `vatMonths`; `undefined`, gdy wszystkie mają kwotę. */
 export function miesiaceBezVat(months: ReadonlyMap<string, VatMonth>): VatBezMiesiaca | undefined {
@@ -231,15 +238,25 @@ export function zdaniaBezVat(w: { vatBezMiesiaca?: VatBezMiesiaca; zakupyBezVat?
 }
 
 /**
- * Jedno zdanie karty: za które miesiące nie ma VAT należnego, przez którą
- * fakturę i co zrobić. `keys` zawęża do miesięcy pokazanych na karcie.
+ * Zdania karty: za które miesiące nie ma VAT należnego, przez którą fakturę
+ * i co zrobić; faktury do paragonu mają swoje. `keys` zawęża do miesięcy pokazanych na karcie.
  */
 export function zdanieBezVat(bez: VatBezMiesiaca | undefined, keys?: readonly string[]): string | undefined {
-  const months = Object.keys(bez ?? {}).filter((key) => !keys || keys.includes(key)).sort();
-  if (!bez || months.length === 0) return undefined;
-  const numery = [...new Set(months.flatMap((key) => bez[key] ?? []))];
-  const okres = okresSlownie(months);
-  const inne = numery.length - 1;
-  const faktury = `faktury ${numery[0]}${inne > 0 ? ` i ${inne} ${plural(inne, ['innej', 'innych', 'innych'])}` : ''}`;
-  return `Nie pokazujemy VAT należnego za ${okres}, bo miesiąc VAT ${faktury} trzeba ustalić z księgową.`;
+  const pokazane = Object.entries(bez ?? {}).filter(([key]) => !keys || keys.includes(key)).sort(([a], [b]) => a.localeCompare(b));
+  const grupa = (numer: (f: FakturaBezVat) => string | null) => {
+    const faktury = pokazane.flatMap(([key, lista]) => lista.flatMap((f) => numer(f) ?? []).map((nr) => ({ key, nr })));
+    const numery = [...new Set(faktury.map((f) => f.nr))];
+    const inne = numery.length - 1;
+    return numery.length === 0 ? null : {
+      okres: okresSlownie([...new Set(faktury.map((f) => f.key))]),
+      numery: `${numery[0]}${inne > 0 ? ` i ${inne} ${plural(inne, ['innej', 'innych', 'innych'])}` : ''}`,
+    };
+  };
+  const bezMiesiaca = grupa((f) => (typeof f === 'string' ? f : null));
+  const paragony = grupa((f) => (typeof f === 'string' ? null : f.paragon));
+  const zdania = [
+    ...(bezMiesiaca ? [`Nie pokazujemy VAT należnego za ${bezMiesiaca.okres}, bo miesiąc VAT faktury ${bezMiesiaca.numery} trzeba ustalić z księgową.`] : []),
+    ...(paragony ? [`Nie pokazujemy VAT należnego za ${paragony.okres}, bo sprzedaż z faktury do paragonu ${paragony.numery} wykazują raporty z kasy, a FaktWay nie liczy z nich VAT. Kwotę ustala księgowa.`] : []),
+  ];
+  return zdania.length > 0 ? zdania.join(' ') : undefined;
 }

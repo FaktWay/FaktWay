@@ -1150,7 +1150,8 @@
             "$ref": "#/components/schemas/Decimal"
           },
           "vat_deductible_amount": {
-            "$ref": "#/components/schemas/Decimal"
+            "$ref": "#/components/schemas/Decimal",
+            "description": "VAT do odliczenia. 0.00 przy samochodzie z innego kraju UE i przy dokumencie z VAT innego kraju."
           },
           "vat_rate": {
             "type": [
@@ -1160,7 +1161,7 @@
           },
           "deductible": {
             "type": "boolean",
-            "description": "Czy koszt wchodzi do KPiR."
+            "description": "Czy koszt wchodzi do KPiR. Samochód z innego kraju UE nie wchodzi."
           },
           "review_status": {
             "type": "string",

@@ -640,7 +640,7 @@ describe('izolacja błędów: strażnik zabiera tylko kartę, której okno obejm
 });
 
 describe('zapytania na wejście (QRY-02, QAL-05, QRY-05, QRY-07)', () => {
-  it('dane przykładowe: sprzedaż jednym odczytem — 18 zapytań zamiast 27 (wzrost wymaga świadomej zmiany)', async () => {
+  it('dane przykładowe: sprzedaż jednym odczytem — 19 zapytań zamiast 27 (wzrost wymaga świadomej zmiany)', async () => {
     const { zapytania } = await renderuj(scenariusz('dane przykładowe jako prawdziwe'));
     expect(licznik(zapytania).rodzaje).toEqual({
       // Wspólny odczyt sprzedaży: jedna strona i jeden odczyt faktur bez środowiska (dawniej 7 stron i 7 COUNT).
@@ -657,9 +657,10 @@ describe('zapytania na wejście (QRY-02, QAL-05, QRY-05, QRY-07)', () => {
       firma: 1,
       'historia KSeF': 1,
       // Z-093: koszty pytają o samochody z innego kraju UE po swoim odczycie, więc osobno od Z-122.
-      inne: 3,
+      // Z-142 świadomie +1: koszty z odpowiedzią „VAT innego kraju” (naraz z samochodami, więc bez dłuższego czekania).
+      inne: 4,
     });
-    expect(zapytania).toHaveLength(18);
+    expect(zapytania).toHaveLength(19);
   });
 
   it('mikrofirma 40 FV/mies.: 36 → 23 zapytań; licznik COUNT tylko na pierwszej stronie i raz na końcu', async () => {
@@ -672,8 +673,8 @@ describe('zapytania na wejście (QRY-02, QAL-05, QRY-05, QRY-07)', () => {
     expect(rodzaje['strażnik środowiska (COUNT)']).toBeUndefined();
     // Pozycje: paczki po 100 faktur (długość adresu), do czterech naraz — liczba bez zmian, czas krótszy.
     expect(rodzaje.pozycje).toBe(6);
-    // Z-093 świadomie +1: samochody z innego kraju UE. Z-122 świadomie +2, jak wyżej.
-    expect(zapytania).toHaveLength(30);
+    // Z-093 świadomie +1: samochody z innego kraju UE. Z-122 świadomie +2 i Z-142 świadomie +1, jak wyżej.
+    expect(zapytania).toHaveLength(31);
     // Strony 2 i 3 wspólnego odczytu idą po kluczu, bez COUNT.
     const strony = zapytania.filter(czyOdczytSprzedazy);
     expect(strony.map((z) => [z.count, z.calls.some(([m]) => m === 'gt'), z.calls.some(([m]) => m === 'range')]))

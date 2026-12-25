@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { PageContext } from '@/lib/supabase/page-context';
+import { costVatSummary } from '@/lib/analytics-finance/costs';
 import { getCosts, sumCostsByMonth, type CostEntry } from '@/lib/dashboard/costs';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 
@@ -49,6 +50,7 @@ function database(): PageContext['supabase'] {
         gte: (c: string, v: string) => add('gte', c, v, (r) => String(r[c]) >= v),
         lt: (c: string, v: string) => add('lt', c, v, (r) => String(r[c]) < v),
         order(key: string) { sortKey = key; return query; },
+        limit(n: number) { window = [0, n - 1]; return query; },
         range(from: number, to: number) { window = [from, to]; return query; },
         then(resolve: (v: unknown) => unknown) {
           if (failingTables.has(table)) {
@@ -110,6 +112,42 @@ beforeEach(() => {
   tables = { expenses: [], invoices: [] };
   queries = [];
   failingTables = new Set();
+});
+
+describe('Z-142: dokument z VAT innego kraju', () => {
+  const hotel = expense('hotel', { source: 'ocr_photo', net_amount: 500, vat_amount: 115, gross_amount: 615, vat_deductible_amount: 115 });
+  const odpowiedz = (odpowiedz: string | null, pola: Row = {}) =>
+    ({ id: 'z-1', tenant_id: TENANT, expense_id: 'hotel', odpowiedz, dzien_uslugi: null, ...pola });
+
+  it('odpowiedź „obcy VAT”: 0 zł do odliczenia, koszt w KPiR 500 zł i wydane 615 zł', async () => {
+    tables.expenses = [hotel, expense('polski')];
+    tables.zakupy_z_zagranicy = [odpowiedz('obcy_vat')];
+    const koszty = await getCosts(database(), TENANT, RANGE);
+    expect(koszty.map((k) => [k.id, k.vatDeductible, k.cost, k.outflow, k.vat])).toEqual([['hotel', 0, 500, 615, 115], ['polski', 23, 100, 123, 23]]);
+    // Analizy na stronie i w telefonie biorą kwotę stąd.
+    expect(costVatSummary(koszty, '2026-09').vatDeductible).toBe(23);
+  });
+
+  it.each<[string, Row[]]>([
+    ['bez odpowiedzi', []],
+    ['odpowiedź „z Polski”', [odpowiedz('nie')]],
+    ['zapisany sam dzień usługi', [odpowiedz(null)]],
+    ['odpowiedź innej firmy', [odpowiedz('obcy_vat', { tenant_id: 'firma-b' })]],
+  ])('%s: 115 zł do odliczenia, jak dotąd', async (_nazwa, zapisy) => {
+    tables.expenses = [hotel];
+    tables.zakupy_z_zagranicy = zapisy;
+    expect((await getCosts(database(), TENANT, RANGE)).map((k) => k.vatDeductible)).toEqual([115]);
+  });
+
+  it('nieudany odczyt odpowiedzi zatrzymuje kartę, a bez VAT do odliczenia nie ma o co pytać', async () => {
+    failingTables = new Set(['zakupy_z_zagranicy']);
+    tables.expenses = [hotel];
+    await expect(getCosts(database(), TENANT, RANGE)).rejects.toThrow('Nie można odczytać zakupów z zagranicy');
+    tables.expenses = [expense('paragon', { vat_deductible_amount: 0 })];
+    queries = [];
+    expect(await getCosts(database(), TENANT, RANGE)).toHaveLength(1);
+    expect(queries.map((q) => q.table)).not.toContain('zakupy_z_zagranicy');
+  });
 });
 
 describe('getCosts — jedna droga kosztów Pulpitu', () => {
