@@ -190,7 +190,7 @@ function kluczKosztu(k: KosztKlienta, odpowiedzi: readonly NieWiem[]): string {
 
 /**
  * Zapisany klucz obejmuje wyjątek o tym samym koszcie i kwocie, gdy ma wszystkie jego odpowiedzi.
- * Może mieć ich więcej: dziennik z odpowiedziami kasuje się po 12 miesiącach, a sprawdzony koszt ma nie wracać.
+ * Może mieć ich więcej: klient mógł potem odpowiedzieć inaczej, a sprawdzony koszt ma nie wracać.
  */
 function obejmuje(zapisany: string, klucz: string): boolean {
   if (zapisany === klucz) return true;
