@@ -41,10 +41,13 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { jestFakturaSpozaKsef } from '@/lib/import/outside-ksef-teksty';
 import { rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { stanEwidencji } from '@/lib/ksiegowosc/ewidencja-pliki';
+import { pytanieOKorekteDlaTelefonu } from '@/lib/ksiegowosc/korekty';
+import { czytajPytanieOKorekte, miesiacZapisu } from '@/lib/ksiegowosc/pytanie-korekty';
 import { oznaczeniaDoPrzelacznikow } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { stanWykonania, type StanWykonania } from '@/lib/ksiegowosc/wykonanie-zamowienia';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import { createClient } from '@/lib/supabase/server';
+import { PytanieOKorekteForm } from '@/components/ksiegowosc/pytanie-o-korekte-form';
 import { DzienWykonaniaZamowienia } from '@/components/ksiegowosc/dzien-wykonania-zamowienia';
 import { PowrotDoMiesiaca } from '@/components/biuro/powrot-do-miesiaca';
 import { PrzelacznikSprzedazyMajatku } from '@/components/ksiegowosc/przelacznik-sprzedazy-majatku';
@@ -339,6 +342,24 @@ export default async function InvoiceDetailPage({
       </CardContent>
     </Card>
   ) : null;
+  const pytanie = await loadPytanieOKorekte(supabase, invoice, membership?.role ?? null);
+  const kartaPytania = pytanie ? (
+    <Card className="mt-6 shadow-none print:hidden">
+      <CardContent>
+        {'komunikat' in pytanie ? (
+          <p className="text-muted-foreground text-xs">Nie wiemy teraz, do którego miesiąca należy ta korekta. {pytanie.komunikat}</p>
+        ) : (
+          <PytanieOKorekteForm
+            key={JSON.stringify(pytanie)}
+            firma={invoice.tenant_id as string}
+            miesiac={miesiacZapisu(pytanie)}
+            pytanie={pytanieOKorekteDlaTelefonu(pytanie)}
+            przyczyna={pytanie.przyczyna}
+          />
+        )}
+      </CardContent>
+    </Card>
+  ) : null;
   const powrot = await powrotDoMiesiacaKlienta(invoice.tenant_id as string, searchParams);
   const faktura = <InvoiceDetailView key={initial.id} initial={initial} />;
   const widok = powrot ? (
@@ -349,11 +370,12 @@ export default async function InvoiceDetailPage({
   ) : (
     faktura
   );
-  if (!majatek) return kartaWykonania ? <>{widok}{kartaWykonania}</> : widok;
+  if (!majatek) return kartaWykonania || kartaPytania ? <>{widok}{kartaPytania}{kartaWykonania}</> : widok;
 
   return (
     <>
       {widok}
+      {kartaPytania}
       {kartaWykonania}
       <Card className="mt-6 shadow-none print:hidden">
         <CardContent>
@@ -375,6 +397,20 @@ export default async function InvoiceDetailPage({
       </Card>
     </>
   );
+}
+
+/** Pytanie programu o tę korektę (Z-076): odpowiada na nie właściciel, administrator i księgowa z członkostwem w tej firmie; pracownik biura ma u klienta właśnie rolę księgowej (00243). */
+async function loadPytanieOKorekte(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  invoice: { id: unknown; tenant_id: unknown; direction: unknown; ksef_status: unknown; invoice_kind: unknown; invoice_type: unknown; issue_date: unknown },
+  role: string | null,
+) {
+  if (invoice.direction !== 'outgoing' || invoice.ksef_status !== 'accepted' || !role || !['owner', 'admin', 'accountant'].includes(role)) return null;
+  if (rodzajFaktury(invoice.invoice_kind as string | null, invoice.invoice_type as string | null) !== 'korekta') return null;
+  const client = supabase as unknown as SupabaseClient;
+  const tenantId = invoice.tenant_id as string;
+  if ((await stanEwidencji(client, tenantId)) !== 'wlaczony') return null;
+  return czytajPytanieOKorekte(client, tenantId, { id: invoice.id as string, dataWystawienia: invoice.issue_date as string });
 }
 
 /** Dzień wykonania zamówienia opłaconego zaliczkami (Z-107): tylko przyjęta zaliczka, role zapisu i włączony moduł. */
