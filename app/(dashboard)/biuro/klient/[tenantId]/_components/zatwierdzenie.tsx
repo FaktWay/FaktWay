@@ -59,7 +59,7 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
           </p>
         ) : null}
         {zatwierdzony?.ponowienie && zatwierdzony.ponowienie.zmiany.length > 0 ? (
-          <Zmiany tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} zmiany={zatwierdzony.ponowienie.zmiany} wyslany={zatwierdzony.wyslany} />
+          <Zmiany tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} ponowienie={zatwierdzony.ponowienie} wyslany={zatwierdzony.wyslany} />
         ) : null}
         {doZatwierdzenia ? (
           <>
@@ -105,10 +105,11 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
   );
 }
 
-const STANY: Record<ZmianaDokumentu['stan'], string> = { doszedl: 'dodany', zmieniony: 'zmieniony', ubyl: 'usunięty' };
+const STANY: Record<ZmianaDokumentu['stan'], string> = { doszedl: 'dodany', zmieniony: 'zmieniony', ubyl: 'nie ma go już w tym miesiącu' };
 
 /** Dokumenty, które zmieniły się po zatwierdzeniu, i oba wyjścia (Z-149). */
-function Zmiany({ tenantId, miesiac, nazwa, zmiany, wyslany }: { tenantId: string; miesiac: string; nazwa: string; zmiany: readonly ZmianaDokumentu[]; wyslany: boolean }) {
+function Zmiany({ tenantId, miesiac, nazwa, ponowienie: { zmiany, inneKwoty }, wyslany }: { tenantId: string; miesiac: string; nazwa: string; ponowienie: Ponowienie; wyslany: boolean }) {
+  const wyslij = wyslany ? 'wyślij klientowi poprawkę' : 'wyślij je klientowi';
   const reszta = zmiany.length - NA_LISCIE;
   return (
     <div className="flex flex-col gap-3">
@@ -127,10 +128,10 @@ function Zmiany({ tenantId, miesiac, nazwa, zmiany, wyslany }: { tenantId: strin
       </ul>
       {reszta > 0 ? <p>{`Zmienionych dokumentów jest więcej, jeszcze ${reszta}.`}</p> : null}
       <p>
-        {wyslany
-          ? 'Gdy kwoty się nie zmieniły, zatwierdź ponownie: klient nie dostanie nic nowego. '
-          : 'Gdy kwoty się nie zmieniły, zatwierdź ponownie. '}
-        Gdy są inne, wpisz je w części „Kwoty”, zatwierdź ponownie i {wyslany ? 'wyślij klientowi poprawkę' : 'wyślij klientowi'}.
+        {inneKwoty
+          ? `Sprawdź, czy kwoty z części „Kwoty” obejmują te dokumenty, a potem zatwierdź ponownie i ${wyslij}.`
+          : `Gdy kwoty się nie zmieniły, zatwierdź ponownie${wyslany ? ': klient nie dostanie nic nowego' : ' i wyślij je klientowi'}. ` +
+            `Gdy są inne, wpisz je w części „Kwoty”, zatwierdź ponownie i ${wyslij}.`}
       </p>
     </div>
   );

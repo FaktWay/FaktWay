@@ -60,7 +60,7 @@ export interface KosztKlienta {
   waluta: string | null;
   opisany: boolean;
   utworzono: string;
-  /** Połączone z nim kopie, np. zdjęcie (Z-149): jako osobnych kosztów ich nie ma. */
+  /** Połączone z nim kopie z tego samego miesiąca, np. zdjęcie (Z-149): jako osobnych kosztów ich nie ma. */
   kopie: Pick<KosztKlienta, 'id' | 'utworzono' | 'bruttoGr' | 'waluta'>[];
 }
 
@@ -418,10 +418,12 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
     return q.order('id', { ascending: true }).limit(limit).returns<WierszKosztu[]>();
   });
   const kwota = (w: WierszKosztu) => ({ id: w.id, utworzono: w.created_at, bruttoGr: groszeZBazy(w.gross_amount), waluta: expenseAmountsCurrency(w, w.faktura?.currency) });
+  const miesiacKosztu = new Map(wiersze.map((w) => [w.id, w.issue_date.slice(0, 7)]));
   const kopieKosztu = new Map<string, KosztKlienta['kopie']>();
   for (const w of wiersze) {
     const dokumentId = kopie.get(w.id);
-    if (dokumentId) kopieKosztu.set(dokumentId, [...(kopieKosztu.get(dokumentId) ?? []), kwota(w)]);
+    // Zdjęcie z datą z innego miesiąca stało w tamtym miesiącu, więc tu niczego nie zastępuje.
+    if (dokumentId && miesiacKosztu.get(dokumentId) === w.issue_date.slice(0, 7)) kopieKosztu.set(dokumentId, [...(kopieKosztu.get(dokumentId) ?? []), kwota(w)]);
   }
   const koszty = wiersze
     .filter((w) => !kopie.has(w.id))

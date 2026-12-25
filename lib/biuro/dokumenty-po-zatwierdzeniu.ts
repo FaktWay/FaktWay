@@ -57,6 +57,9 @@ type Zapisany = Kwota & { id: string };
 
 const taSama = (a: Kwota, b: Kwota) => a.kwotaGr === b.kwotaGr && a.waluta === b.waluta;
 
+/** Dokument na 0 zł, np. korekta danych nabywcy, nie zmienia kwot (tak samo w `wyjatki.ts`). */
+const bezZnaczenia = (d: Kwota) => d.kwotaGr === 0;
+
 /** „599,92 zł”; bez kwoty i bez znanej waluty mówi to wprost. */
 export function kwotaSlownie({ kwotaGr, waluta }: Kwota): string {
   if (kwotaGr === null) return 'bez czytelnej kwoty';
@@ -71,10 +74,10 @@ function porownaj(rodzaj: Rodzaj, teraz: readonly Dokument[], zapisane: readonly
     const zKopii = d.kopie.flatMap((k) => zostaly.get(k.id) ?? []);
     const przedtem = wlasny ?? zKopii.find((k) => taSama(k, d)) ?? zKopii[0];
     for (const z of [przedtem, ...zKopii.filter((k) => taSama(k, d))]) if (z) zostaly.delete(z.id);
-    if (przedtem && taSama(przedtem, d)) return [];
+    if (przedtem ? taSama(przedtem, d) : bezZnaczenia(d)) return [];
     return [zmiana(rodzaj, d, przedtem)];
   });
-  const ubyle = [...zostaly.values()].map((d): ZmianaDokumentu => ({
+  const ubyle = [...zostaly.values()].filter((d) => !bezZnaczenia(d)).map((d): ZmianaDokumentu => ({
     klucz: `${rodzaj}:${d.id}`, rodzaj, stan: 'ubyl', tytul: rodzaj === 'koszt' ? 'Koszt, którego nie ma już w tym miesiącu' : 'Faktura, której nie ma już w tym miesiącu', kwota: kwotaSlownie(d), link: null,
   }));
   return [...zmiany, ...ubyle];
@@ -88,7 +91,7 @@ const zmiana = (rodzaj: Rodzaj, d: Dokument, przedtem?: Kwota): ZmianaDokumentu 
 /** Nieczytelna data utworzenia liczy się jak nowy dokument: lepiej sprawdzić raz za dużo. */
 function utworzonePo(rodzaj: Rodzaj, teraz: readonly Dokument[], zatwierdzonoO: string): ZmianaDokumentu[] {
   const bylo = (utworzono: string) => Date.parse(utworzono) <= Date.parse(zatwierdzonoO);
-  return teraz.filter((d) => !bylo(d.utworzono) && !d.kopie.some((k) => bylo(k.utworzono) && taSama(k, d))).map((d) => zmiana(rodzaj, d));
+  return teraz.filter((d) => !bezZnaczenia(d) && !bylo(d.utworzono) && !d.kopie.some((k) => bylo(k.utworzono) && taSama(k, d))).map((d) => zmiana(rodzaj, d));
 }
 
 /** `zapisane` bez `nieczytelne`: o tym mówi już wołający. */

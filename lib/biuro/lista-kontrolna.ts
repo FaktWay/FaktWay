@@ -170,6 +170,7 @@ function zatwierdzenie(d: DaneKlienta): Ocena {
   if (!d.zapis.ok) return ['brak', d.zapis.komunikat];
   const kiedy = d.zapis.dane?.zatwierdzono_o;
   if (!kiedy) return ['uwaga', 'Miesiąc nie jest jeszcze zatwierdzony.'];
+  if (!d.zatwierdzone.ok) return ['brak', d.zatwierdzone.komunikat];
   const powod = powodPonowienia(d);
   return [powod === null ? 'ok' : 'uwaga', `Miesiąc zatwierdzony ${formatTimestampDatePl(kiedy)}.${powod === null ? '' : ` ${powod}`}`];
 }

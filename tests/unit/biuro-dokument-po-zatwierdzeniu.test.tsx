@@ -215,6 +215,7 @@ afterEach(() => {
 });
 
 const TRZY = 'Po zatwierdzeniu doszły 2 koszty (599,92 zł, 512,14 zł) i 1 faktura sprzedaży (1 230,00 zł). Sprawdź kwoty w swoim programie.';
+const INNE_KWOTY = 'Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.';
 const dodajTrzy = () => {
   tabele.expenses!.push(nowy(20, '599.92'), nowy(21, '512.14'));
   tabele.invoices!.push(faktura(61, '1230.00', { created_at: DZIEN_POZNIEJ }));
@@ -253,13 +254,30 @@ describe('dokumenty, które doszły po zatwierdzeniu i wysłaniu', () => {
     expect(await powody()).toBe('Po zatwierdzeniu doszedł 1 koszt (20,00 zł). Sprawdź kwoty w swoim programie.');
 
     tabele.biuro_kwoty_wpisane = [wpisana('zus_spoleczne', 120_000), wpisana('zdrowotna', 45_000)];
-    await otworz();
-    expect(sekcja().textContent).toContain('Dane się zmieniły i kwoty są teraz inne niż zatwierdzone.');
-    expect(naLiscie()).toEqual([]);
+    expect(await powody()).toBe(`${INNE_KWOTY} Po zatwierdzeniu doszedł 1 koszt (20,00 zł). Sprawdź kwoty w swoim programie.`);
     await kliknij(przycisk());
     expect(await wyslij()).toMatchObject({ success: true, wyslane: [{ tenantId: T }] });
     expect([wersje(), tabele.app_notifications!.map((p) => p.object_key)]).toEqual([[1, 2], ['2026-11:1', '2026-11:2']]);
     expect(await powody()).toBeNull();
+  });
+
+  it('poprawka samej składki społecznej nie chowa kosztu, który doszedł', async () => {
+    await zatwierdzIWyslij();
+    tabele.expenses!.push(nowy(20, '599.92'));
+    tabele.biuro_kwoty_wpisane = [wpisana('zus_spoleczne', 125_000), wpisana('zdrowotna', 49_835)];
+    expect(await powody()).toBe(`${INNE_KWOTY} Po zatwierdzeniu doszedł 1 koszt (599,92 zł). Sprawdź kwoty w swoim programie.`);
+    expect(naLiscie()).toHaveLength(1);
+    expect(sekcja().textContent).toContain('Sprawdź, czy kwoty z części „Kwoty” obejmują te dokumenty');
+    expect(sekcja().textContent).not.toContain('Gdy kwoty się nie zmieniły');
+  });
+
+  it('miesiąc zatwierdzony i niewysłany: strona nie mówi, że klient coś ma', async () => {
+    await otworz();
+    await kliknij(przycisk());
+    tabele.expenses!.push(nowy(20, '599.92'));
+    await otworz();
+    expect(sekcja().textContent).toContain('Gdy kwoty się nie zmieniły, zatwierdź ponownie i wyślij je klientowi.');
+    expect(sekcja().textContent).not.toContain('nic nowego');
   });
 
   it('koszt, o który biuro pytało, zostaje w powodzie także po odpowiedzi klienta', async () => {
@@ -313,6 +331,7 @@ describe('dokumenty, które doszły po zatwierdzeniu i wysłaniu', () => {
       tabele.expenses!.push(nowy(23, '599.92', { source: 'ksef_inbox', ksef_invoice_id: id(523), faktura: { currency: 'PLN' } }));
       tabele.expense_ksef_copies = [{ id: id(30), tenant_id: T, copy_expense_id: id(11), ksef_expense_id: id(23), status: 'linked' }];
     }],
+    ['korekta danych nabywcy na 0 zł', () => { tabele.invoices!.push(faktura(64, '0.00', { invoice_kind: 'correction', invoice_type: 'KOR', correction_cause: 'dane', created_at: DZIEN_POZNIEJ })); }],
     ['dokumenty z innych miesięcy', () => {
       tabele.expenses!.push(nowy(24, '10.00', { issue_date: '2026-10-20' }), nowy(25, '10.00', { issue_date: '2026-12-01' }));
       tabele.invoices!.push(faktura(62, '10.00', { issue_date: '2026-10-20', created_at: DZIEN_POZNIEJ }), faktura(63, '10.00', { issue_date: '2026-12-01', created_at: DZIEN_POZNIEJ }));
@@ -396,6 +415,14 @@ describe('miesiąc bez zapisanej listy', () => {
     expect(await powody()).toBeNull();
     dodajTrzy();
     expect(await powody()).toBe(TRZY);
+  });
+
+  it('zdjęcie z datą z innego miesiąca nie chowa kosztu z KSeF, którego w tym miesiącu nie było', async () => {
+    await zatwierdzIWyslij();
+    bezListy();
+    tabele.expenses!.push(koszt(26, '70.00', { issue_date: '2026-10-02' }), nowy(27, '70.00', { source: 'ksef_inbox', ksef_invoice_id: id(527), faktura: { currency: 'PLN' } }));
+    tabele.expense_ksef_copies = [{ id: id(31), tenant_id: T, copy_expense_id: id(26), ksef_expense_id: id(27), status: 'linked' }];
+    expect(await powody()).toBe('Po zatwierdzeniu doszedł 1 koszt (70,00 zł). Sprawdź kwoty w swoim programie.');
   });
 
   it('lista z wcześniejszego zatwierdzenia się nie liczy, gdy miesiąc zatwierdziło potem poprzednie wydanie aplikacji', async () => {

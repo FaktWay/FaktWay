@@ -10,7 +10,7 @@ import { powodZeZmian, zmianyDokumentow, type ZmianaDokumentu } from '@/lib/biur
 import { zKwotamiBiura, type SkladkaMiesiaca } from '@/lib/biuro/kwota-biura';
 import { kwotyKlienta, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
 import { RODZAJE_KWOT, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
-import type { DaneKlienta, DaneStanu, ZatwierdzonyMiesiac } from '@/lib/biuro/miesiac-klienta-dane';
+import type { DaneKlienta, DaneStanu, ZatwierdzoneKwoty, ZatwierdzonyMiesiac } from '@/lib/biuro/miesiac-klienta-dane';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { monthRange } from '@/lib/expenses/month';
 import { formatIsoDatePl, formatTimestampDatePl } from '@/lib/format/iso-date';
@@ -198,37 +198,43 @@ export function odmowaZOdpowiedzi(pytania: readonly PytanieDoBiura[], odpowiedzi
 const NIE_SPRAWDZONO_DOKUMENTOW = 'Nie udało się sprawdzić, czy po zatwierdzeniu doszły dokumenty.';
 const NIECZYTELNA_LISTA = 'Nie wiemy, jakie dokumenty były w tym miesiącu przy zatwierdzeniu, więc nie wiemy, czy coś doszło. Sprawdź kwoty w swoim programie i zatwierdź ponownie.';
 
-/** Z `zmiany` tylko wtedy, gdy powodem są dokumenty: strona pokazuje pod nim ich listę. */
 export interface Ponowienie {
   powod: string;
+  /** Dokumenty zmienione po zatwierdzeniu; tylko przy zdrowotnej z programu biura (Z-149). */
   zmiany: ZmianaDokumentu[];
+  /** Kwoty są teraz inne niż zatwierdzone. */
+  inneKwoty: boolean;
 }
 
 /** Dlaczego zatwierdzony miesiąc trzeba zatwierdzić jeszcze raz; `null`: nie trzeba albo nie był zatwierdzony. */
 export function ponowienie(dane: ZatwierdzonyMiesiac): Ponowienie | null {
   const zatwierdzone = dane.zatwierdzone.ok ? dane.zatwierdzone.dane : null;
   if (zatwierdzone === null) return null;
-  const powod = (tekst: string): Ponowienie => ({ powod: tekst, zmiany: [] });
+  const samPowod = (powod: string): Ponowienie => ({ powod, zmiany: [], inneKwoty: false });
   // Obecne biuro nie wyśle cudzych kwot (00245); `null` to biuro, którego już nie ma.
-  if (zatwierdzone.kwoty.some((k) => k.biuro_id !== dane.biuroId)) return powod('Te kwoty zatwierdziło poprzednie biuro. Sprawdź je i zatwierdź ponownie.');
+  if (zatwierdzone.kwoty.some((k) => k.biuro_id !== dane.biuroId)) return samPowod('Te kwoty zatwierdziło poprzednie biuro. Sprawdź je i zatwierdź ponownie.');
   const teraz = kwotyDoZapisu(dane);
   // Awaria odczytu albo „brak” to nie zmiana kwoty; powód stoi w `przeszkody`.
-  if (teraz.length < RODZAJE_KWOT.length) return powod('Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.');
+  if (teraz.length < RODZAJE_KWOT.length) return samPowod('Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.');
   // Bez źródła: ta sama kwota wpisana przez biuro po zatwierdzeniu kwoty programu nic klientowi nie zmienia,
   // a `biuro_wyslij_kwoty` też porównuje kwoty, więc wysłanie idzie. Zapisane źródło mówi, skąd była kwota w chwili zatwierdzenia.
   const klucz = (kwoty: readonly KwotaDoZatwierdzenia[]) => kwoty.map((k) => `${k.rodzaj}:${k.kwota_gr}:${k.termin}`).sort().join();
-  if (klucz(zatwierdzone.kwoty) !== klucz(teraz)) return powod('Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.');
-
-  // Kwota zdrowotnej z programu zmienia się razem z dokumentami, więc wystarczy porównanie wyżej. Wpisana przez biuro nie
+  const inneKwoty = klucz(zatwierdzone.kwoty) !== klucz(teraz);
+  // Kwota zdrowotnej z programu zmienia się razem z dokumentami, więc wystarczy porównanie kwot. Wpisana przez biuro nie
   // (Z-149). Składki społeczne od dokumentów nie zależą, więc sama wpisana składka społeczna nic tu nie daje.
-  if (teraz.find((k) => k.rodzaj === 'zdrowotna')?.zrodlo !== 'biuro') return null;
-  const { koszty, sprzedaz } = dane;
-  // Nieudany odczyt to nie „nic nie doszło”.
-  if (!koszty.ok) return powod(`${NIE_SPRAWDZONO_DOKUMENTOW} ${koszty.komunikat}`);
-  if (!sprzedaz.ok) return powod(`${NIE_SPRAWDZONO_DOKUMENTOW} ${sprzedaz.komunikat}`);
-  if (zatwierdzone.dokumenty === 'nieczytelne') return powod(NIECZYTELNA_LISTA);
-  const zmiany = zmianyDokumentow({ koszty: koszty.dane.miesiac, faktury: sprzedaz.dane.faktury }, zatwierdzone.dokumenty, zatwierdzone.kiedy);
-  return zmiany.length > 0 ? { powod: powodZeZmian(zmiany), zmiany } : null;
+  const dokumenty = teraz.find((k) => k.rodzaj === 'zdrowotna')?.zrodlo === 'biuro' ? zmianyPo(dane, zatwierdzone) : { zmiany: [], powod: null };
+  // Oba powody naraz: poprawka jednej kwoty nie może schować dokumentu, bo ponowne zatwierdzenie zapisze go już na liście.
+  const powody = [inneKwoty ? 'Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.' : null, dokumenty.powod].filter((p) => p !== null);
+  return powody.length === 0 ? null : { powod: powody.join(' '), zmiany: dokumenty.zmiany, inneKwoty };
+}
+
+/** Nieudany odczyt to nie „nic nie doszło”. */
+function zmianyPo({ koszty, sprzedaz }: ZatwierdzonyMiesiac, { dokumenty, kiedy }: ZatwierdzoneKwoty): { zmiany: ZmianaDokumentu[]; powod: string | null } {
+  if (!koszty.ok) return { zmiany: [], powod: `${NIE_SPRAWDZONO_DOKUMENTOW} ${koszty.komunikat}` };
+  if (!sprzedaz.ok) return { zmiany: [], powod: `${NIE_SPRAWDZONO_DOKUMENTOW} ${sprzedaz.komunikat}` };
+  if (dokumenty === 'nieczytelne') return { zmiany: [], powod: NIECZYTELNA_LISTA };
+  const zmiany = zmianyDokumentow({ koszty: koszty.dane.miesiac, faktury: sprzedaz.dane.faktury }, dokumenty, kiedy);
+  return { zmiany, powod: zmiany.length > 0 ? powodZeZmian(zmiany) : null };
 }
 
 export const powodPonowienia = (dane: ZatwierdzonyMiesiac): string | null => ponowienie(dane)?.powod ?? null;
