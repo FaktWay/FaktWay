@@ -92,7 +92,7 @@ describe.skipIf(!hasDatabase)('00274: wynik kontroli JPK', () => {
     }
     // Czynnik z przerwanego przebiegu znika, bo jego sekretu już nie znamy.
     const { data: czynniki } = await ok(admin.auth.admin.mfa.listFactors({ userId: id['z-kodem'] }));
-    for (const c of czynniki.factors) await ok(admin.auth.admin.mfa.deleteFactor({ id: c.id, userId: id['z-kodem'] }));
+    for (const c of czynniki!.factors) await ok(admin.auth.admin.mfa.deleteFactor({ id: c.id, userId: id['z-kodem'] }));
     await ok(sesje['z-kodem'].auth.signInWithPassword({ email: email('z-kodem'), password: PASS }));
     const { data: totp } = await ok(sesje['z-kodem'].auth.mfa.enroll({ factorType: 'totp' }));
     await ok(sesje['z-kodem'].auth.mfa.challengeAndVerify({ factorId: totp!.id, code: totpCode((totp as unknown as { totp: { secret: string } }).totp.secret) }));
