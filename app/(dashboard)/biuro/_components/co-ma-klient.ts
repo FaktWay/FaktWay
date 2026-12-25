@@ -12,7 +12,7 @@ import { dzienSlownie } from './dzien-slownie';
 
 /** Zdanie przy jednej składce na stronie klienta. `teraz`: kwota, która idzie dziś do zatwierdzenia. */
 export function zdanieOKwocieKlienta(k: BiuroKwotaRow | undefined, teraz: PozycjaSkladki, biuroId: string, dzis: string): string {
-  if (!k || k.wyslano_o === null) return 'Klient nie ma jeszcze tej kwoty.';
+  if (!k?.wyslano_o) return 'Klient nie ma jeszcze tej kwoty.';
   const ktora = teraz.stan === 'brak' ? 'kwota' : teraz.kwotaGr === k.kwota_gr ? 'ta sama kwota' : 'inna kwota';
   const termin = teraz.stan === 'kwota' && teraz.termin === k.termin ? '' : `, termin ${formatIsoDatePl(k.termin)}`;
   // Puste `biuro_id` to biuro, którego już nie ma (00245).

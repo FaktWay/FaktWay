@@ -86,7 +86,7 @@ function Skladka({ skladka: { program, biuro, doZatwierdzenia: p } }: { skladka:
 function Zastrzezenia({ nazwa, uwaga }: { nazwa: string; uwaga: string }) {
   return (
     <>
-      <p className="text-muted-foreground">Program nie wie wszystkiego, od czego zależy ta kwota.</p>
+      <p className="text-muted-foreground">FaktWay nie zna wszystkiego, od czego zależy ta kwota.</p>
       <details className="text-muted-foreground">
         <summary className="hover:text-foreground w-fit cursor-pointer underline underline-offset-4">
           Czego nie wiemy<span className="sr-only">: {nazwa}</span>

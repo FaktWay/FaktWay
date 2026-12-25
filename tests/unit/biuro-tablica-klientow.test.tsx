@@ -443,6 +443,14 @@ describe('kwoty, które ma klient (Z-126)', () => {
     expect(host.textContent).toContain('Nie udało się sprawdzić, jakie kwoty mają klienci i czy je zapłacili.');
   });
 
+  it('spółka: ani zdania o kwotach, ani komunikatu o nieudanym odczycie', async () => {
+    const spolka: Partial<BiuroStanMiesiacaRow> = { rodzaj: 'spolka', dokumenty_komplet_o: CZAS };
+    await otworzZ(dwie(1), spolka);
+    expect(zdania()).toEqual([null, null]);
+    await otworzZ(null, spolka);
+    expect(host.textContent).not.toContain('Nie udało się sprawdzić, jakie kwoty');
+  });
+
   it('45 działalności to jeden odczyt', async () => {
     mocks.kwoty = Array.from({ length: 45 }, (_, i) => dwie(i, ZAPLACONO)).flat();
     await otworz(Array.from({ length: 45 }, (_, i) => wiersz(i, WYSLANO)));

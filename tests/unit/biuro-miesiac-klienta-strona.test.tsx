@@ -481,7 +481,7 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
     // Poza rozwinięciem zostaje jedno zdanie, bez żadnej części zastrzeżeń.
     const kopia = wiersz.cloneNode(true) as HTMLElement;
     kopia.querySelector('details')!.remove();
-    expect(kopia.textContent).toContain('Program nie wie wszystkiego, od czego zależy ta kwota.');
+    expect(kopia.textContent).toContain('FaktWay nie zna wszystkiego, od czego zależy ta kwota.');
     expect(kopia.textContent).not.toContain(uwaga.slice(0, 30));
 
     // <summary> jako pierwsze dziecko <details> przeglądarka sama obsługuje z klawiatury i ogłasza jako przycisk ze stanem.

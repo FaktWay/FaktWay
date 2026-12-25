@@ -54,11 +54,12 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
     czytajWyslaneKlientow(supabase as unknown as SupabaseClient, wybrany),
   ]);
   const wiersze = wynik.ok ? wynik.wiersze : [];
+  const dzis = todayInWarsaw(teraz);
   // Zdania układa serwer: dzień w Polsce i jedna chwila na całą stronę. Spółce kwot się nie wysyła.
   const uKlientow = wyslane.ok
     ? Object.fromEntries(
         wiersze.flatMap((w) => {
-          const zdanie = w.rodzaj === 'spolka' ? null : zdanieOKwotachKlienta(wyslane.firmy.get(w.tenant_id) ?? [], w.kwoty_wyslano_o === null, todayInWarsaw(teraz));
+          const zdanie = w.rodzaj === 'spolka' ? null : zdanieOKwotachKlienta(wyslane.firmy.get(w.tenant_id) ?? [], w.kwoty_wyslano_o === null, dzis);
           return zdanie === null ? [] : [[w.tenant_id, zdanie]];
         }),
       )
