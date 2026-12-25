@@ -827,7 +827,11 @@ describe('odbiorca „biuro”', () => {
     m.vat = vatZKwota();
     await czytajTenMiesiac(baza, FIRMA, MIESIAC);
     expect(m.odczyty.filter((t) => t === 'biuro_klienci')).toHaveLength(1);
+    // Firma bez VAT: o zdaniu przy sekcjach z podpisem też decyduje to jedno pytanie.
     m.vat = ZWOLNIONA;
+    m.odczyty = [];
+    await czytajTenMiesiac(baza, FIRMA, MIESIAC);
+    expect(m.odczyty.filter((t) => t === 'biuro_klienci')).toHaveLength(1);
     m.odczyty = [];
     m.bezPodpisu = new Set(['ryczalt', 'zus', 'zdrowotna']);
     await czytajTenMiesiac(baza, FIRMA, MIESIAC);
@@ -990,6 +994,17 @@ describe('VAT klienta w firmie z biurem', () => {
     zepsuj();
     expect(await zatwierdz({ vat: vat.wejsciaHash })).toEqual({ success: false, error: BLAD_ODCZYTU_VAT });
     expect(m.tabele.tax_settlements).toEqual([]);
+  });
+
+  it('firma bez biura, VAT z kwotą: pełna treść pozycji dla klienta', async () => {
+    firmaBezBiura();
+    const dane = await czytajTenMiesiac(baza, FIRMA, MIESIAC);
+    expect(dane.ok && dane.pozycje.map((p) => (p.ok ? [p.rodzaj, p.kwotaGr] : [p.rodzaj, p.brak]))).toEqual([
+      ['ryczalt', 'Kwot z tej części (ryczałt) tutaj nie pokazujemy.'],
+      ['zus_spoleczne', 'Kwot z tej części (składki ZUS) tutaj nie pokazujemy.'],
+      ['zdrowotna', 'Kwot z tej części (składka zdrowotna) tutaj nie pokazujemy.'],
+      ['vat', VAT_GR],
+    ]);
   });
 
   it('firma bez biura z brakiem w danych VAT: strona podaje powód obok zasłoniętych kwot, bez słowa o biurze', async () => {

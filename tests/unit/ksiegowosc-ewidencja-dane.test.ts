@@ -34,11 +34,11 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
   ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
   widziKwotyBiura: async () => true,
-  firmaMaBiuro: async () => false,
+  firmaMaBiuro: async () => strona.zBiurem,
 }));
 
 // Strona i plik JPK_EWP (Z-018): obszar włączony, a baza strony to ta sama atrapa co w odczycie.
-const strona = vi.hoisted(() => ({ supabase: null as unknown, audyt: vi.fn(), rola: 'owner' }));
+const strona = vi.hoisted(() => ({ supabase: null as unknown, audyt: vi.fn(), rola: 'owner', zBiurem: false }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/wylacznik')>()),
   czyKsiegowoscWlaczona: async () => ({ wlaczony: true }),
@@ -375,8 +375,14 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
         plik: { mozna: true, opis: expect.stringContaining('obejmuje też przychody z najmu') },
       });
       expect(telefon.wiersze.map((w: { dowod: string }) => w.dowod)).toEqual(['FV/0/2026']);
-      // Z-131: ewidencja nie wie, czy firma ma biuro, więc o nim nie mówi.
+      // Z-131: ewidencja o biurze nie mówi, a firma z biurem ma na stronie i w telefonie ten sam ekran.
       expect(html + JSON.stringify(telefon)).not.toMatch(/biur/i);
+      strona.zBiurem = true;
+      strona.supabase = atrapa(dane).client;
+      expect(renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never))).toBe(html);
+      const zBiurem = { ...(wywolujacy as object), db: atrapa(dane).client } as never;
+      expect(await (await ledgerForMobile(zBiurem, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json()).toEqual(telefon);
+      strona.zBiurem = false;
 
       // Prawdziwy brak (przychód z dnia bez ustawień) obok zasłoniętego wiersza dalej zabiera plik, na ekranie i przy pobraniu.
       const zBrakiem = { ...dane, wersje: [{ ...dane.wersje[0], valid_from: '2026-03-05' }] };

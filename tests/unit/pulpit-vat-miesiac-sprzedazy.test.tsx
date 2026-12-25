@@ -7,6 +7,7 @@ import type { StatisticsImpressionCardProps } from '@/components/dashboard/finor
 import type { ParsedInvoice } from '@/lib/import/fa3-parser';
 import type { PageContext } from '@/lib/supabase/page-context';
 
+import DAWNE_ZAPISY from '../fixtures/ksef-import/daty-parser-2026-10-06.json';
 import { withJsonAliases } from '../helpers/json-alias';
 
 import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
@@ -307,14 +308,18 @@ describe('Z-131: faktura z KSeF z dostawami w kilku dniach', () => {
     expect(bezKwoty(await vatStrony())).toEqual(miesiace);
   });
 
-  it.each<[string, Row, string[]]>([
-    ['import sprzed `allRead`', { ksefAnnotations: { p16: 2 } }, []],
-    ['stary import z treścią uzupełnioną później', { lines: [] }, ['2026-11']],
-  ])('zapis bez `allRead`, %s: Pulpit i strona VAT zgodnie', async (_nazwa, parsed, miesiace) => {
-    const { allRead: _allRead, ...saleDates } = (zKsef(WYSTAWIONA, DNI).fa3_data as { saleDates: Row }).saleDates;
-    faktura('FV/4/11', WYSTAWIONA, null, { ...zKsef(WYSTAWIONA, DNI), fa3_data: { annotations: {}, saleDates, parsed } });
-    expect(bezKwoty(await vatKarty())).toEqual(miesiace);
-    expect(bezKwoty(await vatStrony())).toEqual(miesiace);
+  // Prawdziwe wyniki parsera i `fa3ImportContent` z commita 0bf825c84, sprzed `allRead`: faktura z 30.11, dostawy 3, 10 i 17.11.
+  it.each(DAWNE_ZAPISY)('dawny import, $nazwa: kwota tylko wtedy, gdy parser odczytał wszystkie daty', async ({ nazwa, sale_date, fa3_data }) => {
+    expect(fa3_data.saleDates).not.toHaveProperty('allRead');
+    faktura('FV/4/11', WYSTAWIONA, sale_date, { origin: 'ksef_import', fa3_data });
+    const bez = nazwa.startsWith('kilka dni') ? [] : ['2026-11'];
+    expect([bezKwoty(await vatKarty()), bezKwoty(await vatStrony())]).toEqual([bez, bez]);
+  });
+
+  it('import sprzed tego parsera z treścią uzupełnioną później: nie wiadomo, czy odczytano wszystkie daty, więc bez kwoty', async () => {
+    const { annotations, saleDates } = DAWNE_ZAPISY[0]!.fa3_data;
+    faktura('FV/5/11', WYSTAWIONA, null, { origin: 'ksef_import', fa3_data: { annotations, saleDates, parsed: { lines: [] } } });
+    expect([bezKwoty(await vatKarty()), bezKwoty(await vatStrony())]).toEqual([['2026-11'], ['2026-11']]);
   });
 
   it('metoda kasowa i korekta z kilkoma dniami dostaw: jak dotąd', async () => {

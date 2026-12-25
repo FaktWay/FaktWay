@@ -401,8 +401,10 @@ function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
 
 /**
  * Z-131: dni sprzedaży pozycji przy niejasnej dacie. `undefined`, gdy plik ma okres albo zapis nie dowodzi, że odczytano
- * wszystkie daty. Dowód to `saleDates.allRead`, a w imporcie sprzed niego `parsed` z parsera, który problemy z datami już
- * zapisywał (ma też `ksefAnnotations`). Starszy import z treścią uzupełnioną później nie ma żadnego i zostaje niejasny.
+ * wszystkie daty. Dowód to `saleDates.allRead`, a w imporcie sprzed niego `parsed.ksefAnnotations` bez `saleDateProblems`:
+ * parser zapisuje oba pola od tego samego commita (`0bf825c84`, 6.10.2026), a odczytu dat od tamtej pory nie zmieniono.
+ * Jego prawdziwe zapisy są w `tests/fixtures/ksef-import/daty-parser-2026-10-06.json`. Starszy import z treścią uzupełnioną
+ * później nie ma żadnego dowodu i zostaje niejasny.
  */
 function dniPozycji(fa3: Record<string, unknown>, daty: Record<string, unknown>): string[] | undefined {
   const parsed = isRecordJson(fa3.parsed) ? fa3.parsed : {};
