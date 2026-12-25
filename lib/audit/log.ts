@@ -110,6 +110,9 @@ export type AuditAction =
   | 'invoice.xml_downloaded'
   | 'invoice.batch_pdf_downloaded'
   // Panel operatora /admin/ksef (cykl życia faktury, PR 3c) — aktor = operator.
+  // Z-108: numer faktury z dawnego importu poprawiony w bazie albo zostawiony do decyzji operatora (`metadata.reason`).
+  | 'invoice.import_number_corrected'
+  | 'invoice.import_number_left'
   | 'invoice.operator_requeue'
   | 'invoice.operator_reconcile'
   | 'invoice.operator_reset'

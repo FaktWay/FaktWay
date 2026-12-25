@@ -133,7 +133,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
           {pytaniaKlienta}
           <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} />
           {kontrolaJpk}
-          <Kwoty wyliczenie={dane.wyliczenie} />
+          <Kwoty tenantId={tenantId} dane={dane} />
           {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie
             key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}

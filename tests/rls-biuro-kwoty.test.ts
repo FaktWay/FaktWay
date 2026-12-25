@@ -8,6 +8,7 @@ import { officeAmountPaymentFromMobile, officeAmountsForMobile } from '@/lib/api
 import {
   czyMozeOznaczycZaplate,
   czytajPoprzednioZaplacone,
+  czytajWyslaneKlientow,
   czytajWyslaneKwoty,
   czytajZatwierdzoneKwoty,
   oznaczKwoteZaplacona,
@@ -271,6 +272,35 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect([...(await wBazie(A1)), ...(await wBazie(A2))].every((k) => k.zaplacono_o === null)).toBe(true);
   });
 
+  it('tablica biura: wysłanie i zapłata tylko swoich klientów, a po cofnięciu zapłaty znów bez niej (Z-126)', async () => {
+    const tablica = async (osoba: Osoba) => {
+      const wynik = await czytajWyslaneKlientow(await jako(osoba), MIESIAC);
+      if (!wynik.ok) throw new Error(wynik.powod);
+      return Object.fromEntries([...wynik.firmy].map(([tenant, k]) => [tenant, k.map((w) => [w.wersja, w.kwota_gr, w.zaplacono_o !== null]).sort((x, y) => Number(x[1]) - Number(y[1]))]));
+    };
+    await zatwierdz(kwoty(100));
+    await zatwierdz(kwoty(200), A2);
+    const biuroB = await jako('pracownik-b');
+    expect(await zatwierdzMiesiacKlienta(biuroB, B1, MIESIAC, kwoty(700))).toMatchObject({ ok: true });
+    expect(await wyslijKwotyKlientom(biuroB, [B1], MIESIAC)).toMatchObject({ ok: true });
+    expect(await tablica('pracownik-a')).toEqual({});
+    await wyslij([A1]);
+    const [zus] = await wBazie();
+    expect(await zaplac('klient-a1', A1, zus.id)).toEqual({ ok: true });
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, true], [1, 43_258, false]] });
+    expect(await tablica('pracownik-b')).toEqual({ [B1]: [[1, 700, false], [1, 43_258, false]] });
+
+    // Biuro nie cofnie ani nie oznaczy zapłaty klienta.
+    for (const zaplacone of [false, true]) expect(await zaplac('pracownik-a', A1, zus.id, zaplacone)).toEqual({ ok: false, powod: 'brak_dostepu' });
+    // Nowsza wersja czeka na wysłanie, więc klient i tablica mają dalej pierwszą.
+    await zatwierdz(kwoty(300));
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, true], [1, 43_258, false]] });
+    expect(await zaplac('klient-a1', A1, zus.id, false)).toEqual({ ok: true });
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, false], [1, 43_258, false]] });
+    await wyslij([A1]);
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[2, 300, false], [2, 43_258, false]] });
+  });
+
   it('drugie zatwierdzenie to wersja 2: pierwsza bez zmian, klient widzi ją do wysłania drugiej', async () => {
     await zatwierdz(kwoty(100));
     await wyslij();
@@ -483,6 +513,53 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
       expect(await widzi('pracownik-a')).toEqual([]);
       expect(await zaplac('klient-a1', A1, przed[0].id)).toEqual({ ok: true });
     } finally {
+      await zalozBiuroA();
+    }
+  });
+
+  it.each([
+    ['biuro usunęło konto', () => admin.from('biura').delete().eq('id', BIURO_A)],
+    ['firmę odpięto od biura', () => admin.from('biuro_klienci').delete().eq('tenant_id', A1)],
+  ])('%s: aplikacja dalej pokazuje wysłane kwoty z terminem i dniem zapłaty, ale zapłaty nie zmieni (Z-119)', async (_n, koniec) => {
+    const trasa = async (osoba: Osoba, org: string, zapytanie = '') => {
+      const caller = { db: await jako(osoba, org), headers: {}, requestId: 'r', org: { tenantId: org, role: 'owner' } } as unknown as MobileCaller;
+      return {
+        odczyt: async () => (await officeAmountsForMobile(caller, new Request(`https://app.example.test/api/mobile/v1/biuro/kwoty${zapytanie}`))).json(),
+        zaplata: async (kwotaId: string, zaplacone: boolean) =>
+          (await officeAmountPaymentFromMobile(caller, kwotaId, new Request('https://app.example.test/', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ zaplacone }),
+          }))).status,
+      };
+    };
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    const [zus, zdrowotna] = await wBazie();
+    expect(await zaplac('klient-a1', A1, zus.id)).toEqual({ ok: true });
+    // Poprawka, której biuro przed odejściem nie wysłało.
+    await zatwierdz(kwoty(777, 888));
+    const przed = await wBazie();
+    try {
+      expect((await koniec()).error).toBeNull();
+      const wyslane = {
+        miesiac: MIESIAC, zatwierdzonoO: zus.zatwierdzono_o,
+        pozycje: [
+          { id: zus.id, kwotaGr: 100, termin: '2026-12-21', zaplaconoO: przed.find((k) => k.id === zus.id)!.zaplacono_o, poprzednia: null },
+          { id: zdrowotna.id, kwotaGr: 50, termin: '2026-12-21', zaplaconoO: null, poprzednia: null },
+        ],
+      };
+      expect(wyslane.pozycje[0].zaplaconoO).not.toBeNull();
+      for (const zapytanie of ['', `?miesiac=${MIESIAC}`]) {
+        expect(await (await trasa('klient-a1', A1, zapytanie)).odczyt()).toMatchObject({ biuro: null, wyslane });
+      }
+      expect(await (await trasa('klient-a1', A1, '?miesiac=2026-10')).odczyt()).toEqual({ biuro: null });
+      // Inna firma: ani swoją sesją, ani z cudzą firmą w nagłówku.
+      for (const org of [B1, A1]) expect(JSON.stringify(await (await trasa('klient-b1', org)).odczyt())).not.toContain('kwotaGr');
+
+      const klient = await trasa('klient-a1', A1);
+      expect([await klient.zaplata(zdrowotna.id, true), await klient.zaplata(zus.id, false)]).toEqual([404, 404]);
+      expect((await wBazie()).map((k) => [k.id, k.zaplacono_o])).toEqual(przed.map((k) => [k.id, k.zaplacono_o]));
+    } finally {
+      await admin.from('biura').delete().eq('id', BIURO_A);
       await zalozBiuroA();
     }
   });

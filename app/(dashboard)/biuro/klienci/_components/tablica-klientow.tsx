@@ -38,7 +38,13 @@ interface Zapisane {
  * działają w przeglądarce, a adres tylko je pamięta: `replaceState` nie woła
  * serwera, a powrót z klienta oddaje ten sam widok. `trwa` rozstrzyga serwer.
  */
-export function TablicaKlientow({ wiersze, miesiac, trwa }: { wiersze: Wiersze; miesiac: string; trwa: boolean }) {
+export function TablicaKlientow({ wiersze, uKlientow, miesiac, trwa }: {
+  wiersze: Wiersze;
+  /** Zdanie o kwotach, które ma klient, według firmy; `null`: nie udało się ich odczytać. */
+  uKlientow: Readonly<Record<string, string>> | null;
+  miesiac: string;
+  trwa: boolean;
+}) {
   const pathname = usePathname();
   const parametry = useSearchParams();
   const pole = useRef<HTMLInputElement>(null);
@@ -105,6 +111,8 @@ export function TablicaKlientow({ wiersze, miesiac, trwa }: { wiersze: Wiersze; 
     href: `/biuro/klient/${w.tenant_id}?${PARAMETR_MIESIACA}=${miesiac}`,
     etapy: etapy(w),
     braki: czegoBrakuje(w, trwa),
+    // Po wysłaniu w tej karcie zdanie z serwera mówi jeszcze o poprzednich kwotach.
+    uKlienta: wyslane.includes(w.tenant_id) ? undefined : uKlientow?.[w.tenant_id],
     bezPowiadomienia: bezPowiadomienia.miesiac === miesiac && bezPowiadomienia.firmy.includes(w.tenant_id),
     przycisk:
       // Działalność bez KSeF też: papierowe dokumenty to jedyna droga, żeby była gotowa.
@@ -149,6 +157,10 @@ export function TablicaKlientow({ wiersze, miesiac, trwa }: { wiersze: Wiersze; 
         ) : null}
       </div>
 
+      {uKlientow === null && wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? (
+        <p className="text-sm">Nie udało się sprawdzić, jakie kwoty mają klienci i czy je zapłacili. Odśwież stronę za chwilę.</p>
+      ) : null}
+
       {pozycje.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
@@ -176,6 +188,7 @@ interface Pozycja {
   href: string;
   etapy: EtapyFirmy;
   braki: string;
+  uKlienta: string | undefined;
   /** Kwoty poszły, ale zapis powiadomienia się nie udał. */
   bezPowiadomienia: boolean;
   przycisk: ReactNode;
@@ -188,6 +201,10 @@ function OpisFirmy({ w }: { w: BiuroStanMiesiacaRow }) {
       <span className="whitespace-nowrap">NIP {w.nip}</span> · {NAZWY_RODZAJU[w.rodzaj]}
     </p>
   );
+}
+
+function UKlienta({ zdanie }: { zdanie: string | undefined }) {
+  return zdanie ? <span data-u-klienta className="text-muted-foreground block">{zdanie}</span> : null;
 }
 
 function BezPowiadomienia() {
@@ -220,7 +237,7 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {pozycje.map(({ w, href, etapy: stany, braki, bezPowiadomienia, przycisk }) => (
+          {pozycje.map(({ w, href, etapy: stany, braki, uKlienta, bezPowiadomienia, przycisk }) => (
             <TableRow key={w.tenant_id} className="h-14 cursor-pointer" onClick={(e) => otworz(e, href)}>
               <TableCell className="min-w-52 whitespace-normal">
                 <Link href={href} prefetch={false} className="font-medium [overflow-wrap:anywhere] hover:underline">
@@ -235,10 +252,13 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
               <TableCell className="whitespace-normal">
                 {/* Przycisk stoi obok zdania, a w wąskiej tabeli przechodzi pod nie. */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span data-braki className="min-w-40 flex-1">
-                    {braki}
-                    {bezPowiadomienia ? <BezPowiadomienia /> : null}
-                  </span>
+                  <div className="min-w-40 flex-1">
+                    <span data-braki>
+                      {braki}
+                      {bezPowiadomienia ? <BezPowiadomienia /> : null}
+                    </span>
+                    <UKlienta zdanie={uKlienta} />
+                  </div>
                   {przycisk}
                 </div>
               </TableCell>
@@ -253,7 +273,7 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
 function Karty({ pozycje }: { pozycje: readonly Pozycja[] }) {
   return (
     <ul aria-label="Klienci" className="flex flex-col gap-3 lg:hidden">
-      {pozycje.map(({ w, href, etapy: stany, braki, bezPowiadomienia, przycisk }) => (
+      {pozycje.map(({ w, href, etapy: stany, braki, uKlienta, bezPowiadomienia, przycisk }) => (
         <li key={w.tenant_id} className="bg-card relative flex flex-col gap-3 border p-4 text-sm">
           <div className="min-w-0">
             <Link href={href} prefetch={false} className="font-medium break-words after:absolute after:inset-0">
@@ -262,6 +282,7 @@ function Karty({ pozycje }: { pozycje: readonly Pozycja[] }) {
             <OpisFirmy w={w} />
           </div>
           <p data-braki>{braki}</p>
+          <UKlienta zdanie={uKlienta} />
           {bezPowiadomienia ? <BezPowiadomienia /> : null}
           <ul aria-label="Etapy" className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
             {ETAPY.map(({ etap, nazwa }) => {
