@@ -18,7 +18,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
-import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
+import { czyReprezentacja, kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { attachKsefNumbers, type ExportExpense } from '@/lib/exports/data-fetcher';
 import { assertKsefExpensesReadyForPln, KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { zdublowanyDokument, type ZdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
@@ -44,8 +44,8 @@ export type WynikKpir =
 
 const KOLUMNY_KOSZTU =
   'id, source, ksef_invoice_id, issue_date, document_number, document_type, seller_name, seller_nip, seller_address, ' +
-  'net_amount, vat_amount, gross_amount, vat_deductible_amount, kpir_column, category_label, ' +
-  'categorization_method, categorization_confidence, is_reviewed, ocr_extracted_data';
+  'net_amount, vat_amount, gross_amount, vat_deductible_amount, kpir_column, category_label, categorization_method, ' +
+  'is_reviewed, ocr_extracted_data';
 
 interface WierszKosztu {
   id: string;
@@ -64,7 +64,6 @@ interface WierszKosztu {
   kpir_column: string | null;
   category_label: string | null;
   categorization_method: string | null;
-  categorization_confidence: number | string | null;
   is_reviewed: boolean;
   ocr_extracted_data: Json;
 }
@@ -247,15 +246,5 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
     spisy,
     pytania: faktury.pytania,
   };
-}
-
-/**
- * Kategoria „Reprezentacja” (także nadana przez Skrzynkę albo OCR, np. dla
- * restauracji): wydatki na reprezentację, w tym usługi gastronomiczne, nie są
- * kosztem uzyskania przychodu (art. 23 ust. 1 pkt 23 ustawy o PIT), więc nie
- * wchodzą do KPiR ani JPK_PKPIR (F11-C2). Koszt zostaje w Kosztach.
- */
-function czyReprezentacja(kategoria: string | null): boolean {
-  return /^\s*reprezentacj/i.test(kategoria ?? '');
 }
 

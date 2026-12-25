@@ -12,7 +12,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
+import { czyKorekta, type RodzajDokumentu } from '@/lib/biuro/korygowane-faktury';
+import { czyReprezentacja, kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { isAutoCategorized } from '@/lib/categorization/methods';
 import { DECYZJE, powodSrodkaTrwalego, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
@@ -33,7 +34,7 @@ const OD_DNIA = '2027-01-01';
 const KOLUMNY_BEZ_RZECZY = new Set(['col_10', 'col_12']);
 /** Kategorie, które rzeczą nie są (nazwy z formularza kosztu i `lib/categorization/heuristics.ts`). Inna nazwa albo jej brak czeka. */
 const KATEGORIE_BEZ_RZECZY = new Set([
-  'paliwo', 'media', 'energia', 'telekomunikacja', 'marketing', 'podróże służbowe', 'reprezentacja',
+  'paliwo', 'media', 'energia', 'telekomunikacja', 'marketing', 'podróże służbowe',
   'usługi obce', 'usługi finansowe', 'czynsz', 'wynagrodzenia',
 ]);
 
@@ -49,9 +50,6 @@ export interface KosztDoProgu {
   kpir_column: string | null;
   category_label: string | null;
   categorization_method: string | null;
-  categorization_confidence: Kwota;
-  is_reviewed: boolean;
-  source: string;
   ksef_invoice_id: string | null;
   seller_nip: string | null;
   seller_name: string | null;
@@ -85,25 +83,20 @@ function ponadProg(k: KosztDoProgu): boolean {
   return pozycjeGr.some((gr) => BigInt(caloscGr) * BigInt(gr!) > BigInt(PROG_GR) * BigInt(razem));
 }
 
-/** Od tej pewności fakturę ze Skrzynki oznacza jako opisaną program, a nie człowiek (`auto-categorize-inbox`). */
-const PEWNOSC_BEZ_CZLOWIEKA = 0.9;
-
 /**
- * Czy kategorię i kolumnę wybrał albo potwierdził człowiek: wpis klienta, reguła firmy z jej poprawki (`learned`)
- * albo koszt od automatu, który ktoś opisał. Automat bierze kategorię ze słów na fakturze, więc panele fotowoltaiczne
- * bywają „Energią”, centrala „Telekomunikacją”, a sprzęt towarem: taka kategoria z pytania nie zwalnia.
+ * Koszt, który rzeczą nie jest, nie czeka, ale tylko gdy powiedział to człowiek. Automat bierze kategorię ze słów na
+ * fakturze, więc panele fotowoltaiczne bywają „Energią”, a sprzęt towarem. „Zgadza się” i opisanie kosztu bez zmiany
+ * kategorii sprawy nie zamykają (kryterium Z-106), więc `is_reviewed` się nie liczy. Reguła firmy (`learned`) jest po
+ * sprzedawcy, a nie po rzeczy, więc zwalnia tylko towary (kolumna 10, np. hurtownia) i wynagrodzenia (kolumna 12).
+ * Reprezentacji KPiR nie bierze w ogóle, więc o nią nie pytamy.
+ * Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
  */
-function kategoriaOdCzlowieka(k: KosztDoProgu): boolean {
-  if (!isAutoCategorized(k.categorization_method)) return true;
-  return k.is_reviewed && !(k.source === 'ksef_inbox' && Number(k.categorization_confidence ?? 1) > PEWNOSC_BEZ_CZLOWIEKA);
-}
-
-/** Zakup samochodu z odczytu zdjęcia czeka mimo kategorii: słowo „diesel” na fakturze za samochód daje „Paliwo”. */
 function czyRzecz(k: KosztDoProgu): boolean {
-  if (!kategoriaOdCzlowieka(k)) return true;
+  if (czyReprezentacja(k.category_label)) return false;
+  if (isAutoCategorized(k.categorization_method)) return true;
   if (KOLUMNY_BEZ_RZECZY.has(k.kpir_column ?? '')) return false;
   const samochod = (k.ocr_extracted_data as { vehicle_purchase?: unknown } | null)?.vehicle_purchase === true;
-  return samochod || !KATEGORIE_BEZ_RZECZY.has((k.category_label ?? '').trim().toLowerCase());
+  return samochod || k.categorization_method === 'learned' || !KATEGORIE_BEZ_RZECZY.has((k.category_label ?? '').trim().toLowerCase());
 }
 
 /** Forma opodatkowania to dane modułu księgowości, więc bez włączonego modułu jej nie znamy (NZ-WYL-01). */
@@ -117,11 +110,12 @@ interface WierszDecyzji {
   expense_id: string;
   srodek_trwaly: Decyzja;
   srodek_trwaly_brutto: Kwota;
+  srodek_trwaly_o: string | null;
 }
 
 const KOLUMNY_ZAKUPU =
   'id, issue_date, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, ' +
-  'categorization_confidence, is_reviewed, is_deductible, source, ksef_invoice_id, seller_nip, seller_name, ocr_extracted_data';
+  'is_deductible, ksef_invoice_id, seller_nip, seller_name, ocr_extracted_data';
 
 /** Zakupy firmy powyżej progu bez względu na okres: korekta bywa w innym miesiącu albo roku niż zakup. */
 async function drogieZakupyFirmy(client: SupabaseClient, tenantId: string): Promise<(KosztDoProgu & { is_deductible: boolean })[]> {
@@ -139,14 +133,18 @@ function sprzedawca(k: KosztDoProgu): string[] {
   return [...(nip.length === 10 ? [`nip:${nip}`] : []), ...(nazwa ? [`nazwa:${nazwa}`] : [])];
 }
 
-/** Które z faktur KSeF to korekty. Skrzynka zapisuje rodzaj tylko w metadanych („Kor”, „VatCorrective”), a `invoice_type` ma zawsze VAT. */
+/** Które z faktur KSeF to korekty (`invoice_type` ze Skrzynki to zawsze VAT, rodzaj jest w metadanych i w pliku). */
 async function korektyKsef(client: SupabaseClient, tenantId: string, ids: readonly string[]): Promise<ReadonlySet<string>> {
-  const wiersze = await readAllByIdInList<{ id: string; invoice_type: string | null; metadata_type: string | null }>('rodzaj faktur zakupu z KSeF', ids, (paczka, afterId, limit) => {
-    let q = client.from('invoices').select('id, invoice_type, metadata_type:fa3_data->>invoiceType').eq('tenant_id', tenantId).in('id', paczka);
+  const wiersze = await readAllByIdInList<RodzajDokumentu & { id: string }>('rodzaj faktur zakupu z KSeF', ids, (paczka, afterId, limit) => {
+    let q = client
+      .from('invoices')
+      .select('id, invoice_kind, invoice_type, file_type:fa3_data->inboxContent->>invoiceTypeCode, metadata_type:fa3_data->>invoiceType')
+      .eq('tenant_id', tenantId)
+      .in('id', paczka);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
-  return new Set(wiersze.filter((w) => /^kor/i.test(w.invoice_type ?? '') || /kor|corr/i.test(w.metadata_type ?? '')).map((w) => w.id));
+  return new Set(wiersze.filter(czyKorekta).map((w) => w.id));
 }
 
 /**
@@ -156,7 +154,8 @@ async function korektyKsef(client: SupabaseClient, tenantId: string, ids: readon
  * zmianie koszt czeka od nowa. „Środek trwały” zostaje do zmiany decyzji.
  *
  * Korekta ceny jest osobnym kosztem, więc ma osobną decyzję. Czeka, gdy jest ujemna albo KSeF mówi, że to korekta,
- * a od tego sprzedawcy jest wcześniejszy zakup, który czeka albo jest środkiem trwałym. Której faktury dotyczy,
+ * a od tego sprzedawcy jest wcześniejszy zakup, który czeka albo jest środkiem trwałym. Późniejsza, inna decyzja przy
+ * takim zakupie unieważnia decyzję przy korekcie, żeby jedna część ceny nie została w kosztach bez drugiej. Której faktury dotyczy,
  * program nie zgaduje: przy innej odpowiedzią jest „zwykły koszt”. Korekty podnoszącej cenę spoza KSeF (zdjęcie, wpis ręczny)
  * nie odróżnia od zwykłej faktury, bo koszt nie ma takiego rodzaju dokumentu.
  */
@@ -171,7 +170,7 @@ export async function srodkiTrwale(
   if (nowe.length === 0) return new Map();
   const zapisane = await readAllById<WierszDecyzji>('decyzje o środkach trwałych', (afterId, limit) => {
     // Nazwa tabeli bez typu: typy bazy przychodzą z produkcji po wgraniu 00268.
-    let q = client.from('pojazdy_z_ue' as string).select('id, expense_id, srodek_trwaly, srodek_trwaly_brutto').eq('tenant_id', tenantId).in('srodek_trwaly', DECYZJE);
+    let q = client.from('pojazdy_z_ue' as string).select('id, expense_id, srodek_trwaly, srodek_trwaly_brutto, srodek_trwaly_o').eq('tenant_id', tenantId).in('srodek_trwaly', DECYZJE);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
@@ -183,11 +182,22 @@ export async function srodkiTrwale(
   if (drogie.length === 0 && zakupy.length === 0) return new Map();
 
   const profil = wersje ?? (await wersjeFirmy(client, tenantId));
+  const wczesniejszeTegoSprzedawcy = (k: KosztDoProgu) => {
+    const tenSam = new Set(sprzedawca(k));
+    return zakupy.filter((z) => z.id !== k.id && z.issue_date <= k.issue_date && sprzedawca(z).some((s) => tenSam.has(s)));
+  };
+  // Czasy z bazy mają jeden format i strefę, więc porównuje się je jak napisy.
+  const nieaktualna = (k: KosztDoProgu, d: WierszDecyzji) =>
+    korektaCeny(k) &&
+    wczesniejszeTegoSprzedawcy(k).some((z) => {
+      const przyZakupie = decyzje.get(z.id);
+      return przyZakupie !== undefined && przyZakupie.srodek_trwaly !== d.srodek_trwaly && (przyZakupie.srodek_trwaly_o ?? '') > (d.srodek_trwaly_o ?? '');
+    });
   const zKpir = (k: KosztDoProgu) => ['skala', 'liniowy'].includes(wersjaNa(profil, k.issue_date)?.forma ?? '');
   const stan = (k: KosztDoProgu): StanZakupu | null => {
     if (!zKpir(k)) return null;
     const d = decyzje.get(k.id);
-    if (d && (d.srodek_trwaly === 'srodek_trwaly' || groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount))) return d.srodek_trwaly;
+    if (d && !nieaktualna(k, d) && (d.srodek_trwaly === 'srodek_trwaly' || groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount))) return d.srodek_trwaly;
     return czyRzecz(k) && ponadProg(k) ? 'czeka' : null;
   };
   const wynik = new Map<string, StanZakupu>();
@@ -196,12 +206,9 @@ export async function srodkiTrwale(
     if (s) wynik.set(k.id, s);
   }
 
-  const wstrzymane = zakupy.filter((k) => ['czeka', 'srodek_trwaly'].includes(stan(k) ?? ''));
-  const podejrzane = mozeKorekta.filter((k) => {
-    if (wynik.has(k.id) || !zKpir(k)) return false;
-    const tenSam = new Set(sprzedawca(k));
-    return wstrzymane.some((z) => z.id !== k.id && z.issue_date <= k.issue_date && sprzedawca(z).some((s) => tenSam.has(s)));
-  });
+  const podejrzane = mozeKorekta.filter(
+    (k) => !wynik.has(k.id) && zKpir(k) && wczesniejszeTegoSprzedawcy(k).some((z) => ['czeka', 'srodek_trwaly'].includes(stan(z) ?? '')),
+  );
   const doSprawdzenia = podejrzane.flatMap((k) => (!ujemny(k) && k.ksef_invoice_id ? [k.ksef_invoice_id] : []));
   const korekty = doSprawdzenia.length === 0 ? new Set<string>() : await korektyKsef(client, tenantId, doSprawdzenia);
   for (const k of podejrzane) if (ujemny(k) || korekty.has(k.ksef_invoice_id ?? '')) wynik.set(k.id, 'czeka');

@@ -192,12 +192,25 @@ describe('kategoria nadana przez automat', () => {
   });
 
   it.each([
-    ['klient potwierdził opis kosztu', automat('Energia', { is_reviewed: true })],
-    ['klient potwierdził fakturę ze Skrzynki', automat('Energia', { source: 'ksef_inbox', ksef_invoice_id: 'f1', is_reviewed: true })],
-    ['klient zmienił kategorię', automat('Usługi obce', { categorization_method: 'manual', is_reviewed: true })],
-    ['reguła firmy z jej wcześniejszej poprawki', automat('Usługi obce', { categorization_method: 'learned', categorization_confidence: 0.98 })],
+    ['„Zgadza się” i opisanie bez zmiany kategorii', automat('Energia', { is_reviewed: true })],
+    ['to samo przy fakturze ze Skrzynki', automat('Energia', { source: 'ksef_inbox', ksef_invoice_id: 'f1', is_reviewed: true })],
+    ['reguła firmy po sprzedawcy: tym razem sprzedał rzecz', automat('Usługi obce', { categorization_method: 'learned', categorization_confidence: 0.98 })],
+  ])('%s: dalej czeka', async (_opis, k) => {
+    expect(await czeka(k)).toBe(true);
+  });
+
+  it.each([
+    ['klient sam zmienił kategorię', automat('Usługi obce', { categorization_method: 'manual', is_reviewed: true })],
+    ['reguła firmy: hurtownia towarów (kolumna 10)', automat('Zakup towarów', { categorization_method: 'learned', categorization_confidence: 0.98, kpir_column: 'col_10' })],
   ])('%s: nie czeka', async (_opis, k) => {
     expect(await czeka(k)).toBe(false);
+  });
+
+  it('reprezentacji nie ma w KPiR przy żadnej decyzji, więc nie czeka i nie ma karty', async () => {
+    tabele.expenses = [automat('Reprezentacja')];
+    tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'skala' }];
+    expect(await kpir()).toEqual({ koszty: [], braki: [] });
+    expect(await czytajDecyzjePrzyKoszcie(klient(), FIRMA, tabele.expenses[0] as never)).toBeNull();
   });
 });
 
@@ -242,6 +255,21 @@ describe('korekta ceny zakupu powyżej 10 000 zł', () => {
     }
     tabele.expenses = [serwer, korekta(500, zKsef('Vat'))];
     expect(await dokumenty()).toEqual({ koszty: ['KOR/1'], braki: [] });
+  });
+
+  it('zmiana decyzji przy zakupie unieważnia starszą, sprzeczną decyzję przy korekcie', async () => {
+    tabele.expenses = [serwer, korekta(-1_000)];
+    const przyZakupie = (d: string, o: string) => ({ ...decyzja(d), srodek_trwaly_o: o });
+    const przyKorekcie = (d: string) => ({ ...decyzja(d, -1_230), id: 's2', expense_id: 'korekta', srodek_trwaly_o: '2027-04-02T10:00:00+00:00' });
+    const [przed, po] = ['2027-04-01T10:00:00+00:00', '2027-04-03T10:00:00.5+00:00'];
+    tabele.pojazdy_z_ue = [przyZakupie('zwykly_koszt', po), przyKorekcie('srodek_trwaly')];
+    expect(await dokumenty()).toEqual({ koszty: ['FV/serwer', 'KOR/1'], braki: [] });
+    tabele.pojazdy_z_ue = [przyZakupie('srodek_trwaly', po), przyKorekcie('zwykly_koszt')];
+    expect(await dokumenty()).toEqual({ koszty: [], braki: ['KOR/1'] });
+    tabele.pojazdy_z_ue = [przyZakupie('srodek_trwaly', przed), przyKorekcie('zwykly_koszt')];
+    expect(await dokumenty()).toEqual({ koszty: ['KOR/1'], braki: [] });
+    tabele.pojazdy_z_ue = [przyZakupie('srodek_trwaly', po), przyKorekcie('srodek_trwaly')];
+    expect(await dokumenty()).toEqual({ koszty: [], braki: [] });
   });
 
   it('zakup z innego roku niż korekta też się liczy, a karta jest przy samej korekcie', async () => {
