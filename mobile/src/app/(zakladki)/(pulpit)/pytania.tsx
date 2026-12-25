@@ -12,6 +12,7 @@ import { StanBledu } from '@/komponenty/stan-danych';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletKwoty } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
+import { ZnakBiura } from '@/komponenty/znak-biura';
 import type { PytanieOdBiura } from '@/lib/api/kontrakt-pytania';
 import { dataPelna, kwota } from '@/lib/format';
 import {
@@ -31,6 +32,7 @@ import {
   type PrzyciskPytania,
   type SkutekOdpowiedzi,
 } from '@/lib/pytania';
+import { useBiuro } from '@/stan/biuro';
 import { useStanFaktur } from '@/stan/faktury';
 import { usePytania, type Pytania } from '@/stan/pytania';
 import { useSwiezyPoPowrocie } from '@/stan/swiezy';
@@ -49,6 +51,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const router = useRouter();
   const nawigacja = useNavigation();
   const { dane: konto, koszty, odswiezWydatki } = useStanFaktur();
+  const biuro = useBiuro();
   const [wyslij] = useState(() => utworzWysylanie());
   const [zapamietany, setPrzebieg] = useState(POCZATEK);
   const [wysylana, setWysylana] = useState<{ p: PytanieOdBiura; odpowiedz: string }>();
@@ -145,7 +148,18 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const p = wysylana?.p.id === przebieg.biezace ? wysylana?.p : lista.find((x) => x.id === przebieg.biezace);
   return (
     // Klucz pytania: następne zaczyna się od góry, także po przewinięciu długiej listy sprzedawców.
-    <EkranOdczytu key={przebieg.biezace ?? ''} odczyt={pytania} tytulBledu="Nie udało się wczytać pytań" szkielet="Wczytujemy pytania od biura">
+    <EkranOdczytu
+      key={przebieg.biezace ?? ''}
+      odczyt={pytania}
+      tytulBledu="Nie udało się wczytać pytań"
+      szkielet="Wczytujemy pytania od biura"
+      nadTrescia={
+        biuro.znak ? (
+          <View style={styles.biuro}>
+            <ZnakBiura znak={biuro.znak} />
+          </View>
+        ) : null
+      }>
       {({ mozeOdpowiadac }) => {
         const zdanie = klopot ? zdanieKlopotu(klopot, p ?? null) : undefined;
         if (!p && zdanie && klopot?.rodzaj === 'nieudana') {
@@ -271,6 +285,7 @@ function Przycisk({ p, trwa, onPress }: { p: PrzyciskPytania; trwa: boolean; onP
 }
 
 const styles = StyleSheet.create({
+  biuro: { marginHorizontal: MARGINES, marginTop: ODSTEP.s },
   tresc: { gap: ODSTEP.m },
   czego: { gap: ODSTEP.xxs },
   przyciski: { marginHorizontal: MARGINES, marginTop: ODSTEP.l, gap: ODSTEP.s },

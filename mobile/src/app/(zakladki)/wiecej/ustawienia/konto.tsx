@@ -9,6 +9,7 @@ import { potwierdz } from '@/komponenty/potwierdz';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { SzkieletListy } from '@/komponenty/szkielet';
 import { StanPusty } from '@/komponenty/stan-pusty';
+import { Tekst } from '@/komponenty/tekst';
 import type { AnulowanieUsunieciaOdpowiedz, UsuniecieKontaOdpowiedz, UsuniecieZaplanowaneOdpowiedz } from '@/lib/api/kontrakt';
 import { dzienWarszawa } from '@/lib/dane/mapowanie';
 import { dataPelna } from '@/lib/format';
@@ -143,12 +144,46 @@ function EkranKontaZBazy({ konto }: { konto: KontoFirmy }) {
           </View>
         </>
       ) : (
-        <Sekcja naglowek="Trwałe usunięcie konta" stopka={blad ?? 'Masz 14 dni na rezygnację. Faktury przechowujemy tyle, ile wymaga prawo podatkowe.'}>
-          {potwierdzenie}
-          {zHaslem || swiezeTeraz ? <Wiersz tytul={trwa ? 'Wysyłamy żądanie…' : 'Usuń moje konto'} niszczacy onPress={trwa ? undefined : () => void usun()} /> : null}
-        </Sekcja>
+        <>
+          <BiuroPoKoncie biura={stan.biura} onSprawdz={() => setOdswiezenie((n) => n + 1)} />
+          <Sekcja naglowek="Trwałe usunięcie konta" stopka={blad ?? 'Masz 14 dni na rezygnację. Faktury przechowujemy tyle, ile wymaga prawo podatkowe.'}>
+            {potwierdzenie}
+            {zHaslem || swiezeTeraz ? <Wiersz tytul={trwa ? 'Wysyłamy żądanie…' : 'Usuń moje konto'} niszczacy onPress={trwa ? undefined : () => void usun()} /> : null}
+          </Sekcja>
+        </>
       )}
     </EkranListy>
+  );
+}
+
+/**
+ * Co usunięcie konta zrobi z biurem rachunkowym, w którym ta osoba pracuje (Z-047): zdania z serwera, te same
+ * co na stronie. Nieudane sprawdzenie widać, ale usunięcia nie blokuje. Bez biura nie rysuje nic.
+ */
+function BiuroPoKoncie({ biura, onSprawdz }: { biura: UsuniecieKontaOdpowiedz['biura'] | undefined; onSprawdz: () => void }) {
+  if (!biura) {
+    return (
+      <Sekcja naglowek="Biuro rachunkowe">
+        <View style={styles.nieudane}>
+          <Tekst styl="body">
+            Nie udało się sprawdzić, czy usunięcie konta zmieni coś w Twoim biurze rachunkowym. Jeśli w nim pracujesz, sprawdź ponownie przed potwierdzeniem.
+          </Tekst>
+        </View>
+        <Wiersz tytul="Sprawdź ponownie" akcja onPress={onSprawdz} />
+      </Sekcja>
+    );
+  }
+  if (biura.length === 0) return null;
+  return (
+    <Sekcja naglowek="Biuro rachunkowe" swobodna>
+      <View style={styles.zdania}>
+        {biura.map((b) => (
+          <Tekst key={b.zdanie} styl="body">
+            {b.zdanie}
+          </Tekst>
+        ))}
+      </View>
+    </Sekcja>
   );
 }
 
@@ -213,5 +248,7 @@ function EkranKonta() {
 }
 
 const styles = StyleSheet.create({
+  zdania: { gap: ODSTEP.s },
+  nieudane: { paddingHorizontal: MARGINES, paddingTop: ODSTEP.s },
   akcja: { marginHorizontal: MARGINES, marginTop: ODSTEP.l },
 });

@@ -281,7 +281,7 @@ describe('stanTerminow: pozycje bez kwot, każda z własnym powodem', () => {
   it('o biuro ekran pyta także przy samych pozycjach bez kwot; nieudane pytanie to błąd', () => {
     const ten = gotowe([ryczalt, zus]);
     expect(brakTerminow(ten.dane)).toBe(ryczalt.brak);
-    expect(plik('komponenty/pulpit-konta.tsx')).toContain("useOdczyt<BiuroOdpowiedz>(brakTerminow(ten?.dane) === null ? null : 'biuro')");
+    expect(plik('komponenty/pulpit-konta.tsx')).toMatch(/const biuro = useBiuro\(\);[\s\S]*stanTerminow\(ten, biuro\.odczyt\)/);
     expect(stanTerminow(ten, null)).toEqual({ terminy: [] });
     expect(stanTerminow(ten, { blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: 'Brak internetu.' });
   });
