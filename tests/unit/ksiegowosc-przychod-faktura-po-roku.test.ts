@@ -27,6 +27,7 @@ const porownaj = (op: string, v: unknown, wartosc: string): boolean => {
   if (op === 'gte') return s >= wartosc;
   if (op === 'lt') return s < wartosc;
   if (op === 'eq') return s === wartosc;
+  if (op === 'ilike') return s.toLowerCase() === wartosc.toLowerCase();
   throw new Error(`atrapa: nieznany operator ${op}`);
 };
 
