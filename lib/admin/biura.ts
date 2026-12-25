@@ -17,10 +17,10 @@ import type { BiuroPracownikRow, BiuroRow } from '@/lib/biuro/db-types';
 import { readAllById, type KeysetPage } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 
-type KlientAdmina = ReturnType<typeof createAdminClient>;
+export type KlientAdmina = ReturnType<typeof createAdminClient>;
 export type RolaWBiurze = BiuroPracownikRow['rola'];
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ─── Odczyty ────────────────────────────────────────────────────
 
@@ -141,21 +141,39 @@ const ODMOWY = {
   ostatniWlasciciel: 'To ostatni właściciel biura. Najpierw nadaj tę rolę innej osobie.',
   zapis: 'Nie udało się zapisać zmiany. Odśwież stronę i spróbuj ponownie.',
   bezWlasciciela: 'Biuro zostało bez właściciela, bo zapis się przerwał. Otwórz je z listy i od razu dodaj właściciela.',
+  // Firmy klientów biura (Z-058, `biuro-firmy.ts`).
+  odczyt: 'Nie udało się odczytać danych. Spróbuj ponownie.',
+  nip: 'Wpisz NIP firmy: 10 cyfr.',
+  brakFirmy: 'Nie ma firmy o tym NIP. Klient musi najpierw założyć ją w FaktWay.',
+  firmaZniknela: 'Nie ma już tej firmy. Wyszukaj ją jeszcze raz po NIP.',
+  firmaUsunieta: 'Ta firma jest usunięta, więc nie można jej podpiąć ani zmienić.',
+  rodzaj: 'Wybierz rodzaj firmy: działalność albo spółka.',
+  inneBiuro: 'Ta firma ma już inne biuro. Najpierw odepnij ją na stronie tamtego biura.',
+  juzPodpieta: 'Ta firma jest już w tym biurze. Żeby zmienić jej rodzaj, odepnij ją i podepnij ponownie.',
+  niepodpieta: 'Tej firmy nie ma już w tym biurze. Odśwież stronę.',
+  modulSpolki: 'Składek spółki nie liczymy, więc nie ma ona przełącznika modułu.',
+  brama: 'Najpierw zaznacz, że brama z sekcji 11 planu księgowości jest spełniona dla tej firmy.',
+  modulBezZmiany: 'Moduł składek ma już ten stan. Odśwież stronę.',
+  modulBlad: 'Nie udało się zmienić modułu składek, został bez zmian. Odśwież stronę i spróbuj ponownie.',
+  modulNieznany: 'Nie wiemy, czy zmiana modułu składek się zapisała. Odśwież stronę i sprawdź jego stan na liście.',
   niesprawdzone: 'Zmiana się zapisała, ale nie udało się sprawdzić, czy biuro ma właściciela. Otwórz stronę biura i sprawdź.',
 } as const;
 
 /** `slad` jest też przy odmowie, po której w bazie jednak coś zostało. */
 export interface Slad {
   biuroId: string;
+  /** Tylko zmiana dotycząca firmy klienta: wpis trafia wtedy do jej dziennika. */
+  firmaId?: string;
   dane: Record<string, string | boolean>;
 }
 export type WynikZapisu = { ok: true; slad: Slad } | { ok: false; error: string; slad?: Slad };
 
-const odmowa = (powod: keyof typeof ODMOWY): { ok: false; error: string } => ({ ok: false, error: ODMOWY[powod] });
+export type Odmowa = { ok: false; error: string };
+export const odmowa = (powod: keyof typeof ODMOWY): Odmowa => ({ ok: false, error: ODMOWY[powod] });
 
-function awaria(gdzie: string, error: { code?: string; message: string } | null) {
+export function awaria(gdzie: string, error: { code?: string; message: string } | null, powod: 'zapis' | 'odczyt' = 'zapis') {
   console.error(`[admin/biura] ${gdzie}:`, error?.code, error?.message);
-  return odmowa('zapis');
+  return odmowa(powod);
 }
 
 /** Reguła `biura_nazwa_check` z 00243. `null`: nazwa zła. */
@@ -189,7 +207,7 @@ async function znajdzKonto(klient: KlientAdmina, email: unknown): Promise<Konto>
 }
 
 /** Odmowa, gdy biura nie ma albo jest biurem demo; `null`, gdy wolno pisać. */
-async function przeszkodaZapisu(klient: KlientAdmina, biuroId: string) {
+export async function przeszkodaZapisu(klient: KlientAdmina, biuroId: string) {
   try {
     const biuro = await czytajBiuro(klient, biuroId);
     if (!biuro) return odmowa('brakBiura');
