@@ -20,6 +20,7 @@ import { PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
+import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia } from '@/lib/biuro/zgody-odpowiedzi';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
@@ -94,8 +95,11 @@ export interface FakturaDoObejrzenia {
 
 /** Przyjęta korekta sprzedaży bez `correction_cause` (00222): moduł liczy ją w miesiącu wystawienia (`dzienPrzychodu`). */
 export type KorektaBezPrzyczyny = FakturaDoObejrzenia;
-/** Wystawiona, ale nieprzyjęta w KSeF (czeka, offline, odrzucona) albo po nieudanej wysyłce cofnięta do szkicu (Z-121): moduł jej nie liczy. */
-export type FakturaBezPrzyjecia = FakturaDoObejrzenia & { cofnieta: boolean };
+/**
+ * Wystawiona, ale nieprzyjęta w KSeF (czeka, offline, odrzucona; `szkic: null`): moduł jej nie liczy. Szkic jest tu tylko wtedy,
+ * gdy wrócił z nieudanej wysyłki (`cofniety`) albo jest tak stary, że już tego nie wiadomo (`dawny`, Z-121).
+ */
+export type FakturaBezPrzyjecia = FakturaDoObejrzenia & { szkic: 'cofniety' | 'dawny' | null };
 
 /** Ostatnia zatwierdzona wersja kwot miesiąca. */
 export interface ZatwierdzoneKwoty {
@@ -196,7 +200,7 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
-    czytajSprzedaz(client, tenantId, miesiac, rodzaj),
+    czytajSprzedaz(client, tenantId, miesiac, rodzaj, teraz),
     czesc('pytania', 'Nie udało się odczytać pytań do klienta.', async () => czytajPytania(client, tenantId, miesiac, teraz, await kopie)),
     czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, await kopie)),
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
@@ -215,7 +219,7 @@ export async function czytajMiesiacDoWysylki(tenantId: string, miesiac: string):
   const { client, userId, biuroId, rodzaj } = otwarty;
   const zapis = await czesc('zapis miesiąca', KWOTY_NIEODCZYTANE, () => czytajZapis(client, tenantId, miesiac));
   const [sprzedaz, wyliczenie, kwotyBiura, zatwierdzone] = await Promise.all([
-    czytajSprzedaz(client, tenantId, miesiac, rodzaj),
+    czytajSprzedaz(client, tenantId, miesiac, rodzaj, new Date()),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId, biuroId),
     czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     zapis.ok ? czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, () => czytajZatwierdzone(client, tenantId, miesiac, zapis.dane)) : zapis,
@@ -347,7 +351,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
   return { miesiac: koszty.filter(wMiesiacu), historia: koszty.filter((k) => !wMiesiacu(k)) };
 }
 
-type WierszBezPrzyjecia = WierszDokumentu & Pick<WierszSprzedazy, 'ksef_status' | 'invoice_kind' | 'invoice_type'> & { sale_date: string | null };
+type WierszBezPrzyjecia = WierszDokumentu & Pick<WierszSprzedazy, 'ksef_status' | 'invoice_kind' | 'invoice_type'> & { sale_date: string | null; created_at: string };
 
 interface WierszSprzedazy extends WierszDokumentu {
   ksef_status: string;
@@ -377,10 +381,12 @@ const KOLUMNY_DOKUMENTU = `id, issue_date, net_total, currency, amounts_unknown:
 /** Wystawione, ale nie szkice (00018). */
 const BEZ_PRZYJECIA = ['queued', 'sending', 'offline_queued', 'rejected', 'failed'];
 const SZKIC = 'draft';
+/** Po 12 miesiącach wpis znika z dziennika (`cleanup-audit-logs.ts`); 365 dni to nigdy nie więcej, także w roku przestępnym. */
+const DZIENNIK_PAMIETA_MS = 365 * 86_400_000;
 const STATUSY = ['accepted', ...BEZ_PRZYJECIA];
 
 /** Faktury tego i poprzedniego miesiąca po dacie wystawienia, tylko z bieżącego środowiska KSeF. */
-async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['sprzedaz']> {
+async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj'], teraz: Date): Promise<DaneKlienta['sprzedaz']> {
   const poprzedni = shiftMonth(miesiac, -1);
   const odczyt = await czesc('sprzedaż', 'Nie udało się odczytać faktur sprzedaży.', async () => {
     const srodowisko = requireConfiguredKsefEnvironment();
@@ -402,7 +408,7 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
     });
     const idZaliczek = wiersze.flatMap((w) => w.advance_invoice_ids ?? []);
     const [bezPrzyjecia, zaliczki, waluty] = await Promise.all([
-      rodzaj === 'spolka' ? [] : czytajBezPrzyjecia(client, tenantId, miesiac, srodowisko),
+      rodzaj === 'spolka' ? [] : czytajBezPrzyjecia(client, tenantId, miesiac, srodowisko, teraz),
       fetchSettledAdvancesTotals(client, tenantId, wiersze),
       readAllByIdInList<{ id: string; currency: string | null }>('waluty zaliczek', idZaliczek, (ids, afterId, limit) => {
         let q = client.from('invoices').select('id, currency').eq('tenant_id', tenantId).in('id', ids);
@@ -431,7 +437,7 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
       nieprzyjete: wszystkie.length - faktury.length,
     };
   };
-  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia, (w) => ({ cofnieta: w.ksef_status === SZKIC })) } };
+  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia, ({ szkic }) => ({ szkic })) } };
 }
 
 /**
@@ -439,16 +445,17 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
  * dzień wystawienia. Faktura z grudnia za usługę z listopada jest więc w listopadzie. Granica: korekta z błędu
  * rachunkowego (D35) też stoi w dniu wystawienia, bo nieprzyjętej nie wiążemy tu z fakturą pierwotną.
  *
- * Szkic wchodzi tylko po nieudanej wysyłce: `reset_ksef_send` (00131) czyści pola wysyłki, a ślad zostawia w dzienniku.
- * Dziennik trzyma wpisy 12 miesięcy, więc szkic cofnięty dawniej niż rok temu nie wróci na listę.
+ * Szkic wchodzi po nieudanej wysyłce: `reset_ksef_send` (00131) czyści pola wysyłki, a ślad zostawia w dzienniku.
+ * Grudzień zatwierdza się już w następnym roku, gdy wpisu ze stycznia może nie być. Szkic starszy niż pamięć dziennika
+ * wchodzi więc zawsze: lepiej obejrzeć go raz niż zatwierdzić przychód bez niego.
  */
-async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, miesiac: string, srodowisko: string): Promise<WierszBezPrzyjecia[]> {
+async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, miesiac: string, srodowisko: string, teraz: Date): Promise<(WierszBezPrzyjecia & Pick<FakturaBezPrzyjecia, 'szkic'>)[]> {
   const od = `${miesiac.slice(0, 4)}-01-01`;
   const doDnia = monthRange(miesiac).to;
   const wiersze = await readAllById<WierszBezPrzyjecia>('faktury bez przyjęcia w KSeF', (afterId, limit) => {
     let q = client
       .from('invoices')
-      .select(`${KOLUMNY_DOKUMENTU}, ksef_status, sale_date, invoice_kind, invoice_type`)
+      .select(`${KOLUMNY_DOKUMENTU}, ksef_status, created_at, sale_date, invoice_kind, invoice_type`)
       .eq('tenant_id', tenantId)
       .eq('direction', 'outgoing')
       .in('ksef_status', [...BEZ_PRZYJECIA, SZKIC])
@@ -464,10 +471,17 @@ async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, mies
     return dzien >= od && dzien <= doDnia;
   });
   const cofniete = await czytajCofniete(client, tenantId, wOkresie.filter((w) => w.ksef_status === SZKIC).map((w) => w.id));
-  return wOkresie.filter((w) => w.ksef_status !== SZKIC || cofniete.has(w.id));
+  return wOkresie.flatMap((w): (WierszBezPrzyjecia & Pick<FakturaBezPrzyjecia, 'szkic'>)[] => {
+    if (w.ksef_status !== SZKIC) return [{ ...w, szkic: null }];
+    if (cofniete.has(w.id)) return [{ ...w, szkic: 'cofniety' }];
+    return teraz.getTime() - Date.parse(w.created_at) > DZIENNIK_PAMIETA_MS ? [{ ...w, szkic: 'dawny' }] : [];
+  });
 }
 
-/** Szkice, które były już wysyłane: „Wróć do szkicu” klienta i operatora to ta sama `reset_ksef_send`. Dziennik firmy z nagłówka czyta każdy jej członek (00008), także pracownik biura. */
+/**
+ * Szkice, które były już wysyłane: „Wróć do szkicu” klienta i operatora to ta sama `reset_ksef_send`, a ona cofa tylko fakturę
+ * `failed` albo `rejected`. Dziennik firmy z nagłówka czyta każdy jej członek (00008), także pracownik biura (test na bazie).
+ */
 async function czytajCofniete(client: SupabaseClient, tenantId: string, szkice: string[]): Promise<Set<string>> {
   const wpisy = await readAllByIdInList<{ id: string; entity_id: string }>('faktury cofnięte do szkicu', szkice, (ids, afterId, limit) => {
     let q = client.from('audit_logs').select('id, entity_id').eq('tenant_id', tenantId).eq('entity_type', 'invoice').eq('action', 'invoice.send_reset').in('entity_id', ids);
@@ -512,7 +526,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
   }
 }
 
-type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at'>;
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'executed_at'>;
 type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
@@ -535,7 +549,7 @@ async function czytajKarty(client: SupabaseClient, tenantId: string, status: 'op
   const karty = await readAllById<Karta>(`karty ${status}`, (afterId, limit) => {
     let q = client
       .from('flo_proposals')
-      .select('id, kind, status, expires_at, payload, title, created_at')
+      .select('id, kind, status, expires_at, payload, title, created_at, executed_at')
       .eq('tenant_id', tenantId)
       .eq('status', status)
       .in('kind', [...rodzaje]);
@@ -571,37 +585,15 @@ async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: 
     .map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at }));
 }
 
-interface WpisOdpowiedzi {
-  id: string;
-  entity_id: string;
-  created_at: string;
-  odpowiedz: string | null;
-}
-
-/** Przyjętą odpowiedź niesie najnowszy wpis o wykonaniu przy zamkniętej karcie (Z-020). */
+/** Odpowiedź ze zgody, która zamknęła kartę (Z-109). Karta otwarta i zamknięta drugi raz ma nową zgodę, więc liczy się ostatnia odpowiedź. */
 async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie): Promise<NieWiem[]> {
   const karty = (await czytajKarty(client, tenantId, 'done', RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi))).filter(
     // Koszt usunięty po odpowiedzi: nie ma już czego obejrzeć.
     ({ karta, koszt }) => (koszt !== null || idKosztu(karta) === null) && miesiacPytania(karta, koszt) === miesiac,
   );
-  const wpisy = await readAllByIdInList<WpisOdpowiedzi>('odpowiedzi klienta', karty.map(({ karta }) => karta.id), (ids, afterId, limit) => {
-    let q = client
-      .from('audit_logs')
-      .select('id, entity_id, created_at, odpowiedz:metadata->>odpowiedz')
-      .eq('tenant_id', tenantId)
-      .eq('entity_type', 'flo_proposal')
-      .eq('action', 'flo.proposal.executed')
-      .in('entity_id', ids);
-    if (afterId) q = q.gt('id', afterId);
-    return q.order('id', { ascending: true }).limit(limit).returns<WpisOdpowiedzi[]>();
-  });
-  const najnowszy = new Map<string, WpisOdpowiedzi>();
-  for (const w of wpisy) {
-    const dotad = najnowszy.get(w.entity_id);
-    if (!dotad || Date.parse(w.created_at) > Date.parse(dotad.created_at)) najnowszy.set(w.entity_id, w);
-  }
+  const zgody = await czytajZgody(client, tenantId, karty.map(({ karta }) => karta.id));
   return karty
-    .filter(({ karta }) => najnowszy.get(karta.id)?.odpowiedz === NIE_WIEM.id)
+    .filter(({ karta }) => odpowiedzZeZgody(zgodaZamkniecia(karta, zgody))?.id === NIE_WIEM.id)
     .map(({ karta, koszt }) => ({
       kartaId: karta.id,
       tytul: karta.title,

@@ -40,6 +40,12 @@ const faktura = (n: number, o: Row = {}): Row => ({
 const karta = (n: number, kind: string, payload: Row = {}, o: Row = {}): Row => ({
   id: id(n), tenant_id: T, kind, status: 'open', payload, title: 'Pytanie?', created_at: '2026-12-05T10:00:00Z', expires_at: '2027-01-05T10:00:00Z', ...o,
 });
+/** Chwila odpowiedzi: `executeProposal` zużywa zgodę i zamyka kartę z tym samym czasem. */
+const ODPOWIEDZ = '2026-12-06T10:00:00Z';
+const ODPOWIEDZI = ['inne', 'prywatne', 'nie_wiem'].map((o) => ({ id: o, label: o }));
+const zgoda = (n: number, kartaNr: number, value: string, consumed_at: string | null): Row => ({
+  id: id(n), tenant_id: T, proposal_id: id(kartaNr), user_id: KTO, consumed_at, snapshot: { input: { value }, payload: { odpowiedzi: ODPOWIEDZI } },
+});
 
 function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
   const pamiec = memoryClient({ biuro_klienci: [powiazanie(id(3))], ...tabele }, { maxRows: 1000 });
@@ -171,8 +177,8 @@ describe('koszty i pytania', () => {
     const z = (status: string) => czytaj({
       expenses: [zKsef(10), koszt(11), historia],
       expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status: 'linked' }],
-      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(11) }, { status })],
-      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-12-06T10:00:00Z' }],
+      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(11) }, { status, executed_at: status === 'done' ? ODPOWIEDZ : null })],
+      flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
     expect(tytuly(await z('open'))).toEqual([]);
     expect(tytuly(await z('done'))).toEqual(['Koszt do opisania, klient nie zna odpowiedzi: Hurtownia']);
@@ -180,16 +186,16 @@ describe('koszty i pytania', () => {
 
   it('data z ładunku karty w złej postaci znika, zamiast psuć listę', async () => {
     const d = await czytaj({
-      flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11', data: 'wczoraj' }, { status: 'done' })],
-      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-12-06T10:00:00Z' }],
+      flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11', data: 'wczoraj' }, { status: 'done', executed_at: ODPOWIEDZ })],
+      flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
     expect(d.nieWiem.ok && d.nieWiem.dane[0]!.data).toBeNull();
   });
 
   it('„nie wiem” o usuniętym koszcie nie jest wyjątkiem', async () => {
     const d = await czytaj({
-      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(99) }, { status: 'done', created_at: '2026-11-06T10:00:00Z' })],
-      audit_logs: [{ id: id(40), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: id(20), metadata: { odpowiedz: 'nie_wiem' }, created_at: '2026-11-06T10:00:00Z' }],
+      flo_proposals: [karta(20, 'expense.vehicle', { expenseId: id(99) }, { status: 'done', created_at: '2026-11-06T10:00:00Z', executed_at: ODPOWIEDZ })],
+      flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
     expect(d.nieWiem).toEqual({ ok: true, dane: [] });
   });
@@ -212,14 +218,19 @@ describe('koszty i pytania', () => {
     expect(miesiacPytania(k({ month: '2026-13' }), null)).toBe('2026-12');
   });
 
-  it('„nie wiem” liczy się z najnowszego wpisu przy zamkniętej karcie z tego miesiąca', async () => {
-    const wpis = (n: number, kartaId: string, odpowiedz: string, godzina: number): Row => ({
-      id: id(n), tenant_id: T, entity_type: 'flo_proposal', action: 'flo.proposal.executed', entity_id: kartaId, metadata: { odpowiedz }, created_at: `2026-12-06T${godzina}:00:00Z`,
-    });
-    const przelew = (n: number, month = '2026-11') => karta(n, 'payment.unknown', { month }, { status: 'done' });
+  it('„nie wiem” liczy się ze zgody, która zamknęła kartę z tego miesiąca, bez wpisu w dzienniku', async () => {
+    const wczesniej = '2026-12-06T09:00:00Z';
+    const przelew = (n: number, month = '2026-11') => karta(n, 'payment.unknown', { month }, { status: 'done', executed_at: ODPOWIEDZ });
     const d = await czytaj({
-      flo_proposals: [przelew(20), przelew(21), przelew(22, '2026-10'), przelew(23)],
-      audit_logs: [wpis(40, id(20), 'nie_wiem', 12), wpis(41, id(20), 'inne', 10), wpis(42, id(21), 'nie_wiem', 10), wpis(43, id(21), 'inne', 12), wpis(44, id(22), 'nie_wiem', 10), wpis(45, id(23), 'prywatne', 10)],
+      flo_proposals: [przelew(20), przelew(21), przelew(22, '2026-10'), przelew(23), przelew(24)],
+      flo_approvals: [
+        zgoda(40, 20, 'inne', wczesniej), zgoda(41, 20, 'nie_wiem', ODPOWIEDZ),
+        // Późniejsza inna odpowiedź na to samo pytanie zdejmuje wyjątek.
+        zgoda(42, 21, 'nie_wiem', wczesniej), zgoda(43, 21, 'inne', ODPOWIEDZ),
+        zgoda(44, 22, 'nie_wiem', ODPOWIEDZ), zgoda(45, 23, 'prywatne', ODPOWIEDZ),
+        // Nieużyta zgoda nie zamknęła karty.
+        zgoda(46, 24, 'nie_wiem', null),
+      ],
     });
     expect(d.nieWiem.ok && d.nieWiem.dane.map((n) => n.kartaId)).toEqual([id(20)]);
   });
@@ -288,7 +299,7 @@ describe('sprzedaż, bank, wyliczenie', () => {
   });
 
   it('faktura cofnięta do szkicu zostaje na liście, a szkic, którego nikt nie wysyłał, na nią nie trafia (Z-121)', async () => {
-    const szkic = (n: number, o: Row = {}) => faktura(n, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-10-12', net_total: '15000.00', internal_number: `FV/${n}`, origin: 'app', ...o });
+    const szkic = (n: number, o: Row = {}) => faktura(n, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-10-12', net_total: '15000.00', internal_number: `FV/${n}`, origin: 'app', created_at: '2026-10-12T10:00:00Z', ...o });
     const wpis = (n: number, o: Row = {}): Row => ({ id: id(700 + n), tenant_id: T, action: 'invoice.send_reset', entity_type: 'invoice', entity_id: id(n), ...o });
     const d = await czytaj({
       invoices: [szkic(60), szkic(61), szkic(62), szkic(63, { ksef_status: 'accepted', ksef_environment: 'test' }), szkic(64, { ksef_status: 'rejected' }), szkic(65, { issue_date: '2026-12-01' })],
@@ -300,6 +311,16 @@ describe('sprzedaż, bank, wyliczenie', () => {
       klucz: `nieprzyjeta:${id(60)}:1500000`, link: `/invoices/${id(60)}`,
       powod: expect.stringMatching(/FV\/60 z 12\.10\.2026 na 15\s000,00 zł netto wróciła do szkicu po nieudanej wysyłce do KSeF, więc program jej nie policzył\./),
     });
+  });
+
+  it.each([
+    ['dokładnie rok, więc dziennik jeszcze by pamiętał', '2025-12-10T12:00:00Z', []],
+    ['ponad rok, więc wpis mógł już zniknąć', '2025-12-10T11:59:59Z', ['Szkic faktury sprzed ponad roku: FV/60']],
+  ])('szkic bez śladu wysyłki, założony %s (Z-121)', async (_opis, created_at, tytulyWyjatkow) => {
+    const d = await czytaj({ invoices: [faktura(60, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-01-05', internal_number: 'FV/60', origin: 'app', created_at })] });
+    const otwarte = wyjatki(d).otwarte;
+    expect(otwarte.map((w) => w.tytul)).toEqual(tytulyWyjatkow);
+    for (const w of otwarte) expect(w.powod).toContain('jest szkicem sprzed ponad roku i nie wiemy, czy była już wysyłana do KSeF, więc program jej nie policzył.');
   });
 
   it('nieodczytany dziennik zatrzymuje wiersz sprzedaży tylko wtedy, gdy jest o co pytać (Z-121)', async () => {
@@ -358,8 +379,8 @@ describe('błąd jednej części to „brak” z komunikatem w jej wierszu', () 
     expect(wiersz(d, 'wyliczenie').stan).toBe('ok');
   });
 
-  it('awaria dziennika z odpowiedziami jest w błędach wyjątków', async () => {
-    const d = await czytaj({ flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11' }, { status: 'done' })] }, { padaTabela: 'audit_logs' });
+  it('awaria odczytu zgód z odpowiedziami jest w błędach wyjątków', async () => {
+    const d = await czytaj({ flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11' }, { status: 'done', executed_at: ODPOWIEDZ })] }, { padaTabela: 'flo_approvals' });
     expect(wyjatki(d)).toEqual({ otwarte: [], bledy: ['Nie udało się odczytać odpowiedzi klienta.'] });
   });
 
