@@ -25,6 +25,7 @@
  *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
  *   wyboru przychodu z poprzedniego roku ani składek wyższych niż pełne
  *   za samego klienta (Z-102).
+ * - Kwota wpisana przez biuro z jego programu (Z-103) dochodzi dopiero w `kwota-biura.ts`.
  * - `termin` to dzień po przesunięciu na dzień roboczy, taki przyjmuje
  *   `biuro_zatwierdz_miesiac` (00245).
  */
@@ -40,7 +41,7 @@ import { procentGr } from '@/lib/ksiegowosc/zus';
 export const LICZY_PROGRAM = 'liczy Twój program';
 /** To samo zdanie co w lib/ksiegowosc/zus.ts przy braku stopy; zgodność sprawdza ksiegowosc-odbior-miesiaca.test.ts. */
 const BRAK_FUNDUSZU_PRACY = 'Kwoty składek społecznych nie pokazujemy, bo składka na Fundusz Pracy czeka na potwierdzenie.';
-const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
+export const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
 /**
  * Czego program nie wie o podstawie składki zdrowotnej (Z-087, Z-102): ekran
  * pokazuje to przy kwocie, a biuro sprawdza przed zatwierdzeniem. Kwotę ma tu

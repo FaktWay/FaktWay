@@ -15,7 +15,18 @@ import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
  * stronie VAT. Prawdziwe: sloty, wspólny odczyt i `czytajVat`. Atrapa: baza w pamięci.
  */
 
-vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
+// O biuro pyta prawdziwe `lib/biuro/widok-kwot.ts`; atrapą jest baza pod klientem serwisowym (Z-119).
+const m = vi.hoisted(() => ({ biuro: {} as Record<string, Record<string, unknown>[]>, bladBiura: false, sentry: vi.fn() }));
+vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
+vi.mock('@/lib/supabase/admin', async () => {
+  const { memoryClient: klientBiura } = await import('./helpers/baza-w-pamieci');
+  return {
+    createAdminClient: () => {
+      if (m.bladBiura) throw new Error('baza nie odpowiada');
+      return klientBiura(m.biuro);
+    },
+  };
+});
 vi.mock('next/navigation', () => ({
   usePathname: () => '/dashboard',
   useRouter: () => ({ prefetch: () => {}, push: () => {}, refresh: () => {}, replace: () => {} }),
@@ -95,6 +106,9 @@ const bezKwoty = (vat: Record<string, number | null>) => OKNO.filter((key) => va
 
 beforeEach(() => {
   n = 0;
+  m.biuro = {};
+  m.bladBiura = false;
+  m.sentry.mockClear();
   tables = { tenants: [{ id: T, vat_exemption_basis: null, business_started_on: null }], invoices: [], invoice_line_items: [], expenses: [] };
 });
 afterEach(() => vi.restoreAllMocks());
@@ -320,5 +334,60 @@ describe('miesiąc jak w Z-072, kwota jak dotąd', () => {
     const vat = await vatKarty();
     expect([vat['2027-01'], vat['2027-02']]).toEqual([97.75, 0]);
     expect((await finanse()).props.months.at(-1)!.revenue).toBe(425);
+  });
+});
+
+describe('Z-119: karta „VAT należny” w firmie z biurem', () => {
+  const ZDANIE = 'Kwotę VAT do zapłaty podaje biuro, bo liczy ją w swoim programie.';
+  const zBiurem = (flaga = true, tenant = T) => {
+    m.biuro = {
+      global_feature_flags: [{ flag: 'biuroEnabled', enabled: flaga }],
+      biuro_klienci: [{ tenant_id: tenant, biuro_id: 'biuro-A', created_at: '2026-09-10T08:00:00Z' }],
+    };
+  };
+  beforeEach(() => faktura('FV/1/02', '2027-02-03', '2027-02-01'));
+
+  it('zdanie o biurze stoi pod kartą, a kwoty, wykres i pozostałe napisy zostają', async () => {
+    zBiurem(true, 'inna-firma');
+    const bezBiura = (await kartaVat()).props;
+    expect(renderToStaticMarkup(await kartaVat())).not.toContain('biuro');
+    expect(bezBiura.valueTitle).toContain('230,00');
+    zBiurem();
+    const el = await kartaVat();
+    expect(renderToStaticMarkup(el)).toContain(ZDANIE);
+    const { dopisek, ...reszta } = el.props;
+    expect(dopisek).toContain(ZDANIE);
+    expect(reszta).toEqual(bezBiura);
+  });
+
+  it('obok zdania o miesiącu bez kwoty stoją oba', async () => {
+    faktura('FV/9/12', '2026-12-10', '2026-12-10', { fa3_data: { annotations: { cashMethod: 1 } } });
+    zBiurem();
+    const html = renderToStaticMarkup(await kartaVat());
+    expect(html).toContain('Nie pokazujemy VAT należnego za grudzień 2026');
+    expect(html).toContain(ZDANIE);
+  });
+
+  it('wyłączona flaga i nieudany odczyt biura: karta jak bez biura, a błąd idzie do Sentry', async () => {
+    zBiurem(false);
+    const wzor = (await kartaVat()).props;
+    expect(wzor).not.toHaveProperty('dopisek');
+    expect(m.sentry).not.toHaveBeenCalled();
+    zBiurem();
+    m.bladBiura = true;
+    expect((await kartaVat()).props).toEqual(wzor);
+    expect(m.sentry).toHaveBeenCalled();
+  });
+
+  it('firma zwolniona z VAT i dane przykładowe: bez zdania i bez pytania o biuro', async () => {
+    zBiurem();
+    m.bladBiura = true;
+    const przyklad = await karta<StatisticsImpressionCardProps>(sloty.VatSlot({ ...props(), tryb: 'przyklad' }));
+    expect(przyklad.props).not.toHaveProperty('dopisek');
+    tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT', business_started_on: '2020-01-01' }];
+    const limit = (await kartaVat()).props;
+    expect(limit.title).toBe('Limit VAT');
+    expect(limit).not.toHaveProperty('dopisek');
+    expect(m.sentry).not.toHaveBeenCalled();
   });
 });

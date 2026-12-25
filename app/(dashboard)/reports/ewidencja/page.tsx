@@ -22,6 +22,7 @@ import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { NAZWY_RODZAJOW_WPISU } from '@/lib/ksiegowosc/wpisy-reczne';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
 import { zdaniaPominietych } from '@/lib/ksiegowosc/pominiete';
+import { zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 import { resolveKpirPeriod } from '@/lib/reports/kpir-data';
 import { getPageContext } from '@/lib/supabase/page-context';
 
@@ -358,6 +359,9 @@ function PlikJpk({
   const doDnia = koniecMiesiaca < dzis ? koniecMiesiaca : dzis;
   const okres = `od ${formatIsoDatePl(od)} do ${formatIsoDatePl(doDnia)}`;
 
+  // Z-107: tych zaliczek nie ma w pliku, więc zdanie stoi także wtedy, gdy plik byłby pusty.
+  const czekajace = od > dzis ? null : zdanieCzekajacychZaliczek(ewidencja, doDnia);
+
   let tresc: React.ReactNode;
   if (od > dzis) {
     tresc = <p className="text-sm">Plik za {rok} r. powstanie po rozpoczęciu roku.</p>;
@@ -398,6 +402,7 @@ function PlikJpk({
       <CardContent className="flex flex-col gap-4">
         <h2 className="text-sm font-medium">Plik JPK_EWP</h2>
         {tresc}
+        {czekajace ? <p className="text-sm">{czekajace}</p> : null}
       </CardContent>
     </Card>
   );

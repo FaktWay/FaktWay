@@ -143,16 +143,19 @@ describe('zapis profilu podatkowego', () => {
     ]);
   });
 
-  it('Z-111: odpowiedź o podstawie i o pensji idzie do wiersza tylko tam, gdzie stoi pytanie', async () => {
-    const wspolne = { ...WEJSCIE, wyzszaPodstawa: 'tak' as const, najnizszaPensja: 'nie' as const };
-    await zapiszProfilPodatkowyAction({ ...wspolne, zusEtap: 'pelny' });
-    await zapiszProfilPodatkowyAction({ ...wspolne, zusEtap: 'etat_obok' });
-    await zapiszProfilPodatkowyAction({ ...wspolne, zusEtap: 'etat_obok', forma: 'skala', stawkaDomyslna: null });
-    expect(mocks.zapisy.map((z) => [z.wiersz.zus_etap, z.wiersz.forma, z.wiersz.zus_wyzsza_podstawa, z.wiersz.zus_najnizsza_pensja])).toEqual([
-      ['pelny', 'ryczalt', 'tak', null],
-      ['etat_obok', 'ryczalt', null, 'nie'],
-      ['etat_obok', 'skala', null, null],
-    ]);
+  // Z-111: te same zasady ma funkcja księgowej (00272), tests/rls-skladki-podstawa-i-pensja.test.ts.
+  it.each([
+    ['pelny', 'ryczalt', 'tak', null],
+    ['preferencyjny', 'ryczalt', 'tak', null],
+    ['etat_obok', 'ryczalt', null, 'nie'],
+    ['etat_obok', 'skala', null, null],
+    ['maly_zus_plus', 'ryczalt', null, null],
+  ] as const)('odpowiedzi o podstawie i o pensji przy etapie %s i formie %s: %s, %s', async (zusEtap, forma, zus_wyzsza_podstawa, zus_najnizsza_pensja) => {
+    const daty = zusEtap === 'preferencyjny' ? { zusOd: '2027-01-01', wylaczenieUlg: 'nie' as const } : {};
+    const wejscie = { ...WEJSCIE, ...daty, zusEtap, forma, stawkaDomyslna: forma === 'skala' ? null : WEJSCIE.stawkaDomyslna };
+    expect(await zapiszProfilPodatkowyAction({ ...wejscie, wyzszaPodstawa: 'tak', najnizszaPensja: 'nie' })).toMatchObject({ success: true });
+    // Pytanie, które nie stoi, ma w wierszu jawne `null`: zapis tej samej wersji czyści dawną odpowiedź.
+    expect(mocks.zapisy.map((z) => z.wiersz)).toEqual([expect.objectContaining({ zus_etap: zusEtap, forma, zus_wyzsza_podstawa, zus_najnizsza_pensja })]);
   });
 
   it('zmiana formy w trakcie roku: odmowa przed zapisem', async () => {

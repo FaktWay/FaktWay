@@ -288,10 +288,13 @@ describe('migawka', () => {
     m.tabele.tax_profiles = [profil('ryczalt', { zus_etap, zus_od: '2026-08-01', chorobowe: false })];
     zBiurem();
     const { dane } = await pelny('2026-10', { dlaPrzypomnienia: true });
-    expect('bezSkladekSpolecznych' in dane).toBe(bez.length === 0);
+    // Z-113: podpis sekcji nie zmienia odpowiedzi silnika, że składek społecznych nie ma.
+    expect(dane).not.toHaveProperty('brakSkladekSpolecznych');
     m.slad = [];
     expect(await zapis('2026-10', { dlaPrzypomnienia: true })).toMatchSnapshot();
-    expect((await pelny('2026-10', { ...BIURO, dlaPrzypomnienia: true })).dane).not.toHaveProperty('bezSkladekSpolecznych');
+    // Ulga od 1.02.2026 skończyła się przed październikiem: ta sama ścieżka mówi wtedy „tak”.
+    m.tabele.tax_profiles = [profil('ryczalt', { zus_etap: 'ulga_na_start', zus_od: '2026-02-01', chorobowe: false })];
+    expect((await pelny('2026-10', { dlaPrzypomnienia: true })).dane).toHaveProperty('brakSkladekSpolecznych', true);
   });
 
   describe('zapisane rozliczenia i zapłaty spoza wyliczenia', () => {
