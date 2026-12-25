@@ -11,6 +11,9 @@ import { isReceiptInvoiceFa3 } from '@/lib/invoices/receipt-invoice';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
 import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
 import { parseVatUe } from '@/lib/invoices/vat-ue';
+import { miesiaceSporu, sporPrzyczyn } from '@/lib/ksiegowosc/korekty';
+import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
@@ -25,7 +28,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { Database, Json } from '@/types/database';
 
-import { fakturaDoParagonu, filtryOkresuVat, nalezyDoOkresuVat, okresVatSprzedazy, type OkresVatSprzedazy, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
+import { fakturaDoParagonu, filtryOkresuVat, nalezyDoOkresuVat, okresVatSprzedazy, SpornaKorektaVatError, type OkresVatSprzedazy, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
 import type { JpkFaInputData, JpkInvoice, JpkInvoiceLine } from './jpk-fa-generator';
 import { jpkAnnotationsFromJson, type Fa3Markers } from '@/lib/xml/fa3-annotations';
 import type { KsefLineFields } from '@/lib/import/fa3-line-amounts';
@@ -162,6 +165,9 @@ export async function fetchInvoicesForExport(
   if (tenantResult.error || !tenantResult.data) {
     throw new Error('Tenant not found');
   }
+
+  // Przed jakimkolwiek liczeniem, żeby kwoty korekty nie wziął żaden odbiorca tych danych.
+  if (params.okresVat === true && needIssued) await assertNoDisputedCorrections(supabase, params, environment, issuedRows);
 
   const issuer: JpkFaInputData['issuer'] = {
     nip: tenantResult.data.nip ?? '',
@@ -475,6 +481,69 @@ async function mapRowsToJpkInvoices(
   return rows.map((row) =>
     mapInvoiceRow(row, linesByInvoiceId.get(row.id) ?? [], parentById),
   );
+}
+
+/**
+ * Z-076: odpowiedź w Księgowości podaje inną przyczynę korekty niż sama korekta. Przyczyna to jeden fakt, z którego wynika miesiąc
+ * w VAT i w podatku dochodowym (D35), więc VAT odmawia, zamiast wybrać jedną po cichu: za miesiąc wystawienia korekty i za każdy
+ * inny, do którego może należeć (`miesiaceSporu`), tak samo jak ewidencja i KPiR dają wtedy brak. Tylko przy sprzedaży do VAT
+ * (`okresVat`): inne pliki od przyczyny nie zależą. Po wyłączeniu modułu odpowiedzi w programie nie widać (NZ-WYL-01), więc
+ * komunikat to mówi. Odmowę łapią oba miejsca z `okresVat`: `vat-dane.ts` i `exports-generate.ts`. Błąd odczytu odpowiedzi, a przy sporze także wyłącznika, zatrzymuje VAT.
+ */
+async function assertNoDisputedCorrections(
+  supabase: ReturnType<typeof createAdminClient>,
+  { tenantId, periodStart, periodEnd }: Pick<FetchInvoicesParams, 'tenantId' | 'periodStart' | 'periodEnd'>,
+  environment: KsefEnvironment,
+  issuedRows: readonly InvoiceRow[],
+): Promise<void> {
+  const answers = await czytajOdpowiedziKorekt(supabase, tenantId);
+  if (answers.size === 0) return;
+  const known = new Map(issuedRows.map((row) => [row.id, row]));
+  const others = await fetchSalesByIds(supabase, tenantId, environment, [...answers.keys()].filter((id) => !known.has(id)));
+  const disputed = [...issuedRows, ...others].filter((row) => isCorrectionRow(row) && sporPrzyczyn(row.correction_cause, answers.get(row.id)));
+  if (disputed.length === 0) return;
+  const parents = new Map((await fetchSalesByIds(supabase, tenantId, environment, disputed.flatMap((row) => row.parent_invoice_id ?? []))).map((row) => [row.id, row]));
+  const [from, to] = [periodStart.slice(0, 7), periodEnd.slice(0, 7)];
+  const refused = disputed
+    .filter((row) => {
+      // Poprawiana faktura jest nieznana albo sama jest korektą: dnia sprzedaży nie znamy.
+      const parent = row.parent_invoice_id ? parents.get(row.parent_invoice_id) : undefined;
+      const sprzedaz = parent && !isCorrectionRow(parent) ? (parent.sale_date ?? parent.issue_date) : null;
+      // Miesiąc VAT poprawianej faktury nie zawsze jest miesiącem sprzedaży (np. zaliczka, faktura przed dostawą): rozstrzyga ta sama
+      // funkcja, która przydziela faktury do pliku.
+      if (parent && wierszWOkresieVat(parent, periodStart, periodEnd)) return true;
+      return miesiaceSporu({ dataWystawienia: row.issue_date, sprzedaz }, answers.get(row.id)!, from).some((m) => m >= from && m <= to);
+    })
+    .sort((a, b) => a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id))[0];
+  if (!refused) return;
+  const { wlaczony } = await czyKsiegowoscWlaczona(supabase, tenantId, 'ewidencja');
+  const numer = numerDokumentu({ internal_number: refused.internal_number, origin: refused.origin, numer_z_oryginalu: numerZOryginalu(refused.fa3_data) }) ?? refused.ksef_number ?? '';
+  throw new SpornaKorektaVatError({ numer, numerKsef: refused.ksef_number, dataWystawienia: refused.issue_date }, wlaczony);
+}
+
+/** Korekta z FaktWay albo z importu. */
+const isCorrectionRow = (row: InvoiceRow) => mapInvoiceKind(row.invoice_kind) === 'correction' || importedDocumentType(row) === 'KOR';
+
+/** Przyjęta sprzedaż firmy o tych `id`, z tego środowiska KSeF. */
+async function fetchSalesByIds(supabase: ReturnType<typeof createAdminClient>, tenantId: string, environment: KsefEnvironment, ids: readonly string[]): Promise<InvoiceRow[]> {
+  const unique = [...new Set(ids)];
+  const rows: InvoiceRow[] = [];
+  for (let from = 0; from < unique.length; from += 100) {
+    const batch = unique.slice(from, from + 100);
+    rows.push(...(await readCompletePagesByKey('invoices', ({ afterId, limit, count, head }) => {
+      let query = supabase
+        .from('invoices')
+        .select('*', count ? { count: 'exact', head } : undefined)
+        .eq('tenant_id', tenantId)
+        .eq('direction', 'outgoing')
+        .eq('ksef_status', 'accepted')
+        .eq('ksef_environment', environment)
+        .in('id', batch);
+      if (afterId !== null) query = query.gt('id', afterId);
+      return query.order('id', { ascending: true }).limit(limit);
+    })));
+  }
+  return rows;
 }
 
 /** Faktura korygowana: numer i oznaczenia GTU jej pozycji (krok 2.6, część 2b-2). */

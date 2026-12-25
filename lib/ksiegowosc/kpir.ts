@@ -48,6 +48,7 @@ import {
 } from '@/lib/ksiegowosc/ewidencja';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { brakiOkresuFaktury, uwagaOkresu } from '@/lib/ksiegowosc/pytania';
+import { UWAGA_COFNIECIA } from '@/lib/ksiegowosc/korekty';
 import { brakPowiazaniaZaliczki, pominietaPrzedWykonaniem, uwagaZaliczki, uwagiRozliczenia, zaliczkaNieJestPrzychodem } from '@/lib/ksiegowosc/zaliczki';
 
 // Ten sam tekst co w `ewidencja.ts`.
@@ -360,11 +361,19 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
 
   for (const f of wejscie.faktury) {
     const dzienZDat = dzienPrzychodu({ ...f, okres: null });
-    const okresNieznany = brakiOkresuFaktury(f, dzienZDat);
-    if (okresNieznany) {
-      const doKsiegi = okresNieznany.filter((b) => wRoku(b.dzien, rok) && wersjaNa(wersje, b.dzien)?.forma !== 'ryczalt');
+    // Dokument, który przychodu nie zmienia, i korekta z ustalonym dniem nie czekają na okres usługi.
+    const okresNieznany = f.korekta?.stan === 'poza' || f.korekta?.stan === 'dzien' ? null : brakiOkresuFaktury(f, dzienZDat);
+    const brakKorekty = f.korekta?.stan === 'brak' ? f.korekta.braki : [];
+    if (okresNieznany || brakKorekty.length > 0) {
+      // Miesiąc z pytaniem o okres ma to pytanie, a pozostałe możliwe miesiące korekty jej własny brak. Niepewny import ma niżej osobny
+      // brak w miesiącu swojego dnia, więc tu go nie powtarzamy.
+      const zOkresu = okresNieznany ?? [];
+      const niepewny = !okresNieznany && Boolean(f.niepewnyImport || f.bezPowiazania);
+      const zajete = new Set([...zOkresu.map((o) => o.dzien.slice(0, 7)), ...(niepewny ? [dzienPrzychodu(f).slice(0, 7)] : [])]);
+      const pozostale = brakKorekty.filter((b) => !zajete.has(b.dzien.slice(0, 7)));
+      const doKsiegi = [...zOkresu, ...pozostale].filter((b) => wRoku(b.dzien, rok) && wersjaNa(wersje, b.dzien)?.forma !== 'ryczalt');
       braki.push(...doKsiegi.map((b) => ({ ...b, dokument: f.numer })));
-      continue;
+      if (!niepewny) continue;
     }
     const przedWykonaniem = pominietaPrzedWykonaniem(f, rok);
     if (przedWykonaniem) pominiete.push(przedWykonaniem);
@@ -385,13 +394,15 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
       braki.push({ dzien, dokument: f.numer, komunikat: brakPowiazaniaZaliczki(f.numer, dzien, f.bezPowiazania, 'księgi') });
       continue;
     }
+    // Braki tej korekty są już wyżej: jej kwota nie wchodzi do księgi żadną drogą.
+    if (f.korekta?.stan === 'brak') continue;
     if (f.fp) {
       const p = pokrycieFp.get(f.id) ?? { pokryta: false, komunikat: brakFakturyDoParagonu(f.numer, dzien, 'księgi', { powod: 'brak_raportu' }) };
       if (p.pokryta) pominiete.push({ numer: f.numer, dzien, powod: p.powod });
       else braki.push({ dzien, dokument: f.numer, komunikat: p.komunikat });
       continue;
     }
-    const pozaPrzychodem = zaliczkaNieJestPrzychodem(f);
+    const pozaPrzychodem = f.korekta?.stan === 'poza' ? f.korekta.powod : zaliczkaNieJestPrzychodem(f);
     if (pozaPrzychodem) {
       pominiete.push({ numer: f.numer, dzien, powod: pozaPrzychodem });
       continue;
@@ -401,7 +412,7 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
 
     const uwagi: string[] = [];
     if (f.rodzaj === 'korekta') {
-      uwagi.push(f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny ? UWAGA_KOREKTA_BLAD_RACHUNKOWY : 'Korekta (różnica)');
+      uwagi.push(f.korekta?.stan === 'dzien' ? UWAGA_COFNIECIA : f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny ? UWAGA_KOREKTA_BLAD_RACHUNKOWY : 'Korekta (różnica)');
     }
     if (f.rodzaj === 'zaliczka') uwagi.push(uwagaZaliczki(f));
     uwagi.push(...uwagiRozliczenia(f, kwotaTekst), ...uwagaOkresu(f.okres, dzienZDat));

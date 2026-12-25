@@ -62,7 +62,9 @@ import { dzienWarszawa, statusZBazy } from '@/lib/dane/mapowanie';
 import { pamiec } from '@/lib/dane/pamiec-plikow';
 import { pobierzFaktury, pobierzSkrzynke, pobierzWydatki } from '@/lib/dane/zapytania';
 import { daneTokenu } from '@/lib/logowanie/token';
+import { oznaczNieaktualne } from '@/lib/odczyty';
 import { supabase, ustawienia } from '@/lib/supabase';
+import { SCIEZKA_PODSUMOWANIA } from '@/lib/wydatek/podsumowanie';
 import { bladFirmyWydatku, odswiezPoBledzieZatwierdzenia, stanOdczytuZOdpowiedzi, uwagaPoZapisie, zmianyWydatku } from '@/lib/wydatek/zatwierdzenie';
 import { PodmienStan, type Stan, type StanDanych, type WynikWgrania, type WynikZapisu } from '@/stan/faktury';
 import { useSesja } from '@/stan/sesja';
@@ -440,6 +442,8 @@ function DaneZBazy({ children }: { children: ReactNode }) {
   const odswiezWydatki = async (): Promise<void> => {
     const firma = firmaPokazana.current;
     if (!uzytkownik || !firma) return;
+    // Zapis kosztu zmienia też sumy miesiąca nad listą (Z-143): otwarty ekran zapyta o nie od nowa.
+    if (dane.konto) oznaczNieaktualne(dane.konto.konto.id, firma, (sciezka) => sciezka === SCIEZKA_PODSUMOWANIA);
     const moje = pokolenie.current;
     const epoka = pamiec.epoka();
     const w = await pobierzWydatki(firma);

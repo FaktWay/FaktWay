@@ -106,12 +106,11 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
       });
     }
     const odpowiedzi = nieWiem.filter((n) => n.kosztId === k.id);
-    for (const n of odpowiedzi) powody.push({ etykieta: 'klient nie zna odpowiedzi', zdanie: zdanieNieWiem(n) });
+    for (const n of odpowiedzi) powody.push({ etykieta: etykietaNieWiem(n), zdanie: zdanieNieWiem(n) });
     if (powody.length === 0) continue;
-    const etykiety = [...new Set(powody.map((p) => p.etykieta))].join(', ');
     lista.push({
       klucz: kluczKosztu(k, odpowiedzi),
-      tytul: `${etykiety[0]!.toUpperCase()}${etykiety.slice(1)}: ${k.dostawca}`,
+      tytul: `${wielka([...new Set(powody.map((p) => p.etykieta))].join(', '))}: ${k.dostawca}`,
       powod: powody.map((p) => p.zdanie).join(' '),
       link: `/expenses/${k.id}`,
       ...(czeka ? { czekaNaDecyzje: true as const } : {}),
@@ -124,7 +123,7 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
     if (n.kosztId !== null && (!dane.koszty.ok || wMiesiacu.has(n.kosztId))) continue;
     lista.push({
       klucz: `pytanie:${n.kartaId}`,
-      tytul: 'Klient nie zna odpowiedzi',
+      tytul: wielka(etykietaNieWiem(n)),
       powod: zdanieNieWiem(n),
       link: n.kosztId ? `/expenses/${n.kosztId}` : '/bank',
     });
@@ -273,7 +272,16 @@ function obejmuje(zapisany: string, klucz: string): boolean {
   return typ === 'koszt' && zTyp === typ && zId === id && zKwota === kwota && odpowiedzi.every((o) => zOdpowiedzi.includes(o));
 }
 
+const wielka = (tekst: string) => `${tekst[0]!.toUpperCase()}${tekst.slice(1)}`;
+
+const etykietaNieWiem = (n: NieWiem) => (n.brak === 'niezapisana' ? 'odpowiedź klienta się nie zapisała' : n.brak ? 'klient nie odpowiedział' : 'klient nie zna odpowiedzi');
+
+const WYJASNIJ = 'Wyjaśnij to z klientem i oznacz jako sprawdzone.';
+
 /** Kwota i sprzedawca stoją w tytule karty (`lib/flo/copy.ts`). */
 function zdanieNieWiem(n: NieWiem): string {
-  return `Na pytanie „${n.tytul}”${n.data ? ` (${formatIsoDatePl(n.data)})` : ''} klient odpowiedział „Nie wiem, zapytaj biuro”.`;
+  const pytanie = `pytanie „${n.tytul}”${n.data ? ` (${formatIsoDatePl(n.data)})` : ''}`;
+  if (n.brak === 'niezapisana') return `Klient odpowiedział na ${pytanie}, ale zapis się nie udał i odpowiedzi nie znamy. ${WYJASNIJ}`;
+  if (n.brak === 'odlozone') return `Klient zamknął ${pytanie} bez odpowiedzi. ${WYJASNIJ}`;
+  return n.brak ? `Na ${pytanie} klient nie odpowiedział w terminie. ${WYJASNIJ}` : `Na ${pytanie} klient odpowiedział „Nie wiem, zapytaj biuro”.`;
 }

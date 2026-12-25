@@ -31,14 +31,12 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { formatPlInt } from '@/lib/format/pl';
 import { NAZWY_FORM, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { UWAGA_COFNIECIA, type PrzyczynaKorekty, type RozstrzygnietaKorekta } from '@/lib/ksiegowosc/korekty';
 import { brakiOkresuFaktury, uwagaOkresu, type OkresFaktury } from '@/lib/ksiegowosc/pytania';
 import { brakPowiazaniaZaliczki, pominietaPrzedWykonaniem, uwagaZaliczki, uwagiRozliczenia, zaliczkaNieJestPrzychodem, type BezPowiazaniaZaliczki, type GrupaZaliczek } from '@/lib/ksiegowosc/zaliczki';
 
 /** Słownik K_9 JPK_EWP(4) w punktach bazowych: 17, 15, 14, 12,5, 12, 10, 8,5, 5,5 i 3 %. */
 export const STAWKI_JPK_EWP_PB = [1700, 1500, 1400, 1250, 1200, 1000, 850, 550, 300] as const;
-
-/** D35: przyczyna korekty (kolumna `invoices.correction_cause`). */
-export type PrzyczynaKorekty = 'blad_rachunkowy' | 'blad_w_dniu_sprzedazy' | 'nowa_okolicznosc';
 
 /** Uwaga przy korekcie z błędu rachunkowego: wchodzi w okres, który mógł być już rozliczony (ten sam tekst w `kpir.ts`). */
 const UWAGA_KOREKTA_BLAD_RACHUNKOWY =
@@ -57,6 +55,11 @@ export interface FakturaEwidencji {
   przyczynaKorekty?: PrzyczynaKorekty | null;
   /** Dzień przychodu faktury pierwotnej; potrzebny korekcie z błędu rachunkowego (RP-KOR-01). */
   dzienPierwotny?: string | null;
+  /**
+   * Z-076: rozstrzygnięcie reguły korekt z odczytu (`korekty.ts`): inny miesiąc, brak albo dokument, który nic nie zmienia
+   * (także nowa faktura po błędnym NIP). Bez niego dzień wynika z przyczyny i dat.
+   */
+  korekta?: RozstrzygnietaKorekta | null;
   /** Netto z nagłówka w groszach waluty faktury; przy korekcie to różnica (00200). */
   nettoGr: number;
   waluta: string;
@@ -187,15 +190,17 @@ export const kluczKursu = (waluta: string, dzien: string) => `${waluta.toUpperCa
 /**
  * Dzień przychodu faktury: korekta w dniu wystawienia, reszta jak KPiR.
  * Wyjątek (RP-KOR-01, D35): korekta z błędu rachunkowego albo oczywistej
- * omyłki wchodzi w dniu przychodu faktury pierwotnej. Inne przyczyny i brak
- * przyczyny (korekty sprzed 00222): dzień wystawienia korekty.
+ * omyłki wchodzi w dniu przychodu faktury pierwotnej, a cofnięcie omyłkowej
+ * korekty w dniu cofanej (Z-076, `korekta`). Inne przyczyny i brak przyczyny:
+ * dzień wystawienia korekty.
  * Zaliczka z wpisanym dniem wykonania zamówienia: ten dzień (R-0032-v4, R-0076-v4).
  * Usługa za okres i jej korekta sprzed końca okresu: ostatni dzień okresu (R-0039-v4).
  */
 export function dzienPrzychodu(
-  f: Pick<FakturaEwidencji, 'rodzaj' | 'dataWystawienia' | 'dataSprzedazy'> & Partial<Pick<FakturaEwidencji, 'przyczynaKorekty' | 'dzienPierwotny' | 'okres' | 'zaliczkaWykonanaDnia'>>,
+  f: Pick<FakturaEwidencji, 'rodzaj' | 'dataWystawienia' | 'dataSprzedazy'> & Partial<Pick<FakturaEwidencji, 'przyczynaKorekty' | 'dzienPierwotny' | 'okres' | 'zaliczkaWykonanaDnia' | 'korekta'>>,
 ): string {
   if (f.rodzaj === 'zaliczka' && f.zaliczkaWykonanaDnia) return f.zaliczkaWykonanaDnia;
+  if (f.korekta?.stan === 'dzien') return f.korekta.dzien;
   if (f.okres?.stan === 'dzien') return f.okres.dzien;
   if (f.rodzaj === 'korekta') {
     return f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny ? f.dzienPierwotny : f.dataWystawienia;
@@ -420,6 +425,7 @@ const dzienZDat = (f: FakturaEwidencji): string => dzienPrzychodu({ ...f, okres:
 
 function uwagiFaktury(f: FakturaEwidencji): string[] {
   if (f.rodzaj === 'korekta') {
+    if (f.korekta?.stan === 'dzien') return [UWAGA_COFNIECIA];
     return f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny
       ? [UWAGA_KOREKTA_BLAD_RACHUNKOWY]
       : ['Korekta (różnica)'];
@@ -517,11 +523,19 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
   );
 
   for (const f of wejscie.faktury) {
-    const okresNieznany = brakiOkresuFaktury(f, dzienZDat(f));
-    if (okresNieznany) {
-      const doEwidencji = okresNieznany.filter((b) => wRoku(b.dzien, rok) && (wersjaNa(wersje, b.dzien)?.forma ?? 'ryczalt') === 'ryczalt');
+    // Dokument, który przychodu nie zmienia, i korekta z ustalonym dniem nie czekają na okres usługi.
+    const okresNieznany = f.korekta?.stan === 'poza' || f.korekta?.stan === 'dzien' ? null : brakiOkresuFaktury(f, dzienZDat(f));
+    const brakKorekty = f.korekta?.stan === 'brak' ? f.korekta.braki : [];
+    if (okresNieznany || brakKorekty.length > 0) {
+      // Miesiąc z pytaniem o okres ma to pytanie, a pozostałe możliwe miesiące korekty jej własny brak. Niepewny import ma niżej osobny
+      // brak w miesiącu swojego dnia, więc tu go nie powtarzamy.
+      const zOkresu = okresNieznany ?? [];
+      const niepewny = !okresNieznany && Boolean(f.niepewnyImport || f.bezPowiazania);
+      const zajete = new Set([...zOkresu.map((o) => o.dzien.slice(0, 7)), ...(niepewny ? [dzienPrzychodu(f).slice(0, 7)] : [])]);
+      const pozostale = brakKorekty.filter((b) => !zajete.has(b.dzien.slice(0, 7)));
+      const doEwidencji = [...zOkresu, ...pozostale].filter((b) => wRoku(b.dzien, rok) && (wersjaNa(wersje, b.dzien)?.forma ?? 'ryczalt') === 'ryczalt');
       braki.push(...doEwidencji.map((b) => ({ ...b, dokument: f.numer })));
-      continue;
+      if (!niepewny) continue;
     }
     const przedWykonaniem = pominietaPrzedWykonaniem(f, rok);
     if (przedWykonaniem) pominiete.push(przedWykonaniem);
@@ -550,13 +564,15 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
       braki.push({ dzien, dokument: f.numer, komunikat: brakPowiazaniaZaliczki(f.numer, dzien, f.bezPowiazania, 'ewidencji') });
       continue;
     }
+    // Braki tej korekty są już wyżej: jej kwota nie wchodzi do księgi żadną drogą.
+    if (f.korekta?.stan === 'brak') continue;
     if (f.fp) {
       const p = pokrycieFp.get(f.id) ?? { pokryta: false, komunikat: brakFakturyDoParagonu(f.numer, dzien, 'ewidencji', { powod: 'brak_raportu' }) };
       if (p.pokryta) pominiete.push({ numer: f.numer, dzien, powod: p.powod });
       else braki.push({ dzien, dokument: f.numer, komunikat: p.komunikat });
       continue;
     }
-    const pozaPrzychodem = zaliczkaNieJestPrzychodem(f);
+    const pozaPrzychodem = f.korekta?.stan === 'poza' ? f.korekta.powod : zaliczkaNieJestPrzychodem(f);
     if (pozaPrzychodem) {
       pominiete.push({ numer: f.numer, dzien, powod: pozaPrzychodem });
       continue;

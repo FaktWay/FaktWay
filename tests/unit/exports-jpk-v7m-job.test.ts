@@ -123,6 +123,7 @@ const DANE = vi.hoisted(() => ({
 import { attachKsefNumbers } from '@/lib/exports/data-fetcher';
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { readTaxpayerEmail } from '@/lib/exports/taxpayer-email';
+import { SpornaKorektaVatError } from '@/lib/exports/okres-vat';
 import { PojazdZUeError, powodPojazduZUe, powodVatPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
 import { powodSrodkaTrwalego } from '@/lib/expenses/srodek-trwaly';
 import { SrodekTrwalyError } from '@/lib/expenses/srodek-trwaly-dane';
@@ -190,6 +191,18 @@ describe('job eksportu JPK_V7M(3)', () => {
       expect(blad).toMatchObject({ name: 'NonRetriableError', message: powod });
       await onExportsGenerateExhausted(blad as Error, { exportJobId: 'job-1' });
       expect(db.zapisy.at(-1)).toMatchObject({ status: 'failed', error_message: powod });
+    } finally {
+      db.bladDanych = null;
+    }
+  });
+
+  it('spór o przyczynę korekty (Z-076): koniec bez ponawiania, a klient widzi powód', async () => {
+    db.bladDanych = new SpornaKorektaVatError({ numer: 'KOR/5', numerKsef: null, dataWystawienia: '2026-08-12' }, true);
+    try {
+      const blad = await runExportsGenerate({ exportJobId: 'job-1' }, ctx).catch((e: unknown) => e as Error);
+      expect(blad).toMatchObject({ name: 'NonRetriableError', message: expect.stringContaining('KOR/5') });
+      await onExportsGenerateExhausted(blad as Error, { exportJobId: 'job-1' });
+      expect(db.zapisy.at(-1)).toMatchObject({ status: 'failed', error_message: (blad as Error).message });
     } finally {
       db.bladDanych = null;
     }

@@ -456,6 +456,6 @@ export async function getCostsWithKsefPurchases(
     categorization_method: null,
     ocr_extracted_data: null,
   })));
-  return [...expenses, ...zFaktur.map(({ purchase, wpis }) => (drogie.has(purchase.id) ? { ...wpis, cost: 0 } : wpis))]
+  return [...expenses, ...zFaktur.map(({ purchase, wpis }) => ((drogie.get(purchase.id)?.stan ?? 'zwykly_koszt') !== 'zwykly_koszt' ? { ...wpis, cost: 0 } : wpis))]
     .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || a.id.localeCompare(b.id));
 }
