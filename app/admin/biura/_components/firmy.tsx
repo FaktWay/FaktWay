@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import type { FirmaBiura, FirmaDoWyboru } from '@/lib/admin/biuro-firmy';
 
-import { odepnijFirmeAction, podepnijFirmeAction, przelaczModulAction, szukajFirmyAction } from '../actions';
+import { odepnijFirmeAction, podepnijFirmeAction, przelaczModulAction, przelaczPytaniaAction, szukajFirmyAction } from '../actions';
 import { RAMKA, useAkcja } from './formularze';
 
 const BIURO_FIRMY = { brak: 'bez biura', to: 'już w tym biurze', inne: 'ma inne biuro' } as const;
@@ -130,7 +130,7 @@ export function FirmaAkcje({ biuroId, firma }: { biuroId: string; firma: FirmaBi
   const odepnij = () => {
     const pytanie =
       `Odpiąć firmę ${firma.nazwa} od biura? Kwoty, które biuro już wysłało, klient dalej zobaczy w aplikacji, ale tylko do odczytu.\n\n` +
-      'Zapisane miesiące i kwoty zostają w bazie. Moduł składek zostaje tak, jak jest. Osoby z biura dalej mają dostęp ' +
+      'Zapisane miesiące i kwoty zostają w bazie. Moduł składek zostaje tak, jak jest, pytania do klienta też. Osoby z biura dalej mają dostęp ' +
       'do firmy, jeśli go dostały: odbiera go właściciel albo administrator tej firmy, w ustawieniach zespołu.';
     if (!window.confirm(pytanie)) return;
     uruchom(() => odepnijFirmeAction(biuroId, firma.tenantId));
@@ -183,6 +183,63 @@ export function PrzelacznikModulu({ biuroId, firma }: { biuroId: string; firma: 
             </Button>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Pięć rodzajów pytań razem. „Wyłącz” jest osobno, gdy stan jest niepełny albo nieustawiony:
+ * przełącznik pokazuje wtedy „wyłączone”, więc sam umiałby tylko włączyć.
+ */
+export function PrzelacznikPytan({ biuroId, firma }: { biuroId: string; firma: FirmaBiura }) {
+  const { trwa, uruchom } = useAkcja();
+  const [cel, setCel] = useState<boolean | null>(null);
+  const [powod, setPowod] = useState('');
+  const pole = `powod-pytan-${firma.tenantId}`;
+
+  const zamknij = () => {
+    setCel(null);
+    setPowod('');
+  };
+  const zapisz = (e: FormEvent) => {
+    e.preventDefault();
+    if (cel === null) return;
+    // Po błędzie formularz zostaje, więc drugie kliknięcie ponawia tę samą zmianę.
+    uruchom(() => przelaczPytaniaAction(biuroId, firma.tenantId, cel, powod), zamknij);
+  };
+
+  return (
+    <div className="mt-2 max-w-sm space-y-2">
+      <label className="flex items-center gap-2">
+        <Switch checked={firma.pytania === 'wlaczone'} disabled={trwa || cel !== null} onCheckedChange={setCel} />
+        Zadawaj pytania klientowi
+      </label>
+      <p className="text-muted-foreground">Klient odpowiada w aplikacji na telefonie. Włącz pytania dopiero, gdy ma w niej ekran pytań.</p>
+      {cel !== null || firma.pytania === 'wlaczone' || firma.pytania === 'wylaczone' ? null : (
+        <Button variant="outline" size="sm" disabled={trwa} onClick={() => setCel(false)}>
+          Wyłącz wszystkie
+        </Button>
+      )}
+      {cel === null ? null : (
+        <form onSubmit={zapisz} className="space-y-2">
+          {cel ? null : (
+            <p>
+              Nowych pytań nie będzie. Zadane wcześniej klient dalej widzi do ich terminu, ale większości odpowiedzi program już nie
+              przyjmie.
+            </p>
+          )}
+          <Label htmlFor={pole}>Powód (klient może go przeczytać w danych swojej firmy)</Label>
+          <Input id={pole} value={powod} onChange={(e) => setPowod(e.target.value)} minLength={5} maxLength={300} disabled={trwa} required />
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={trwa || powod.trim().length < 5}>
+              {cel ? 'Włącz pytania' : 'Wyłącz pytania'}
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={trwa} onClick={zamknij}>
+              Anuluj
+            </Button>
+          </div>
+        </form>
       )}
     </div>
   );
