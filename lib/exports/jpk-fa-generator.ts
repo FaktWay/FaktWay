@@ -187,8 +187,8 @@ export interface JpkInvoice {
    * z przyczyną istniejącą w dniu sprzedaży (`JpkV7mCorrectionPeriodError`).
    */
   correctionCause?: PrzyczynaKorekty | null;
-  /** Z-076: w Księgowości zapisano inną przyczynę niż na korekcie, więc nie wiadomo, która obowiązuje. JPK_V7M odmawia. */
-  correctionCauseConflict?: boolean;
+  /** Z-076: w Księgowości zapisano inną przyczynę niż na korekcie, więc nie wiadomo, która obowiązuje. JPK_V7M odmawia. `ukryta`: moduł jest wyłączony. */
+  correctionCauseConflict?: 'widoczna' | 'ukryta';
 
   // Numer KSeF (informacyjnie)
   ksefNumber?: string;

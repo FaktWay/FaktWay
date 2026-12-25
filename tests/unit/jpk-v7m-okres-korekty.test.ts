@@ -99,9 +99,11 @@ describe('JPK_V7M: inna przyczyna w odpowiedzi niż na korekcie (Z-076)', () => 
   it('odmowa w górę i w dół, z numerem i drogą do Pomocy, także w podsumowaniu; bez znaku plik powstaje jak dotąd', () => {
     for (const [netto, vat] of [[1000, 230], [-1000, -230]] as const) {
       const inv = korekta(netto, vat, { correctionCause: 'nowa_okolicznosc' });
-      const e = odmowa({ ...inv, correctionCauseConflict: true });
+      const e = odmowa({ ...inv, correctionCauseConflict: 'widoczna' });
+      expect(e.message).not.toContain('wyłączona');
+      expect(odmowa({ ...inv, correctionCauseConflict: 'ukryta' }).message).toContain('Księgowość jest teraz dla tej firmy wyłączona');
       for (const tekst of [JPK_DOCUMENT_REFUSAL_PREFIX, 'FK/1/10', 'zgłoszeniu w Pomocy']) expect(e.message).toContain(tekst);
-      expect(() => summarizeJpkV7m(dane([{ ...inv, correctionCauseConflict: true }]))).toThrow(JpkDocumentNotSupportedError);
+      expect(() => summarizeJpkV7m(dane([{ ...inv, correctionCauseConflict: 'widoczna' }]))).toThrow(JpkDocumentNotSupportedError);
       expect(generateJpkV7m(dane([inv]))).toContain('FK/1/10');
     }
   });

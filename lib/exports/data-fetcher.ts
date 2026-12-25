@@ -13,6 +13,7 @@ import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
 import { parseVatUe } from '@/lib/invoices/vat-ue';
 import { przyczynaKorekty } from '@/lib/ksiegowosc/korekty';
 import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
@@ -450,28 +451,36 @@ async function mapRowsToJpkInvoices(
   const [parentById, linesByInvoiceId, otherAnswer] = await Promise.all([
     fetchParentInvoices(supabase, rows, tenantId, environment),
     resolveLinesForInvoices(supabase, rows),
-    sprzedazVat ? correctionsWithOtherAnswer(supabase, tenantId, rows) : new Set<string>(),
+    sprzedazVat ? correctionsWithOtherAnswer(supabase, tenantId, rows) : null,
   ]);
 
   return rows.map((row) => ({
     ...mapInvoiceRow(row, linesByInvoiceId.get(row.id) ?? [], parentById),
-    ...(otherAnswer.has(row.id) ? { correctionCauseConflict: true } : {}),
+    ...otherAnswer?.get(row.id),
   }));
 }
 
 /**
  * Z-076: korekty, przy których odpowiedź w Księgowości podaje inną przyczynę niż sama korekta. Przyczyna to jeden fakt, z którego
  * wynika miesiąc w VAT i w podatku dochodowym (D35), więc przy dwóch różnych JPK_V7M odmawia, zamiast wybrać jedną po cichu.
- * Tylko przy sprzedaży do VAT (`okresVat`): inne pliki od przyczyny nie zależą. Błąd odczytu rzuca i zatrzymuje plik VAT.
+ * Tylko przy sprzedaży do VAT (`okresVat`): inne pliki od przyczyny nie zależą. Po wyłączeniu modułu
+ * odpowiedzi w programie nie widać (NZ-WYL-01), więc komunikat to mówi. Błąd odczytu odpowiedzi albo wyłącznika zatrzymuje plik VAT.
  */
-async function correctionsWithOtherAnswer(supabase: ReturnType<typeof createAdminClient>, tenantId: string, rows: readonly InvoiceRow[]): Promise<Set<string>> {
+async function correctionsWithOtherAnswer(
+  supabase: ReturnType<typeof createAdminClient>,
+  tenantId: string,
+  rows: readonly InvoiceRow[],
+): Promise<Map<string, Pick<JpkInvoice, 'correctionCauseConflict'>>> {
   const corrections = rows.filter((row) => row.invoice_kind === 'correction');
-  if (corrections.length === 0) return new Set();
+  if (corrections.length === 0) return new Map();
+  const { wlaczony } = await czyKsiegowoscWlaczona(supabase, tenantId, 'ewidencja');
   const answers = await czytajOdpowiedziKorekt(supabase, tenantId);
-  return new Set(corrections.flatMap((row) => {
-    const answered = answers.get(row.id)?.przyczyna;
-    return answered && answered !== przyczynaKorekty(row.correction_cause) ? [row.id] : [];
-  }));
+  return new Map(
+    corrections.flatMap((row) => {
+      const answered = answers.get(row.id)?.przyczyna;
+      return answered && answered !== przyczynaKorekty(row.correction_cause) ? [[row.id, { correctionCauseConflict: wlaczony ? 'widoczna' : 'ukryta' }] as const] : [];
+    }),
+  );
 }
 
 /** Faktura korygowana: numer i oznaczenia GTU jej pozycji (krok 2.6, część 2b-2). */

@@ -1,10 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { JpkDocumentNotSupportedError } from '@/lib/exports/jpk-fa-generator';
 import { summarizeJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { PRZYCZYNY_KOREKTY } from '@/lib/ksiegowosc/korekty';
 import { fakePostgrest } from '../helpers/fake-postgrest';
+
+const m = vi.hoisted(() => ({ wylacznik: vi.fn() }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: m.wylacznik }));
+beforeEach(() => void m.wylacznik.mockResolvedValue({ wlaczony: true }));
 
 /** Z-076: miesiąc VAT i miesiąc przychodu korekty wynikają z jednej przyczyny (D35). */
 describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
@@ -34,7 +38,7 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
       if (!(e instanceof JpkDocumentNotSupportedError)) throw e;
       plik = false;
     }
-    return { przyczyna: issuedInvoices[0]!.correctionCause, plik };
+    return { przyczyna: issuedInvoices[0]!.correctionCause, znak: issuedInvoices[0]!.correctionCauseConflict, plik };
   };
   const BLEDY_SPRZEDAZY = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy'];
 
@@ -44,15 +48,25 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
         const zgodna = odpowiedz === null || odpowiedz === zapisana;
         const opis = `${zapisana} -> ${odpowiedz}`;
         // W górę: błąd z dnia sprzedaży należy do miesiąca sprzedaży (art. 29a ust. 17), więc plik za luty go nie weźmie. W dół: miesiąc wystawienia (ust. 13).
-        expect(await luty(zapisana, odpowiedz), opis).toEqual({ przyczyna: zapisana, plik: zgodna && !BLEDY_SPRZEDAZY.includes(zapisana ?? '') });
-        expect(await luty(zapisana, odpowiedz, -100), opis).toEqual({ przyczyna: zapisana, plik: zgodna });
+        expect(await luty(zapisana, odpowiedz), opis).toMatchObject({ przyczyna: zapisana, plik: zgodna && !BLEDY_SPRZEDAZY.includes(zapisana ?? '') });
+        expect(await luty(zapisana, odpowiedz, -100), opis).toMatchObject({ przyczyna: zapisana, plik: zgodna });
       }
     }
   });
 
+  it('wyłączony moduł: plik też nie powstaje, a komunikat mówi, że odpowiedzi nie widać; nieznany stan wyłącznika zatrzymuje plik', async () => {
+    expect((await luty('nowa_okolicznosc', 'blad_rachunkowy', -100)).znak).toBe('widoczna');
+    m.wylacznik.mockResolvedValue({ wlaczony: false });
+    expect(await luty('nowa_okolicznosc', 'blad_rachunkowy', -100)).toMatchObject({ znak: 'ukryta', plik: false });
+    expect(await luty('nowa_okolicznosc', 'nowa_okolicznosc', -100)).toMatchObject({ znak: undefined, plik: true });
+    expect(m.wylacznik).toHaveBeenLastCalledWith(expect.anything(), 'f', 'ewidencja');
+    m.wylacznik.mockRejectedValue(new Error('awaria wyłącznika'));
+    await expect(luty('nowa_okolicznosc', null, -100)).rejects.toThrow('awaria wyłącznika');
+  });
+
   it('odpowiedź na inne pytanie, o inny dokument albo innej firmy nie zatrzymuje pliku', async () => {
     for (const z of [{ rodzaj: 'okres_uslugi', odpowiedz: { okres: 'nie' } }, { dotyczy_id: 'k2' }, { tenant_id: 'g' }]) {
-      expect(await luty('nowa_okolicznosc', 'blad_rachunkowy', -100, z), JSON.stringify(z)).toEqual({ przyczyna: 'nowa_okolicznosc', plik: true });
+      expect(await luty('nowa_okolicznosc', 'blad_rachunkowy', -100, z), JSON.stringify(z)).toMatchObject({ przyczyna: 'nowa_okolicznosc', plik: true });
     }
   });
 
