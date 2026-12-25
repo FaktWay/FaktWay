@@ -10,7 +10,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { czyKorekta, type RodzajDokumentu } from '@/lib/biuro/korygowane-faktury';
-import { czyReprezentacja, kpirCostAmount } from '@/lib/categorization/kpir-cost';
+import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { isAutoCategorized } from '@/lib/categorization/methods';
 import { DECYZJE, powodSrodkaTrwalego, SRODKI_TRWALE_WLACZONE, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
@@ -91,7 +91,7 @@ function ponadProg(k: KosztDoProgu): boolean {
  * Reprezentacji KPiR nie bierze w ogóle. Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
  */
 function czyRzecz(k: KosztDoProgu): boolean {
-  if (czyReprezentacja(k.category_label)) return false;
+  if (/^\s*reprezentacj/i.test(k.category_label ?? '')) return false; // `czyReprezentacja` w kpir-dane.ts
   if (isAutoCategorized(k.categorization_method)) return true;
   if (KOLUMNY_BEZ_RZECZY.has(k.kpir_column ?? '')) return false;
   const samochod = (k.ocr_extracted_data as { vehicle_purchase?: unknown } | null)?.vehicle_purchase === true;
@@ -159,8 +159,8 @@ async function korektyKsef(client: SupabaseClient, tenantId: string, ids: readon
  *
  * Korekta ceny jest osobnym kosztem, więc ma osobną decyzję. Czeka, gdy jest ujemna albo KSeF mówi, że to korekta,
  * a od tego sprzedawcy jest wcześniejszy zakup, który czeka albo jest środkiem trwałym. Późniejsza, inna decyzja przy
- * takim zakupie unieważnia decyzję przy korekcie. Której faktury dotyczy korekta, program nie zgaduje: przy innej
- * odpowiedzią jest „zwykły koszt”. Korekty podnoszącej cenę spoza KSeF nie odróżnia od zwykłej faktury.
+ * takim zakupie unieważnia decyzję przy korekcie. Której faktury dotyczy, program nie zgaduje: przy innej
+ * odpowiedzią jest „zwykły koszt”. Korekta podnosząca cenę spoza KSeF wygląda jak zwykła faktura.
  */
 export async function srodkiTrwale(
   baza: unknown,
