@@ -291,8 +291,8 @@ function powodyKorekty(d: DopasowanieJpk, korekty: ReturnType<typeof powodyKorek
     if (cele.length > 1 || (cele.length === 1 && k.korygujeNieznana)) return ['korekta poprawia kilka faktur'];
     const cel = cele.length === 1 ? adres(k.kierunek, cele[0]) : '';
     const pozycja = znane.get(cel);
-    const f = pozycja?.faktura;
-    if (!f || f.korekta) return ['program nie zna faktury, którą poprawia ta korekta'];
+    if (!pozycja || pozycja.faktura.korekta) return ['program nie zna faktury, którą poprawia ta korekta'];
+    const f = pozycja.faktura;
     if (!k.tresc) return ['program nie zna treści tej korekty'];
 
     const powody: string[] = [];
