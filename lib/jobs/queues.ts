@@ -26,6 +26,8 @@ export const EVENT_QUEUE_MAP = {
   'archive/document.requested': ['archive.document.requested'],
   'billing/payment.failed': ['billing.payment.failed'],
   'billing/payment.succeeded': ['billing.payment.succeeded'],
+  // Reset danych biura demo (Z-041). Na produkcji zadanie odmawia, zanim cokolwiek przeczyta.
+  'biuro/demo-reset.requested': ['biuro.demo-reset.requested'],
   'email/trial-day-1': ['email.trial-day-1'],
   'email/trial-day-4': ['email.trial-day-4'],
   'email/trial-day-8': ['email.trial-day-8'],

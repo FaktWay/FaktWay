@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { czytajAutaKlienta } from '@/lib/biuro/auta-dane';
+import { granicaPorownania } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
@@ -12,7 +13,7 @@ import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { adresWydatkow } from '@/lib/biuro/powrot';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
-import { powodPonowienia, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
+import { ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
 import { monthLabel } from '@/lib/expenses/month';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 
@@ -97,6 +98,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   };
 
   const doObejrzenia = wyjatki(dane);
+  const doPonowienia = spolka ? null : ponowienie(dane);
 
   return (
     <div className="flex flex-col gap-6">
@@ -120,7 +122,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
       {/* Spółka z wyjątkiem ma na listach „Do decyzji” (Z-117), więc tu musi być co obejrzeć i jak to zamknąć. */}
       {!spolka || doObejrzenia.otwarte.length > 0 || doObejrzenia.bledy.length > 0 ? (
-        <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} />
+        <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} zmienionePoZatwierdzeniu={(doPonowienia?.zmiany.length ?? 0) > 0} />
       ) : null}
       <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
       <section aria-labelledby="auta-klienta" className="flex flex-col gap-2">
@@ -148,10 +150,17 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
             key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}
             tenantId={tenantId}
             miesiac={miesiac}
+            nazwa={nazwa}
             skrot={skrot}
             przeszkody={przeszkody(dane)}
             pytania={pytaniaDoBiura(dane)}
-            zatwierdzony={zatwierdzone && { kto: zatwierdzone.kto, kiedy: dzienSlownie(zatwierdzone.kiedy), powodPonowienia: powodPonowienia(dane) }}
+            zatwierdzony={zatwierdzone && {
+              kto: zatwierdzone.kto,
+              kiedy: dzienSlownie(zatwierdzone.kiedy),
+              ponowienie: doPonowienia,
+              granica: zdrowotnaZBiura(dane) ? granicaPorownania(miesiac) : null,
+              wyslany: zatwierdzone.kwoty.some((k) => k.wyslano_o !== null),
+            }}
           />
         </>
       )}

@@ -187,12 +187,14 @@ const ATRAPY_PACZEK = [
   'ops-heartbeat',
   'webhooks',
   'app-notifications',
+  'biuro-demo',
 ];
 vi.mock('@/lib/jobs/handlers/package-b', () => ({}));
 vi.mock('@/lib/jobs/handlers/package-d', () => ({}));
 vi.mock('@/lib/jobs/handlers/flo-tick', () => ({}));
 vi.mock('@/lib/jobs/handlers/ops-heartbeat', () => ({}));
 vi.mock('@/lib/jobs/handlers/webhooks', () => ({}));
+vi.mock('@/lib/jobs/handlers/biuro-demo', () => ({}));
 vi.mock('@/lib/jobs/handlers/app-notifications', () => ({}));
 
 /**

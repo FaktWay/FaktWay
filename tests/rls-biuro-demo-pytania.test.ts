@@ -33,9 +33,9 @@ import { listOpen } from '@/lib/flo/proposals';
 import { parseJpkV7mXml } from '@/lib/import/jpk-v7m-parser';
 import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
-import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/scripts/demo/biuro-demo-dane';
-import { dokumentyFirmy } from '@/scripts/demo/biuro-demo-dokumenty';
-import { autaFirmy, PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
+import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/lib/demo/biuro/dane';
+import { dokumentyFirmy } from '@/lib/demo/biuro/dokumenty';
+import { autaFirmy, PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
