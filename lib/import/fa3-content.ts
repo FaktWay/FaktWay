@@ -24,6 +24,8 @@ export interface ImportSaleDates {
   lines?: Array<{ ordinal: number; date: string }>;
   /** Pozycje mają różne daty albo daty nie dało się odczytać — JPK odmawia. */
   unclear?: true;
+  /** Choć jednej daty sprzedaży z pliku nie dało się odczytać, więc `lines` nie są kompletne (Z-131). */
+  unreadable?: true;
 }
 
 export interface ImportContent {
@@ -65,6 +67,7 @@ export function fa3ImportContent(inv: ParsedInvoice): ImportContent {
     ...(inv.salePeriod ? { period: inv.salePeriod } : {}),
     ...(lineDates.length ? { lines: lineDates } : {}),
     ...(unclear ? { unclear: true as const } : {}),
+    ...(inv.saleDateProblems?.length ? { unreadable: true as const } : {}),
   };
 
   const special = inv.invoiceType === 'advance' || inv.invoiceType === 'correction';

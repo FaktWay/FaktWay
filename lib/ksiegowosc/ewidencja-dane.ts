@@ -380,7 +380,8 @@ async function pozycje(client: SupabaseClient, ids: readonly string[], tylkoZeSt
  * stawki trafia do pliku JPK_EWP. Z-018: potwierdzoną widzi na ekranie tylko
  * pracownik biura (`jawny`: on albo plik JPK_EWP, który powstaje jak dotąd).
  * Klient, z biurem czy bez, ma po podpisie ten sam ekran co przed nim: bez
- * wierszy najmu i sum. To zasada z planu, więc o biuro tu nie pytamy; podpis
+ * wierszy najmu i sum. To zasada z planu, więc o biuro tu nie pytamy, a zdanie
+ * o nim nie mówi (Z-131; ekrany mają `zdanieZaslonietych`); podpis
  * niczego mu nie zabiera, dochodzi tylko plik.
  */
 export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {

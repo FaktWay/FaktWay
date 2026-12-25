@@ -106,6 +106,8 @@ export interface JpkInvoice {
   importedAnnotationProblems?: string[];
   /** C5b: pozycje z różnymi datami sprzedaży (P_6A) albo data nieczytelna — JPK ma jedną datę dokumentu. */
   importedSaleDateUnclear?: boolean;
+  /** Z-131: przy niejasnej dacie dni sprzedaży pozycji (P_6A), gdy wszystkie są odczytane, a plik nie ma okresu. */
+  importedSaleDays?: readonly string[];
   /** C5c: kwoty pozycji z pliku KSeF, których import nie przeniósł wiernie (`fa3_data.lineAmountProblems`). */
   importedLineAmountProblems?: string[];
   /** C5c: plik nie podaje sum stawek — netto i VAT faktury nieznane (KPiR i CSV też ich nie znają). */
@@ -537,6 +539,11 @@ export interface AmountsOptions {
    * kwoty zostają w walucie dokumentu (JPK_FA, CSV i EDI++ odmawiają waluty wcześniej).
    */
   foreignToPln?: boolean;
+  /**
+   * Z-131: kwota na ekranie, bez pliku. Faktura z kilkoma dniami sprzedaży, której miesiąc jest pewny
+   * (`kilkaDniWMiesiacu` w `okres-vat.ts`), nie jest przeszkodą. Plik ma jedno pole na datę sprzedaży, więc generator tej opcji nie podaje.
+   */
+  saleDaysInOneMonth?: boolean;
 }
 
 /** Faktura do paragonu, którą JPK_V7M wykazuje typem FP: zwykła faktura (korekty FP FaktWay nie wystawia). */
@@ -575,7 +582,7 @@ function importedContentRefusal(inv: JpkInvoice, options: AmountsOptions): strin
       exemptionMismatch(inv.annotations, inv.lines.map((l) => l.vatRate))) {
     return 'ma zwolnienie z VAT (P_19) niezgodne ze stawkami pozycji, więc FaktWay nie wykaże jej poprawnie w JPK.';
   }
-  if (inv.importedSaleDateUnclear) {
+  if (inv.importedSaleDateUnclear && options.saleDaysInOneMonth !== true) {
     return 'ma pozycje z różnymi datami sprzedaży (P_6A) albo nieczytelną datę sprzedaży, a JPK przyjmuje jedną datę sprzedaży dla dokumentu.';
   }
   return null;

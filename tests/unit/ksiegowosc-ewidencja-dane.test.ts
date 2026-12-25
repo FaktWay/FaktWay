@@ -330,7 +330,7 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
     try {
       const dane = { faktury: [faktura()], wersje: [{ ...PROFIL, stawka_domyslna: 850, najem: true }] };
       const klient = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn() });
-      expect(klient.ok && klient.ewidencja.braki.map((b) => b.komunikat)).toEqual([expect.stringContaining('pokazujemy tylko biuru rachunkowemu')]);
+      expect(klient.ok && klient.ewidencja.braki.map((b) => b.komunikat)).toEqual([expect.stringContaining('(ryczałt) tutaj nie pokazujemy')]);
       const biuro = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn(), kwotyDlaBiura: true });
       expect(biuro.ok && [biuro.ewidencja.braki, biuro.ewidencja.wiersze.map((w) => w.stawkaPb)]).toEqual([[], [850]]);
     } finally {
@@ -375,6 +375,8 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
         plik: { mozna: true, opis: expect.stringContaining('obejmuje też przychody z najmu') },
       });
       expect(telefon.wiersze.map((w: { dowod: string }) => w.dowod)).toEqual(['FV/0/2026']);
+      // Z-131: ewidencja nie wie, czy firma ma biuro, więc o nim nie mówi.
+      expect(html + JSON.stringify(telefon)).not.toMatch(/biur/i);
 
       // Prawdziwy brak (przychód z dnia bez ustawień) obok zasłoniętego wiersza dalej zabiera plik, na ekranie i przy pobraniu.
       const zBrakiem = { ...dane, wersje: [{ ...dane.wersje[0], valid_from: '2026-03-05' }] };

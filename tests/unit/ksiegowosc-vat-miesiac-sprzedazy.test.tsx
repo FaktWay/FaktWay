@@ -146,6 +146,7 @@ function koszt(data: string): void {
     category_label: null, is_deductible: true, is_reviewed: true, ocr_extracted_data: null,
   });
 }
+const bezSpacji = (t: string) => t.replace(/[\s\u00a0\u202f]/g, '');
 const pole = (xml: string, nazwa: string) => Number(new RegExp(`<${nazwa}>([^<]*)</${nazwa}>`).exec(xml)?.[1]);
 
 beforeEach(() => {
@@ -237,6 +238,20 @@ describe('odmowa okresu VAT: ten sam brak w kwocie i w pliku', () => {
     const [od, doDnia] = miesiac === '2027-01' ? ['2027-01-01', '2027-01-31'] : ['2027-02-01', '2027-02-28'];
     await expect(plikKolejki(od!, doDnia!)).rejects.toThrow(tresc);
   });
+});
+
+it('Z-131: dostawy z kilku dni listopada dają kwotę na stronie, w „Ten miesiąc” i w telefonie, a plik odmawia numerem faktury', async () => {
+  const lines = ['2026-11-03', '2026-11-10', '2026-11-17'].map((date, i) => ({ ordinal: i + 1, date }));
+  faktura('FV/5/11', '2026-11-30', null, { origin: 'ksef_import', net_total: 30_000, vat_total: 6_900, gross_total: 36_900, fa3_data: { annotations: {}, saleDates: { unclear: true, lines } } });
+  Object.assign(m.tables.invoice_line_items!.at(-1)!, { unit_price_net: 30_000, net_amount: 30_000, vat_amount: 6_900 });
+  expect([await p38('2026-10'), await p38('2026-11'), await p38('2026-12')]).toEqual([0, 6_900, 0]);
+  expect(bezSpacji(await stronaVat('2026-11'))).toContain('6900,00zł');
+  expect((await pozycjaVat('2026-11')).kwotaGr).toBe(690_000);
+  expect((await telefon('2026-11')).kwoty?.naleznyGr).toBe(690_000);
+
+  const modul = await plikModulu('2026-11');
+  expect(modul).toEqual({ success: false, error: expect.stringMatching(/^JPK wstrzymany: faktura FV\/5\/11 .*jedną datę sprzedaży/) });
+  await expect(plikKolejki('2026-11-01', '2026-11-30')).rejects.toThrow('FV/5/11');
 });
 
 describe('niejasna data sprzedaży zatrzymuje każdy miesiąc, z którego może być sprzedaż', () => {

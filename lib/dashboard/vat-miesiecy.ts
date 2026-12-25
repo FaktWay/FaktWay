@@ -15,7 +15,7 @@ import type { KsefEnvironment } from '@/types/ksef';
 
 /** Pola `fa3_data`, z których wynika miesiąc VAT (aliasy PostgREST, bez całego dokumentu). */
 export const VAT_FA3_COLUMNS =
-  'vat_annotations:fa3_data->annotations, vat_saleDates:fa3_data->saleDates, vat_ksefMarkers:fa3_data->ksefMarkers, vat_receipt:fa3_data->receipt';
+  'vat_annotations:fa3_data->annotations, vat_saleDates:fa3_data->saleDates, vat_ksefMarkers:fa3_data->ksefMarkers, vat_receipt:fa3_data->receipt, vat_dateProblems:fa3_data->parsed->saleDateProblems';
 
 export const VAT_ROW_COLUMNS = `id, issue_date, sale_date, invoice_kind, invoice_type, origin, internal_number, ${VAT_FA3_COLUMNS}`;
 
@@ -32,6 +32,8 @@ export interface VatMonthRow {
   vat_saleDates?: Json;
   vat_ksefMarkers?: Json;
   vat_receipt?: Json;
+  /** Daty, których import nie odczytał: bez nich miesiąc wyglądałby na pewny (Z-131). */
+  vat_dateProblems?: Json;
 }
 
 export interface VatMonthAmounts {
@@ -54,7 +56,10 @@ function wierszOkresu(row: VatMonthRow): WierszOkresuVat {
     origin: row.origin ?? null,
     issue_date: row.issue_date,
     sale_date: row.sale_date ?? null,
-    fa3_data: { annotations: row.vat_annotations, saleDates: row.vat_saleDates, ksefMarkers: row.vat_ksefMarkers, receipt: row.vat_receipt },
+    fa3_data: {
+      annotations: row.vat_annotations, saleDates: row.vat_saleDates, ksefMarkers: row.vat_ksefMarkers, receipt: row.vat_receipt,
+      parsed: { saleDateProblems: row.vat_dateProblems },
+    },
   };
 }
 

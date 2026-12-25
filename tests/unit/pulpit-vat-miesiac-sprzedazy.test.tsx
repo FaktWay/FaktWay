@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FinanceCardProps } from '@/components/dashboard/finora/chart-finance';
 import type { StatisticsImpressionCardProps } from '@/components/dashboard/finora/statistics-impression-card';
+import type { ParsedInvoice } from '@/lib/import/fa3-parser';
 import type { PageContext } from '@/lib/supabase/page-context';
 
 import { withJsonAliases } from '../helpers/json-alias';
@@ -26,6 +27,7 @@ const sloty = await import('@/components/dashboard/finora/sloty');
 const { PulpitCardError } = await import('@/components/dashboard/pulpit/card-states');
 const { pulpitMonthlyFigures, pulpitVatLimit } = await import('@/lib/dashboard/sales-history');
 const { VAT_FA3_COLUMNS, vatMonths } = await import('@/lib/dashboard/vat-miesiecy');
+const { fa3ImportContent } = await import('@/lib/import/fa3-content');
 const { okresVatWiersza, wierszWOkresieVat } = await import('@/lib/exports/data-fetcher');
 const { czytajVat } = await import('@/lib/ksiegowosc/vat-dane');
 
@@ -251,6 +253,53 @@ describe('faktura, której miesiąca VAT program nie ustala', () => {
     expect(await vat()).toEqual([0, 0, 0, 230, 0, 11, 0]);
     expect((await finanse()).props.vatNote).toBeUndefined();
     expect((await kartaVat()).props.title).toBe('Limit VAT');
+  });
+});
+
+describe('Z-131: faktura z KSeF z dostawami w kilku dniach', () => {
+  /** `fa3_data` tak, jak zapisuje je import: treść z pliku liczy prawdziwe `fa3ImportContent`. */
+  const zKsef = (issueDate: string, dni: (string | undefined)[], o: Partial<ParsedInvoice> = {}): Row => {
+    const parsed = { invoiceType: 'regular', issueDate, lines: dni.map((saleDate, i) => ({ position: i + 1, ...(saleDate ? { saleDate } : {}) })), ...o } as unknown as ParsedInvoice;
+    const { saleDate, saleDates } = fa3ImportContent(parsed);
+    return { origin: 'ksef_import', sale_date: saleDate, net_total: 30_000, vat_total: 6_900, fa3_data: { annotations: {}, saleDates, parsed } };
+  };
+  const WYSTAWIONA = '2026-11-30';
+  const DNI = ['2026-11-03', '2026-11-10', '2026-11-17'];
+  const dodaj = (numer: string, issue: string, dni: (string | undefined)[], o?: Partial<ParsedInvoice>) => faktura(numer, issue, null, zKsef(issue, dni, o));
+
+  it.each<[string, (string | undefined)[], Partial<ParsedInvoice>]>([
+    ['dostawy 3, 10 i 17.11.2026', DNI, {}],
+    ['z P_6 z tego samego miesiąca', DNI, { saleDate: '2026-11-20' }],
+    ['pozycja bez daty: liczy się dzień wystawienia', [...DNI, undefined], {}],
+  ])('%s, faktura z 30.11: 6 900 zł w listopadzie na Pulpicie i na stronie VAT', async (_nazwa, dni, o) => {
+    dodaj('FV/1/11', WYSTAWIONA, dni, o);
+    expect((tables.invoices![0]!.fa3_data as { saleDates: Row }).saleDates.unclear).toBe(true);
+    const vat = await vatKarty();
+    expect(vat['2026-11']).toBe(6_900);
+    expect(bezKwoty(vat)).toEqual([]);
+    expect(await vatStrony()).toEqual(vat);
+    expect((await finanse()).props.vatNote).toBeUndefined();
+  });
+
+  it.each<[string, string, (string | undefined)[], Partial<ParsedInvoice>, string[]]>([
+    ['dostawy z 28.10 i 3.11', WYSTAWIONA, ['2026-10-28', '2026-11-03'], {}, ['2026-10', '2026-11']],
+    ['P_6 z października', WYSTAWIONA, DNI, { saleDate: '2026-10-31' }, ['2026-10', '2026-11']],
+    ['okres zamiast daty', WYSTAWIONA, DNI, { salePeriod: { from: '2026-11-01', to: '2026-11-30' } }, ['2026-11']],
+    ['nieczytelna data', WYSTAWIONA, [...DNI, undefined], { saleDateProblems: ['P_6A „31.11.2026”'] }, ['2026-11']],
+    ['dostawy z listopada na fakturze z 2.12', '2026-12-02', DNI, {}, ['2026-11', '2026-12']],
+  ])('%s: kwoty nie ma w tych samych miesiącach co dotąd', async (_nazwa, issue, dni, o, miesiace) => {
+    dodaj('FV/2/11', issue, dni, o);
+    expect(bezKwoty(await vatKarty())).toEqual(miesiace);
+    expect(bezKwoty(await vatStrony())).toEqual(miesiace);
+  });
+
+  it('metoda kasowa i korekta z kilkoma dniami dostaw: jak dotąd', async () => {
+    const zMetoda = zKsef(WYSTAWIONA, DNI);
+    faktura('FV/3/11', WYSTAWIONA, null, { ...zMetoda, fa3_data: { ...(zMetoda.fa3_data as Row), annotations: { cashMethod: 1 } } });
+    expect(bezKwoty(await vatStrony())).toEqual(['2026-11']);
+    tables.invoices = [];
+    faktura('KOR/1/11', WYSTAWIONA, null, { ...zKsef(WYSTAWIONA, DNI), invoice_kind: 'correction' });
+    expect(bezKwoty(await vatStrony())).toEqual(['2026-11']);
   });
 });
 

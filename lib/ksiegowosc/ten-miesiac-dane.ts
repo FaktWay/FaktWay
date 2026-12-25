@@ -376,8 +376,11 @@ async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaP
   // Z-018: sekcję z podpisem widzi tylko sprawdzony pracownik biura; dla każdego innego to brak jak przed podpisem.
   const pytanieOVat = vatMiesiaca(d.daneVat);
   const dlaBiura = odbiorca !== 'klient' && (podpisane.length > 0 || pytanieOVat !== null) && (await widziKwotyBiura(tenantId, odbiorca.biuro));
-  if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja));
-  const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : await vatBezBiura(pytanieOVat, odbiorca, tenantId, miesiac);
+  // Z-131: jedno pytanie o biuro dla zdania przy sekcjach i dla VAT, tylko gdy coś od niego zależy. Odbiorca `biuro` bez dostępu czyta w panelu biura, więc jego zdanie zostaje.
+  const vatZaleznyOdBiura = pytanieOVat !== null && (pytanieOVat.ok || pytanieOVat.brak !== BLAD_ODCZYTU_VAT);
+  const maBiuro = odbiorca === 'klient' && (podpisane.length > 0 || vatZaleznyOdBiura) ? await biuroKlienta(tenantId, miesiac) : null;
+  if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja, odbiorca !== 'klient' || maBiuro === true));
+  const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : vatBezBiura(pytanieOVat, odbiorca, maBiuro);
   // Powód braku VAT stoi obok zasady biura: bez niego klient nie wiedziałby, że ma coś uzupełnić.
   const brakVat = podpisane.length > 0 && vat && !vat.ok ? [vat.brak] : [];
   const bezKsiag = d7.size === sekcje.length && !vatNaEkranie(vat) ? [...new Set([...d7.values(), ...brakVat])] : null;
@@ -485,8 +488,8 @@ function vatNaEkranie(vat: VatWejscie | null): boolean {
 }
 
 /** VAT, gdy odczyt nie jest dla potwierdzonego pracownika biura: klient według swoich zasad, a odmowa odbiorcy `biuro` bez kwoty. */
-async function vatBezBiura(vat: VatWejscie, odbiorca: OdbiorcaKwot, tenantId: string, miesiac: string): Promise<VatWejscie> {
-  if (odbiorca === 'klient') return vatKlienta(vat, tenantId, miesiac);
+function vatBezBiura(vat: VatWejscie, odbiorca: OdbiorcaKwot, maBiuro: boolean | null): VatWejscie {
+  if (odbiorca === 'klient') return vatKlienta(vat, maBiuro);
   // Odmowa odbiorcy `biuro` to brak wszystkich kwot, także VAT: nie wiadomo, kim jest, więc nie wraca do zasad klienta.
   return { ok: false, brak: VAT_BEZ_DOSTEPU, nadwyzkaNieznana: false };
 }
@@ -496,13 +499,19 @@ async function vatBezBiura(vat: VatWejscie, odbiorca: OdbiorcaKwot, tenantId: st
  * kwoty, bo VAT liczy biuro w swoim programie. Nieudane sprawdzenie biura to
  * błąd odczytu VAT (zadanie w tle ponawia próbę), a nie „firma bez biura”.
  */
-async function vatKlienta(vat: VatWejscie, tenantId: string, miesiac: string): Promise<VatWejscie> {
+function vatKlienta(vat: VatWejscie, maBiuro: boolean | null): VatWejscie {
   if (!vat.ok && vat.brak === BLAD_ODCZYTU_VAT) return vat;
+  if (maBiuro === null) return { ok: false, brak: BLAD_ODCZYTU_VAT, nadwyzkaNieznana: false };
+  return maBiuro ? { ok: false, brak: VAT_POLICZY_BIURO, nadwyzkaNieznana: false } : vat;
+}
+
+/** Czy firma klienta ma biuro; `null`: nie udało się sprawdzić (wpis w Sentry), czyli „nie wiem”, a nie „firma bez biura”. */
+async function biuroKlienta(tenantId: string, miesiac: string): Promise<boolean | null> {
   try {
-    return (await firmaMaBiuro(tenantId)) ? { ok: false, brak: VAT_POLICZY_BIURO, nadwyzkaNieznana: false } : vat;
+    return await firmaMaBiuro(tenantId);
   } catch (e) {
     Sentry.captureException(e, { tags: { area: 'biuro.widok-kwot' }, extra: { tenantId, miesiac, krok: 'vat-firma-z-biurem' } });
-    return { ok: false, brak: BLAD_ODCZYTU_VAT, nadwyzkaNieznana: false };
+    return null;
   }
 }
 

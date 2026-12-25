@@ -8,6 +8,7 @@ import { logAudit } from '@/lib/audit/log';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { odmowaJpkV7m, sprawdzJpkV7m } from '@/lib/bezpieczniki/jpk-v7m';
 import { monthLabel, monthRange } from '@/lib/expenses/month';
+import { JpkDocumentNotSupportedError } from '@/lib/exports/jpk-fa-generator';
 import { redactXsdMessage } from '@/lib/exports/jpk-schema-check';
 import { generateJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
@@ -124,21 +125,28 @@ export async function plikJpkV7m(ctx: KontekstVat, w: z.infer<typeof plikVatSche
   }
   const cel = dane.wysylki.some((x) => x.stan === 'przyjeta' && x.srodowisko === (srodowisko ?? 'produkcja')) ? 2 : 1;
 
-  const xml = generateJpkV7m({
-    issuer: {
-      nip,
-      name: String((firma as { name?: unknown } | null)?.name ?? ''),
-      email: w.email,
-      taxOfficeCode: kodUrzedu,
-      naturalPerson: { firstName: w.imie, lastName: w.nazwisko, birthDate: w.dataUrodzenia },
-    },
-    periodStart: from,
-    periodEnd: to,
-    issuedInvoices: dane.dane.issuedInvoices,
-    expenses: dane.dane.expenses,
-    previousSurplus: dane.nadwyzka.zl,
-    goal: cel === 2 ? '2' : '1',
-  });
+  let xml: string;
+  try {
+    xml = generateJpkV7m({
+      issuer: {
+        nip,
+        name: String((firma as { name?: unknown } | null)?.name ?? ''),
+        email: w.email,
+        taxOfficeCode: kodUrzedu,
+        naturalPerson: { firstName: w.imie, lastName: w.nazwisko, birthDate: w.dataUrodzenia },
+      },
+      periodStart: from,
+      periodEnd: to,
+      issuedInvoices: dane.dane.issuedInvoices,
+      expenses: dane.dane.expenses,
+      previousSurplus: dane.nadwyzka.zl,
+      goal: cel === 2 ? '2' : '1',
+    });
+  } catch (e) {
+    // Z-131: strona ma kwotę, a plik tej faktury nie wykaże (kilka dni sprzedaży): odmowa z numerem i wyjściem, nie awaria.
+    if (e instanceof JpkDocumentNotSupportedError) return { ok: false, error: e.message };
+    throw e;
+  }
   const kontrola = await validateJpkV7m(xml);
   if (!kontrola.valid) {
     const bledy = kontrola.errors.slice(0, 20).map(redactXsdMessage);

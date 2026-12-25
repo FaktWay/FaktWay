@@ -25,16 +25,22 @@ import { createAdminClient } from '@/lib/supabase/admin';
 /** `klient` (domyślnie): właściciel, telefon, zadania w tle. `biuro`: panel biura, z id zalogowanego. */
 export type OdbiorcaKwot = 'klient' | { biuro: string };
 
-/** Klient przy sekcji parametrów z podpisem księgowej: brak zamiast kwoty, jak przed podpisem. */
-export const brakDlaKlienta = (sekcja: NazwaSekcji) =>
-  `Kwoty z tej części (${NAZWY_SEKCJI[sekcja]}) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.`;
+/**
+ * Klient przy sekcji parametrów z podpisem księgowej: brak zamiast kwoty, jak przed podpisem. O biurze mówi tylko firmie,
+ * która je ma (Z-131); firma bez biura, wyłączona flaga i nieudane sprawdzenie dają zdanie bez powodu.
+ */
+export const brakDlaKlienta = (sekcja: NazwaSekcji, zBiurem = false) =>
+  zBiurem
+    ? `Kwoty z tej części (${NAZWY_SEKCJI[sekcja]}) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.`
+    : `Kwot z tej części (${NAZWY_SEKCJI[sekcja]}) tutaj nie pokazujemy.`;
 
 /** Pozycja VAT u klienta w firmie z biurem. */
 export const VAT_POLICZY_BIURO = 'VAT policzy biuro, więc kwoty VAT tutaj nie pokazujemy.';
 
 /** Czy brak wynika z zasady „kwoty widzi biuro”, a nie z danych: nagłówek nie pisze wtedy „nie liczymy”. */
 export const brakZasadyBiura = (brak: string) =>
-  brak === VAT_POLICZY_BIURO || brak === VAT_BEZ_DOSTEPU || (Object.keys(NAZWY_SEKCJI) as NazwaSekcji[]).some((s) => brak === brakDlaKlienta(s));
+  brak === VAT_POLICZY_BIURO || brak === VAT_BEZ_DOSTEPU ||
+  (Object.keys(NAZWY_SEKCJI) as NazwaSekcji[]).some((s) => brak === brakDlaKlienta(s) || brak === brakDlaKlienta(s, true));
 
 /**
  * Zdanie dla klienta o zasłoniętych wierszach najmu (Z-018); `null`, gdy ich nie ma. Zasłonięta jest ewidencja z podziałem

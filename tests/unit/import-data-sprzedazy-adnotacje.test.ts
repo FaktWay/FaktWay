@@ -215,11 +215,13 @@ describe('C5b: data sprzedaży z pliku KSeF (P_6, OkresFa, P_6A)', () => {
     ['tylko część pozycji z P_6A (reszta = data wystawienia)', (x: string) => lineDates(noP6(x), ['2026-09-05'])],
     ['P_6A poza OkresFa', (x: string) => lineDates(period(x, '2026-09-01', '2026-09-15'), ['2026-09-20'])],
     ['OkresFa odwrócony (P_6_Od po P_6_Do)', (x: string) => period(x, '2026-09-30', '2026-09-01')],
-  ])('%s → data niejasna, ostrzeżenie i odmowa JPK', async (_name, change) => {
+  ])('%s → data niejasna, ostrzeżenie i odmowa JPK', async (name, change) => {
     const two = xmlOf(invoice('FV/DATA/1', [{ rate: '23', net: 1000 }, { rate: '8', net: 100 }]));
     const result = await importXml(change(two));
     expect(result.invoicesImported).toBe(1);
     expect(fa3('FV/DATA/1').saleDates).toMatchObject({ unclear: true });
+    // Z-131: nieczytelna data jest oznaczona, żeby same odczytane dni nie wyglądały na komplet.
+    expect('unreadable' in fa3('FV/DATA/1').saleDates).toBe(/nieczytelna|odwrócony/.test(name));
     expect(result.warnings[0]).toContain('FV/DATA/1');
     await expectJpkRefusal('FV/DATA/1', /datami sprzedaży|datę sprzedaży/);
   });
