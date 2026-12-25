@@ -198,6 +198,8 @@ export type AuditAction =
   // razem z `expense.marked_paid` / `expense.paid_undone` z 00177.
   | 'bank.expense_payment_confirmed'
   | 'bank.expense_payment_undone'
+  // Z-135: klient przekazał biuru przelewy bez dokumentu; w metadanych sama liczba.
+  | 'bank.transfers_passed_to_office'
   // Kasa (00194, plan kompletnej aplikacji 3.7): stan początkowy kasy, dowody KP i KW
   // i ich korekty (storno). Metadane: numer, rodzaj, kwota, dzień operacji, faktura
   // i wpłata. Zapisuje baza (RPC `open_cash_register`, `issue_cash_document`,
