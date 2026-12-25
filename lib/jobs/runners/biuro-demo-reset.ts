@@ -33,10 +33,32 @@ export interface WynikResetu {
 const bladMagazynu = (e: unknown) =>
   console.error('[biuro] dawne logo demo zostało w magazynie:', e instanceof Error ? e.message : 'nieznany błąd');
 
+/** Worker czeka na milczący magazyn do 3 razy po minucie, a pokaz tyle nie poczeka. */
+const LIMIT_LISTY_MS = 5_000;
+
+/** Logo sprzed resetu. Błąd albo cisza magazynu to pusta lista: dane wracają, a pliki sprząta następny reset. */
+async function logaPrzedResetem(): Promise<string[]> {
+  let zegar: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, odrzuc) => {
+    zegar = setTimeout(() => odrzuc(new Error('magazyn nie odpowiada')), LIMIT_LISTY_MS);
+  });
+  try {
+    return await Promise.race([listaLogBiura(BIURO_ID), limit]);
+  } catch (e) {
+    bladMagazynu(e);
+    return [];
+  } finally {
+    clearTimeout(zegar);
+  }
+}
+
 /**
  * Usuwa pliki logo sprzed resetu poza bieżącym. Awaria magazynu nie psuje resetu: dane są już
  * przywrócone, a pliki usunie następny. Wskaźnik czytamy przed każdym usunięciem, bo ktoś może
  * właśnie zapisywać logo: trasa najpierw wysyła plik, a dopiero potem zmienia wskaźnik.
+ * Zostaje ułamek sekundy między odczytem a usunięciem: gdyby wskaźnik zmienił się właśnie wtedy
+ * (wgranie zaczęte przed resetem albo zapis nazwy ze starym kluczem w drugiej karcie), biuro demo
+ * straciłoby logo. Ekran to pokazuje, a wyjściem jest wgranie logo jeszcze raz.
  */
 async function usunDawneLoga(admin: SupabaseClient, dawne: readonly string[]): Promise<void> {
   try {
@@ -82,10 +104,7 @@ export async function runBiuroDemoReset(dane: { miesiac?: string }): Promise<Wyn
 
     // Firmy mają stałe, zmyślone identyfikatory (`FIRMY_DEMO`), więc prawdziwa firma nie może się wśród nich znaleźć.
     // Lista sprzed zmian: logo wgrane w trakcie resetu na nią nie trafia, więc zostaje.
-    const dawneLoga = await listaLogBiura(BIURO_ID).catch((e: unknown) => {
-      bladMagazynu(e);
-      return [];
-    });
+    const dawneLoga = await logaPrzedResetem();
     await przywrocFirmy(admin);
     const zapisane = await zapiszDokumenty(admin, miesiac, srodowisko);
     await usunDawneLoga(admin, dawneLoga);

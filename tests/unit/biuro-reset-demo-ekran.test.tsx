@@ -29,6 +29,10 @@ const m = vi.hoisted(() => ({
   /** Awaria kolejki przy odczycie stanu albo przy dodaniu zadania. */
   bladStanu: false,
   bladDodania: false,
+  /** Zadanie trafia do kolejki, ale odpowiedź o tym ginie. */
+  zgubionaOdpowiedz: false,
+  /** Odczyt stanu widzi kolejkę z chwili pytania, a odpowiada dopiero po tej obietnicy. */
+  wstrzymaj: null as Promise<void> | null,
 }));
 const klient = () => ({
   ...fakeSupabase(m.db),
@@ -57,7 +61,9 @@ vi.mock('@/lib/jobs/boss', () => ({
     getDb: () => ({
       executeSql: async () => {
         if (m.bladStanu) throw new Error('tajne szczegóły kolejki');
-        return { rows: m.zadania.slice(-1) };
+        const rows = m.zadania.slice(-1).map((z) => ({ ...z }));
+        await m.wstrzymaj;
+        return { rows };
       },
     }),
   }),
@@ -69,6 +75,7 @@ vi.mock('@/lib/jobs/enqueue', () => ({
       executeSql: async (sql: string) => ({ rows: sql.includes('.job') ? m.zadania.filter((z) => ['created', 'retry', 'active'].includes(z.state)) : [] }),
     });
     m.zadania.push({ miesiac: zdarzenie.data.miesiac, state: 'created', utworzone: new Date().toISOString(), zakonczone: null, wynik: null, powod: null });
+    if (m.zgubionaOdpowiedz) throw new Error('połączenie zerwane');
   },
 }));
 vi.mock('@/components/ui/alert-dialog', () => {
@@ -115,7 +122,7 @@ const skoncz = (wynik: 'succeeded' | 'failed', powod: string | null = null) =>
 beforeEach(() => {
   // Baza w pamięci też czeka na `setTimeout`, więc zegar musi iść także sam.
   vi.useFakeTimers({ now: TERAZ, shouldAdvanceTime: true });
-  Object.assign(m, { osoba: 'u-1', zadania: [], bladStanu: false, bladDodania: false });
+  Object.assign(m, { osoba: 'u-1', zadania: [], bladStanu: false, bladDodania: false, zgubionaOdpowiedz: false, wstrzymaj: null });
   m.db = memoryDb({
     biura: [{ id: BIURO_DEMO_ID, nazwa: 'Biuro testowe', logo_storage_key: null, demo: true }],
     biuro_pracownicy: [{ id: 'p-1', biuro_id: BIURO_DEMO_ID, user_id: 'u-1', rola: 'wlasciciel' }],
@@ -204,6 +211,17 @@ describe('reset danych demo na ekranie', () => {
     expect(tekst()).not.toContain('Powód');
   });
 
+  it('po błędzie ekran pyta dalej: wznowione zadanie, które potem się udało, pokazuje wynik bez odświeżania', async () => {
+    await wejdz();
+    await potwierdz();
+    skoncz('failed', 'Poprzedni reset danych demo jeszcze trwa. Tego nie zaczynam.');
+    await minelo(3_100);
+    expect(tekst()).toContain('Reset nie udał się');
+    skoncz('succeeded');
+    await minelo(3_100);
+    expect(tekst()).toBe('Dane przywrócone 25.12.2026, 14:06.');
+  });
+
   it('nieudane uruchomienie: komunikat bez szczegółów, a przycisk działa dalej', async () => {
     await wejdz();
     m.bladDodania = true;
@@ -213,6 +231,49 @@ describe('reset danych demo na ekranie', () => {
     await potwierdz();
     expect(m.zadania).toHaveLength(1);
     expect(reset()!.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('zadanie dodane, a odpowiedź zginęła: ekran sam sprawdza stan i nie zostawia błędu ani zdania o poprzednim resecie', async () => {
+    await wejdz();
+    await zresetujDaneDemoAction('2026-10');
+    await potwierdz();
+    expect(tekst()).toContain('drugiego nie dodaliśmy');
+    skoncz('succeeded');
+    await minelo(3_100);
+
+    m.zgubionaOdpowiedz = true;
+    await potwierdz();
+    expect(m.zadania).toHaveLength(2);
+    expect(tekst()).toContain('Reset trwa od');
+    expect(tekst()).not.toContain('drugiego nie dodaliśmy');
+    expect(reset()!.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('zdanie o poprzednim resecie znika razem z nim, także gdy następny uruchomi druga karta', async () => {
+    await wejdz();
+    await zresetujDaneDemoAction('2026-10');
+    await potwierdz();
+    skoncz('failed', 'przerwane w teście');
+    await minelo(3_100);
+    await zresetujDaneDemoAction('2026-10');
+    await minelo(3_100);
+    expect(tekst()).toContain('Reset trwa od');
+    expect(tekst()).not.toContain('drugiego nie dodaliśmy');
+  });
+
+  it('spóźniona odpowiedź sprzed kliknięcia nie zasłania uruchomionego resetu', async () => {
+    m.bladStanu = true;
+    await wejdz();
+    m.bladStanu = false;
+    let pusc = () => {};
+    m.wstrzymaj = new Promise((gotowe) => { pusc = gotowe; });
+    await minelo(3_100);
+    m.wstrzymaj = null;
+    await potwierdz();
+    expect(tekst()).toContain('Reset trwa');
+    pusc();
+    await minelo(100);
+    expect(tekst()).toContain('Reset trwa');
   });
 
   it('kolejka nie odpowiada: ekran działa, mówi o tym i pyta dalej, aż dostanie stan', async () => {

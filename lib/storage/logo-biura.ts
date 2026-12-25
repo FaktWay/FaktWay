@@ -74,6 +74,7 @@ export async function usunLogoBiura(klucz: string, biuroId: string): Promise<voi
  * Usuwa wszystkie pliki logo biura, które znika (Z-059): także dawne, bo przy
  * zmianie logo poprzedni plik zostaje, a baza już na niego nie wskazuje.
  * Tylko klucze logo tego biura. Ponowienie jest bezpieczne; błąd magazynu rzuca.
+ * Usuwanie konta z tą funkcją: `tests/unit/rodo-biuro-po-koncie.test.tsx`.
  */
 export async function usunLogaBiura(biuroId: string): Promise<void> {
   for (const klucz of await listaLogBiura(biuroId)) await usunLogoBiura(klucz, biuroId);

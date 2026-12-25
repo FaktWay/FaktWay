@@ -42,13 +42,19 @@ export function ResetDemo({ poczatkowy, miesiace }: { poczatkowy: StanResetu | n
   const uruchomienie = useRef(0);
 
   const trwa = stan.stan === 'trwa';
-  const pytaj = trwa || bladOdczytu !== null;
+  // Także po błędzie: zadanie wznowione w trakcie pierwszego przebiegu ma chwilę „błąd”, a potem wynik tamtego.
+  const pytaj = trwa || stan.stan === 'blad' || bladOdczytu !== null;
 
   const sprawdz = useCallback(async () => {
     const przy = uruchomienie.current;
     const wynik = await stanResetuDemoAction().catch(() => ({ success: false as const, error: BRAK_ODPOWIEDZI }));
     if (przy === uruchomienie.current) {
-      if (wynik.success) setStan(wynik.stan);
+      if (wynik.success) {
+        setStan(wynik.stan);
+        // Reset jednak trwa, więc błąd uruchomienia jest nieaktualny. Skończony mógł być wcześniejszy, wtedy błąd zostaje.
+        if (wynik.stan.stan === 'trwa') setBladStartu(null);
+        else setJuzTrwal(false);
+      }
       setBladOdczytu(wynik.success ? null : wynik.error);
     }
     setOdpowiedzi((n) => n + 1);
@@ -70,6 +76,7 @@ export function ResetDemo({ poczatkowy, miesiace }: { poczatkowy: StanResetu | n
     setOtwarte(false);
     setWysylam(true);
     setBladStartu(null);
+    setJuzTrwal(false);
     uruchomienie.current += 1;
     const wynik = await zresetujDaneDemoAction(miesiac).catch(() => ({ success: false as const, error: BLAD_POLACZENIA }));
     uruchomienie.current += 1;
@@ -135,6 +142,7 @@ export function ResetDemo({ poczatkowy, miesiace }: { poczatkowy: StanResetu | n
             <p className="text-destructive">
               {`Reset nie udał się ${formatWarsawDateTime(stan.o)}. Części dokumentów może brakować, więc uruchom go jeszcze raz.`}
             </p>
+            {/* Powód z dziennika zadań, już oczyszczony i skrócony; widzi go tylko właściciel biura demo, poza produkcją. */}
             <p className="text-muted-foreground">{`Powód: ${stan.powod}`}</p>
           </>
         ) : null}

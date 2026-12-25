@@ -124,6 +124,19 @@ describe('reset danych demo sprząta dawne logo', () => {
     expect(pliki()).toEqual(razem(logo(3)));
   });
 
+  it('magazyn, który milczy, wstrzymuje przywracanie najwyżej na 5 sekund', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      m.magazyn.przed = () => new Promise<void>(() => {});
+      const reset = runBiuroDemoReset({ miesiac: '2026-11' });
+      await vi.advanceTimersByTimeAsync(5_100);
+      expect(m.kroki).toEqual(['firmy', 'dokumenty']);
+      await expect(reset).resolves.toMatchObject({ faktury: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 2_000);
+
   it('nieudane przywracanie danych i odmowa nie ruszają plików', async () => {
     m.wTrakcie = () => { throw new Error('przerwane w teście'); };
     await expect(runBiuroDemoReset({ miesiac: '2026-11' })).rejects.toThrow('przerwane w teście');
