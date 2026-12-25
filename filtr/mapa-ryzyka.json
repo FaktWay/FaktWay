@@ -1263,6 +1263,8 @@
         "app/(dashboard)/biuro/klienci/_components/braki.ts",
         "app/actions/biuro-miesiac.ts",
         "app/actions/biuro-odpowiedzi.ts",
+        "supabase/migrations/00290_biuro_auta_klienta.sql",
+        "lib/biuro/{auta,auta-dane}.ts",
         "lib/biuro/odpowiedzi.ts",
         "lib/biuro/zgody-odpowiedzi.ts",
         "supabase/migrations/00273_biuro_odbiorcy_i_rodzaj.sql",

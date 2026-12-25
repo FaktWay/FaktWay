@@ -21,7 +21,7 @@ export const zapis = (o: Partial<BiuroMiesiacRow> = {}): BiuroMiesiacRow => ({
 /** Wynik modułu z przychodem od stycznia (Z-121), domyślnie znanym: w tych testach biuro prowadzi firmę cały rok. */
 export const zeStanemPrzychodu = (dane: DaneMiesiaca, przychodOdStycznia: PrzychodOdStycznia = { stan: 'znany' }): WyliczenieKlienta => (dane.ok ? { ...dane, przychodOdStycznia } : dane);
 /** Wiersz `biuro_klienci` firmy, którą biuro prowadzi od dawna. */
-export const powiazanie = (biuro_id: string, tenant_id = id(1), created_at = '2025-06-01T10:00:00Z') => ({ id: `powiazanie-${tenant_id}`, biuro_id, tenant_id, rodzaj: 'dzialalnosc', created_at });
+export const powiazanie = (biuro_id: string, tenant_id = id(1), created_at = '2025-06-01T10:00:00Z') => ({ id: `powiazanie-${tenant_id}`, biuro_id, tenant_id, rodzaj: 'dzialalnosc', created_at, auta: [] });
 
 /** Zapisana kontrola JPK bez różnic: 3 z 3 zgodne. */
 export const kontrola = (o: Partial<BiuroKontrolaJpkRow> = {}): BiuroKontrolaJpkRow => ({
