@@ -345,23 +345,35 @@ export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string
   }
 }
 
-const POLA_KOSZTU = ['category_label', 'kpir_column', 'categorization_method', 'is_deductible', 'net_amount', 'vat_amount', 'gross_amount', 'vat_deductible_amount', 'document_type', 'issue_date'] as const;
 type KosztPrzyZapisie = KosztDoProgu & { is_deductible: boolean };
+const POLA_KATEGORII = ['category_label', 'kpir_column', 'categorization_method', 'is_deductible'] as const;
+const POLA_KWOT = ['net_amount', 'vat_amount', 'gross_amount', 'vat_deductible_amount', 'document_type', 'issue_date', 'ocr_extracted_data'] as const;
+const zmieniono = (przed: KosztPrzyZapisie, po: KosztPrzyZapisie, pola: readonly (keyof KosztPrzyZapisie)[]) => pola.some((p) => JSON.stringify(przed[p]) !== JSON.stringify(po[p]));
+
+/** Kwoty dalej w walucie dokumentu: bez kursu i bez złotych potwierdzonych przez klienta. */
+function bezZlotych(k: KosztDoProgu): boolean {
+  const slad = (k.ocr_extracted_data ?? {}) as { currency?: unknown; fx?: unknown; pln_confirmation?: unknown };
+  return typeof slad.currency === 'string' && slad.currency.trim().toUpperCase() !== 'PLN' && !slad.fx && !slad.pln_confirmation;
+}
 
 /**
- * Kategoria wybrana przez człowieka zwalnia koszt z pytania, więc kategorię i kwoty kosztu powyżej progu zmienia tylko osoba,
- * która o nim decyduje. Oddaje zdanie odmowy albo `null`. Tę samą regułę ma baza (`guard_fixed_asset_expense`, 00289), ale
- * koszt z KSeF zapisuje się kluczem serwera, więc baza nie widzi, kto go zmienia. Kategoria od automatu nikogo nie zwalnia,
- * a koszt poza KPiR sprawdza dopiero jego włączenie. Nieudany odczyt odmawia. Przełącznik funkcji tej reguły nie dotyczy, tak
- * jak w bazie: kategoria zmieniona przed włączeniem zwalniałaby koszt także po nim.
+ * Kategoria wybrana przez człowieka zwalnia koszt z pytania, a niższa kwota albo data z 2026 r. wyprowadza go spod progu. Dlatego
+ * kategorię, datę i kwoty kosztu powyżej progu zmienia tylko osoba, która o nim decyduje; liczy się koszt przed zapisem i po nim.
+ * Oddaje zdanie odmowy albo `null`. Tę samą regułę ma baza (`guard_fixed_asset_expense`, 00289), ale koszt z KSeF zapisuje się
+ * kluczem serwera, więc baza nie widzi, kto go zmienia. Kategoria od automatu nikogo nie zwalnia, a koszt poza KPiR sprawdza
+ * jego włączenie. Nieudany odczyt odmawia. Bez włączonego modułu reguły nie ma (tu i w bazie), a przełącznik
+ * `SRODKI_TRWALE_WLACZONE` jej nie dotyczy: kategoria zmieniona przed włączeniem funkcji zwalniałaby koszt także po nim.
  */
 export async function odmowaZmianyKosztu(baza: unknown, tenantId: string, przed: KosztPrzyZapisie, po: KosztPrzyZapisie): Promise<string | null> {
-  if (!po.is_deductible || isAutoCategorized(po.categorization_method) || po.issue_date < OD_DNIA || !kwotaPonadProg(po)) return null;
-  if (POLA_KOSZTU.every((p) => po[p] === przed[p])) return null;
+  const powyzej = (k: KosztDoProgu) => k.issue_date >= OD_DNIA && kwotaPonadProg(k);
+  const kwoty = powyzej(przed) && !bezZlotych(przed) && zmieniono(przed, po, POLA_KWOT);
+  const kategoria = powyzej(po) && po.is_deductible && !isAutoCategorized(po.categorization_method) && zmieniono(przed, po, [...POLA_KATEGORII, ...POLA_KWOT]);
+  if (!kwoty && !kategoria) return null;
   try {
-    if (!['skala', 'liniowy'].includes(wersjaNa(await wersjeFirmy(baza as SupabaseClient, tenantId), po.issue_date)?.forma ?? '')) return null;
+    const profil = await wersjeFirmy(baza as SupabaseClient, tenantId);
+    if (![przed, po].some((k) => ['skala', 'liniowy'].includes(wersjaNa(profil, k.issue_date)?.forma ?? ''))) return null;
     const { ma_biuro, moze } = await czytajPrawo(baza, po.id);
-    return moze ? null : `Kategorię i kwoty kosztu powyżej 10 000 zł zmienia ${ma_biuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}, bo od nich może zależeć, czy to środek trwały.`;
+    return moze ? null : `Kategorię, datę i kwoty kosztu powyżej 10 000 zł zmienia ${ma_biuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}, bo od nich może zależeć, czy to środek trwały.`;
   } catch (e) {
     console.error('[koszty] prawo do zmiany kosztu:', e instanceof Error ? e.message : e);
     return 'Nie udało się sprawdzić, kto zmienia koszt powyżej 10 000 zł. Spróbuj ponownie za chwilę.';

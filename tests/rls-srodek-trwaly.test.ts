@@ -248,10 +248,16 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
         [{ ...uslugi, is_deductible: false }, { is_deductible: true }],
         [{ gross_amount: 9_999 }, uslugi],
         [{}, { ...uslugi, categorization_method: null }],
+        [{}, { issue_date: '2026-12-31' }],
+        [{ is_deductible: false }, { issue_date: '2026-12-31' }],
+        [{}, maly],
+        [{}, { net_amount: 9_900 }],
+        [{ ocr_extracted_data: { currency: 'AED', fx: { mid: 1 } } }, maly],
         [{}, { kpir_column: 'col_10', categorization_method: 'learned' }],
       ]) expect(await klienta(pola!, zmiana!)).toContain('zmienia biuro rachunkowe,');
       for (const [pola, zmiana] of [
         [{}, { notes: 'x', is_reviewed: true }], [uslugi, { notes: 'x' }], [uslugi, { is_deductible: false }], [maly, uslugi], [{ issue_date: '2026-12-31' }, uslugi],
+        [{}, { is_deductible: false }], [{ is_deductible: false, ocr_extracted_data: { currency: 'AED', fx: null } }, { ...maly, is_deductible: true, ocr_extracted_data: { currency: 'AED', fx: null, pln_confirmation: { confirmed_by: 'x' } } }],
       ]) expect(await klienta(pola!, zmiana!)).toBe('zapisano');
       await admin.from('tax_profiles').update({ forma: 'ryczalt', stawka_domyslna: 1200 }).eq('tenant_id', KLIENT);
       expect(await klienta({}, uslugi)).toBe('zapisano');

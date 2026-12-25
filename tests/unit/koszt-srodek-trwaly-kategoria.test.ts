@@ -69,7 +69,7 @@ beforeEach(() => {
   };
 });
 
-const odmowa = (kto: string) => ({ success: false, reason: 'refused', error: `Kategorię i kwoty kosztu powyżej 10 000 zł zmienia ${kto}, bo od nich może zależeć, czy to środek trwały.` });
+const odmowa = (kto: string) => ({ success: false, reason: 'refused', error: `Kategorię, datę i kwoty kosztu powyżej 10 000 zł zmienia ${kto}, bo od nich może zależeć, czy to środek trwały.` });
 
 it('klient firmy z biurem i pracownik firmy bez biura nie zmienią kategorii kosztu powyżej progu', async () => {
   for (const [prawo, kto] of [[KLIENT, 'biuro rachunkowe'], [PRACOWNIK, 'właściciel albo administrator firmy']] as const) {
@@ -100,6 +100,11 @@ it.each<[string, Row, Row]>([
   ['brutto wpisane niezgodnie z netto', { gross_amount: 9_999 }, USLUGI],
   ['kwota podniesiona ponad próg', { ...RECZNA, ...kwota(9_000) }, kwota(12_000)],
   ['kwota zmieniona po decyzji', RECZNA, { net_amount: 50_000, gross_amount: 61_500 }],
+  ['data cofnięta na 2026 r.', {}, { ...USLUGI, issue_date: '2026-12-31' }],
+  ['data cofnięta na 2026 r. przy kategorii od automatu', {}, { issue_date: '2026-12-31' }],
+  ['data cofnięta przy koszcie wyłączonym z KPiR', { is_deductible: false }, { issue_date: '2026-12-31' }],
+  ['kwota obniżona do progu', {}, kwota(9_000)],
+  ['samo netto obniżone do progu', {}, { net_amount: 9_900 }],
   ['włączenie do KPiR po zmianie kategorii poza KPiR', { ...RECZNA, is_deductible: false }, { is_deductible: true }],
   ['złote powyżej progu potwierdzone razem z kategorią', { ...W_WALUCIE, ...kwota(3_000) }, { ...USLUGI, ...zlote(13_000) }],
   ['złote powyżej progu potwierdzone po zmianie kategorii', { ...W_WALUCIE, ...kwota(3_000), ...RECZNA }, zlote(13_000)],
@@ -113,12 +118,19 @@ it.each<[string, Row, Row]>([
   ['„Zgadza się” i notatka przy własnej kategorii', RECZNA, { ...USLUGI, net_amount: 12_000, vat_amount: 2_760, gross_amount: 14_760, notes: 'x' }],
   ['koszt do 10 000 zł brutto', kwota(10_000), USLUGI],
   ['koszt z 2026 r.', { issue_date: '2026-12-31' }, USLUGI],
-  ['kwota poprawiona w tym samym zapisie na niższą', {}, { ...USLUGI, ...kwota(1_476) }],
+  ['wyłączenie z KPiR', {}, { is_deductible: false }],
   ['30 000 w walucie bez kursu, a w złotych 1 100', { ...W_WALUCIE, ...kwota(30_000) }, { ...USLUGI, ...zlote(1_100) }],
   ['30 000 w walucie, dalej bez złotych i poza KPiR', { ...W_WALUCIE, ...kwota(30_000) }, { ...USLUGI, is_deductible: false }],
 ])('klient firmy z biurem zapisuje jak dotąd: %s', async (_opis, pola, zmiany) => {
   Object.assign(tabele.expenses![0]!, pola);
   expect(await opisz(zmiany)).toEqual({ success: true });
+});
+
+it('forma opodatkowania liczy się w dniu kosztu przed zapisem i po nim', async () => {
+  tabele.tax_profiles = [{ id: 'p0', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'ryczalt' }, { id: 'p1', tenant_id: FIRMA, valid_from: '2027-01-01', forma: 'skala' }];
+  expect(await opisz({ issue_date: '2026-12-31' })).toEqual(odmowa('biuro rachunkowe'));
+  Object.assign(tabele.expenses![0]!, { issue_date: '2026-12-31' });
+  expect(await opisz({ ...USLUGI, issue_date: '2027-01-02' })).toEqual(odmowa('biuro rachunkowe'));
 });
 
 it('ryczałt i firma bez formy opodatkowania bez zmian, a nieudany odczyt prawa odmawia', async () => {
@@ -141,7 +153,7 @@ it('odmowa z bazy (inna droga niż sprawdzenie w programie) to też „refused�
 
 it('baza pomija te same metody automatu co program', () => {
   const sql = readFileSync('supabase/migrations/00289_srodek_trwaly_ochrona_decyzji.sql', 'utf8');
-  const lista = /categorization_method::text, ''\) IN \(([^)]+)\)/.exec(sql)![1]!.match(/\w+/g)!;
+  const lista = /categorization_method::text, ''\) NOT IN \(([^)]+)\)/.exec(sql)![1]!.match(/\w+/g)!;
   expect(lista.sort()).toEqual(Constants.public.Enums.categorization_method.filter((x) => isAutoCategorized(x)).sort());
 });
 
