@@ -6,8 +6,7 @@
  * VAT do odliczenia od tej decyzji nie zależy. Decyzja stoi w `pojazdy_z_ue` (00268), a to, czy koszt
  * czeka, liczy się przy każdym odczycie z formy opodatkowania, kwoty, kolumny i kategorii.
  *
- * Część 1 wstrzymuje koszt w księdze modułu (KPiR, JPK_PKPIR, zaliczka PIT, składka zdrowotna). Raport, eksport, Pulpit
- * i „Miesiąc klienta” dokłada część 2, dlatego plik jest poza `lib/ksiegowosc`, jak `pojazd-z-ue.ts`.
+ * Ten PR wstrzymuje koszt w księdze modułu. Raport, eksport, Pulpit i „Miesiąc klienta” dokłada część 2 w tym samym wydaniu.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -16,7 +15,9 @@ import { czyKorekta, type RodzajDokumentu } from '@/lib/biuro/korygowane-faktury
 import { czyReprezentacja, kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { isAutoCategorized } from '@/lib/categorization/methods';
 import { DECYZJE, powodSrodkaTrwalego, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
+import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
+import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
@@ -56,10 +57,11 @@ export interface KosztDoProgu {
   ocr_extracted_data: unknown;
 }
 
-/** Pozycje ze zdjęcia mają tylko brutto, więc przy różnych stawkach VAT nie wiadomo, ile z nich to netto. */
+const STAWKI = new Set(['23', '8', '5', '0', 'zw', 'oo', 'np']);
+/** Pozycje ze zdjęcia mają tylko brutto, więc bez jednej znanej stawki VAT nie wiadomo, ile z nich to netto. */
 function pozycjeZdjecia(odczyt: unknown, brutto: boolean): { pozycjeGr: (number | null)[]; sumaGr: number | null } {
   const o = (typeof odczyt === 'object' && odczyt !== null ? odczyt : {}) as { line_items?: unknown; gross_amount?: unknown; vat_rate?: unknown };
-  if (!Array.isArray(o.line_items) || (!brutto && o.vat_rate === 'mixed')) return { pozycjeGr: [], sumaGr: null };
+  if (!Array.isArray(o.line_items) || (!brutto && !STAWKI.has(String(o.vat_rate)))) return { pozycjeGr: [], sumaGr: null };
   return { pozycjeGr: o.line_items.map((p: { gross?: unknown } | null) => groszeZBazy(p?.gross)), sumaGr: groszeZBazy(o.gross_amount) };
 }
 
@@ -112,15 +114,20 @@ interface WierszDecyzji {
 
 const KOLUMNY_ZAKUPU =
   'id, issue_date, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, ' +
-  'is_deductible, ksef_invoice_id, seller_nip, seller_name, ocr_extracted_data';
+  'is_deductible, source, ksef_invoice_id, seller_nip, seller_name, ocr_extracted_data';
 
-/** Zakupy firmy powyżej progu bez względu na okres: korekta bywa w innym miesiącu albo roku niż zakup. */
-async function drogieZakupyFirmy(client: SupabaseClient, tenantId: string): Promise<(KosztDoProgu & { is_deductible: boolean })[]> {
-  return readAllById('zakupy powyżej 10 000 zł', (afterId, limit) => {
+type ZakupFirmy = KosztDoProgu & { is_deductible: boolean; source: string };
+/**
+ * Zakupy firmy powyżej progu bez względu na okres: korekta bywa w innym miesiącu albo roku niż zakup. Są tu też samochody
+ * z innego kraju UE: ceny takiego samochodu nie ma w KPiR, więc o korektę od jego sprzedawcy też trzeba zapytać.
+ */
+async function drogieZakupyFirmy(client: SupabaseClient, tenantId: string): Promise<ZakupFirmy[]> {
+  const zakupy = await readAllById<ZakupFirmy>('zakupy powyżej 10 000 zł', (afterId, limit) => {
     let q = client.from('expenses').select(KOLUMNY_ZAKUPU).eq('tenant_id', tenantId).gte('issue_date', OD_DNIA).gt('gross_amount', PROG_GR / 100);
     if (afterId) q = q.gt('id', afterId);
-    return q.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<{ data: (KosztDoProgu & { is_deductible: boolean })[] | null; error: { message: string } | null }>;
+    return q.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<{ data: ZakupFirmy[] | null; error: { message: string } | null }>;
   });
+  return zakupy.length === 0 ? [] : filterExpensesForKsefEnvironment(client, tenantId, requireConfiguredKsefEnvironment(), zakupy);
 }
 
 /** Po czym poznać tego samego sprzedawcę: NIP albo nazwa, bo zdjęcie bywa bez NIP. */
@@ -147,8 +154,8 @@ async function korektyKsef(client: SupabaseClient, tenantId: string, ids: readon
 /**
  * Koszty, których dotyczy próg: czekające i rozstrzygnięte. Reszta liczy się jak zawsze. Podaj koszty z KPiR
  * (`is_deductible`) bez samochodów z innego kraju UE; wołaj po ich odczycie. Błąd odczytu rzuca, bo bez
- * tej listy cena weszłaby w koszty. „Zwykły koszt” dotyczy kwoty, którą widziała decydująca osoba; po jej
- * zmianie koszt czeka od nowa. „Środek trwały” zostaje do zmiany decyzji.
+ * tej listy cena weszłaby w koszty. Decyzja dotyczy kwoty, którą widziała decydująca osoba; po jej
+ * zmianie koszt czeka od nowa albo, gdy jest już poniżej progu, liczy się jak każdy inny.
  *
  * Korekta ceny jest osobnym kosztem, więc ma osobną decyzję. Czeka, gdy jest ujemna albo KSeF mówi, że to korekta,
  * a od tego sprzedawcy jest wcześniejszy zakup, który czeka albo jest środkiem trwałym. Późniejsza, inna decyzja przy
@@ -193,7 +200,7 @@ export async function srodkiTrwale(
   const stan = (k: KosztDoProgu): StanZakupu | null => {
     if (!zKpir(k)) return null;
     const d = decyzje.get(k.id);
-    if (d && !nieaktualna(k, d) && (d.srodek_trwaly === 'srodek_trwaly' || groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount))) return d.srodek_trwaly;
+    if (d && !nieaktualna(k, d) && groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount)) return d.srodek_trwaly;
     return czyRzecz(k) && ponadProg(k) ? 'czeka' : null;
   };
   const wynik = new Map<string, StanZakupu>();

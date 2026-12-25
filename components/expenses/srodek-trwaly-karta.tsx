@@ -16,7 +16,7 @@ const OPISY: Readonly<Record<StanZakupu, string>> = {
     'Ten koszt czeka na decyzję, czy to środek trwały. Do tego czasu nie ma go w KPiR, a kwot za ten miesiąc nie liczymy. ' +
     'Zwykły koszt wejdzie do KPiR w całości. Środka trwałego nie będzie w kosztach, a jego odpisy dodaje się wpisem ręcznym w KPiR. VAT do odliczenia od tego nie zależy.',
   zwykly_koszt: 'Zwykły koszt: w KPiR jest w całości. Po zmianie kwoty decyzja jest potrzebna jeszcze raz.',
-  srodek_trwaly: 'Środek trwały: ceny nie ma w kosztach. Odpisów FaktWay nie liczy, dodaje się je wpisem ręcznym w KPiR.',
+  srodek_trwaly: 'Środek trwały: ceny nie ma w kosztach. Odpisów FaktWay nie liczy, dodaje się je wpisem ręcznym w KPiR. Po zmianie kwoty decyzja jest potrzebna jeszcze raz.',
 };
 
 const OPIS_KOREKTY =

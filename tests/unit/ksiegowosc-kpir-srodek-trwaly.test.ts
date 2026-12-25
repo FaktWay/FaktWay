@@ -37,6 +37,10 @@ const zPozycjami = (netto: number, brutto: number[], odczyt: Row = {}): Row => {
   const k = zakup(netto, { source: 'ocr_photo' });
   return { ...k, ocr_extracted_data: { gross_amount: k.gross_amount, vat_rate: '23', line_items: brutto.map((gross) => ({ name: 'Pozycja', quantity: 1, unit_price: null, gross })), ...odczyt } };
 };
+/** Faktura ze Skrzynki; rodzaj („Vat”, „Kor”) jest tylko w metadanych, a `invoice_type` to zawsze VAT. */
+const fakturaKsef = (id: string, typ = 'Vat', srodowisko = 'test') => {
+  tabele.invoices = [{ id, tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: srodowisko, currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: typ } }];
+};
 const decyzja = (srodek_trwaly: string | null, brutto = 14_760): Row => ({ id: 's1', expense_id: 'serwer', tenant_id: FIRMA, stan: 'zwykly', srodek_trwaly, srodek_trwaly_brutto: brutto });
 
 let tabele: MemoryTables;
@@ -93,13 +97,16 @@ describe('serwer za 12 000 zł netto z 12.01.2027 u czynnego podatnika VAT', () 
     expect(await kpir()).toEqual({ koszty: [ZWYKLY], braki: [] });
   });
 
-  it('wyłączone oznaczenie samochodu z UE to nie decyzja, a kwota zmieniona po „zwykły koszt” czeka od nowa', async () => {
+  it('wyłączone oznaczenie samochodu z UE to nie decyzja, a kwota zmieniona po każdej decyzji czeka od nowa', async () => {
     tabele.pojazdy_z_ue = [decyzja(null)];
     expect((await kpir()).braki).toHaveLength(1);
     tabele.pojazdy_z_ue = [decyzja('zwykly_koszt', 14_000)];
     expect((await kpir()).braki).toHaveLength(1);
     tabele.pojazdy_z_ue = [decyzja('srodek_trwaly', 14_000)];
-    expect(await kpir()).toEqual({ koszty: [ZWYKLY], braki: [] });
+    expect((await kpir()).braki).toHaveLength(1);
+    // Poprawiony odczyt 12 000 → 1 200 zł: to już nie zakup powyżej progu, więc wchodzi w koszty.
+    tabele.expenses = [zakup(1_200)];
+    expect(await kpir()).toEqual({ koszty: [['FV/serwer', 120_000]], braki: [] });
   });
 
   it('„Zgadza się” i opisanie kosztu sprawy nie zamykają', async () => {
@@ -141,13 +148,14 @@ describe('próg 10 000 zł', () => {
     ['pozycje nie składają się na sumę faktury', zPozycjami(15_000, [9_225]), true],
     ['rabat jako ujemna pozycja', zPozycjami(15_000, [22_140, -3_690]), true],
     ['różne stawki VAT: ceny netto pozycji nie znamy', zPozycjami(15_000, [9_225, 9_225], { vat_rate: 'mixed' }), true],
+    ['stawka nieodczytana: tak samo', zPozycjami(15_000, [9_225, 9_225], { vat_rate: null }), true],
     ['faktura w euro: udział pozycji w kwocie złotowej', zPozycjami(15_000, [2_170, 2_170], { gross_amount: 4_340 }), false],
   ])('cena jednej rzeczy: %s', async (_opis, k, wynik) => {
     expect(await czeka(k)).toBe(wynik);
   });
 
   it('faktura ze Skrzynki KSeF: program ma z niej tylko sumy, więc liczy się cały dokument', async () => {
-    tabele.invoices = [{ id: 'f1', tenant_id: FIRMA, direction: 'incoming', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', ksef_number: null }];
+    fakturaKsef('f1');
     expect(await czeka(zakup(15_000, { source: 'ksef_inbox', ksef_invoice_id: 'f1' }))).toBe(true);
     expect(await czeka(zakup(10_000, { source: 'ksef_inbox', ksef_invoice_id: 'f1' }))).toBe(false);
   });
@@ -177,7 +185,7 @@ describe('działa jak dotąd', () => {
 describe('kategoria nadana przez automat', () => {
   const automat = (category_label: string, pola: Row = {}) => zakup(12_000, { source: 'ocr_photo', category_label, categorization_method: 'ml_heuristic', categorization_confidence: 0.75, is_reviewed: false, ...pola });
   beforeEach(() => {
-    tabele.invoices = [{ id: 'f1', tenant_id: FIRMA, direction: 'incoming', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: 'Vat' } }];
+    fakturaKsef('f1');
   });
 
   it.each([
@@ -218,7 +226,7 @@ describe('korekta ceny zakupu powyżej 10 000 zł', () => {
   const serwer = zakup(12_000, NIP);
   const korekta = (netto: number, pola: Row = {}) => ({ ...zakup(netto, { ...NIP, document_number: 'KOR/1', issue_date: '2027-03-02', ...pola }), id: 'korekta' });
   const zKsef = (typ: string) => {
-    tabele.invoices = [{ id: 'f2', tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: typ } }];
+    fakturaKsef('f2', typ);
     return { source: 'ksef_inbox', ksef_invoice_id: 'f2' };
   };
   const dokumenty = async () => {
@@ -288,6 +296,12 @@ describe('korekta ceny zakupu powyżej 10 000 zł', () => {
   ])('%s: liczy się jak dotąd', async (_opis, pola) => {
     tabele.expenses = [serwer, korekta(-1_000, pola)];
     tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect(await dokumenty()).toEqual({ koszty: ['KOR/1'], braki: [] });
+  });
+
+  it('zakup z innego środowiska KSeF niczego nie wstrzymuje', async () => {
+    fakturaKsef('f3', 'Vat', 'production');
+    tabele.expenses = [{ ...serwer, source: 'ksef_inbox', ksef_invoice_id: 'f3' }, korekta(-1_000)];
     expect(await dokumenty()).toEqual({ koszty: ['KOR/1'], braki: [] });
   });
 
