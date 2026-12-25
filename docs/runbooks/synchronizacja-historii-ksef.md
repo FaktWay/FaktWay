@@ -84,16 +84,17 @@ w FaktWay, numeru z CSV (tam „&#47;” to treść pliku) ani faktury, którą 
 `invoice.import_number_corrected` (dawny i nowy numer). Od tej chwili JPK, lista, PDF i korekty podają zwykły numer,
 więc uwaga o korekcie JPK i ponownym CSV wyżej dotyczy także tych faktur.
 
-Faktura, której zadanie nie może poprawić, ma jeden wpis `invoice.import_number_left` (`/admin/audit`, filtr
+Faktura, której zadanie nie może poprawić, ma wpis `invoice.import_number_left` (`/admin/audit`, filtr
 `import_number_left`), a zadanie próbuje co noc od nowa. Powód jest w `reason`, druga faktura w `other_invoice_id`:
 
 | `reason` | Co znaczy | Wyjście |
 |---|---|---|
 | `unsent_correction` | czeka niewysłana korekta z dawnym numerem; po zmianie KSeF by jej nie dostał | klient wysyła korektę albo usuwa jej szkic i wystawia ją od nowa po poprawieniu numeru; odrzuconą i nieudaną trzeba najpierw przywrócić do szkicu (klient albo operator w `/admin/ksef`). Dopóki wysyłka korekt na produkcji jest wstrzymana, zostaje usunięcie szkicu |
+| `correction_old_number` | numer faktury jest już poprawny, ale w tej samej chwili klient zapisał korektę z dawnym (`other_invoice_id`); wysyłka jej nie przyjmie | klient usuwa szkic tej korekty i wystawia ją od nowa |
 | `number_taken` | firma ma już fakturę z poprawnym numerem, zwykle tę samą sprzedaż wpisaną drugi raz | porównaj obie faktury (nabywca, dzień, kwota) i ustal z klientem, która jest właściwa; zbędny szkic usuwa klient, a zmiana przyjętej faktury tylko za zgodą właściciela |
 | `original_unknown` | w historii KSeF nie ma jeszcze tej faktury, więc nie wiadomo, jaki numer ma w KSeF | nic, dopóki trwa pobieranie historii: po nim zadanie samo poprawi numer. Gdy historia firmy jest już pobrana, sprawdź numer w KSeF i jej zakres (`stan`) |
 | `original_differs` | KSeF podaje inny numer (`correct_number`) niż rozkodowany | sprawdź, czy to ta sama faktura; zmiana numeru przyjętej faktury tylko za zgodą właściciela |
-| `import_date` | plik JPK wczytano 22.12.2026 r. o 23:53 lub później, więc „&#47;” może być prawdziwą częścią numeru | porównaj z plikiem klienta; szkic klient usuwa i wczytuje plik ponownie. Gdy pierwsze wydanie z Z-013 wyszło później, można przesunąć na jego chwilę `PARSER_ROZKODOWUJE_OD` (zmiana w kodzie, przez PR) |
+| `import_date` | plik JPK wczytano 22.12.2026 r. o 23:53 lub później, więc „&#47;” może być prawdziwą częścią numeru | porównaj z plikiem klienta; szkic klient usuwa i wczytuje plik ponownie. Gdy pierwsze wydanie z Z-013 wyszło później, można przesunąć na jego chwilę `PARSER_ROZKODOWUJE_OD` (przez PR) |
 
 Błąd zadania (Sentry, `job: import-number-repair`, w szczegółach `invoiceIds`) nie zatrzymuje pozostałych faktur;
 ponowienie i następna noc biorą tylko te, które zostały.

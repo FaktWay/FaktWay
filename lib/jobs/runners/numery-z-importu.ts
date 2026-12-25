@@ -20,14 +20,18 @@ import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
  *
  * Jeden UPDATE zmienia numer i zostawia w `fa3_data.import.dawnyNumer` dawny zapis z chwilą zmiany, a potem powstaje
  * wpis w audycie. UPDATE przechodzi tylko, gdy od odczytu nikt faktury nie zmienił (`updated_at` ustawia wyzwalacz bazy).
- * Każdy przebieg sprawdza jeszcze raz zmiany z ostatnich dni: dopisuje audyt po przerwanym przebiegu i cofa numer, gdy
- * klient zapisał w trakcie korektę z dawnym numerem.
+ * Każdy przebieg sprawdza jeszcze raz zmiany z ostatnich dni: dopisuje audyt po przerwanym przebiegu i zgłasza operatorowi
+ * korektę z dawnym numerem, zapisaną w tej samej chwili. Numeru nie cofa: w KSeF faktura ma poprawny.
  */
 
 const STRONA = 100;
 /** Resztę bierze następny przebieg: poprawione faktury wypadają z zapytania. */
 const BUDZET_MS = 10 * 60 * 1000;
-/** Zapis korekty trwa sekundy, a zadanie idzie co noc: to zapas na kilka nieudanych nocy. */
+/**
+ * Zapis korekty porównuje numer faktury pierwotnej z bazą (`normalizePayload` w `issue-correction.ts`), więc po zmianie
+ * odmawia dawnego numeru, także z kopii roboczej formularza. Zostają sekundy między tym porównaniem a zapisem
+ * i audyt po przerwaniu: 14 dni to zapas na nieudane noce.
+ */
 const PONOWNE_SPRAWDZENIE_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** Importy z XML. Numer z każdego innego źródła (CSV i przyszłe) jest taki jak w pliku i ten sam plik poda go drugi raz. */
@@ -38,7 +42,7 @@ const PARSER_ROZKODOWUJE_OD = Date.parse('2026-12-22T22:53:22Z');
 const POPRAWIONO: AuditAction = 'invoice.import_number_corrected';
 const ZOSTAWIONO: AuditAction = 'invoice.import_number_left';
 
-type Powod = 'number_taken' | 'unsent_correction' | 'original_unknown' | 'original_differs' | 'import_date';
+type Powod = 'number_taken' | 'unsent_correction' | 'correction_old_number' | 'original_unknown' | 'original_differs' | 'import_date';
 type Wynik = 'poprawiona' | 'zostawiona' | 'bez_zmian';
 type Klucz = { id: string; tenant_id: string };
 type Obiekt = Record<string, unknown>;
@@ -86,6 +90,7 @@ function rozkodowanyNumer(f: Faktura): string | null {
 async function numerWKsef(client: SupabaseClient, f: Faktura): Promise<string | null> {
   const zapisany = f.origin === 'ksef_import' ? numerZOryginalu(f.fa3_data) : null;
   if (zapisany || !f.ksef_number || !f.ksef_environment) return zapisany;
+  // Najwyżej jeden wiersz: `ksef_history_items_identity` (00155) to UNIQUE na tych czterech kolumnach.
   const { data, error } = await client
     .from('ksef_history_items').select('invoice_number')
     .eq('tenant_id', f.tenant_id).eq('environment', f.ksef_environment).eq('direction', f.direction).eq('ksef_number', f.ksef_number)
@@ -149,11 +154,11 @@ async function zajetyPrzez(client: SupabaseClient, f: Faktura, numer: string): P
   return (data[0]?.id as string | undefined) ?? null;
 }
 
-/** Wpis w audycie, chyba że taki już jest: `raz` to pole metadanych, które go rozróżnia. `false`: wpis już był. */
-async function wpisz(client: SupabaseClient, f: Klucz, action: AuditAction, raz: string, metadata: Record<string, string | null>): Promise<boolean> {
+/** Wpis w audycie, chyba że faktura ma już taki z polami `klucz`. `false`: wpis już był. */
+async function wpisz(client: SupabaseClient, f: Klucz, action: AuditAction, metadata: Record<string, string | null>, klucz = metadata): Promise<boolean> {
   const { data, error } = await client
     .from('audit_logs').select('id')
-    .eq('tenant_id', f.tenant_id).eq('entity_type', 'invoice').eq('entity_id', f.id).eq('action', action).eq(`metadata->>${raz}`, metadata[raz]!)
+    .eq('tenant_id', f.tenant_id).eq('entity_type', 'invoice').eq('entity_id', f.id).eq('action', action).contains('metadata', klucz)
     .limit(1);
   if (error || !data) blad('odczyt audytu', error);
   if (data.length > 0) return false;
@@ -162,24 +167,20 @@ async function wpisz(client: SupabaseClient, f: Klucz, action: AuditAction, raz:
 }
 
 async function zostaw(client: SupabaseClient, f: Klucz, reason: Powod, stary: string, nowy: string, other: string | null): Promise<Wynik> {
-  await wpisz(client, f, ZOSTAWIONO, 'reason', { reason, old_number: stary, correct_number: nowy, other_invoice_id: other });
+  await wpisz(client, f, ZOSTAWIONO, { reason, old_number: stary, correct_number: nowy, other_invoice_id: other });
   return 'zostawiona';
 }
 
-/** Po zmianie numeru: korekta zapisana w trakcie i ślad w audycie. Od świeżego odczytu, bo wołają to też następne przebiegi. */
+/** Po zmianie numeru: ślad w audycie i korekta zapisana w trakcie. Od świeżego odczytu, bo wołają to też następne przebiegi. */
 async function sprawdzZmiane(client: SupabaseClient, klucz: Klucz): Promise<Wynik> {
   const f = await odczytaj(client, klucz);
-  const slad = f && sladImportu(f);
-  const dawny = obiekt(slad?.dawnyNumer);
-  if (!f?.internal_number || !slad || typeof dawny?.numer !== 'string' || typeof dawny.od !== 'string') return 'bez_zmian';
+  const dawny = obiekt(f && sladImportu(f)?.dawnyNumer);
+  if (!f?.internal_number || typeof dawny?.numer !== 'string' || typeof dawny.od !== 'string') return 'bez_zmian';
+  const zmiana = { old_number: dawny.numer, new_number: f.internal_number, changed_at: dawny.od };
+  const nowyWpis = await wpisz(client, f, POPRAWIONO, zmiana, { changed_at: dawny.od });
+  // Takiej korekty wysyłka nie przyjmie (`assertSubmitReferences`): trzeba ją usunąć i wystawić od nowa.
   const korekta = await niewyslanaKorekta(client, f, dawny.numer);
-  if (korekta) {
-    const { dawnyNumer: _dawny, [NUMER_ROZKODOWANY]: _znacznik, ...bezPoprawki } = slad;
-    const cofniete = await zapisz(client, f, { internal_number: dawny.numer, fa3_data: zeSladem(f, bezPoprawki) });
-    if (cofniete === 'zajety') throw new Error('Numery z importu: dawny numer faktury z niewysłaną korektą jest już zajęty');
-    return cofniete ? zostaw(client, f, 'unsent_correction', dawny.numer, f.internal_number, korekta) : 'bez_zmian';
-  }
-  const nowyWpis = await wpisz(client, f, POPRAWIONO, 'changed_at', { old_number: dawny.numer, new_number: f.internal_number, changed_at: dawny.od });
+  if (korekta) await zostaw(client, f, 'correction_old_number', dawny.numer, f.internal_number, korekta);
   return nowyWpis ? 'poprawiona' : 'bez_zmian';
 }
 
@@ -254,6 +255,7 @@ export async function poprawNumeryZImportu(client: SupabaseClient, budzetMs = BU
  * Rejestracja: lib/jobs/handlers/package-a.ts (kolejka cron.import-number-repair).
  */
 export async function runNumeryZImportu({ step, logger }: JobContext) {
+  // `step.run` w workerze nie pamięta wyniku (`step-shim.ts`): ponowienie robi cały przebieg od nowa.
   const { bledy, ...wynik } = await step.run('numery-z-importu', () =>
     poprawNumeryZImportu(createAdminClient() as unknown as SupabaseClient),
   );

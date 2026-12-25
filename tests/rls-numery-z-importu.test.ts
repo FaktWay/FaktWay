@@ -22,6 +22,7 @@ import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { FILE_IMPORT_SOURCES } from '@/lib/import/file-sources';
 import { processImportedInvoices } from '@/lib/import/import-engine';
+import { draftInvoiceRow } from '@/lib/invoices/build-from-form';
 import { getCorrectionParentContext, saveCorrectionDraft, type CorrectionIssueContext } from '@/lib/invoices/issue-correction';
 import type { JobContext } from '@/lib/jobs/registry';
 import { poprawNumeryZImportu, runNumeryZImportu } from '@/lib/jobs/runners/numery-z-importu';
@@ -219,10 +220,12 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
       expect(await bezZmian(w)).toEqual([]);
     });
 
+    // Prawdziwy wiersz formularza: `fa3_data` to cała faktura z formularza, więc śladu importu już nie ma.
+    const zFormularza = draftInvoiceRow(FIRMA, { internalNumber: 'FV&#47;1/2026', seller: {}, buyer: {}, payment: {} } as never).fa3_data;
     it.each([
       ['numer wpisany ręcznie, także z notatką „[import]”', { origin: 'app', notes: '[import] wpisane przez klienta', fa3_data: { internalNumber: 'FV&#47;1/2026' } }],
       ['faktura wystawiona w FaktWay', { origin: 'app', notes: null, fa3_data: { internalNumber: 'FV&#47;1/2026', lines: [] } }],
-      ['szkic z importu zapisany potem w formularzu', { origin: 'file_import', fa3_data: { internalNumber: 'FV&#47;1/2026' } }],
+      ['szkic z importu zapisany potem w formularzu', { origin: 'file_import', fa3_data: zFormularza }],
       ['faktura wysłana stąd do KSeF', { submitted_to_ksef_at: '2026-09-10T10:00:00Z' }],
       ['faktura z kolejki offline', { offline_idempotency_key: '01080108-0003-4000-8000-000000000001' }],
       ['szkic z pliku po nieudanej wysyłce', { ksef_status: 'failed' }, null],
@@ -340,20 +343,21 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
   it.each([
     ['przed zmianą numeru', 1, (t: string, o: string, d: Record<string, unknown>) => t === 'invoices' && o === 'update' && d.internal_number === 'FV/1/2026'],
     ['po ostatnim sprawdzeniu', 2, (t: string, o: string) => t === 'audit_logs' && o === 'insert'],
-  ])('korekta z dawnym numerem zapisana %s: numer wraca, a po usunięciu korekty poprawia się z nowym wpisem', async (_opis, przebiegi, chwila) => {
+  ])('korekta z dawnym numerem zapisana %s: numer faktury zostaje poprawny, a operator dostaje jeden wpis', async (_opis, przebiegi, chwila) => {
     const w = await dawna('FV&#47;1/2026');
     let kor = '';
     for (let i = 0; i < przebiegi; i += 1) {
       await przebieg(async (t, o, d) => { if (!kor && chwila(t, o, d)) kor = await korekta(w, 'draft'); });
     }
-    const po = await czytaj(w.id);
-    expect(po).toEqual({ ...w, updated_at: po.updated_at });
-    expect((await audyt(w.id)).at(-1)).toMatchObject({ action: 'invoice.import_number_left', metadata: { reason: 'unsent_correction', other_invoice_id: kor } });
-
+    const wpisy = await audyt(w.id);
+    expect(wpisy.map((x) => x.action).sort()).toEqual(['invoice.import_number_corrected', 'invoice.import_number_left']);
+    expect(wpisy).toContainEqual({ action: 'invoice.import_number_left', metadata: { reason: 'correction_old_number', old_number: 'FV&#47;1/2026', correct_number: 'FV/1/2026', other_invoice_id: kor, source: 'system' } });
+    // Wyjście z runbooka: klient usuwa szkic i wystawia korektę z poprawnym numerem.
     await sprawdz(admin.from('invoices').delete().eq('id', kor).select('id'));
-    expect(await przebieg()).toMatchObject({ poprawiona: 1, bledy: [] });
+    await korekta(await czytaj(w.id), 'accepted');
+    await przebieg();
     expect((await czytaj(w.id)).internal_number).toBe('FV/1/2026');
-    expect(await audyt(w.id)).toHaveLength(przebiegi + 1);
+    expect(await audyt(w.id)).toHaveLength(2);
   });
 
   it('uzupełnienie z historii KSeF w trakcie poprawki nie kasuje jej śladu', async () => {
@@ -434,18 +438,21 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
     expect([await jpkV7m(), await jpkFa()]).toEqual(przed);
   });
 
-  it('korekta do poprawionej faktury ma w pliku FA(3) numer „FV/1/2026”', async () => {
+  it('korekta do poprawionej faktury ma w pliku FA(3) numer „FV/1/2026”, a z dawnym numerem się nie zapisze', async () => {
     const w = await dawna('FV&#x2F;1/2026');
     await przebieg();
     const zrodlo = async (): Promise<CorrectionIssueContext> => ({ supabase: admin, userId: UZYTKOWNIK, tenant: { id: FIRMA, nip: NIP, name: 'Firma Z-108', address: ADRES } });
     const rodzic = await getCorrectionParentContext(zrodlo, w.id);
     if (!rodzic.success) throw new Error(rodzic.error);
-    const wynik = await saveCorrectionDraft(zrodlo, {
+    const zapisz = (parentInvoiceNumber: string) => saveCorrectionDraft(zrodlo, {
       invoiceType: 'correction', internalNumber: 'KOR/1/2026', issueDate: '2026-09-20', paymentMethod: 'transfer', paymentDueDate: '2026-09-30',
-      parentInvoiceId: w.id, parentInvoiceNumber: rodzic.internalNumber!, parentInvoiceIssueDate: rodzic.issueDate, parentKsefNumber: rodzic.ksefNumber!,
+      parentInvoiceId: w.id, parentInvoiceNumber, parentInvoiceIssueDate: rodzic.issueDate, parentKsefNumber: rodzic.ksefNumber!,
       correctionReason: 'Anulowanie', typKorekty: '2', correctionType: 'cancellation', seller: rodzic.seller, buyer: rodzic.buyer,
       linesBefore: rodzic.linesBefore, linesAfter: [],
     } as never);
+    // Kopia robocza formularza sprzed poprawki, także po wielu dniach: zapis odmawia dawnego numeru.
+    expect(await zapisz('FV&#x2F;1/2026')).toMatchObject({ success: false, error: expect.stringContaining('Wybierz ją ponownie') });
+    const wynik = await zapisz(rodzic.internalNumber!);
     if (!wynik.success) throw new Error(wynik.error);
     const zapisana = (await czytaj(wynik.invoiceId)).special_data as { correctionData: CorrectionInvoiceData };
     expect(generateCorrectionInvoiceXml(zapisana.correctionData)).toContain('<NrFaKorygowanej>FV/1/2026</NrFaKorygowanej>');
