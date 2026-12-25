@@ -394,14 +394,14 @@ export function wierszWOkresieVat(row: WierszOkresuVat, periodStart: string, per
 }
 
 /**
- * Faktura do paragonu na Pulpicie (Z-142): `bez_podatku` albo `bez_kwoty`, gdy miesiąc nie ma kwoty; `null`: inna faktura.
- * Niejasne dni sprzedaży z importu to też brak kwoty: strona VAT odmawia ich w `amountsOf`.
+ * Dokument do paragonu na Pulpicie (Z-142): `bez_podatku` albo `bez_kwoty`, gdy miesiąc nie ma kwoty; `null`: bez oznaczenia FP.
+ * Brak kwoty dają też niejasne dni sprzedaży z importu oraz korekta, zaliczka i rozliczenie z oznaczeniem FP: strona VAT odmawia ich
+ * w `amountsOf`, a sama korekta bez kwoty faktury do paragonu dałaby na Pulpicie VAT ujemny.
  */
 export function fakturaDoParagonuWiersza(row: WierszOkresuVat): 'bez_podatku' | 'bez_kwoty' | null {
   const wejscie = okresVatWejscieZWiersza(row);
-  const fp = fakturaDoParagonu(wejscie);
-  if (fp === null) return null;
-  return fp.bezPodatku && wejscie.importedSaleDateUnclear !== true ? 'bez_podatku' : 'bez_kwoty';
+  if (wejscie.ksefMarkers?.fp !== true) return null;
+  return fakturaDoParagonu(wejscie)?.bezPodatku === true && wejscie.importedSaleDateUnclear !== true ? 'bez_podatku' : 'bez_kwoty';
 }
 
 /** Dni sprzedaży z `fa3_data.saleDates` (import KSeF, `lib/import/fa3-content.ts`): pozycje i okres. */

@@ -367,8 +367,8 @@ describe('miesiąc jak w Z-072, kwota jak dotąd', () => {
       const { fa3_data: _fa3, ...zKolumn } = withJsonAliases(VAT_FA3_COLUMNS, { ...caly, sale_date });
       return vatMonths(OKNO, [zKolumn as never], [], () => ({ net: 1, vat: 1, gross: 1 })).get('2027-02');
     };
-    expect(luty('2027-01-30')).toEqual({ net: 0, vat: 0, gross: 0, bezMiesiaca: [], nieustalonyVat: 0 });
-    expect(luty(null)).toMatchObject({ vat: 0, bezMiesiaca: [{ paragon: 'bez numeru' }], nieustalonyVat: 1 });
+    expect(luty('2027-01-30')).toEqual({ net: 0, vat: 0, gross: 0, bezMiesiaca: [], vatPozaKwota: 1 });
+    expect(luty(null)).toMatchObject({ vat: 0, bezMiesiaca: [{ paragon: 'bez numeru' }], vatPozaKwota: 1 });
   });
 
   it('faktura z pierwszego miesiąca wykresu za sprzedaż sprzed niego nie wchodzi do wykresu', async () => {
@@ -447,10 +447,28 @@ describe('Z-142: faktura do paragonu (RP-FP-02, art. 109 ust. 3d ustawy o VAT)',
     expect(await lutyWszedzie()).toEqual({ karta: null, finanse: null, strona: null });
     expect(bezKwoty(await vatKarty())).toEqual(['2027-02']);
     expect((await kartaVat()).props.value).toBe('Brak kwoty');
-    const zdanie = 'Nie pokazujemy VAT należnego za luty 2027, bo sprzedaż z faktury do paragonu FV/1/02 wykazują raporty z kasy, a FaktWay ich nie liczy. Kwotę ustala księgowa.';
+    const zdanie = 'Nie pokazujemy VAT należnego za luty 2027, bo sprzedaż z faktury do paragonu FV/1/02 wykazują raporty z kasy, a FaktWay nie liczy z nich VAT. Kwotę ustala księgowa.';
     expect(renderToStaticMarkup(await kartaVat())).toContain(zdanie);
     expect(renderToStaticMarkup(await finanse())).toContain(zdanie);
     expect((await getMonthlyFiguresWithVat(klient(), T, new Date(LUTY))).vatMonth).toBeNull();
+  });
+
+  it.each<[string, Row]>([
+    ['korekta z importu', { origin: 'ksef_import', invoice_type: 'KOR', net_total: -1000, vat_total: -230, fa3_data: { annotations: {}, ksefMarkers: { fp: true } } }],
+    ['zaliczka', { invoice_kind: 'advance', ...FP }],
+  ])('%s do paragonu obok faktury do paragonu: luty bez kwoty jak na stronie VAT, a nie sama różnica', async (_nazwa, pola) => {
+    faktura('FV/1/02', WYSTAWIONA, '2027-01-30', FP);
+    faktura('FV/2/02', '2027-02-10', '2027-01-30', pola);
+    expect(await lutyWszedzie()).toEqual({ karta: null, finanse: null, strona: null });
+    expect((await kartaVat()).props.note).toContain('faktury do paragonu FV/2/02 wykazują');
+  });
+
+  it.each(['2027-01-30', '2027-02-02'])('firma zwolniona z VAT, sprzedaż z %s: „Finanse” i „Podsumowanie podatku VAT” mają kwotę z faktury, jak dotąd', async (sprzedaz) => {
+    tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT', business_started_on: '2020-01-01' }];
+    faktura('FV/1/02', WYSTAWIONA, sprzedaz, FP);
+    expect((await finanse()).props.months.map((m) => m.vatDue)).toEqual([0, 0, 0, 0, 0, 0, 230]);
+    expect((await finanse()).props.vatNote).toBeUndefined();
+    expect((await getMonthlyFiguresWithVat(klient(), T, new Date(LUTY))).totalVat).toBe(230);
   });
 
   it('obok faktury bez miesiąca VAT stoją dwa zdania, każde ze swoim numerem', async () => {
