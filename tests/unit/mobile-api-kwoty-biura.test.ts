@@ -35,6 +35,7 @@ vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi
 import { POST as zaplataRoute } from '@/app/api/mobile/v1/biuro/kwoty/[id]/zaplata/route';
 import { GET as kwotyRoute } from '@/app/api/mobile/v1/biuro/kwoty/route';
 import type { KwotaOdBiura, KwotyBiuraWyslane } from '@/lib/api/mobile/kontrakt-kwoty-biura';
+import { widokKwot } from '../../mobile/src/lib/kwoty-biura';
 
 // ─── Konta i tokeny ───────────────────────────────────────────────────
 
@@ -267,6 +268,18 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect(pozycje[0]).toMatchObject({ id: ZUS_V2, kwotaGr: 90_000, zaplaconoO: null, poprzednia: { kwotaGr: 120_000, zaplaconoO: '2026-12-11T08:00:00+00:00' } });
     expect(pozycje[1]).toMatchObject({ rodzaj: 'zdrowotna', poprzednia: null });
     expect(pytanieOPoprzednie).toEqual({ p_miesiac: '2026-11-01', p_wersja: 2 });
+  });
+
+  it('ekran aplikacji z prawdziwej odpowiedzi trasy: zmieniona kwota jest niezapłacona i każe pytać biuro, a po oznaczeniu nowej schodzi z sumy (Z-036)', async () => {
+    kwoty.push(skladka({ id: ZUS_V2, wersja: 2, kwota_gr: 90_000 }), skladka({ id: 'z2', wersja: 2, rodzaj: 'zdrowotna', kwota_gr: 43_258 }));
+    poprzednie = [{ rodzaj: 'zus_spoleczne', kwota_gr: 120_000, zaplacono_o: '2026-12-11T08:00:00+00:00' }];
+    const ekran = async () => widokKwot({ stan: 'gotowe', dane: await wyslane(), swiezy: true }, null, undefined, '2026-12-15');
+    expect(await ekran()).toMatchObject({ rodzaj: 'kwoty', sumaGr: 133_258, status: 'Zmieniona kwota, zapytaj biuro' });
+    expect((await zaplata(ZUS_V2)).status).toBe(200);
+    // Teraz trasa podaje obie daty: zapłaty nowej kwoty i poprzedniej.
+    const po = await ekran();
+    expect(po).toMatchObject({ sumaGr: 43_258, zaplacono: 'Zapłacono 1 z 2', status: 'Do zapłaty, najbliższy termin za 6 dni' });
+    expect(po.rodzaj === 'kwoty' && po.skladki[0]?.zmiana?.poprzednia).toContain('zapłacona 11 grudnia 2026');
   });
 
   it('bez miesiąca w adresie: ostatni z wysłanymi kwotami, a nie ostatni zatwierdzony ani najstarszy', async () => {

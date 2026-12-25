@@ -210,6 +210,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'ledger_entry.created': 'Dodano wpis ręczny w ewidencji',
   'ledger_entry.deleted': 'Usunięto wpis z ewidencji',
   'ledger_entry.kpir_created': 'Dodano wpis ręczny w KPiR',
+  'advance_performance.saved': 'Zapisano dzień wykonania zamówienia opłaconego zaliczkami',
+  'advance_performance.cleared': 'Usunięto dzień wykonania zamówienia opłaconego zaliczkami',
   'asset_sale.marked': 'Oznaczono sprzedaż rzeczy używanej w firmie',
   'asset_sale.unmarked': 'Cofnięto oznaczenie sprzedaży rzeczy używanej w firmie',
   'ledger_answer.saved': 'Zapisano odpowiedź na pytanie w księgowości',

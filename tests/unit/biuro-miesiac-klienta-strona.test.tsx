@@ -480,7 +480,7 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
     ['zero przy etacie', 0, 0, 'etat_obok', UWAGA_ZERO_PRZY_ETACIE, 'Składki społeczne ZUS'],
     ['zdrowotna', 1, 42_086, 'standard', UWAGA_ZDROWOTNEJ, 'Składka zdrowotna'],
   ])('%s: jedno zdanie, a po rozwinięciu cała treść słowo w słowo', async (_opis, nr, zusGr, zusEtap, uwaga, nazwa) => {
-    const wynik = { ...WYNIK_RYCZALTU, przychodGr: 100_000_000, profil: { forma: 'ryczalt', zusEtap } };
+    const wynik = { ...WYNIK_RYCZALTU, przychodGr: 100_000_000, profil: { validFrom: '2026-01-01', forma: 'ryczalt', zusEtap } };
     m.tenMiesiac.mockResolvedValue(wyliczenie([{ ...SKLADKI[0], kwotaGr: zusGr, spoleczneBezFpGr: zusGr }, SKLADKI[1]], wynik));
     await otworz();
     const wiersz = sekcja('Kwoty')!.querySelectorAll('li')[nr]!;
@@ -964,7 +964,6 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       it.each<[string, () => void, string]>([
         ['odczyt wyłącznika modułu', () => { m.modul = null; }, 'Nie udało się odczytać wyliczenia składek.'],
         ['odczyt wyliczenia', () => { m.modul = true; m.tenMiesiac.mockRejectedValue(new Error('awaria')); }, 'Nie udało się odczytać wyliczenia składek.'],
-        ['odczyt danych do wyliczenia', () => { m.modul = true; m.tenMiesiac.mockResolvedValue({ ...bezUstawien(), braki: ['Nie udało się odczytać rozliczeń.'], bladOdczytu: true }); }, 'Nie udało się odczytać rozliczeń.'],
       ])('nieudany %s blokuje także z obiema kwotami i nie wygląda jak wyłączony moduł', async (_opis, ustaw, powod) => {
         ustaw();
         await otworz({ tabele: zWpisana(...obie) });
@@ -1024,11 +1023,17 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         });
       });
 
-      // Moduł oddaje wtedy `ok: true` z `bladOdczytuPoprzedniego`, a nie `bladOdczytu`: ksiegowosc-ten-miesiac-dane.test.ts, „styczeń: komunikat odczytu KPiR…”.
-      it('nieodczytana KPiR poprzedniego roku nie blokuje obu kwot biura: zabiera tylko zdrowotną, którą i tak wpisuje biuro', async () => {
+      // Tak jak stan na liście klientów: biuro-stan-klienta.test.ts, „awaria modułu przy obu kwotach wpisanych przez biuro niczego nie blokuje”.
+      it.each<[string, () => unknown]>([
+        ['ksiąg miesiąca', () => ({ ...bezUstawien(), braki: ['Nie udało się odczytać KPiR.'], bladOdczytu: true })],
+        ['KPiR poprzedniego roku', () => ({ ...wyliczenie([SKLADKI[0], brak('zdrowotna', 'Nie udało się odczytać KPiR.')], { miesiac: '2026-11', profil: { forma: 'skala' }, zdrowotna: null }), bladOdczytuPoprzedniego: true })],
+      ])('awaria %s, którą moduł zgłasza sam: „brak” z jej powodem, a obie kwoty biura od niej nie zależą', async (_opis, wynik) => {
         m.modul = true;
-        const skalaBezPoprzedniego = wyliczenie([SKLADKI[0], brak('zdrowotna', 'Nie udało się odczytać KPiR.')], { miesiac: '2026-11', profil: { forma: 'skala' }, zdrowotna: null });
-        m.tenMiesiac.mockResolvedValue({ ...skalaBezPoprzedniego, bladOdczytuPoprzedniego: true });
+        m.tenMiesiac.mockImplementation(async () => wynik());
+        await otworz({ tabele: gotowy() });
+        expect(wierszeKwot()[1]).toContain('Brak kwoty. Nie udało się odczytać KPiR.');
+        expect(tekst()).not.toContain('FaktWay nie liczy składek');
+        expect(zatwierdzPrzycisk()!.disabled).toBe(true);
         ustawBaze({ tabele: zWpisana(...obie) });
         expect(await wynikAkcji({ odpowiedzi: {} })).toBe('zatwierdzone');
         expect(zapisaneKwoty()).toEqual([zapisaneObie]);
