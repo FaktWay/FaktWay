@@ -46,6 +46,8 @@ lista w bazie — nie powielać tutaj). Umowa powierzenia: `/legal/umowa-powierz
 | Kategoria przetwarzania na zlecenie klienta | Dalsi przetwarzający | Transfer poza EOG |
 |---|---|---|
 | przechowywanie faktur, kontrahentów, wydatków, zdjęć dokumentów | Hetzner | nie |
+| wyciąg bankowy: wpływy, przelewy do ZUS i urzędu skarbowego oraz potwierdzone zapłaty kosztów; plik czytany w pamięci, innych wypływów nie zapisujemy bez decyzji klienta | Hetzner | nie |
+| przelew bez dokumentu przekazany biuru rachunkowemu po kliknięciu „Przekaż biuru”: kwota, dzień, nazwa odbiorcy (także osoby fizycznej), znacznik operacji i odpowiedź klienta; bez numeru rachunku i tytułu przelewu; widzą je klient i jego biuro, usunięcie z danymi firmy | Hetzner | nie |
 | wystawianie faktur i wysyłka do KSeF, pobieranie z KSeF | — (KSeF to odbiorca na polecenie klienta) | nie |
 | odczyt dokumentów kosztowych (OCR) i podpowiedź KPiR | Anthropic | tak (USA) |
 | wysyłka faktur i przypomnień do kontrahentów klienta | Resend | tak (USA, możliwe) |

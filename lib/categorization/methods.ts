@@ -43,3 +43,20 @@ const AUTO_METHODS: ReadonlySet<string> = new Set<CategorizationMethod>([
 export function isAutoCategorized(method: string | null | undefined): boolean {
   return method != null && AUTO_METHODS.has(method);
 }
+
+/** Skąd jest kategoria, słowami klienta (Z-148). Nowa metoda bez nazwy nie przejdzie kontroli typów. */
+const NAZWY_METOD: Readonly<Record<CategorizationMethod, string>> = {
+  rule_nip: 'reguła po NIP',
+  rule_keyword: 'reguła po nazwie',
+  rule_global_nip: 'wspólna reguła FaktWay po NIP',
+  rule_global_keyword: 'wspólna reguła FaktWay po nazwie',
+  learned: 'reguła zapisana w tej firmie',
+  ml_heuristic: 'podpowiedź po słowach z dokumentu',
+  ai_claude: 'podpowiedź AI',
+  manual: 'bez reguły i podpowiedzi',
+};
+
+/** Nazwa metody na ekran; `null` przy wartości, której nie znamy: ekran nie pokazuje wtedy niczego z bazy. */
+export function nazwaMetody(method: string | null | undefined): string | null {
+  return method != null && Object.hasOwn(NAZWY_METOD, method) ? NAZWY_METOD[method as CategorizationMethod] : null;
+}

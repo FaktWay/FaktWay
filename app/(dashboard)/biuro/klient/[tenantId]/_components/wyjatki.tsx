@@ -7,7 +7,7 @@ import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-fi
 import { sprawdzWyjatekAction } from '@/app/actions/biuro-miesiac';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca';
+import { PARAMETR_MIESIACA, PARAMETR_POWROTU } from '@/lib/biuro/stan-miesiaca';
 import type { Wyjatek } from '@/lib/biuro/wyjatki';
 
 /** Tyle ms po zniknięciu wyjątku kliknięcie to jeszcze druga połowa dwukliku, a trafiłoby już w następny. */
@@ -74,8 +74,8 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy }: {
                 <OtworzFirme
                   organizationId={tenantId}
                   nazwa={nazwa}
-                  // Sam miesiąc: powrót z dokumentu układa serwer (`lib/biuro/powrot.ts`).
-                  cel={`${w.link}${w.link.includes('?') ? '&' : '?'}${PARAMETR_MIESIACA}=${miesiac}`}
+                  // Sam miesiąc: powrót układa serwer (`lib/biuro/powrot.ts`). Ewidencja ma w adresie własny miesiąc, więc miesiąc powrotu niesie osobno.
+                  cel={w.link.includes('?') ? `${w.link}&${PARAMETR_POWROTU}=${miesiac}` : `${w.link}?${PARAMETR_MIESIACA}=${miesiac}`}
                   tekst={otworz(w.link)}
                   etykieta={`${otworz(w.link)}: ${w.tytul}`}
                 />

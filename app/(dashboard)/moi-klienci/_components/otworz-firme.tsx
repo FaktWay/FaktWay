@@ -32,7 +32,7 @@ export function useOtworzFirme(): { pending: boolean; otworz: (organizationId: s
 }
 
 /**
- * „Otwórz” na ekranie „Moi klienci” oraz „Otwórz dokumenty klienta” i „Otwórz dokument”
+ * „Otwórz” na ekranie „Moi klienci” oraz „Otwórz dokumenty klienta”, „Otwórz dokument” i „Otwórz Ewidencję”
  * w „Miesiącu klienta” biura: ta sama akcja co przełączanie w „Moje
  * firmy” (sesja po 2FA, członkostwo sprawdzone w bazie, ciasteczko aktywnej
  * firmy), potem pulpit tej firmy albo strona `cel`. Przycisk, nie link: link z przełączeniem
