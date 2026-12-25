@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00274: usunięcie kosztu ze sprawą samochodu z innego kraju UE (zadanie Z-128).
+-- 00275: usunięcie kosztu ze sprawą samochodu z innego kraju UE (zadanie Z-128).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem, po 00261. Jeden nowy wyzwalacz na expenses (tylko
 -- DELETE) i nowe ciało anonymize_user_audit_logs z 00052. Istniejących wierszy nie zmienia.
