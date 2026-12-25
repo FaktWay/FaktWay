@@ -188,24 +188,27 @@ function wyjatkiZaliczek({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 
   if (!wyliczenie.ok || !wyliczenie.dane?.ok || wyliczenie.dane.zaliczkiBezDnia.stan !== 'odczytane' || zdrowotnaBiura(kwotyBiura)) return [];
   const zdrowotna = kwotyKlienta(wyliczenie.dane).find((p) => p.rodzaj === 'zdrowotna');
   const zalezy = zdrowotna?.stan === 'kwota' || (zdrowotna?.stan === 'brak' && (zdrowotna.zaliczki ?? zdrowotna.doPotwierdzenia) !== undefined);
-  return zalezy ? wyliczenie.dane.zaliczkiBezDnia.niesprawdzone.map((z) => wyjatekZaliczki(z, formatIsoDatePl(monthRange(miesiac).to))) : [];
+  return zalezy ? wyliczenie.dane.zaliczkiBezDnia.niesprawdzone.map((z) => wyjatekZaliczki(z, miesiac)) : [];
 }
 
-function wyjatekZaliczki(z: ZaliczkaDoSprawdzenia, koniec: string): Wyjatek {
+function wyjatekZaliczki(z: ZaliczkaDoSprawdzenia, miesiac: string): Wyjatek {
+  const poczatekRoku = `${miesiac.slice(0, 4)}-01-01`;
+  // Zamówienie wykonane w poprzednim roku to przychód tamtego roku, więc progu tego roku nie zmienia.
+  const wPoprzednimRoku = z.dzien < poczatekRoku ? `, wykonano je przed ${formatIsoDatePl(poczatekRoku)}` : '';
   return {
     klucz: z.klucz,
     tytul: `Zaliczka bez dnia wykonania: ${z.numer}`,
     powod:
       `Nie wiemy, kiedy wykonano zamówienie z zaliczki ${opisZaliczki(z)}, więc nie ma jej w przychodzie, a od przychodu od początku roku zależy składka zdrowotna. ${skadDzien(z)} ` +
       'Jeśli zamówienie wykonano, a dnia nie da się wpisać, wpisz przy składce zdrowotnej kwotę ze swojego programu. ' +
-      `Oznacz jako sprawdzone tylko wtedy, gdy do ${koniec} zamówienia nie wykonano albo zaliczkę zwrócono.${z.trwa ? ' Miesiąc jeszcze trwa, więc po jego zakończeniu zapytamy jeszcze raz.' : ''}`,
+      `Oznacz jako sprawdzone tylko wtedy, gdy do ${formatIsoDatePl(monthRange(miesiac).to)} zamówienia nie wykonano${wPoprzednimRoku} albo zaliczkę zwrócono.${z.trwa ? ' Miesiąc jeszcze trwa, więc po jego zakończeniu zapytamy jeszcze raz.' : ''}`,
     link: `/invoices/${z.id}`,
   };
 }
 
 /** Te same przypadki co pole na stronie faktury (`stanWykonania`): dzień wpisuje się tylko przy całej cenie w złotych. */
 function skadDzien({ waluta, calaCena, zamowienieGr, zImportu }: ZaliczkaDoSprawdzenia): string {
-  if (zImportu) return 'Zaliczka jest z importu, więc dnia wykonania nie da się wpisać.';
+  if (zImportu) return 'Zaliczka jest z importu, więc dnia wykonania nie da się wpisać, a wartości całego zamówienia nie znamy.';
   if (waluta !== 'PLN') return 'Zaliczka jest w walucie obcej, więc dnia wykonania nie da się wpisać.';
   if (calaCena) return 'Jeśli je wykonano, wpisz ten dzień na stronie faktury.';
   const zamowienie = zamowienieGr === null ? 'Faktura nie podaje wartości zamówienia' : `To część ceny, całe zamówienie to ${formatPlnPlain(zamowienieGr / 100)} brutto`;

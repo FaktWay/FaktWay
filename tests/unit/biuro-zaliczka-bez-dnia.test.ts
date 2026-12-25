@@ -126,7 +126,7 @@ describe('zaliczka 40 000 zł z maja na całą cenę, przy 50 000 zł sprzedaży
     expect(wyjatkiZaliczek(d)).toEqual([
       {
         klucz: expect.stringContaining(ZALICZKA), tytul: 'Zaliczka bez dnia wykonania: ZAL/1', link: `/invoices/${ZALICZKA}`,
-        powod: expect.stringMatching(/na 40 000,00 zł netto.*wpisz ten dzień na stronie faktury.*do 31\.10\.2026 zamówienia nie wykonano/),
+        powod: expect.stringMatching(/na 40 000,00 zł netto.*wpisz ten dzień na stronie faktury.*do 31\.10\.2026 zamówienia nie wykonano albo zaliczkę zwrócono/),
       },
     ]);
     expect(wyjatkiZaliczek(d)[0]!.klucz.length).toBeLessThanOrEqual(200);
@@ -267,7 +267,7 @@ describe('zaliczka bez wyjątku', () => {
     const faktury = [sprzedaz(), zImportu('2025-12-15')];
     const d = await czytaj('2026-10', { faktury });
     expect(zdrowotna(d)).toMatchObject({ stan: 'brak', powod: expect.stringContaining('ZAL/1 z 15.12.2025') });
-    expect(wyjatkiZaliczek(d)).toEqual([expect.objectContaining({ powod: expect.stringContaining('z importu, więc dnia wykonania nie da się wpisać') })]);
+    expect(wyjatkiZaliczek(d)).toEqual([expect.objectContaining({ powod: expect.stringMatching(/z importu, więc dnia wykonania nie da się wpisać.*nie wykonano, wykonano je przed 01\.01\.2026 albo zaliczkę zwrócono/) })]);
     const po = await czytaj('2026-10', { faktury, tabele: sprawdzone('2026-10', [wyjatkiZaliczek(d)[0]!.klucz]) });
     expect(zdrowotna(po)).toMatchObject({ stan: 'kwota', kwotaGr: NIZSZA });
   });

@@ -393,6 +393,10 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     // Dzień z 00279 zapisuje i czyta pracownik biura jako księgowa firmy, nie klient serwisowy.
     expect(await sesja.rpc('zaliczki_wykonanie_zapisz', { p_firma: A1, p_zaliczki: [nr], p_dzien: '2026-05-20' })).toMatchObject({ error: null, data: { status: 'saved' } });
     expect(await stan('2026-11')).toEqual({ zdrowotna: 'kwota', zaliczki: [] });
+
+    // Import zapisuje zaliczkę jako zwykłą fakturę z typem ZAL.
+    const zImportu = await zaliczka({ origin: 'ksef_import', invoice_kind: 'regular', issue_date: '2025-12-15', sale_date: '2025-12-15', advance_amount: null, fa3_data: {} });
+    expect(await stan('2026-11')).toMatchObject({ zdrowotna: 'brak', zaliczki: [{ link: `/invoices/${zImportu}` }] });
   });
 
   it('bez danych dostępowych do KSeF: u klienta biura pokazowego dokumenty są w porządku, u zwykłego nie, na tablicy i na stronie tak samo', async () => {
