@@ -283,7 +283,7 @@ export function ProfileMenu({
           )}
           {/* D1: dopisane na końcu grupy tym samym komponentem; pozycje wyżej się nie przesuwają. */}
           {/* Pracownika biura „Moi klienci” prowadziliby tam, gdzie „Panel biura” (Z-114). */}
-          {clientsLink && !biuroLink ? (
+          {clientsLink && !biuroLink && !wPanelu ? (
             <DropdownMenuItem render={<Link href='/moi-klienci' />}>
               <RiBriefcase4Line aria-hidden />
               <span>Moi klienci</span>

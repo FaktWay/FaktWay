@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 type Rule = Record<string, unknown>;
-const st = vi.hoisted(() => ({ rules: [] as Rule[], updates: [] as Rule[], ai: vi.fn() }));
+const st = vi.hoisted(() => ({ blad: null as { message: string } | null, rules: [] as Rule[], updates: [] as Rule[], ai: vi.fn() }));
 
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
@@ -51,7 +51,7 @@ vi.mock('@/lib/supabase/admin', () => ({
             st.updates.push({ ...patch, filters });
             for (const r of rows()) Object.assign(r, patch);
           }
-          return Promise.resolve({ data: op === 'update' ? null : rows(), error: null }).then(ok, fail);
+          return Promise.resolve({ data: op === 'update' || st.blad ? null : rows(), error: st.blad }).then(ok, fail);
         },
       };
       return q;
@@ -71,6 +71,7 @@ const paragon = (seller_name: string, gross_amount = 30): ExtractedInvoice =>
   ({ seller_name, seller_nip: null, gross_amount }) as unknown as ExtractedInvoice;
 
 beforeEach(() => {
+  st.blad = null;
   st.rules = [];
   st.updates = [];
   st.ai.mockReset();
@@ -194,5 +195,14 @@ describe('poprawka zmienia każdą regułę tego sprzedawcy (Z-114)', () => {
     await popraw('Sklep  pod lipą');
     await popraw('SKLEP Pod Lipą');
     expect(st.rules.map((r) => [r.match_value, r.category_label])).toEqual([['Inny sklep', 'Towary'], ['Sklep  pod lipą', 'Materiały biurowe']]);
+  });
+
+  it('błąd odczytu reguł przerywa poprawkę i niczego nie zapisuje', async () => {
+    const przed = [regula('r1', 'SKLEP Pod Lipą')];
+    st.rules = przed.map((r) => ({ ...r }));
+    st.blad = { message: 'baza nie odpowiada' };
+    await expect(popraw('Sklep  pod lipą')).rejects.toThrow();
+    expect(st.rules).toEqual(przed);
+    expect(st.updates).toEqual([]);
   });
 });

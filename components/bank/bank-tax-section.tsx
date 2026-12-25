@@ -33,6 +33,7 @@ import {
   type RodzajDopasowaniaPodatku,
   type RozstrzygniecieNaEkranie,
   type SposobPrzypisania,
+  zaplataPoPominieciu,
 } from '@/lib/import/bank/podatki';
 import { formatPaymentMoney } from '@/lib/invoices/invoice-payments';
 
@@ -208,9 +209,7 @@ function TaxPendingRow({ op, canWrite, maBiuro }: { op: PrzelewNaEkranie; canWri
               Pominąć przelew {money(-op.amountGrosze)} z {formatIsoDatePl(op.bookingDate)}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Usuniemy tytuł przelewu i dane odbiorcy, a przelewu nie da się potem potwierdzić.{' '}
-              {maBiuro === true ? 'Zapłatę składek oznacza się w aplikacji.' : null}
-              {maBiuro === false ? 'Zapłatę rozliczenia oznacza się wtedy w „Ten miesiąc” przyciskiem „Zapłacone”.' : null}
+              Usuniemy tytuł przelewu i dane odbiorcy, a przelewu nie da się potem potwierdzić. {zaplataPoPominieciu(op.rodzaj, maBiuro)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -129,7 +129,11 @@ function skladka(dane: DaneMiesiaca, rodzaj: RodzajKwoty): PozycjaSkladki {
   if (!dane.ok) {
     // Miesiąc bez żadnej kwoty: każda składka bierze brak własnej sekcji, a zdania o cudzych stawkach bez podpisu pomija.
     const wlasny = dane.braki.find((b) => stawkiBezPodpisu(b)?.sekcja === SEKCJA[rodzaj]);
-    return brak(wlasny ?? (dane.braki.filter((b) => stawkiBezPodpisu(b) === null).join(' ') || BEZ_POZYCJI));
+    if (wlasny !== undefined) return brak(wlasny);
+    const inne = dane.braki.filter((b) => stawkiBezPodpisu(b) === null).join(' ');
+    if (inne) return brak(inne);
+    const cudze = dane.braki.flatMap((b) => stawkiBezPodpisu(b) ?? []);
+    return brak(cudze.length > 0 ? zdanieStawek(cudze) : BEZ_POZYCJI);
   }
   const poz = dane.pozycje.find((p) => p.rodzaj === rodzaj);
   if (!poz) return brak(BEZ_POZYCJI);

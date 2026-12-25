@@ -160,17 +160,21 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
     expect(actions.confirmTax).toHaveBeenCalledWith({ operationId: OP_US, settlementIds: [RY], matchKind: 'manual' }, 'firma-karty');
   });
 
+  const W_TEN_MIESIAC = 'Zapłatę rozliczenia oznacza się wtedy w „Ten miesiąc” przyciskiem „Zapłacone”.';
+  const NIE_WIADOMO = 'Nie udało się sprawdzić, gdzie oznacza się tę zapłatę. Sprawdzimy to jeszcze raz po odświeżeniu strony.';
   it.each([
-    ['firma bez biura', false, true, false],
-    ['firma z biurem', true, false, true],
-    ['nie udało się sprawdzić biura', null, false, false],
-  ])('„Pomiń”, %s: gdzie potem oznaczyć zapłatę (Z-114)', async (_opis, maBiuro, tenMiesiac, aplikacja) => {
+    ['ZUS, firma bez biura', 0, false, W_TEN_MIESIAC],
+    ['urząd, firma bez biura', 1, false, W_TEN_MIESIAC],
+    ['ZUS, firma z biurem', 0, true, 'Zapłatę składek oznacza się w aplikacji FaktWay na telefonie, w zakładce „Księgowość”.'],
+    ['urząd, firma z biurem', 1, true, 'Zapłaty podatku nie oznacza się w FaktWay.'],
+    ['ZUS, nie udało się sprawdzić biura', 0, null, NIE_WIADOMO],
+    ['urząd, nie udało się sprawdzić biura', 1, null, NIE_WIADOMO],
+  ])('„Pomiń”, %s: gdzie potem oznaczyć zapłatę (Z-114)', async (_opis, ktory, maBiuro, zdanie) => {
     await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax(maBiuro)} canWriteTax />);
-    await klik(buttons('Pomiń')[0]);
+    await klik(buttons('Pomiń')[ktory]);
     const pytanie = container.querySelector('[role="alertdialog"]')!.textContent!;
-    expect(pytanie).toContain('a przelewu nie da się potem potwierdzić.');
-    expect(pytanie.includes('w „Ten miesiąc” przyciskiem „Zapłacone”')).toBe(tenMiesiac);
-    expect(pytanie.includes('Zapłatę składek oznacza się w aplikacji.')).toBe(aplikacja);
+    expect(pytanie).toContain(`a przelewu nie da się potem potwierdzić. ${zdanie}`);
+    expect(pytanie.includes('Ten miesiąc')).toBe(maBiuro === false);
   });
 
   it('„Cofnij” przy potwierdzonej zapłacie pyta o zgodę i woła cofnięcie', async () => {

@@ -13,7 +13,7 @@ import { dane as daneKlienta, ok, WYNIK_RYCZALTU } from './helpers/miesiac-klien
  * i klienta. Kwoty z prawdziwego odczytu sprawdza `ksiegowosc-odbior-miesiaca.test.ts`.
  */
 
-/** Podpisy w parametrach dochodzą z czasem, a testy Z-114 mówią o stanie sprzed podpisu. */
+/** Podpisy w parametrach dochodzą z czasem, a testy Z-114 mówią o stanie sprzed podpisu. Pomocnik `bez-podpisu` jest już na `main`. */
 vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
   const prawdziwe = await orig<typeof import('@/lib/ksiegowosc/parametry')>();
   const pomocnik = await import('./helpers/bez-podpisu');
@@ -137,6 +137,13 @@ describe('stawki roku, których FaktWay jeszcze nie sprawdził (Z-114)', () => {
   it('rok, którego w programie nie ma, zostaje ze zdaniem modułu także obok sekcji bez podpisu', () => {
     const bezRoku = brakujace(2025, ['zdrowotna'])[0]!.komunikat;
     expect(powody(bezKwot(zModulu(2026, 'skala'), zModulu(2026, 'zus'), bezRoku))).toEqual([ZUS, bezRoku]);
+  });
+
+  it('jedyny powód to stawki podatku bez podpisu: zdanie o FaktWay, a nie nieudane liczenie', () => {
+    const d = bezKwot(zModulu(2026, 'ryczalt'));
+    const zdanie = 'Stawki na 2026 r. (ryczałt) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie ma tu nic do zrobienia.';
+    expect(powody(d)).toEqual([zdanie, zdanie]);
+    expect(wyliczenie(d)).toBe(`Policzone składki: 0 z 2. ${zdanie}`);
   });
 
   it('treść spełnia NZ-TRESC-04: brak ma nazwę w pierwszym zdaniu i skutek, bez trybu rozkazującego', () => {

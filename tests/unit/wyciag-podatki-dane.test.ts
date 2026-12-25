@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -119,7 +121,8 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
     { ...RPC.pending[0], id: OP_US, tax_kind: 'us', amount: -1200, title: '/TI/N1234567890/OKR/26M09/SFP/PPE/' },
   ];
   const JAK_DOTAD = 'Miesiąc zatwierdza się w Księgowości, w „Ten miesiąc”; do tego czasu przelew czeka tutaj.';
-  const BIURO = 'Kwoty podaje biuro rachunkowe. Zapłatę składek oznacza się w aplikacji, a ten przelew można tu pominąć.';
+  const BIURO_ZUS = 'Kwoty podaje biuro rachunkowe. Zapłatę składek oznacza się w aplikacji FaktWay na telefonie, w zakładce „Księgowość”. Ten przelew można tu pominąć.';
+  const BIURO_US = 'Kwoty podaje biuro rachunkowe. Zapłaty podatku nie oznacza się w FaktWay. Ten przelew można tu pominąć.';
   /** Tylko `biuroEnabled`; globalny stop księgowości zostaje wyłączony. */
   const flagaBiura = (wlaczona: boolean) => m.globalStop.mockImplementation(async (flaga: string) => flaga === 'biuroEnabled' && wlaczona);
   const zBiurem = () => m.biuro.mockResolvedValue({ data: { biuro_id: 'biuro-1' }, error: null });
@@ -138,11 +141,12 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
   });
   afterAll(() => { db.rozliczenia = zapisane; });
 
-  it.each([['ZUS', OP_ZUS], ['urzędu', OP_US]])('firma z biurem, przelew do %s: zdanie o biurze, bez odesłania do „Ten miesiąc”', async (_opis, id) => {
+  it.each([['ZUS', OP_ZUS, BIURO_ZUS, 'podatku'], ['urzędu', OP_US, BIURO_US, 'składek']])('firma z biurem, przelew do %s: zdanie o biurze, bez odesłania do „Ten miesiąc”', async (_opis, id, zdanie, obce) => {
     flagaBiura(true);
     zBiurem();
     const opis = (await opisy())[id];
-    expect(opis).toContain(BIURO);
+    expect(opis).toContain(zdanie);
+    expect(opis).not.toContain(obce);
     expect(opis).not.toContain('Ten miesiąc');
     expect((await przelewy()).maBiuro).toBe(true);
   });
@@ -153,7 +157,7 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
     expect((await opisy())[OP_US]).toContain('wybiera się ręcznie');
     zBiurem();
     const opis = (await opisy())[OP_US];
-    expect(opis).toContain(BIURO);
+    expect(opis).toContain(BIURO_US);
     expect(opis).not.toContain('ręcznie');
   });
 
@@ -164,7 +168,9 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
     flagaBiura(true);
     for (const opis of Object.values(await opisy())) expect(opis).not.toContain('biuro');
     zBiurem();
-    for (const opis of Object.values(await opisy())) expect(opis).toContain(BIURO);
+    const teraz = await opisy();
+    expect(teraz[OP_ZUS]).toContain(BIURO_ZUS);
+    expect(teraz[OP_US]).toContain(BIURO_US);
   });
 
   it.each([
@@ -179,7 +185,7 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
     const [przelew] = (await przelewy()).pending;
     expect(przelew!.propozycja).toMatchObject({ przypisanie: null });
     expect(przelew!.propozycja!.opcje).toHaveLength(okresy.length);
-    expect(przelew!.opis).toContain(BIURO);
+    expect(przelew!.opis).toContain(BIURO_ZUS);
   });
 
   it.each([
@@ -202,6 +208,10 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
       expect(opis).not.toContain('pominąć');
     }
     expect(m.sentry).toHaveBeenCalledTimes(1);
+  });
+
+  it('zakładka „Księgowość”, na którą wskazuje zdanie o składkach, jest w aplikacji', () => {
+    expect(readFileSync('mobile/src/app/(zakladki)/_layout.tsx', 'utf8')).toContain('Księgowość');
   });
 
   it('bez przelewów do sprawdzenia o biuro nie pyta', async () => {
