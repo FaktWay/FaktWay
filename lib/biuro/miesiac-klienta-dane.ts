@@ -29,7 +29,7 @@ import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import { brakOdpowiedzi, czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type BrakOdpowiedzi, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
-import { RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
+import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { groszeZBazy, parseBankOperationsRpc } from '@/lib/import/bank/ekran';
 import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
@@ -679,7 +679,7 @@ function zastapione(karty: readonly Karta[]): Set<string> {
  */
 async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<NieWiem[]> {
   // Bez granicy czasu, jak dotąd przy „nie wiem”: miesiąc pytania bywa dużo starszy niż karta, a kart przybywa najwyżej tyle, ile klient dostaje pytań (5 naraz).
-  const wszystkie = await czytajKarty(client, tenantId, RODZAJE_Z_WYBOREM);
+  const wszystkie = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi));
   const stare = zastapione(wszystkie.map(({ karta }) => karta));
   const karty = wszystkie
     .map((w) => ({ ...w, brak: stare.has(w.karta.id) ? null : brakOdpowiedzi(w.karta, teraz) }))

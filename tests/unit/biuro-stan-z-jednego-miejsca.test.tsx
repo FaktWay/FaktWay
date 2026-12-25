@@ -380,6 +380,7 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
     ['z nowszą kartą zgaszoną, bo sprawa zniknęła', [przelew(NIE_TERAZ), nowsza({ status: 'expired', dismissed_reason: 'stale' })]],
     ['o usuniętym koszcie', [karta('expense.vehicle', { expenseId: id(99) }, { topic_key: 'a', created_at: '2026-11-21T10:00:00Z', ...NIE_TERAZ })]],
     ['o innym miesiącu', [przelew({ payload: { month: '2026-10', data: '2026-10-20' }, ...PO_TERMINIE })]],
+    ['która nie jest pytaniem do klienta, choć ma listę odpowiedzi', [karta('payment.confirm', { month: MIESIAC, odpowiedzi: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }, { topic_key: 'c', ...NIE_TERAZ })]],
     ['innego rodzaju niż pytanie z wyborem', [karta('expense.rule', { month: MIESIAC }, { topic_key: 'r', ...PO_TERMINIE })]],
   ])('nie daje jej karta %s', async (_opis, karty) => {
     const { strona, dzis, tablica } = await ekrany(z(karty));

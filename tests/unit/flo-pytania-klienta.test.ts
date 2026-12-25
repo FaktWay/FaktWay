@@ -41,7 +41,7 @@ import {
   type KosztPytania,
   type Pytanie,
 } from '@/lib/flo/functions/pytanie-klienta';
-import { listOpen, toProposalView } from '@/lib/flo/proposals';
+import { listOpen, maWyborOdpowiedzi, RODZAJE_Z_WYBOREM, toProposalView } from '@/lib/flo/proposals';
 import { runFloTick, type FloTickSources } from '@/lib/flo/tick';
 import type { FloApproveInput } from '@/types/flo';
 
@@ -536,6 +536,11 @@ describe('czyPytanieDoKlienta', () => {
     // Jak `expires_at > now()` w bazie: równa chwila to już po terminie.
     expect(pytanie({ expires_at: NOW.toISOString() })).toBe(false);
     expect(pytanie({ expires_at: 'nie data' })).toBe(false);
+  });
+
+  it('każdy rodzaj z wyborem odpowiedzi jest pytaniem do klienta: przelew i auto', () => {
+    expect(RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi)).toEqual(['payment.unknown', 'expense.vehicle']);
+    expect([...RODZAJE_Z_WYBOREM].filter((r) => !(RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(r))).toEqual([]);
   });
 
   it('pięć rodzajów z 00244', () => {
