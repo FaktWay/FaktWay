@@ -367,6 +367,14 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
       expect(await wpisyUsuniecia(k)).toHaveLength(1);
     });
 
+    it('koszt z KSeF ze sprawą (pojazd_z_ue_stan nie oddaje wiersza): odmowa, koszt i sprawa zostają', async () => {
+      const k = await koszt({ source: 'ksef_inbox', ocr_extracted_data: { pojazd_z_ue: true } });
+      expect(await widok('wlasciciel', k)).toEqual([]);
+      expect(await usun('wlasciciel', k)).toBe('Koszt powiązany z KSeF pozostaje jako ślad faktury. Możesz wyłączyć go z KPiR.');
+      expect(await jestKoszt(k)).toBe(true);
+      expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
+    });
+
     it('klient z inną aktywną firmą nie trafia w koszt: koszt i sprawa zostają', async () => {
       const k = await zeZdjecia();
       const { error, count } = await (await jako('wlasciciel', SAMA)).from('expenses').delete({ count: 'exact' }).eq('id', k);
