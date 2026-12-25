@@ -34,6 +34,13 @@ export function readNameRules(tenantId: string): Promise<NameRule[]> {
   });
 }
 
+/** Reguły firmy dla tej nazwy sprzedawcy, po `id`; pusta nazwa nie ma żadnej. Błąd odczytu rzuca. */
+export async function nameRulesFor(tenantId: string, sellerName: string): Promise<NameRule[]> {
+  const wanted = normalizeSellerName(sellerName);
+  if (!wanted) return [];
+  return (await readNameRules(tenantId)).filter((r) => normalizeSellerName(r.match_value) === wanted);
+}
+
 /**
  * Reguła nauczona po nazwie sprzedawcy (`name_exact`) — zapisuje ją poprawka
  * kategorii wydatku bez NIP (`learnFromCorrection`), np. paragonu. Do
@@ -47,25 +54,21 @@ export async function classifyByExactName(
   /** Kwota brutto w złotych; `null` = nieznana (jak w `classifyByNip`). */
   grossAmount?: number | null,
 ): Promise<CategorizationResult | null> {
-  const wanted = normalizeSellerName(sellerName);
-  if (!wanted) return null;
-
   const supabase = createAdminClient();
   // Sesja 29 planu skalowania: wszystkie reguły stronami po `id`. Jedno
   // zapytanie oddawało najwyżej 1000 wierszy (`PGRST_DB_MAX_ROWS`) bez
   // błędu, więc reguła spoza tego kawałka nie działała. Błąd odczytu dalej
   // znaczy „brak reguły” (dalsze warstwy), jak przed zmianą: kategoryzacja
   // idzie w jobie OCR przed zapisem wydatku, a wyjątek ponowiłby płatny OCR.
-  let rules: NameRule[];
+  let rule: NameRule | undefined;
   try {
-    rules = await readNameRules(tenantId);
+    [rule] = await nameRulesFor(tenantId, sellerName);
   } catch (error) {
     // Bez śladu w logu awaria bazy wyłączałaby reguły nazw po cichu.
     console.warn('[categorization] reguły nazwy niedostępne:', error instanceof Error ? error.message : 'nieznany błąd');
     return null;
   }
 
-  const rule = rules.find((r) => normalizeSellerName(r.match_value) === wanted);
   if (!rule) return null;
   if (grossAmount === null) {
     // Kwota w złotych nieznana: reguła z widełkami (w złotych) nie rozstrzyga.

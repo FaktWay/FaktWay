@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -271,6 +273,21 @@ describe('zapowiedź przed potwierdzeniem usunięcia konta', () => {
     const html = await ekran();
     expect(html).toMatch(BEZ_WLASCICIELA);
     expect(html).not.toMatch(ZNIKNIE);
+  });
+
+  it('artykuł pomocy mówi o biurze to samo co ekran (Z-114)', async () => {
+    const artykul = readFileSync('content/help/rodo-i-usuwanie-konta.mdx', 'utf8');
+    const jedyna = await ekran();
+    for (const zdanie of ['biuro zniknie razem z nazwą, logo i powiązaniami z firmami', 'firmy klientów i ich dane zostaną']) {
+      expect(jedyna).toContain(zdanie);
+      expect(artykul).toContain(zdanie);
+    }
+    db.tables.biuro_pracownicy!.push(pracownik(32, BIURO, KTOS, 'pracownik'));
+    const ostatniWlasciciel = await ekran();
+    for (const zdanie of ['będzie działać dalej', 'bez właściciela, dopóki pomoc techniczna nie wyznaczy następcy']) {
+      expect(ostatniWlasciciel).toContain(zdanie);
+      expect(artykul).toContain(zdanie);
+    }
   });
 
   it.each([

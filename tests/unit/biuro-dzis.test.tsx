@@ -442,6 +442,18 @@ describe('pusto i błąd', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('pytanie ze starszego miesiąca: „nie ma nic do zrobienia” dotyczy tylko wybranego (Z-114)', async () => {
+    const starsze = { starsze_pytania: 1, najstarszy_miesiac_pytan: '2026-10-01' };
+    await otworz([wiersz(ZATWIERDZONY), wiersz({ ...ZATWIERDZONY, ...starsze })]);
+    expect(tekst()).toContain('Starsze miesiące: 1 pytanie');
+    expect(tekst()).toContain('Za listopad 2026 nie ma nic do zrobienia');
+    expect(tekst()).not.toContain('Nie ma nic do zrobienia');
+
+    await otworz(ile(2, ZATWIERDZONY));
+    expect(tekst()).toContain('Nie ma nic do zrobienia');
+    expect(tekst()).not.toContain('Za listopad 2026');
+  });
+
   it('zatwierdzony miesiąc z nową sprawą jest na liście i w podsumowaniu, a ekran nie mówi, że spraw nie ma', async () => {
     await otworz([
       wiersz({ nazwa: 'Alfa', ...ZATWIERDZONY, ...CZEKA }),
