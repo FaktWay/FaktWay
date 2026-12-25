@@ -246,3 +246,41 @@ describe('wyjatki', () => {
     expect(wyjatki(dane({ [czesc]: blad('Awaria.') })).bledy).toEqual(['Awaria.']);
   });
 });
+
+describe('zakup powyżej 10 000 zł (Z-106)', () => {
+  const drogi = (o: Partial<KosztKlienta> = {}) => koszt(1, { bruttoGr: 1_476_000, srodekTrwaly: { stan: 'czeka', korekta: false }, ...o });
+  const sprawdzony = { zapis: ok(zapis({ sprawdzone_wyjatki: [`koszt:${id(1)}:1476000`] })) };
+
+  it('czekający koszt to jeden wyjątek z powodem, bez „nietypowa kwota” o tym samym', () => {
+    expect(wynik([drogi()]).otwarte).toEqual([
+      {
+        klucz: `koszt:${id(1)}:1476000`, tytul: 'Czeka na decyzję: Hurtownia Testowa', link: `/expenses/${id(1)}`, czekaNaDecyzje: true,
+        powod:
+          'Koszt 14 760,00 zł brutto z 10.11.2026 to zakup powyżej 10 000 zł. Do decyzji, czy to środek trwały, nie ma go w KPiR, a miesiąc nie ma kwot. Decyzję zapisuje się przy tym koszcie.',
+      },
+    ]);
+    // Bez progu ten sam koszt byłby „nietypową kwotą”.
+    expect(wynik([drogi({ srodekTrwaly: undefined })]).otwarte[0]!.tytul).toBe('Nietypowa kwota: Hurtownia Testowa');
+  });
+
+  it('korekta ceny ma własny powód, a nie „zakup powyżej 10 000 zł”', () => {
+    const powod = (bruttoGr: number) => wynik([drogi({ bruttoGr, srodekTrwaly: { stan: 'czeka', korekta: true } })]).otwarte[0]!.powod;
+    expect(powod(-123_000)).toMatch(/^Korekta -1 230,00 zł brutto z 10\.11\.2026 może dotyczyć zakupu powyżej 10 000 zł od tego sprzedawcy/);
+    // Korekta z KSeF, która sama jest większa niż próg.
+    expect(powod(1_107_000)).toMatch(/^Korekta 11 070,00 zł brutto/);
+  });
+
+  it('zamyka go decyzja, a „Sprawdzone” i opisanie kosztu nie', () => {
+    expect(wynik([drogi()], PIEC, sprawdzony).otwarte).toHaveLength(1);
+    // „Zgadza się” klienta to is_reviewed (`lib/expenses/review.ts`), czyli koszt opisany.
+    expect(wynik([drogi({ opisany: true })]).otwarte.map((w) => w.tytul)).toEqual(['Czeka na decyzję: Hurtownia Testowa']);
+    expect(wynik([drogi({ opisany: false })]).otwarte.map((w) => w.tytul)).toEqual(['Czeka na decyzję, koszt do opisania: Hurtownia Testowa']);
+    for (const stan of ['zwykly_koszt', 'srodek_trwaly'] as const) {
+      const srodekTrwaly = { stan, korekta: false };
+      expect(wynik([drogi({ srodekTrwaly })]).otwarte).toEqual([]);
+      expect(wynik([drogi({ srodekTrwaly, nip: '1234567890' })]).otwarte).toEqual([]);
+      expect(wynik([drogi({ srodekTrwaly, opisany: false })]).otwarte.map((w) => w.tytul)).toEqual(['Koszt do opisania: Hurtownia Testowa']);
+    }
+    expect(wynik([drogi({ nip: '1234567890' })]).otwarte.map((w) => w.tytul)).toEqual(['Czeka na decyzję, nowy dostawca: Hurtownia Testowa']);
+  });
+});

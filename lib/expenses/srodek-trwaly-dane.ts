@@ -4,7 +4,7 @@
  * Środek trwały droższy niż próg trafia do ewidencji środków trwałych, a kosztem są odpisy. Program
  * nie odróżni go od zwykłego kosztu, więc do decyzji trzyma cenę poza KPiR, a miesiąc ma „brak”.
  * VAT do odliczenia od tej decyzji nie zależy. Decyzja stoi w `pojazdy_z_ue` (00268), a to, czy koszt czeka, liczy się
- * przy każdym odczycie. Do części 2 funkcja jest wyłączona (`SRODKI_TRWALE_WLACZONE`).
+ * przy każdym odczycie.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -12,7 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { czyKorekta, type RodzajDokumentu } from '@/lib/biuro/korygowane-faktury';
 import { czyReprezentacja, kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { isAutoCategorized } from '@/lib/categorization/methods';
-import { DECYZJE, powodSrodkaTrwalego, SRODKI_TRWALE_WLACZONE, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
+import { DECYZJE, powodSrodkaTrwalego, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
 import { grosze } from '@/lib/import/fa3-line-amounts';
@@ -231,7 +231,7 @@ export async function srodkiTrwale(
 ): Promise<ReadonlyMap<string, { stan: StanZakupu; korekta: boolean }>> {
   const client = baza as SupabaseClient;
   const nowe = koszty.filter((k) => k.issue_date >= OD_DNIA);
-  if (!SRODKI_TRWALE_WLACZONE || nowe.length === 0) return new Map();
+  if (nowe.length === 0) return new Map();
   const zapisane = await readAllById<WierszDecyzji>('decyzje o środkach trwałych', (afterId, limit) => {
     // Nazwa tabeli bez typu: typy bazy przychodzą z produkcji po wgraniu 00268.
     let q = client.from('pojazdy_z_ue' as string).select('id, expense_id, srodek_trwaly, srodek_trwaly_brutto, srodek_trwaly_o').eq('tenant_id', tenantId).in('srodek_trwaly', DECYZJE);
@@ -310,6 +310,14 @@ export async function srodkiTrwale(
 
 const ujemny = (k: KosztDoProgu) => (groszeZBazy(k.gross_amount) ?? 0) < 0;
 
+/** Odmowa eksportu KPiR; powód jest w treści. */
+export class SrodekTrwalyError extends Error {
+  constructor(powod: string) {
+    super(powod);
+    this.name = 'SrodekTrwalyError';
+  }
+}
+
 /** Czy decyduje biuro: ta sama funkcja co przy samochodzie z UE (00258), bo to samo biuro ma dostęp do firmy. */
 async function decydujeBiuro(client: unknown, tenantId: string): Promise<boolean> {
   const { data, error } = await (client as { rpc(n: string, a: object): PromiseLike<{ data: unknown; error: { message: string } | null }> }).rpc('pojazd_z_ue_zamyka_biuro', { p_tenant: tenantId });
@@ -376,8 +384,7 @@ function bezZlotych(k: KosztDoProgu): boolean {
  * kategorię, datę i kwoty kosztu powyżej progu zmienia tylko osoba, która o nim decyduje; liczy się koszt przed zapisem i po nim.
  * Oddaje zdanie odmowy albo `null`. Tę samą regułę ma baza (`guard_fixed_asset_expense`, 00289), ale koszt z KSeF zapisuje się
  * kluczem serwera, więc baza nie widzi, kto go zmienia. Kategoria od automatu nikogo nie zwalnia. Usunięcia
- * pilnuje sama baza, bo kosztu z KSeF nie usuwa nikt. Nieudany odczyt odmawia. Bez włączonego modułu reguły nie ma (tu i w bazie), a przełącznik
- * `SRODKI_TRWALE_WLACZONE` jej nie dotyczy: kategoria zmieniona przed włączeniem funkcji zwalniałaby koszt także po nim.
+ * pilnuje sama baza, bo kosztu z KSeF nie usuwa nikt. Nieudany odczyt odmawia. Bez włączonego modułu reguły nie ma (tu i w bazie).
  */
 export async function odmowaZmianyKosztu(baza: unknown, tenantId: string, przed: KosztPrzyZapisie, po: KosztPrzyZapisie): Promise<string | null> {
   const powyzej = (k: KosztDoProgu) => k.issue_date >= OD_DNIA && kwotaPonadProg(k) && !bezZlotych(k);
