@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Przełącznik push „Księgowość” (plan księgowości JDG, K5, 00169): widzi go
@@ -14,6 +14,33 @@ vi.mock('@/hooks/use-push-notifications', () => ({
   usePushNotifications: () => ({ isSupported: true, permission: 'granted', isSubscribed: true, isLoading: false, subscribe: vi.fn(), unsubscribe: vi.fn() }),
 }));
 
+/** Strona ustawień (Z-138): prawdziwe `czytajBiuroKlienta` i komponent, atrapy sesji, flagi `biuroEnabled` i wyłącznika modułu. */
+const strona = vi.hoisted(() => ({ modul: false as boolean | Error, flagaBiura: true, biuro: [] as unknown[] | Error, firmy: [] as unknown[] }));
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => {
+    const l = { select: () => l, eq: () => l, order: async () => ({ data: [subskrypcja], error: null }) };
+    return {
+      from: () => l,
+      rpc: async (fn: string, args: { p_tenant: string }) => {
+        strona.firmy.push([fn, args.p_tenant]);
+        return strona.biuro instanceof Error ? { data: null, error: strona.biuro } : { data: strona.biuro, error: null };
+      },
+    };
+  },
+}));
+vi.mock('@/lib/dashboard-shell-data', () => ({ getDashboardSessionUser: async () => ({ id: 'u1' }) }));
+vi.mock('@/lib/supabase/active-org', () => ({ getActiveOrgIdFromCookies: async () => 'firma-1' }));
+vi.mock('@/lib/email/settings-toggle', () => ({ readDisabledEmailCategories: async () => [] }));
+vi.mock('@/app/(dashboard)/settings/notifications/_components/email-preferences', () => ({ EmailPreferences: () => null }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async (flaga: string) => flaga === 'biuroEnabled' && strona.flagaBiura }));
+vi.mock('@/lib/ksiegowosc/wylacznik', () => ({
+  czyKsiegowoscWlaczona: async () => {
+    if (strona.modul instanceof Error) throw strona.modul;
+    return { wlaczony: strona.modul };
+  },
+}));
+
+const { default: NotificationsPage } = await import('@/app/(dashboard)/settings/notifications/page');
 const { NotificationsSettings } = await import('@/components/pwa/notifications-settings');
 
 const subskrypcja = {
@@ -55,5 +82,47 @@ describe('ustawienia push', () => {
     expect(wlaczony(html, 'push-s1-notify_ksiegowosc')).toBe(false);
     expect(wlaczony(html, 'push-s1-notify_inbox_new')).toBe(false);
     expect(wlaczony(html, 'push-s1-notify_cert_expiry')).toBe(true);
+  });
+});
+
+describe('Z-138: strona „Powiadomienia” w firmie z biurem', () => {
+  const BIURO = [{ biuro_id: 'biuro-A', nazwa: 'Biuro testowe', logo_storage_key: null }];
+  const html = async () => renderToStaticMarkup(await NotificationsPage());
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    Object.assign(strona, { modul: false, flagaBiura: true, biuro: BIURO, firmy: [] });
+  });
+
+  it('biuro bez modułu: przełącznik „Księgowość” jest i mówi tylko o składkach', async () => {
+    const tresc = await html();
+    expect(wlaczony(tresc, 'push-s1-notify_ksiegowosc')).toBe(true);
+    expect(tresc).toContain('Terminy składek ZUS z kwot, które wysłało biuro');
+    expect(tresc).not.toContain('ryczałtu');
+    expect(strona.firmy).toEqual([['biuro_klienta', 'firma-1']]);
+  });
+
+  it.each([
+    ['z modułem i z biurem', { modul: true }],
+    ['z modułem bez biura', { modul: true, biuro: [] }],
+    ['z modułem, gdy nie udało się odczytać biura', { modul: true, biuro: new Error('awaria') }],
+  ])('firma %s: przełącznik z opisem jak dotąd', async (_n, stan) => {
+    Object.assign(strona, stan);
+    const tresc = await html();
+    expect(wlaczony(tresc, 'push-s1-notify_ksiegowosc')).toBe(true);
+    expect(tresc).toContain('Wyliczone rozliczenie miesiąca i terminy ryczałtu oraz składek ZUS');
+  });
+
+  it('nieudany odczyt modułu nie chowa przełącznika klientowi biura', async () => {
+    strona.modul = new Error('awaria');
+    expect(wlaczony(await html(), 'push-s1-notify_ksiegowosc')).toBe(true);
+  });
+
+  it.each([
+    ['bez biura i bez modułu', { biuro: [] }],
+    ['z biurem przy wyłączonej fladze biuroEnabled', { flagaBiura: false }],
+    ['bez modułu, gdy nie udało się odczytać biura', { biuro: new Error('awaria') }],
+  ])('firma %s: przełącznika nie ma', async (_n, stan) => {
+    Object.assign(strona, stan);
+    expect(wlaczony(await html(), 'push-s1-notify_ksiegowosc')).toBeNull();
   });
 });

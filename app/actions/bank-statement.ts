@@ -4,11 +4,26 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
+import { logAudit } from '@/lib/audit/log';
 import { invalidateTenantDashboard } from '@/lib/cache/invalidation';
 import type { ZapisanyIdentyfikator } from '@/lib/expenses/identyfikator-zbiorczy';
 import { EXPENSE_PAYMENT_ROLES } from '@/lib/expenses/zaplata-kosztu';
+import { PytaniaPrzerwane, zapytajKlienta, type WynikPytania } from '@/lib/flo/functions/pytanie-klienta';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { parseBankFile, type BankOperation } from '@/lib/import/bank';
+import {
+  PASS_FAILED,
+  PASS_MUTED,
+  PASS_NOTHING,
+  PASS_ROLE_REFUSAL,
+  PASS_UNAVAILABLE,
+  QUESTIONS_FAILED,
+  limitZajety,
+  przekazanoText,
+  type PassBankTransfersResult,
+  type ProposeBankQuestionsResult,
+} from '@/lib/import/bank/bez-dokumentu';
+import { czytajPrzelewyBezDokumentu, type PrzelewyZPliku } from '@/lib/import/bank/bez-dokumentu-dane';
 import {
   BANK_ROLE_REFUSAL,
   DECISION_FAILED,
@@ -515,12 +530,12 @@ interface ExpenseOperationRow {
 type SkippedExpenseOperationRow = Pick<ExpenseOperationRow, 'key' | 'account' | 'booking_date' | 'amount' | 'currency' | 'counterparty_account'>;
 
 /** Zapłatę kosztu oznacza owner, admin albo member, jak „Oznacz jako zapłacone” (00177); księgowa ma wgląd. */
-async function authorizedExpense(firma: FormTenantCheck): Promise<{ ctx: AuthContext } | { error: string }> {
+async function authorizedExpense(firma: FormTenantCheck, odmowa: string = EXPENSE_BANK_ROLE_REFUSAL): Promise<{ ctx: AuthContext } | { error: string }> {
   try {
     return { ctx: await requireOrgRole([...EXPENSE_PAYMENT_ROLES], firma) };
   } catch (e) {
     if (e instanceof ActionAuthError) {
-      return { error: e.message === 'Niewystarczające uprawnienia' ? EXPENSE_BANK_ROLE_REFUSAL : e.message };
+      return { error: e.message === 'Niewystarczające uprawnienia' ? odmowa : e.message };
     }
     throw e;
   }
@@ -782,4 +797,123 @@ export async function undoBankExpensePaymentAction(operationId: string, expected
   revalidateExpenseBankViews(uuidList(result.expense_ids));
   const kept = Array.isArray(result.kept_documents) ? result.kept_documents.filter((n): n is string => typeof n === 'string' && n !== '') : [];
   return { success: true, status: 'undone', message: bankExpenseUndoneText(integer(result.reverted) ?? 0, kept) };
+}
+
+// ─── Przelewy bez dokumentu przekazane biuru (Z-135) ─────────────────────
+
+type OdczytPytan =
+  | { ok: true; ctx: AuthContext; dane: PrzelewyZPliku | null }
+  | { ok: false; error: string };
+
+/** Wspólna droga listy i przekazania: rola i firma karty, ten sam plik, ta sama lista liczona od nowa. */
+async function przelewyZPliku(formData: FormData): Promise<OdczytPytan> {
+  const file = formData.get('file');
+  if (!(file instanceof File) || file.size === 0) return { ok: false, error: FILE_EMPTY };
+  if (file.size > MAX_BANK_FILE_BYTES) return { ok: false, error: FILE_TOO_BIG };
+
+  const auth = await authorizedExpense({ expectedTenantId: formData.get('tenantId') }, PASS_ROLE_REFUSAL);
+  if ('error' in auth) return { ok: false, error: auth.error };
+  const { supabase, tenantId } = auth.ctx;
+
+  const parsed = parseBankFile(new Uint8Array(await file.arrayBuffer()));
+  if (!parsed.ok) return { ok: false, error: parseErrorText(parsed.code) };
+  try {
+    const srodowisko = configuredKsefEnvironment();
+    if (!srodowisko) throw new Error('brak środowiska KSeF aplikacji');
+    return { ok: true, ctx: auth.ctx, dane: await czytajPrzelewyBezDokumentu(supabase as unknown as SupabaseClient, tenantId, srodowisko, parsed.operations) };
+  } catch (error) {
+    console.error('[bank-statement] przelewy bez dokumentu', error instanceof Error ? error.message : 'błąd');
+    return { ok: false, error: QUESTIONS_FAILED };
+  }
+}
+
+/**
+ * Przelewy z wczytanego pliku, do których firma nie ma dokumentu. Nic nie zapisuje;
+ * pola formularza jak przy wczytaniu (`file`, `tenantId`). Reguły: `przelewyBezDokumentu`.
+ */
+export async function proposeBankQuestionsAction(formData: FormData): Promise<ProposeBankQuestionsResult> {
+  const odczyt = await przelewyZPliku(formData);
+  return odczyt.ok ? { success: true, czesc: odczyt.dane?.czesc ?? null } : { success: false, error: odczyt.error };
+}
+
+const przekazaneKluczeSchema = z.array(expenseTransferSchema.shape.key).min(1).max(MAX_BANK_OPERATIONS);
+
+/** `klucze`: tablica JSON z kluczami przelewów, które klient zostawił do przekazania. */
+function wybraneKlucze(formData: FormData): Set<string> | null {
+  try {
+    const parsed = przekazaneKluczeSchema.safeParse(JSON.parse(String(formData.get('klucze'))));
+    return parsed.success ? new Set(parsed.data) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * „Przekaż biuru”: pytanie „Co to było?” o każdy wybrany przelew, od największej kwoty,
+ * dopóki na odpowiedź nie czeka ich za dużo. Plik przychodzi drugi raz, a kwoty, dni
+ * i nazwy liczą się z niego od nowa: z przeglądarki są tylko klucze. Klucz spoza listy
+ * nic nie robi, a przelew, którego klient nie widział, nie idzie do biura.
+ *
+ * Ponowienie po przerwaniu: przelew przekazany wcześniej liczy się jako przekazany,
+ * a otwarte pytanie idzie do `zapytajKlienta` jeszcze raz (ta sama karta), żeby klient
+ * dostał powiadomienie. Pytania z odpowiedzią, odłożonego ani wygasłego nie otwieramy.
+ */
+export async function passBankTransfersToOfficeAction(formData: FormData): Promise<PassBankTransfersResult> {
+  const klucze = wybraneKlucze(formData);
+  if (!klucze) return { success: false, error: PASS_NOTHING };
+  const odczyt = await przelewyZPliku(formData);
+  if (!odczyt.ok) return { success: false, error: odczyt.error };
+  if (!odczyt.dane) return { success: false, error: PASS_UNAVAILABLE };
+  const { ctx, dane: { czesc, ponowienie } } = odczyt;
+
+  const wczesniej = [...klucze].filter((k) => ponowienie.przekazane.has(k)).length;
+  const wybrane = czesc.przelewy.filter((p) => klucze.has(p.key));
+  if (wczesniej === 0) {
+    if (czesc.wyciszone) return { success: false, error: PASS_MUTED };
+    if (wybrane.length === 0) return { success: false, error: PASS_NOTHING };
+    if (czesc.wolne === 0) return { success: false, error: limitZajety(czesc.limit) };
+  }
+
+  const ponawiane = ponowienie.czekajace.filter((p) => klucze.has(p.key));
+  const nowe = czesc.wyciszone ? [] : wybrane.slice(0, czesc.wolne);
+  let wyniki: readonly WynikPytania[];
+  let przerwane = false;
+  try {
+    wyniki = await zapytajKlienta(
+      ctx.tenantId,
+      [...ponawiane, ...nowe].map((p) => ({ rodzaj: 'payment.unknown' as const, operacjaId: p.key, kwotaGr: p.kwotaGr, waluta: 'PLN', odbiorca: p.odbiorca, data: p.data })),
+    );
+  } catch (error) {
+    console.error('[bank-statement] pytania o przelewy', error instanceof Error ? error.message : 'błąd');
+    przerwane = true;
+    wyniki = error instanceof PytaniaPrzerwane ? error.wyniki : [];
+  }
+  const ile = (lista: readonly WynikPytania[], ...statusy: WynikPytania['status'][]) => lista.filter((w) => statusy.includes(w.status)).length;
+  if (ile(wyniki, 'created', 'updated') > 0) {
+    // Bez kwot i nazw odbiorców: te są w samych pytaniach. `ponowione` były już we wcześniejszej próbie.
+    await logAudit({
+      action: 'bank.transfers_passed_to_office',
+      tenantId: ctx.tenantId,
+      userId: ctx.user.id,
+      entityType: 'bank_import',
+      metadata: { nowe: ile(wyniki, 'created'), ponowione: ile(wyniki, 'updated') },
+    });
+  }
+  if (przerwane) return { success: false, error: PASS_FAILED };
+
+  const wynikiNowych = wyniki.slice(ponawiane.length);
+  const przekazaneTeraz = ile(wynikiNowych, 'created', 'updated', 'answered', 'in_progress');
+  if (wczesniej + przekazaneTeraz === 0) {
+    if (ile(wynikiNowych, 'limit') > 0) return { success: false, error: limitZajety(czesc.limit) };
+    return { success: false, error: ile(wynikiNowych, 'muted') > 0 ? PASS_MUTED : PASS_UNAVAILABLE };
+  }
+  return {
+    success: true,
+    message: przekazanoText({
+      przekazane: wczesniej + przekazaneTeraz,
+      zostalo: wybrane.length - przekazaneTeraz,
+      czeka: ile(wyniki, 'created', 'updated') > 0,
+      wyciszone: czesc.wyciszone,
+    }),
+  };
 }
