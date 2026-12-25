@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajEwidencje, czytajFakturyRoku, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, kontrahentJpk, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { kwotaNaGrosze, wpisSchema } from '@/lib/ksiegowosc/wpisy-reczne';
+import { odpowiedziKorekt } from '../helpers/odpowiedzi-korekt';
 
 /**
  * Odczyt ewidencji (plan księgowości JDG, K3) na atrapie Supabase, która
@@ -64,7 +65,7 @@ interface Dane {
 function atrapa(dane: Dane) {
   const wywolania: Wywolanie[] = [];
   const from = (tabela: string) => {
-    const stan = { head: false, tylkoZeStawka: false, ids: null as string[] | null, idsFaktur: null as string[] | null };
+    const stan = { head: false, tylkoZeStawka: false, ids: null as string[] | null, idsFaktur: null as string[] | null, rodzaj: '', korekty: false };
     const wynik = () => {
       if (tabela === 'invoices' && stan.head) return { count: dane.niepelneSrodowisko ?? 0, error: null };
       if (tabela === 'invoices') {
@@ -73,7 +74,8 @@ function atrapa(dane: Dane) {
           const r = [...(dane.faktury ?? []), ...(dane.rodzice ?? [])].filter((x) => stan.idsFaktur!.includes(x.id as string));
           return { data: r, count: r.length, error: null };
         }
-        const f = dane.faktury ?? [];
+        // Odczyt korekt firmy ze wszystkich lat (Z-076) widzi też dokumenty spoza roku.
+        const f = [...(dane.faktury ?? []), ...(stan.korekty ? (dane.rodzice ?? []) : [])].sort((a, b) => String(a.id).localeCompare(String(b.id)));
         return { data: f, count: f.length, error: null };
       }
       if (tabela === 'invoice_line_items') {
@@ -89,6 +91,10 @@ function atrapa(dane: Dane) {
         return { data: w, count: w.length, error: null };
       }
       if (tabela === 'tenants') return { data: { nip: '1234563218' }, error: null };
+      if (tabela === 'odpowiedzi_ksiegowe' && stan.rodzaj === 'korekta') {
+        const o = odpowiedziKorekt([...(dane.faktury ?? []), ...(dane.rodzice ?? [])]);
+        return { data: o, count: o.length, error: null };
+      }
       if (tabela === 'odpowiedzi_ksiegowe' && dane.wersje?.some((w) => w.najem)) {
         // Z-074: o okres czynszu program pyta. Te testy są o progu i zasłanianiu, więc klient odpowiedział już „to nie usługa za okres”.
         const o = (dane.faktury ?? []).map((f) => ({ id: `o-${String(f.id)}`, dotyczy: 'faktura', dotyczy_id: f.id, odpowiedz: { okres: 'nie' } }));
@@ -105,6 +111,8 @@ function atrapa(dane: Dane) {
           return (...args: unknown[]) => {
             wywolania.push({ tabela, metoda: String(prop), args });
             if (prop === 'select' && (args[1] as { head?: boolean } | undefined)?.head) stan.head = true;
+            if (prop === 'or' && String(args[0]).includes('invoice_kind.eq.correction')) stan.korekty = true;
+            if (prop === 'eq' && args[0] === 'rodzaj') stan.rodzaj = String(args[1]);
             if (prop === 'not') stan.tylkoZeStawka = true;
             if (prop === 'in' && args[0] === 'invoice_id') stan.ids = args[1] as string[];
             if (prop === 'in' && args[0] === 'id' && tabela === 'invoices') stan.idsFaktur = args[1] as string[];
