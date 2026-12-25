@@ -21,11 +21,12 @@ vi.mock('@/lib/feature-flags/global-flags', async (importOriginal) => ({
   getGlobalFlagForExecution: async () => false,
 }));
 
+import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import { closeProposal } from '@/lib/flo/decisions';
 import { zapytajKlienta } from '@/lib/flo/functions/pytanie-klienta';
-import { listOpen } from '@/lib/flo/proposals';
+import { expireStale, listOpen } from '@/lib/flo/proposals';
 
 const hasDatabase = Boolean(
   process.env.RLS_TEST_SUPABASE_URL?.trim() &&
@@ -143,6 +144,39 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
     expect(odpowiedzi.find((o) => o.id === odpowiedziane.id)).toMatchObject({ odpowiedz: 'Bus WB 54321', kto: 'Osoba wlasciciel', miesiac: '2026-10' });
     expect(odpowiedzi.find((o) => o.id === odlozone.id)).toMatchObject({ odpowiedz: 'Nie teraz', kto: 'Osoba wlasciciel', miesiac: '2026-11' });
     for (const { kiedy } of odpowiedzi) expect(Math.abs(Date.now() - Date.parse(kiedy))).toBeLessThan(60_000);
+  }, 30_000);
+
+  it('pytanie bez odpowiedzi zostaje biuru, a zgoda bez skutku dalej czeka na klienta (Z-124)', async () => {
+    const zmien = async (karta: { id: string }, pola: Record<string, unknown>) => {
+      const { error } = await admin.from('flo_proposals').update(pola).eq('id', karta.id);
+      if (error) throw error;
+    };
+    const wczoraj = new Date(Date.now() - 86_400_000).toISOString();
+    const odlozone = await zapytaj(A1, '2026-11-12');
+    expect(await closeProposal({ proposalId: odlozone.id, tenantId: A1, userId: id.wlasciciel, decision: 'not_now' })).toBe(true);
+    const wygasle = await zapytaj(A1, '2026-11-13');
+    await zmien(wygasle, { expires_at: wczoraj });
+    await expireStale();
+    // Po terminie, ale przed następnym porannym przebiegiem.
+    const poTerminie = await zapytaj(A1, '2026-11-14');
+    await zmien(poTerminie, { expires_at: wczoraj });
+    await zmien(await zapytaj(A1, '2026-11-15'), { status: 'expired', dismissed_reason: 'stale' });
+    // Stały opis, po którym wykonanie się nie udało: karta i zużyta zgoda mają tę samą chwilę.
+    const zatwierdzone = {
+      id: await zapisz('flo_proposals', {
+        tenant_id: A1, kind: 'expense.rule', topic_key: 'expense.rule:z-124', title: 'Stały opis?', body: 'Treść', fingerprint: 'x', payload: { month: '2026-11' },
+        status: 'approved', approved_at: wczoraj, expires_at: '2099-01-01T00:00:00Z',
+      }),
+    };
+    await zapisz('flo_approvals', { proposal_id: zatwierdzone.id, tenant_id: A1, user_id: id.wlasciciel, snapshot: { input: { value: 'zawsze_tak' } }, consumed_at: wczoraj, expires_at: wczoraj });
+
+    const miesiac = await czytajMiesiacKlienta(A1, '2026-11');
+    if (!miesiac.ok || !miesiac.dane.nieWiem.ok || !miesiac.dane.pytania.ok) throw new Error('odczyt miesiąca');
+    expect(new Map(miesiac.dane.nieWiem.dane.map((n) => [n.kartaId, n.brak]))).toEqual(
+      new Map([[odlozone.id, 'odlozone'], [wygasle.id, 'termin'], [poTerminie.id, 'termin']]),
+    );
+    expect(miesiac.dane.pytania.dane.map((p) => p.id)).toEqual([zatwierdzone.id]);
+    expect(await czytajOdpowiedziKlienta(A1, '2026-11')).toMatchObject({ ok: true, dane: { czekaja: [{ id: zatwierdzone.id }] } });
   }, 30_000);
 
   it('pracownik biura bez membership w firmie nie odczyta pytań ani odpowiedzi', async () => {

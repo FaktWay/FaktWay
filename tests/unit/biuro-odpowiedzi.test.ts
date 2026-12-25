@@ -227,7 +227,7 @@ describe('miesiąc pytania', () => {
     expect(skrot((await biuro('2026-10')).czekaja)).toEqual(skrot(czekaja));
   });
 
-  it('odpowiedzi od pierwszego dnia miesiąca na ekranie, na pytania z tego miesiąca i wcześniejszych', async () => {
+  it('odpowiedzi od pierwszego dnia miesiąca na ekranie, każda z miesiącem swojego pytania', async () => {
     const odpowiedz = (n: number, expenseId: string, executed_at: string) =>
       przegladKosztu(n, expenseId, { status: 'done', approved_by: 'klient', executed_at });
     db.tables.flo_proposals.push(
@@ -236,7 +236,33 @@ describe('miesiąc pytania', () => {
       odpowiedz(22, KOSZT_LISTOPADA, '2026-12-02T10:00:00Z'),
     );
     expect(skrot((await biuro('2026-11')).odpowiedzi)).toEqual([[id(20), '2026-10'], [id(22), '2026-11']]);
-    expect(skrot((await biuro('2026-10')).odpowiedzi)).toEqual([[id(20), '2026-10'], [id(21), '2026-10']]);
+    // Z-124, punkt 4 opisu: „Strona ma pokazywać każdą odpowiedź daną od początku miesiąca z ekranu”. Dotąd odpowiedzi na pytanie z listopada tu nie było.
+    expect(skrot((await biuro('2026-10')).odpowiedzi)).toEqual([[id(20), '2026-10'], [id(22), '2026-11'], [id(21), '2026-10']]);
+  });
+
+  it('pytanie o stały opis zadane w grudniu, gdy biuro pracuje nad listopadem: odpowiedź jest na stronie obu miesięcy', async () => {
+    const regula = (n: number, dnia: string, odpowiedziano: string) =>
+      karta(n, 'expense.rule', { created_at: dnia, status: 'done', approved_by: 'klient', executed_at: odpowiedziano, payload: { primaryLabel: 'Tak, zawsze tak księguj' } });
+    db.tables.flo_proposals.push(regula(20, '2026-12-10T10:00:00Z', '2026-12-11T10:00:00Z'), regula(21, '2026-10-10T10:00:00Z', '2026-10-11T10:00:00Z'));
+    czas('2026-12-12T12:00:00Z');
+    for (const miesiac of ['2026-11', '2026-12']) {
+      expect((await biuro(miesiac)).odpowiedzi).toMatchObject([{ id: id(20), miesiac: '2026-12', odpowiedz: 'Tak, zawsze tak księguj' }]);
+    }
+  });
+
+  it('zgoda, której wykonanie się nie udało, czeka na klienta do terminu (Z-124)', async () => {
+    const chwila = '2026-12-05T10:00:00Z';
+    const przerwana = (n: number, expenseId: string, value: string, o: Row = {}) => {
+      db.tables.flo_proposals.push(przegladKosztu(n, expenseId, { status: 'approved', approved_at: chwila, ...o }));
+      db.tables.flo_approvals.push({
+        id: id(n + 50), proposal_id: id(n), tenant_id: T, user_id: 'klient', created_at: chwila, consumed_at: chwila, expires_at: chwila, snapshot: { input: { value } },
+      });
+    };
+    przerwana(20, KOSZT_LISTOPADA, 'zgadza_sie');
+    przerwana(21, KOSZT_PAZDZIERNIKA, 'zgadza_sie', { expires_at: '2026-12-10T12:00:00Z' });
+    // Tej zgody klient nie ma jak domknąć, więc nikt na niego nie czeka.
+    przerwana(22, KOSZT_PAZDZIERNIKA, 'col_10');
+    expect(await biuro('2026-11')).toMatchObject({ czekaja: [{ id: id(20), miesiac: '2026-11' }], odpowiedzi: [] });
   });
 
   it.each([

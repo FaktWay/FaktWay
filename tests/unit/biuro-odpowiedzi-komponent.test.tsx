@@ -172,9 +172,9 @@ describe('gdy odczyt się nie udaje', () => {
   });
 });
 
-it('pusta lista mówi, których pytań dotyczy: odpowiedź na pytanie z późniejszego miesiąca jest na innym ekranie', async () => {
+it('pusta lista mówi, od kiedy nie ma odpowiedzi', async () => {
   await pokaz(CZEKA);
-  expect(tekst()).toContain('Od 1 listopada 2026 nie ma odpowiedzi na pytania z tego miesiąca i wcześniejszych.');
+  expect(tekst()).toContain('Od 1 listopada 2026 nie ma żadnej odpowiedzi klienta.');
 });
 
 it('odpowiedź bez zapisanej treści mówi o tym wprost', async () => {

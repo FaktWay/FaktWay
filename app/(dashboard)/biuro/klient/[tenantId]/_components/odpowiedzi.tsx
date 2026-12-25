@@ -108,7 +108,7 @@ export function Odpowiedzi({ tenantId, miesiac, poczatkowe }: {
               </ul>
             ) : (
               <p className="text-muted-foreground px-4 py-3">
-                Od {dzienSlownie(`${miesiac}-01T12:00:00Z`)} nie ma odpowiedzi na pytania z tego miesiąca i wcześniejszych.
+                Od {dzienSlownie(`${miesiac}-01T12:00:00Z`)} nie ma żadnej odpowiedzi klienta.
               </p>
             )}
           </div>

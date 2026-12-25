@@ -180,6 +180,25 @@ describe('strony „Dziś” i „Klienci”', () => {
     expect(html).not.toContain('Biuro nie ma jeszcze klientów');
   });
 
+  it.each([
+    ['osoba, której brakuje tylko dostępu', { data: 3, error: null }, 'Nie masz dostępu do żadnego klienta biura'],
+    ['nieznana liczba', { data: null, error: { message: 'awaria' } }, 'Nie widzisz żadnego klienta biura'],
+  ])('nikogo na liście, %s: „Dziś” i „Klienci” mówią to samo (Z-124)', async (_opis, bezDostepu, zdanie) => {
+    const reszta = mocks.rpc.getMockImplementation()!;
+    mocks.rpc.mockImplementation(async (nazwa: string) => (nazwa === 'biuro_klienci_bez_dostepu' ? bezDostepu : reszta(nazwa)));
+    for (const [, Strona] of Z_DANYMI) {
+      const html = renderToStaticMarkup(await Strona(adres()));
+      expect(html).toContain(zdanie);
+      expect(html).not.toContain('Biuro nie ma jeszcze klientów');
+    }
+  });
+
+  it('„Dziś” po błędzie listy nie pyta o klientów bez dostępu', async () => {
+    mocks.stan = { data: null, error: { message: 'baza nie odpowiada' } };
+    await Dzis(adres());
+    expect(mocks.rpc.mock.calls.map(([nazwa]) => nazwa)).not.toContain('biuro_klienci_bez_dostepu');
+  });
+
   it('bez miesiąca w adresie czyta poprzedni miesiąc', async () => {
     await Dzis(adres());
     expect(mocks.rpc).toHaveBeenCalledWith('biuro_stan_miesiaca', { p_miesiac: '2026-11-01', p_ksef_environment: 'test' });

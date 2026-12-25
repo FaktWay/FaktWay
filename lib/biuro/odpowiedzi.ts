@@ -3,8 +3,8 @@
  * i co klient odpowiedział. Tylko odczyt: biuro nie odpowiada za klienta.
  *
  * Czekają wszystkie otwarte pytania firmy, bez względu na miesiąc na ekranie.
- * Odpowiedzi są od pierwszego dnia miesiąca na ekranie (czas polski), na pytania
- * z tego miesiąca i wcześniejszych, więc pytanie nie znika po odpowiedzi.
+ * Odpowiedzi są wszystkie od pierwszego dnia miesiąca na ekranie (czas polski), więc pytanie nie znika
+ * po odpowiedzi także wtedy, gdy samo jest z późniejszego miesiąca (Z-124). Miesiąc stoi przy każdym.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -12,7 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { czytajNazwy, czytajPolaczoneKopie, miesiacPytania, otworzKlienta, zKosztami } from '@/lib/biuro/miesiac-klienta-dane';
 import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
 import type { FloDismissedReason, FloProposalRow } from '@/lib/flo/db-types';
-import { czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
+import { czyPytanieDoKlienta, czytajZgodyPrzerwanych, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi, toProposalView } from '@/lib/flo/proposals';
 import { warsawMidnightIso } from '@/lib/format/warsaw-date';
 import { readAllById } from '@/lib/pagination/keyset';
@@ -73,7 +73,7 @@ function czytajKarty(
   od?: { kolumna: 'executed_at' | 'dismissed_at'; chwila: string },
 ): Promise<FloProposalRow[]> {
   return readAllById<FloProposalRow>(`pytania ${status}`, (afterId, limit) => {
-    let q = client.from('flo_proposals').select('*').eq('tenant_id', tenantId).eq('status', status).in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
+    let q = client.from('flo_proposals').select('*').eq('tenant_id', tenantId).in('status', status === 'open' ? [...STANY_CZEKAJACE] : [status]).in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
     if (od) q = q.gte(od.kolumna, od.chwila);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
@@ -82,10 +82,11 @@ function czytajKarty(
 
 async function czytajCzekajace(client: SupabaseClient, tenantId: string, teraz: Date): Promise<CzekajacePytanie[]> {
   const karty = await zKosztami(client, tenantId, await czytajKarty(client, tenantId, 'open'));
+  const zgody = await czytajZgodyPrzerwanych(client, tenantId, karty.map(({ karta }) => karta));
   // Połączona kopia rozstrzyga tylko przy `expense.review`.
   const kopie = karty.some(({ karta }) => karta.kind === 'expense.review') ? await czytajPolaczoneKopie(client, tenantId) : new Map<string, string>();
   return karty
-    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz))
+    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id)))
     .map(({ karta, koszt }) => ({ id: karta.id, pytanie: karta.title, miesiac: miesiacPytania(karta, koszt), od: karta.created_at }))
     .sort((a, b) => Date.parse(a.od) - Date.parse(b.od));
 }
@@ -110,9 +111,7 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
     czytajKarty(client, tenantId, 'dismissed', { kolumna: 'dismissed_at', chwila }),
   ]);
   const zamkniete = [...wykonane, ...odrzucone.filter((k) => k.dismissed_reason !== null && k.dismissed_reason in ODRZUCENIA)];
-  const pytania = (await zKosztami(client, tenantId, zamkniete)).filter(
-    ({ karta, koszt }) => bylaPytaniem(karta, koszt, teraz) && miesiacPytania(karta, koszt) <= miesiac,
-  );
+  const pytania = (await zKosztami(client, tenantId, zamkniete)).filter(({ karta, koszt }) => bylaPytaniem(karta, koszt, teraz));
 
   const zgody = await czytajZgody(client, tenantId, pytania.flatMap(({ karta }) => (karta.status === 'done' ? [karta.id] : [])));
   const wpisy = pytania.map(({ karta, koszt }) => {
