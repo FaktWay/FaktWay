@@ -666,7 +666,7 @@ async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: 
     .map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at }));
 }
 
-/** Id kart, których sprawę prowadzi już nowsza karta: to samo pytanie zadane jeszcze raz. */
+/** Id kart, których sprawę prowadzi już nowsza karta: to samo pytanie zadane jeszcze raz. Klucz tematu jest w bazie NOT NULL (00061), więc różne sprawy się nie zleją. */
 function zastapione(karty: readonly Karta[]): Set<string> {
   const odNajnowszej = [...karty].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const sprawy = new Set<string>();
@@ -678,6 +678,7 @@ function zastapione(karty: readonly Karta[]): Set<string> {
  * Pytanie bez odpowiedzi (Z-124) zostaje, dopóki biuro nie zada go jeszcze raz albo nie oznaczy jako sprawdzonego.
  */
 async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<NieWiem[]> {
+  // Bez granicy czasu, jak dotąd przy „nie wiem”: miesiąc pytania bywa dużo starszy niż karta, a kart przybywa najwyżej tyle, ile klient dostaje pytań (5 naraz).
   const wszystkie = await czytajKarty(client, tenantId, RODZAJE_Z_WYBOREM);
   const stare = zastapione(wszystkie.map(({ karta }) => karta));
   const karty = wszystkie

@@ -5,13 +5,13 @@ import { z } from 'zod';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
-import { czyPytaniaWlaczone, czytajPytania, daneZgody, domykaZgode, zgodaZChwili } from '@/lib/api/mobile/pytania';
+import { czyPytaniaWlaczone, czytajPytania, daneZgody, domykaZgode, zgodaZChwili, type ZgodaKarty } from '@/lib/api/mobile/pytania';
 import { mobileError, mobileJson, MobileUpstreamError } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { isApprovalVersion, proposalApprovalVersion } from '@/lib/flo/approval-version';
 import { approveFloProposal, IN_PROGRESS_REFUSAL, mayApproveProposal, type ApprovalActor } from '@/lib/flo/approve-proposal';
-import { floDb, type FloApprovalRow, type FloCardDecision, type FloProposalRow } from '@/lib/flo/db-types';
+import { floDb, type FloCardDecision, type FloProposalRow } from '@/lib/flo/db-types';
 import { dismissFloProposal } from '@/lib/flo/dismiss-proposal';
 import { KIND_DISABLED_MESSAGE } from '@/lib/flo/execute';
 import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
@@ -61,14 +61,14 @@ async function czytajKarte({ db }: MobileCaller, tenantId: string, id: string): 
   return karta && (RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(karta.kind) ? karta : null;
 }
 
-async function zgodyKarty({ db }: MobileCaller, karta: Karta): Promise<Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[]> {
+async function zgodyKarty({ db }: MobileCaller, karta: Karta): Promise<ZgodaKarty[]> {
   const { data, error } = await db
     .from('flo_approvals')
-    .select('id, consumed_at, snapshot')
+    .select('id, created_at, consumed_at, snapshot')
     .eq('tenant_id', karta.tenant_id)
     .eq('proposal_id', karta.id);
   if (error) throw new MobileUpstreamError('biuro.pytania.zgoda');
-  return data as Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[];
+  return data as ZgodaKarty[];
 }
 
 /** Id odpowiedzi, z którą zamknięto kartę, także na stronie. `null`: zamknęło ją coś innego. */

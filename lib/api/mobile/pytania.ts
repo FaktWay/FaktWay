@@ -175,7 +175,7 @@ function doPytania(karta: Karta, koszt: Koszt | null): PytanieOdBiura | null {
 
 const idKosztu = (karta: Karta): string | null => (isUuid(karta.payload?.expenseId) ? karta.payload.expenseId : null);
 
-type ZgodaKarty = Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>;
+export type ZgodaKarty = Pick<FloApprovalRow, 'created_at' | 'consumed_at' | 'snapshot'>;
 
 /** Zgoda zużyta dokładnie w tej chwili: wykonawca wpisuje ją do zgody i do karty, więc zgoda z innej próby nie pasuje. */
 export const zgodaZChwili = (zgody: readonly ZgodaKarty[], chwila: string | null): ZgodaKarty | undefined =>
@@ -185,22 +185,27 @@ export const zgodaZChwili = (zgody: readonly ZgodaKarty[], chwila: string | null
 export const daneZgody = (zgoda: ZgodaKarty): FloApproveInput => (zgoda.snapshot.input as FloApproveInput | null | undefined) ?? {};
 
 /**
- * Czy ta odpowiedź z telefonu domyka kartę `approved`.
+ * Czy tę odpowiedź z telefonu wolno przyjąć na karcie `approved`. Samo „tak” niczego nie zamyka: odpowiedź idzie potem
+ * przez `approveFloProposal` jak nowa zgoda i wykonawca robi swoje (koszt zostaje opisany).
  * Koszt tylko po zgodzie na to samo: z telefonu albo zwykłym „tak” ze strony.
  * Reguła tylko po „Zawsze tak” z telefonu: zgoda ze strony miała utworzyć regułę, a domknięcie
  * stąd zamknęłoby kartę bez niej. Strona nie zbiera już zgód na pytania, więc to tylko dawne karty.
  *
- * Ponowienie przerwane między przejęciem karty a zużyciem zgody zostawia na karcie chwilę bez pary: liczy się wtedy
- * ostatnia zużyta zgoda. Bez żadnej wykonawca nie ruszył (zaczyna po zużyciu zgody), więc nie ma czego gubić (Z-124).
+ * Zgoda powstaje, zanim wykonawca przejmie kartę, a zużywa się po przejęciu. Przerwane pomiędzy ponowienie zostawia więc
+ * na karcie chwilę bez pary, a obok niezużytą zgodę (Z-124). Kartę tłumaczy ostatnia zużyta, a bez niej niezużyta sprzed
+ * przejęcia; młodsza jest z innego żądania. Pasować musi ona i każda niezużyta. Karty bez takiej zgody telefon nie rusza.
  */
 export function domykaZgode(karta: Pick<Karta, 'kind' | 'approved_at'>, zgody: readonly ZgodaKarty[], odpowiedz: string): boolean {
   const koszt = karta.kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
   const regula = karta.kind === 'expense.rule' && odpowiedz === ID_ODPOWIEDZI.zawszeTak;
   if (!koszt && !regula) return false;
   const [ostatnia] = zgody.filter((z) => z.consumed_at !== null).sort((a, b) => Date.parse(b.consumed_at!) - Date.parse(a.consumed_at!));
-  if (!ostatnia) return true;
-  const { value, ...inne } = daneZgody(zgodaZChwili(zgody, karta.approved_at) ?? ostatnia);
-  return Object.keys(inne).length === 0 && (value === odpowiedz || (koszt && value === undefined));
+  const niezuzyte = zgody.filter((z) => z.consumed_at === null);
+  const powod = zgodaZChwili(zgody, karta.approved_at) ?? ostatnia ?? niezuzyte.find((z) => Date.parse(z.created_at) <= Date.parse(karta.approved_at ?? ''));
+  return powod !== undefined && [powod, ...niezuzyte].every((zgoda) => {
+    const { value, ...inne } = daneZgody(zgoda);
+    return Object.keys(inne).length === 0 && (value === odpowiedz || (koszt && value === undefined));
+  });
 }
 
 /** Pytanie z przerwaną zgodą i tylko tymi odpowiedziami, które ją domkną; `null`, gdy żadna. Koszt bez kwoty w złotych klient uzupełnia jak zwykle. */
@@ -233,8 +238,8 @@ export async function czytajPytania({ db }: MobileCaller, tenantId: string, tera
   const kopie = karty.some((k) => k.kind === 'expense.review') ? await czytajPolaczoneKopie(db, tenantId) : new Map<string, string>();
 
   const przerwane = karty.flatMap((k) => (k.status === 'approved' ? [k.id] : []));
-  const zgody = await readAllByIdInList<Pick<FloApprovalRow, 'id' | 'proposal_id' | 'consumed_at' | 'snapshot'>>('zgody na pytania', przerwane, (ids, afterId, limit) => {
-    let q = db.from('flo_approvals').select('id, proposal_id, consumed_at, snapshot').eq('tenant_id', tenantId).in('proposal_id', ids);
+  const zgody = await readAllByIdInList<ZgodaKarty & Pick<FloApprovalRow, 'id' | 'proposal_id'>>('zgody na pytania', przerwane, (ids, afterId, limit) => {
+    let q = db.from('flo_approvals').select('id, proposal_id, created_at, consumed_at, snapshot').eq('tenant_id', tenantId).in('proposal_id', ids);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });

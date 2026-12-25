@@ -15,7 +15,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { powiadomOPytaniach } from '@/lib/biuro/powiadomienia';
 import { renderCopy } from '@/lib/flo/copy';
 import { FLO_DAILY_NEW_CARDS_CAP } from '@/lib/flo/daily-cap';
-import { floDb, type FloProposalRow } from '@/lib/flo/db-types';
+import { floDb, type FloDismissedReason, type FloProposalRow } from '@/lib/flo/db-types';
 import { factsFromPayload, fingerprintOf, vehicleFacts } from '@/lib/flo/fingerprint';
 import { registerFloHandler, type FloHandler } from '@/lib/flo/handlers';
 import { formatMoneyPlain } from '@/lib/flo/money';
@@ -93,6 +93,9 @@ export function czyPytanieDoKlienta(
 /** Dlaczego pytanie zostało bez odpowiedzi: minął termin albo klient je odłożył („Nie teraz”). */
 export type BrakOdpowiedzi = 'termin' | 'odlozone';
 
+/** Powody, które zapisuje odpowiedź klienta (`FloCardDecision` bez zgody). Inne odrzucenie nie znaczy, że klient odłożył pytanie. */
+const ODLOZONE_PRZEZ_KLIENTA: readonly (FloDismissedReason | null)[] = ['not_now', 'never', 'never_subject', 'silence_subject'];
+
 /**
  * Pytanie z wyborem, na które klient nie odpowiedział (Z-124); `null`: czeka, ma odpowiedź, właśnie ją zapisuje
  * albo zgasło, bo sprawa sama zniknęła (`stale`). Karta po terminie liczy się od razu, zanim `flo.tick` zmieni jej stan.
@@ -103,7 +106,7 @@ export function brakOdpowiedzi(
   teraz: Date,
 ): BrakOdpowiedzi | null {
   if (karta.dismissed_reason === 'stale') return null;
-  if (karta.status === 'dismissed') return 'odlozone';
+  if (karta.status === 'dismissed') return ODLOZONE_PRZEZ_KLIENTA.includes(karta.dismissed_reason) ? 'odlozone' : null;
   if (karta.status === 'expired') return 'termin';
   return (STANY_CZEKAJACE as readonly string[]).includes(karta.status) && !czeka(karta, teraz) ? 'termin' : null;
 }

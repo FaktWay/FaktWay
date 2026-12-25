@@ -341,8 +341,10 @@ describe('GET /api/mobile/v1/biuro/pytania: zgoda, której wykonanie się nie ud
     expect(await przyciski()).toEqual([[{ id: 'zawsze_tak', etykieta: 'Zawsze tak' }]]);
   });
 
-  it('zgoda bez pary z chwilą na karcie: po przerwanym ponowieniu liczy się poprzednia, a bez żadnej nic się nie wykonało', async () => {
+  it('zgoda bez pary z chwilą na karcie: liczy się poprzednia zużyta albo jeszcze niezużyta, a karta bez żadnej zgody się nie pokazuje', async () => {
     przerwana(regula(), { value: 'zawsze_tak' }, { approved_at: '2026-12-20T09:30:00.000Z' });
+    przerwana(przeglad(dodajKoszt()), { value: 'zgadza_sie' });
+    Object.assign(baza.flo_approvals.at(-1)!, { consumed_at: null, created_at: '2026-12-20T08:59:59.900Z' });
     dodajKarte(przeglad(dodajKoszt()), { status: 'approved', approved_at: '2026-12-20T09:30:00.000Z' });
     expect(await przyciski()).toEqual([[{ id: 'zawsze_tak', etykieta: 'Zawsze tak' }], ZGADZA_SIE]);
   });

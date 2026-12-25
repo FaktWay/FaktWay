@@ -390,10 +390,31 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     expect(wiersz(karta.id).status).toBe('done');
   });
 
-  it('proces padł, zanim zużył pierwszą zgodę (Z-124): nic się nie wykonało, więc odpowiedź z telefonu przechodzi', async () => {
-    const karta = structuredClone(dodajKarte(przeglad(dodajKoszt()), { status: 'approved', approved_at: '2026-12-20T09:30:00.000Z' }));
+  /** Proces padł między przejęciem karty a zużyciem zgody: zgoda powstaje wcześniej, więc jest, tylko niezużyta. */
+  function przerwanaPrzedZuzyciem(karta: Parameters<typeof dodajKarte>[0], input: FloApproveInput | null): FloProposalRow {
+    const wynik = przerwana(karta, input);
+    Object.assign(db.tables.flo_approvals.at(-1)!, { consumed_at: null, created_at: '2026-12-20T08:59:59.900Z' });
+    return wynik;
+  }
+
+  it('proces padł, zanim zużył zgodę z telefonu (Z-124): ta sama odpowiedź naprawdę opisuje koszt', async () => {
+    const kosztId = dodajKoszt();
+    const karta = structuredClone(przerwanaPrzedZuzyciem(przeglad(kosztId), { value: 'zgadza_sie' }));
+    expect(db.tables.expenses.find((k) => k.id === kosztId)).toMatchObject({ is_reviewed: false });
     expect(await wynik(await odpowiedz(karta, 'zgadza_sie'))).toEqual(ZAPISANA);
     expect(wiersz(karta.id).status).toBe('done');
+    expect(db.tables.expenses.find((k) => k.id === kosztId)).toMatchObject({ is_reviewed: true });
+  });
+
+  it('niezużyta zgoda ze strony na regułę blokuje domknięcie, także obok zużytej z telefonu', async () => {
+    const sama = structuredClone(przerwanaPrzedZuzyciem(regula(), null));
+    const obok = structuredClone(przerwanaPrzedZuzyciem(regula(), null));
+    db.tables.flo_approvals.push({
+      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: obok.id, user_id: SUB.owner, snapshot: { input: { value: 'zawsze_tak' } }, consumed_at: '2026-12-20T08:00:00.000Z', expires_at: '2026-12-20T08:30:00.000Z',
+    });
+    const przed = stan();
+    for (const karta of [sama, obok]) expect(await wynik(await odpowiedz(karta, 'zawsze_tak'))).toEqual([409, 'question_closed']);
+    expect(stan()).toEqual(przed);
   });
 
   it.each([
@@ -415,15 +436,7 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
 
   it('strona zatwierdza regułę po odczycie karty przez telefon, a wykonanie pada: telefon jej nie przejmuje', async () => {
     const karta = structuredClone(dodajKarte(regula()));
-    const chwila = '2026-12-20T09:59:59.000Z';
-    m.przedZapisem = () => {
-      if (wiersz(karta.id).status !== 'open') return;
-      Object.assign(wiersz(karta.id), { status: 'approved', approved_at: chwila });
-      // Wykonawca rusza dopiero po zużyciu zgody, więc po jego błędzie zgoda ze strony już jest.
-      db.tables.flo_approvals.push({
-        id: uuid(++licznik), tenant_id: ORG_A, proposal_id: karta.id, user_id: SUB.owner, snapshot: { input: null }, consumed_at: chwila, expires_at: '2026-12-20T10:30:00.000Z',
-      });
-    };
+    m.przedZapisem = () => void (wiersz(karta.id).status === 'open' && Object.assign(wiersz(karta.id), { status: 'approved', approved_at: '2026-12-20T09:59:59.000Z' }));
     expect(await wynik(await odpowiedz(karta, 'zawsze_tak'))).toEqual([409, 'question_closed']);
     expect(wiersz(karta.id).status).toBe('approved');
     expect(zatwierdzenia()).toEqual([]);

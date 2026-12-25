@@ -374,6 +374,7 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
 
   const nowsza = (o: Row) => przelew({ id: id(21), created_at: '2026-12-21T12:00:00Z', expires_at: '2027-01-20T12:00:00Z', ...o });
   it.each<[string, Row[]]>([
+    ['odrzucona z powodem, który nie jest odpowiedzią klienta', [przelew({ status: 'dismissed', dismissed_reason: 'undone' })]],
     ['zgaszona, bo sprawa sama zniknęła', [przelew({ status: 'expired', dismissed_reason: 'stale' })]],
     ['z nowszą kartą, na którą klient odpowiedział', [nowsza({ status: 'done', executed_at: '2026-12-21T13:00:00Z' }), przelew(PO_TERMINIE)]],
     ['z nowszą kartą zgaszoną, bo sprawa zniknęła', [przelew(NIE_TERAZ), nowsza({ status: 'expired', dismissed_reason: 'stale' })]],
