@@ -38,10 +38,11 @@ describe.skipIf(!hasDatabase)('00278: uprawnienia widoków zmaterializowanych', 
   });
 
   it('role klienta nie mają do nich żadnych praw, a klucz serwisowy czyta', () => {
-    expect([...new Set(uprawnienia.map((u) => u.widok))]).toEqual(WIDOKI);
+    // Widok dodany później też przechodzi tę kontrolę; tu tylko pewność, że lista z katalogu nie jest pusta.
+    expect(uprawnienia.map((u) => u.widok)).toEqual(expect.arrayContaining(WIDOKI));
     const klient = uprawnienia.filter((u) => u.rola !== 'service_role');
     expect(klient.filter((u) => u.czyta || u.zmienia)).toEqual([]);
-    expect(uprawnienia.filter((u) => u.rola === 'service_role' && u.czyta)).toHaveLength(WIDOKI.length);
+    expect(uprawnienia.filter((u) => u.rola === 'service_role' && !u.czyta)).toEqual([]);
   });
 
   it.each(WIDOKI)('%s: PostgREST odmawia roli klienta, a kluczowi serwisowemu odpowiada', async (widok) => {

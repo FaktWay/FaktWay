@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00278: widoki zmaterializowane z 00044 czyta tylko klucz serwisowy.
+-- 00278: widoki bez użytku (00044) nie mają praw dla ról klienta.
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Same uprawnienia, bez zmiany danych. Można
 -- wgrać drugi raz. Aplikacja tych widoków nie używa, a ich odświeżanie jest

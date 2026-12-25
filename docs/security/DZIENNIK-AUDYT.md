@@ -546,7 +546,7 @@ przez anon).
   nie odtwarzają wiernie.
 - `audit_logs` niezmienny → potwierdzone (polityki `no_update`/`no_delete`
   z warunkiem `false` + trigger).
-- Widoki `mv_tenant_*` (DEFINER) → bezpieczne, brak grantu dla ról aplikacyjnych.
+- Widoki `mv_tenant_*` (DEFINER) → do sprawdzenia na produkcji.
 - Adres bazy: `178.104.128.144` bezpośrednio (AGENTS.md OK, `~/.ssh/config` nieaktualny).
 
 Lekcja metodologiczna: dzień 2 (analiza kodu) dał zero wycieków między najemcami.
