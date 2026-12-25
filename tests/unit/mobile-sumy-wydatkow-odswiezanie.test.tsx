@@ -32,9 +32,12 @@ vi.mock('../../mobile/src/stan/dane', () => ({
 vi.mock('../../mobile/src/stan/faktury', () => ({ useStanFaktur: () => ({ dzis: '2026-12-25', dane: { stan: 'gotowe', bezSieci: m.bezSieci } }) }));
 
 import { oznaczNieaktualne } from '../../mobile/src/lib/odczyty';
-import { SCIEZKA_PODSUMOWANIA } from '../../mobile/src/lib/wydatek/podsumowanie';
+import { SCIEZKA_PODSUMOWANIA, type SumyMiesiaca } from '../../mobile/src/lib/wydatek/podsumowanie';
 import { wyczyscMagazyny } from '../../mobile/src/stan/czyszczenie';
-import { useSumyWydatkow } from '../../mobile/src/stan/sumy-wydatkow';
+
+/** Po nazwie, nie przez zwykły import: kontrola typów strony wciągnęłaby inaczej ekrany aplikacji, których paczek CI strony nie ma. */
+const zAplikacji = (sciezka: string) => import(/* @vite-ignore */ `../../mobile/src/${sciezka}`);
+const { useSumyWydatkow } = (await zAplikacji('stan/sumy-wydatkow')) as { useSumyWydatkow: () => { sumy: SumyMiesiaca } | null };
 
 const STARA = 16_340;
 const NOWA = 0;
