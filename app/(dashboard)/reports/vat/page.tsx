@@ -58,7 +58,7 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
     czytajVat(ctx.supabase, ctx.tenantId, miesiac, nadwyzkaKlienta),
     ctx.supabase.from('tenants').select('nip').eq('id', ctx.tenantId).maybeSingle(),
     srodowisko ? czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'wysylka_jpk').catch(() => ({ wlaczony: false })) : { wlaczony: false },
-    zdanieOVatZFaktur(ctx.tenantId),
+    zdanieOVatZFaktur(ctx.tenantId, miesiac),
   ]);
   const nip = firma.error ? null : String(firma.data?.nip ?? '').replace(/\D/g, '');
   const termin = terminDla({ rodzaj: 'vatJpk', rok: Number(miesiac.slice(0, 4)), miesiac: Number(miesiac.slice(5, 7)) });

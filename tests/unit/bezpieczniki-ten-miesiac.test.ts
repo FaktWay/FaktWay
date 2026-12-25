@@ -63,6 +63,7 @@ vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
   ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
   widziKwotyBiura: async () => true,
   firmaMaBiuro: async () => false,
+  brakVatOdBiura: async () => null,
 }));
 vi.mock('@/lib/ksiegowosc/ewidencja-dane', () => ({ czytajEwidencje: async () => mocks.ewidencja }));
 vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({

@@ -23,7 +23,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { sprawdzTenMiesiac } from '@/lib/bezpieczniki/ten-miesiac';
-import { brakDlaKlienta, firmaMaBiuro, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, widziKwotyBiura, type OdbiorcaKwot } from '@/lib/biuro/widok-kwot';
+import { brakDlaKlienta, brakVatOdBiura, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, vatOdBiura, widziKwotyBiura, type OdbiorcaKwot } from '@/lib/biuro/widok-kwot';
 import { monthRange } from '@/lib/expenses/month';
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
@@ -365,9 +365,9 @@ async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaP
   // Z-131: jedno pytanie o biuro dla zdania przy sekcjach i dla VAT, tylko gdy coś od niego zależy.
   // Odbiorca `biuro` bez dostępu czyta w panelu biura, więc jego zdanie zostaje.
   const vatZaleznyOdBiura = pytanieOVat !== null && (pytanieOVat.ok || pytanieOVat.brak !== BLAD_ODCZYTU_VAT);
-  const maBiuro = odbiorca === 'klient' && (podpisane.length > 0 || vatZaleznyOdBiura) ? await biuroKlienta(tenantId, miesiac) : null;
-  if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja, odbiorca !== 'klient' || maBiuro === true));
-  const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : vatBezBiura(pytanieOVat, odbiorca, maBiuro);
+  const brakOdBiura = odbiorca === 'klient' && (podpisane.length > 0 || vatZaleznyOdBiura) ? await brakVatKlienta(tenantId, miesiac) : null;
+  if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja, odbiorca !== 'klient' || brakOdBiura === VAT_POLICZY_BIURO));
+  const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : vatBezBiura(pytanieOVat, odbiorca, brakOdBiura);
   // Powód braku VAT stoi obok zasady biura: bez niego klient nie wiedziałby, że ma coś uzupełnić.
   const brakVat = podpisane.length > 0 && vat && !vat.ok ? [vat.brak] : [];
   const bezKsiag = d7.size === sekcje.length && !vatNaEkranie(vat) ? [...new Set([...d7.values(), ...brakVat])] : null;
@@ -409,7 +409,7 @@ function polaPrzypomnienia(d: {
 }): Pick<Extract<DaneMiesiaca, { ok: true }>, 'vatBiura'> {
   const { pytanieOVat, vat } = d;
   let vatBiura: PozycjaZeSkrotem | null | undefined;
-  if (pytanieOVat && vat && !vat.ok && vat.brak === VAT_POLICZY_BIURO) {
+  if (pytanieOVat && vat && !vat.ok && vatOdBiura(vat.brak)) {
     // Pozycja sprzed zasłonięcia, z tym samym strażnikiem co w `czytajTenMiesiac`.
     const jawny = pytanieOVat.ok || pytanieOVat.nadwyzkaNieznana ? d.policz(pytanieOVat) : null;
     const jawnaKontrola = jawny?.ok ? sprawdzTenMiesiac(jawny.wynik) : null;
@@ -466,34 +466,34 @@ function vatMiesiaca(d: DaneVat | null): VatWejscie | null {
  */
 function vatNaEkranie(vat: VatWejscie | null): boolean {
   if (vat === null) return false;
-  return vat.ok || vat.nadwyzkaNieznana || vat.brak === VAT_POLICZY_BIURO || vat.brak === VAT_BEZ_DOSTEPU || vat.brak === BLAD_ODCZYTU_VAT;
+  return vat.ok || vat.nadwyzkaNieznana || vatOdBiura(vat.brak) || vat.brak === VAT_BEZ_DOSTEPU || vat.brak === BLAD_ODCZYTU_VAT;
 }
 
 /** VAT, gdy odczyt nie jest dla potwierdzonego pracownika biura: klient według swoich zasad, a odmowa odbiorcy `biuro` bez kwoty. */
-function vatBezBiura(vat: VatWejscie, odbiorca: OdbiorcaKwot, maBiuro: boolean | null): VatWejscie {
-  if (odbiorca === 'klient') return vatKlienta(vat, maBiuro);
+function vatBezBiura(vat: VatWejscie, odbiorca: OdbiorcaKwot, brakOdBiura: string | null): VatWejscie {
+  if (odbiorca === 'klient') return vatKlienta(vat, brakOdBiura);
   // Odmowa odbiorcy `biuro` to brak wszystkich kwot, także VAT: nie wiadomo, kim jest, więc nie wraca do zasad klienta.
   return { ok: false, brak: VAT_BEZ_DOSTEPU, nadwyzkaNieznana: false };
 }
 
 /**
  * VAT dla klienta (Z-018): w firmie z biurem zostaje pozycja z terminem, bez
- * kwoty, bo VAT liczy biuro w swoim programie. Nieudane sprawdzenie biura to
+ * kwoty, bo VAT liczy biuro w swoim programie. Tak samo w miesiącu, który
+ * rozliczyło biuro, zanim odeszło (Z-132). Nieudane sprawdzenie biura to
  * błąd odczytu VAT (zadanie w tle ponawia próbę), a nie „firma bez biura”.
  */
-function vatKlienta(vat: VatWejscie, maBiuro: boolean | null): VatWejscie {
-  if (!vat.ok && vat.brak === BLAD_ODCZYTU_VAT) return vat;
-  if (maBiuro === null) return { ok: false, brak: BLAD_ODCZYTU_VAT, nadwyzkaNieznana: false };
-  return maBiuro ? { ok: false, brak: VAT_POLICZY_BIURO, nadwyzkaNieznana: false } : vat;
+function vatKlienta(vat: VatWejscie, brakOdBiura: string | null): VatWejscie {
+  if (brakOdBiura === null || (!vat.ok && vat.brak === BLAD_ODCZYTU_VAT)) return vat;
+  return { ok: false, brak: brakOdBiura, nadwyzkaNieznana: false };
 }
 
-/** Czy firma klienta ma biuro; `null`: nie udało się sprawdzić (wpis w Sentry), czyli „nie wiem”, a nie „firma bez biura”. */
-async function biuroKlienta(tenantId: string, miesiac: string): Promise<boolean | null> {
+/** Zdanie w miejsce kwoty VAT klienta (`brakVatOdBiura`), a po nieudanym sprawdzeniu błąd odczytu (wpis w Sentry). `null`: VAT liczy klient. */
+async function brakVatKlienta(tenantId: string, miesiac: string): Promise<string | null> {
   try {
-    return await firmaMaBiuro(tenantId);
+    return await brakVatOdBiura(tenantId, miesiac);
   } catch (e) {
     Sentry.captureException(e, { tags: { area: 'biuro.widok-kwot' }, extra: { tenantId, miesiac, krok: 'vat-firma-z-biurem' } });
-    return null;
+    return BLAD_ODCZYTU_VAT;
   }
 }
 
