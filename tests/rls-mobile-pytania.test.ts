@@ -14,6 +14,9 @@ vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
   getGlobalFlagForExecution: async () => true,
 }));
 
+const m = vi.hoisted(() => ({ admin: null as unknown }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.admin }));
+
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { createMobileDbClient } from '@/lib/api/mobile/db';
 import type { PytaniaOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
@@ -21,7 +24,7 @@ import { czytajPytania, officeQuestionsForMobile } from '@/lib/api/mobile/pytani
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/functions/expense-review';
 import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
-import { NIE_WIEM } from '@/lib/flo/functions/pytanie-klienta';
+import { NIE_WIEM, otwartePytania } from '@/lib/flo/functions/pytanie-klienta';
 
 const hasDatabase = Boolean(
   process.env.RLS_TEST_SUPABASE_URL?.trim() &&
@@ -33,6 +36,7 @@ const BEZ_SESJI = { auth: { persistSession: false, autoRefreshToken: false, dete
 const admin: SupabaseClient = environment
   ? createClient(environment.url, environment.serviceRoleKey, BEZ_SESJI)
   : (null as unknown as SupabaseClient);
+m.admin = admin;
 
 const uuid = (n: number) => `00700700-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const BIURO = uuid(901);
@@ -185,6 +189,25 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     const o = await lista('klient', FIRMA);
     expect(o.pytania.map((p) => p.id).sort()).toEqual([...pytania].sort());
     expect(o.pytania).toHaveLength(await licznikBiura(FIRMA));
+  });
+
+  it('zgoda, której wykonanie się nie udało (Z-124): token telefonu czyta ją z bazy i oddaje tylko odpowiedź, którą domknie', async () => {
+    const chwila = `${MIESIAC}-21T10:00:00Z`;
+    const regula = buildRuleProposal({ tenantId: FIRMA, sellerName: 'Hosting', sellerNip: null, categoryLabel: 'Oprogramowanie', kpirColumn: 'other_expenses', amounts: [100, 120] })!;
+    const przerwana = async (value: string | null) => {
+      const proposal_id = await karta(FIRMA, regula, { status: 'approved', approved_at: chwila });
+      await zapisz('flo_approvals', [{ proposal_id, tenant_id: FIRMA, user_id: id.klient, snapshot: { input: value && { value } }, consumed_at: chwila, expires_at: chwila }]);
+      return proposal_id;
+    };
+    const zTelefonu = await przerwana('zawsze_tak');
+    // Dawna zgoda ze strony, bez wartości: telefon jej nie domyka, więc wiersz zgody naprawdę został odczytany.
+    await przerwana(null);
+    // Niezużyta zgoda innej osoby z tej firmy: polityka z 00061 pokazuje ją telefonowi, więc karta też nie wraca.
+    await zapisz('flo_approvals', [{ proposal_id: await przerwana('zawsze_tak'), tenant_id: FIRMA, user_id: id.pracownik, snapshot: { input: null }, consumed_at: null, expires_at: chwila }]);
+    const { pytania } = await lista('klient', FIRMA);
+    expect(pytania.map((p) => [p.id, p.odpowiedzi.map((o) => o.id)])).toEqual([[zTelefonu, ['zawsze_tak']]]);
+    // Powiadomienie liczy te same karty. Licznik biura w bazie (`pytania_otwarte`, 00254) zna tylko `open`, ale od Z-117 nie czyta go żaden ekran.
+    expect((await otwartePytania(FIRMA, new Date())).map((k) => k.id)).toEqual([zTelefonu]);
   });
 
   it('firma, której biuro nie prowadzi (Z-134): lista wyłączona i pusta, choć karty są', async () => {

@@ -17,7 +17,9 @@ import { monthLabel } from '@/lib/expenses/month';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloProposalRow } from '@/lib/flo/db-types';
-import { czyPytanieDoKlienta, RODZAJE_PYTAN_DO_KLIENTA, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
+import {
+  czyPytanieDoKlienta, czytajZgodyPrzerwanych, domykaZgode, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type KosztPytania, type ZgodaKarty,
+} from '@/lib/flo/functions/pytanie-klienta';
 import { readOdpowiedzi } from '@/lib/flo/proposals';
 import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
@@ -26,9 +28,12 @@ import { isUuid } from '@/lib/supabase/active-org';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 
 /**
- * Pytania od biura w aplikacji klienta (Z-007): otwarte karty, które są pytaniem do
- * klienta według `czyPytanieDoKlienta`, czyli te same, które biuro widzi jako
- * czekające (`biuro_stan_miesiaca`, 00254). Tylko odczyt; odpowiedź to Z-052.
+ * Pytania od biura w aplikacji klienta (Z-007): karty, które czekają na klienta według
+ * `czyPytanieDoKlienta`. Tylko odczyt; odpowiedź to Z-052.
+ *
+ * Zgoda, której wykonanie się nie udało (`approved`), wraca na listę z odpowiedzią, którą telefon może
+ * domknąć (`domykaZgode`). Liczy ją też powiadomienie. Ekrany biura czytają na razie tylko karty `open`,
+ * a taki koszt mają jako „do opisania”; tę samą regułę dostają w Z-124.
  *
  * Zdania układa ten plik. Tytuł i treść karty pisze agent w pierwszej osobie,
  * dlatego nie wychodzą do klienta (D13).
@@ -171,11 +176,18 @@ function doPytania(karta: Karta, koszt: Koszt | null): PytanieOdBiura | null {
 
 const idKosztu = (karta: Karta): string | null => (isUuid(karta.payload?.expenseId) ? karta.payload.expenseId : null);
 
-/** Pytania firmy, które czekają na odpowiedź. `id` zawęża do jednego (odpowiedź, Z-052). */
+/** Pytanie z przerwaną zgodą i tylko tymi odpowiedziami, które ją domkną; `null`, gdy żadna. Koszt bez kwoty w złotych klient uzupełnia w szczegółach, a zapis opisu gasi kartę (`closeReviewCard`). */
+function zPrzerwanaZgoda(pytanie: PytanieOdBiura, karta: Karta, zgody: readonly ZgodaKarty[]): PytanieOdBiura | null {
+  if (pytanie.odpowiedzi.length === 0) return pytanie;
+  const odpowiedzi = pytanie.odpowiedzi.filter((o) => domykaZgode(karta, zgody, o.id));
+  return odpowiedzi.length > 0 ? { ...pytanie, odpowiedzi } : null;
+}
+
+/** Pytania firmy, które czekają na odpowiedź. `id` zawęża do jednego, jeszcze otwartego (odpowiedź, Z-052). */
 export async function czytajPytania({ db }: MobileCaller, tenantId: string, teraz: Date, id?: string): Promise<PytanieOdBiura[]> {
   const karty = await readAllById<Karta>('pytania od biura', (afterId, limit) => {
     // Cały wiersz: z niego liczy się wersja, którą odpowiedź porówna z kartą.
-    let q = db.from('flo_proposals').select('*').eq('tenant_id', tenantId).eq('status', 'open').in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
+    let q = db.from('flo_proposals').select('*').eq('tenant_id', tenantId).in('status', id ? ['open'] : [...STANY_CZEKAJACE]).in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
     if (id) q = q.eq('id', id);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
@@ -183,7 +195,7 @@ export async function czytajPytania({ db }: MobileCaller, tenantId: string, tera
   const koszty = await readAllByIdInList<Koszt>('koszty z pytań', karty.flatMap((k) => idKosztu(k) ?? []), (ids, afterId, limit) => {
     let q = db
       .from('expenses')
-      .select(`id, source, ksef_invoice_id, issue_date, seller_name, ${STORED_GROSS_COLUMNS}` as const)
+      .select(`id, source, ksef_invoice_id, is_reviewed, issue_date, seller_name, ${STORED_GROSS_COLUMNS}` as const)
       .eq('tenant_id', tenantId)
       .in('id', ids);
     if (afterId) q = q.gt('id', afterId);
@@ -193,11 +205,17 @@ export async function czytajPytania({ db }: MobileCaller, tenantId: string, tera
   // Połączona kopia rozstrzyga tylko przy `expense.review`.
   const kopie = karty.some((k) => k.kind === 'expense.review') ? await czytajPolaczoneKopie(db, tenantId) : new Map<string, string>();
 
+  const zgody = await czytajZgodyPrzerwanych(db, tenantId, karty);
+
   return karty
     .map((karta) => ({ karta, koszt: poId.get(idKosztu(karta) ?? '') ?? null }))
-    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz))
+    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id)))
     .sort((a, b) => Date.parse(a.karta.created_at) - Date.parse(b.karta.created_at))
-    .flatMap(({ karta, koszt }) => doPytania(karta, koszt) ?? []);
+    .flatMap(({ karta, koszt }) => {
+      const pytanie = doPytania(karta, koszt);
+      if (!pytanie || karta.status === 'open') return pytanie ?? [];
+      return zPrzerwanaZgoda(pytanie, karta, zgody.get(karta.id) ?? []) ?? [];
+    });
 }
 
 /**

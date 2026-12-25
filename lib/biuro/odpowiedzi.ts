@@ -148,7 +148,7 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
 function bylaPytaniem(karta: FloProposalRow, koszt: { id: string; source: string } | null, teraz: Date): boolean {
   return czyPytanieDoKlienta(
     { ...karta, status: 'open', expires_at: new Date(teraz.getTime() + 1).toISOString() },
-    koszt && { ...koszt, ksef_invoice_id: null, polaczonaKopia: false },
+    koszt && { ...koszt, ksef_invoice_id: null, is_reviewed: false, polaczonaKopia: false },
     teraz,
   );
 }

@@ -74,9 +74,9 @@ async function wiersze<T = Record<string, unknown>>(tabela: string, kolumny: str
   return data as T[];
 }
 
-type Karta = { id: string; tenant_id: string; kind: string; status: string; title: string; expires_at: string; payload: Record<string, unknown> };
+type Karta = { id: string; tenant_id: string; kind: string; status: string; title: string; expires_at: string; approved_at: string | null; payload: Record<string, unknown> };
 const otwarte = async (firmy?: string[]) =>
-  (await wiersze<Karta>('flo_proposals', 'id, tenant_id, kind, status, title, expires_at, payload', firmy)).filter((k) => k.status === 'open');
+  (await wiersze<Karta>('flo_proposals', 'id, tenant_id, kind, status, title, expires_at, approved_at, payload', firmy)).filter((k) => k.status === 'open');
 const tytuly = async () => (await otwarte([KLIENT])).map((k) => k.title).sort();
 const PYTANIA_KLIENTA = ['Przelew 2 300,00 zł. Co to było?', 'Stacja Paliw Kanisterek, 284,60 zł. Do którego auta?'];
 
@@ -278,7 +278,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     await uruchom([]);
     const karty = await otwarte();
     expect(karty).toHaveLength(Object.values(PYTANIA_FIRM).flat().length);
-    const koszty = new Map((await wiersze<Omit<KosztPytania, 'polaczonaKopia'>>('expenses', 'id, source, ksef_invoice_id', karty.map((k) => k.tenant_id))).map((k) => [k.id, k]));
+    const koszty = new Map((await wiersze<Omit<KosztPytania, 'polaczonaKopia'>>('expenses', 'id, source, ksef_invoice_id, is_reviewed', karty.map((k) => k.tenant_id))).map((k) => [k.id, k]));
     for (const k of karty) {
       const koszt = koszty.get(String(k.payload.expenseId));
       const zaTrzystaDni = new Date(Date.now() + 300 * 86_400_000);
