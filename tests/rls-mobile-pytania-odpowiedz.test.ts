@@ -5,7 +5,8 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
  * Z-052 na prawdziwej bazie: odpowiedź klienta z aplikacji. Karta, koszt i zgoda
- * czytane tokenem telefonu (RLS), zapis przez `flo_close_proposal` (00247).
+ * czytane tokenem telefonu (RLS), zapis przez `flo_close_proposal` (00247)
+ * i `flo_dismiss_unchanged_proposal` (00280).
  * Atrapy: flagi, dziennik, podpisy parametrów i dostęp biura do kwot (jak w teście Z-020).
  */
 
@@ -33,7 +34,7 @@ import { createMobileDbClient } from '@/lib/api/mobile/db';
 import { answerQuestionFromMobile } from '@/lib/api/mobile/pytania-odpowiedz';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloProposalRow } from '@/lib/flo/db-types';
-import { MUTE_AFTER_DISMISSALS } from '@/lib/flo/decisions';
+import { closeProposal, MUTE_AFTER_DISMISSALS } from '@/lib/flo/decisions';
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { buildExpenseReviewProposal } from '@/lib/flo/functions/expense-review';
 import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
@@ -186,6 +187,42 @@ describe.skipIf(!hasDatabase)('Z-052: odpowiedź z aplikacji na prawdziwym Postg
     const pytanie = await karta(braki());
     expect(await odpowiedz(pytanie, 'nie_mam_dokumentow')).toBe(200);
     expect(await decyzje()).toEqual([{ kind: pytanie.topic_key, accepted: 0, dismissed: MUTE_AFTER_DISMISSALS }]);
+  });
+
+  it('odrzucenie zamyka tylko kartę o tej treści, którą klient widział (00280)', async () => {
+    const pytanie = await karta(braki());
+    const odrzuc = (unchanged: FloProposalRow, tenantId = FIRMA) =>
+      closeProposal({ proposalId: pytanie.id, tenantId, userId: klient, decision: 'never_subject', unchanged });
+    const zmiany: Partial<FloProposalRow>[] = [
+      { title: 'Inny tytuł' }, { body: 'Inna treść' }, { payload: { ...pytanie.payload, sellers: ['Prąd', 'Nowy'] } },
+      { evidence: [{ label: 'Inny', href: '/x' }] }, { fingerprint: 'inny' }, { expires_at: '2099-01-01T00:00:00+00:00' }, { priority: pytanie.priority + 1 },
+    ];
+    for (const zmiana of zmiany) {
+      await ok(admin.from('flo_proposals').update(zmiana).eq('id', pytanie.id));
+      expect(await odrzuc(pytanie), JSON.stringify(zmiana)).toBe(false);
+      expect((await wiersz(pytanie.id)).status).toBe('open');
+      const pola = Object.keys(zmiana) as (keyof FloProposalRow)[];
+      await ok(admin.from('flo_proposals').update(Object.fromEntries(pola.map((p) => [p, pytanie[p]]))).eq('id', pytanie.id));
+    }
+    expect(await odrzuc(pytanie, CUDZA)).toBe(false);
+    expect(await decyzje()).toEqual([]);
+    expect(await odrzuc(pytanie)).toBe(true);
+    expect(await wiersz(pytanie.id)).toMatchObject({ status: 'dismissed', dismissed_reason: 'never_subject', dismissed_by: klient });
+    expect(await odrzuc(pytanie)).toBe(false);
+  });
+
+  it('00280 odmawia niepełnej treści, zgody i wywołania tokenem użytkownika', async () => {
+    const pytanie = await karta(braki());
+    const args = {
+      p_expected: pytanie, p_proposal_id: pytanie.id, p_tenant_id: FIRMA, p_decision: 'never_subject', p_user_id: klient,
+      p_now: new Date().toISOString(), p_mute_after: MUTE_AFTER_DISMISSALS, p_mute_until: '2099-01-01T00:00:00Z',
+    };
+    const kod = async (c: SupabaseClient, zmiana: object = {}) => (await c.rpc('flo_dismiss_unchanged_proposal', { ...args, ...zmiana })).error?.code;
+    expect(await kod(admin, { p_expected: { title: pytanie.title } })).toBe('22023');
+    expect(await kod(admin, { p_decision: 'accepted' })).toBe('22023');
+    expect(await kod(telefon)).toBe('42501');
+    expect(await kod(createClient(environment!.url, environment!.anonKey, BEZ_SESJI))).toBe('42501');
+    expect((await wiersz(pytanie.id)).status).toBe('open');
   });
 
   it('„Zgadza się” oznacza koszt jako opisany', async () => {

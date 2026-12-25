@@ -295,6 +295,13 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
         await yieldToOthers();
         return { data: closeProposal(args), error: null };
       }
+      // 00280: zamyka tylko kartę o tej samej treści. Prawdziwą funkcję sprawdza `tests/rls-mobile-pytania-odpowiedz.test.ts`.
+      if (fn === 'flo_dismiss_unchanged_proposal') {
+        await yieldToOthers();
+        const card = tables.flo_proposals.find((r) => r.id === args.p_proposal_id);
+        const zmieniona = Object.entries(args.p_expected as Row).some(([pole, v]) => JSON.stringify(card?.[pole]) !== JSON.stringify(v));
+        return { data: !zmieniona && closeProposal({ ...args, p_from_status: 'open' }), error: null };
+      }
       if (fn !== 'flo_record_usage') throw new Error('Nieobsługiwane RPC w atrapie: ' + fn);
       await yieldToOthers();
       state.writes += 1;

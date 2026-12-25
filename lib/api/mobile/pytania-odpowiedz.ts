@@ -97,6 +97,9 @@ async function zapisanaOdpowiedz(caller: MobileCaller, karta: Karta): Promise<st
  * tak przerwane). Ta sama odpowiedź ją domyka, zamiast czekać na termin karty.
  * Reguła tylko po „Zawsze tak” z telefonu: zgoda ze strony ma utworzyć regułę, a domknięcie
  * stąd zamknęłoby kartę bez niej. Taką kartę ponawia się na stronie.
+ *
+ * `approved` nie jest stanem przejściowym zgody: `executeProposal` przejmuje kartę z `open` od razu
+ * do `executing`, więc równoległe żądanie widzi „w toku” i czeka. Pytanie z wyborem wraca do `open`.
  */
 async function doDokonczenia(caller: MobileCaller, karta: Karta, odpowiedz: string): Promise<boolean> {
   if (karta.status !== 'approved') return false;
@@ -120,11 +123,11 @@ async function rodzajWlaczony(karta: Karta, tenantId: string): Promise<boolean> 
 
 type Zapis = 'zapisana' | 'w_toku' | 'odmowa' | 'blad';
 
-async function zapisz(actor: ApprovalActor, id: string, wersja: string, odpowiedz: string): Promise<Zapis> {
+async function zapisz(actor: ApprovalActor, karta: Karta, wersja: string, odpowiedz: string): Promise<Zapis> {
   try {
     const decyzja = BEZ_ZGODY[odpowiedz];
-    if (decyzja) return (await dismissFloProposal(actor, id, decyzja)).ok ? 'zapisana' : 'odmowa';
-    const wynik = await approveFloProposal(actor, id, wersja, { value: odpowiedz });
+    if (decyzja) return (await dismissFloProposal(actor, karta.id, decyzja, karta)).ok ? 'zapisana' : 'odmowa';
+    const wynik = await approveFloProposal(actor, karta.id, wersja, { value: odpowiedz });
     if (wynik.ok) return 'zapisana';
     return wynik.message === IN_PROGRESS_REFUSAL ? 'w_toku' : 'odmowa';
   } catch (error) {
@@ -191,7 +194,7 @@ export async function answerQuestionFromMobile(caller: MobileCaller, pytanieId: 
       }
     }
     if (!BEZ_ZGODY[odpowiedz] && !(await rodzajWlaczony(karta, org.tenantId))) return odmowa(422, 'question_refused', WYLACZONE);
-    proba = await zapisz(actor, id, wersja, odpowiedz);
+    proba = await zapisz(actor, karta, wersja, odpowiedz);
     if (proba === 'zapisana') return sukces(false);
   }
 }

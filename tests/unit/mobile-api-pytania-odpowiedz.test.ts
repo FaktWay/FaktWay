@@ -369,6 +369,33 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
   });
 
   it.each([
+    ['expense.missing', () => dodajKarte(braki()), 'nie_mam_dokumentow'],
+    ['expense.rule', () => dodajKarte(regula()), 'pytaj_za_kazdym_razem'],
+  ] as const)('%s zmieniona tuż przed zapisem odrzucenia: 409, karta otwarta i żadna sprawa nie milknie', async (_opis, utworz, id) => {
+    const karta = structuredClone(utworz());
+    const zdrowa = db.client;
+    m.client = {
+      from: (t: string) => zdrowa.from(t as 'flo_proposals'),
+      rpc: (fn: string, args: object) => {
+        // `flo.tick` dopisał kolejnego sprzedawcę po odczycie, a przed zamknięciem.
+        Object.assign(wiersz(karta.id), { payload: { ...karta.payload, sellers: ['Prąd Testowy', 'Nowy sprzedawca'] } });
+        return zdrowa.rpc(fn as never, args as never);
+      },
+    };
+    expect(await wynik(await odpowiedz(karta, id))).toEqual([409, 'question_closed']);
+    expect(wiersz(karta.id).status).toBe('open');
+    expect(db.tables.flo_decisions).toEqual([]);
+  });
+
+  it('karta z `primaryIntent` „open” nie przyjmuje „Zgadza się”: 422 i nic się nie zapisuje', async () => {
+    const pytanie = przeglad(dodajKoszt());
+    const karta = dodajKarte({ ...pytanie, payload: { ...pytanie.payload, primaryIntent: 'open' } });
+    const przed = stan();
+    expect(await wynik(await odpowiedz(karta, 'zgadza_sie'))).toEqual([422, 'question_refused']);
+    expect(stan()).toEqual(przed);
+  });
+
+  it.each([
     ['koszt', () => przerwana(przeglad(dodajKoszt()), null), 'zgadza_sie'],
     ['reguła', () => przerwana(regula(), { value: 'zawsze_tak' }), 'zawsze_tak'],
   ] as const)('przerwane wykonanie (%s): ta sama odpowiedź je domyka, stara wersja i inna odpowiedź to 409', async (_opis, utworz, id) => {

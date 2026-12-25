@@ -21,6 +21,7 @@ import {
   type FloCardDecision,
   type FloDbClient,
   type FloDecisionRow,
+  type FloProposalContent,
 } from '@/lib/flo/db-types';
 import { readAllByKey } from '@/lib/pagination/keyset';
 import type { FloProposalKind } from '@/types/flo';
@@ -159,6 +160,13 @@ export interface CloseProposalInput {
   decision: FloCardDecision;
   /** Dokładane do ładunku karty po wykonaniu (zapis cofnięcia). */
   payload?: Record<string, unknown>;
+  /** Treść, na którą klient odpowiedział; inna w bazie to `false` bez zapisu. */
+  unchanged?: FloProposalContent;
+}
+
+/** Tylko porównywane pola: wołający podaje zwykle cały wiersz karty. */
+function proposalContent({ title, body, payload, evidence, fingerprint, expires_at, priority }: FloProposalContent): FloProposalContent {
+  return { title, body, payload, evidence, fingerprint, expires_at, priority };
 }
 
 /**
@@ -167,6 +175,9 @@ export interface CloseProposalInput {
  *
  * `false` = karta ma już inny stan i nic się nie zapisało. Błąd bazy to
  * wyjątek, a karta i pamięć zostają wtedy takie, jakie były.
+ *
+ * `unchanged` (tylko odrzucenie): karta zamyka się wyłącznie w tej treści, a
+ * porównanie jest w tej samej transakcji (`flo_dismiss_unchanged_proposal`, 00280).
  *
  * | Decyzja | Co zapisuje |
  * |---|---|
@@ -177,21 +188,28 @@ export interface CloseProposalInput {
  * | `silence_subject` | cisza w tej sprawie, która nie jest odmową: licznik odrzuceń bez zmian |
  */
 export async function closeProposal(
-  { proposalId, tenantId, userId, decision, payload }: CloseProposalInput,
+  { proposalId, tenantId, userId, decision, payload, unchanged }: CloseProposalInput,
   now: Date = new Date(),
   db: FloDbClient = floDb(),
 ): Promise<boolean> {
-  const { data, error } = await db.rpc('flo_close_proposal', {
+  const wspolne = {
     p_proposal_id: proposalId,
     p_tenant_id: tenantId,
-    p_from_status: decision === 'accepted' ? 'executing' : 'open',
-    p_decision: decision,
     p_user_id: userId,
     p_now: now.toISOString(),
     p_mute_after: MUTE_AFTER_DISMISSALS,
     p_mute_until: new Date(now.getTime() + MUTE_DAYS * 86_400_000).toISOString(),
-    p_payload: payload ?? null,
-  });
+  };
+  if (unchanged && decision === 'accepted') throw new Error('Zgoda sprawdza wersję karty przy przejęciu (execute.ts)');
+  const { data, error } =
+    unchanged && decision !== 'accepted'
+      ? await db.rpc('flo_dismiss_unchanged_proposal', { ...wspolne, p_decision: decision, p_expected: proposalContent(unchanged) })
+      : await db.rpc('flo_close_proposal', {
+          ...wspolne,
+          p_from_status: decision === 'accepted' ? 'executing' : 'open',
+          p_decision: decision,
+          p_payload: payload ?? null,
+        });
   if (error) throw new Error(error.message);
   return data === true;
 }
