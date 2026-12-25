@@ -324,6 +324,7 @@ export async function VatSummarySlotCard({ supabase, tenantId, nowIso, className
         totalNet={vatMonth?.net ?? null}
         totalVat={vatMonth?.vat ?? null}
         totalGross={vatMonth?.gross ?? null}
+        // Firma zwolniona ma wyżej kwoty z faktur wystawionych w miesiącu (`totalNet`), więc zakupy z zagranicy niczego jej nie zabierają.
         vatNote={zwolniona ? undefined : zdaniaBezVat(figures)}
         vatMonthBasis={!zwolniona && figures.vatMonth !== null}
         vatDueLabel={figures.vatDueLabel}

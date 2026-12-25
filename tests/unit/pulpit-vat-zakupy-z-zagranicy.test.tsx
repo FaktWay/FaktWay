@@ -154,10 +154,13 @@ describe('samochód z Niemiec z fakturą z 10.12.2026', () => {
     expect((await kartaVat()).props.note).toBe(ZDANIE.replace('listopad 2026 i grudzień 2026', '4 miesiące (od: wrzesień 2026, do: grudzień 2026)') + ' Rozlicza go księgowa.');
   });
 
-  it('nieudany odczyt zwolnienia z VAT: „Finanse” działają, a miesiące samochodu dalej nie mają kwoty', async () => {
-    samochod('2026-12-10', 'czeka');
+  it('nieudany odczyt zwolnienia z VAT: obie karty to karta błędu, a „Przychód netto” działa', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     awaria = 'tenants';
-    expect((await finanse()).props.months.slice(-4).map((m) => [m.revenue, m.vatDue])).toEqual([[500, 115], [1_000, null], [10_000, null], [2_000, 460]]);
+    const typ = async (slot: Promise<unknown>) => ((await slot) as ReactElement<{ children: ReactElement }>).props.children.type;
+    expect(await typ(sloty.FinanseSlot(props(STYCZEN)))).toBe(PulpitCardError);
+    expect(await typ(sloty.VatSlot(props(STYCZEN)))).toBe(PulpitCardError);
+    expect(await typ(sloty.PrzychodSlot(props(STYCZEN)))).not.toBe(PulpitCardError);
   });
 
   it('faktura bez ustalonego miesiąca obok samochodu: oba zdania, każde ze swoim miesiącem', async () => {
@@ -209,6 +212,11 @@ describe('miesiące bez kwoty na Pulpicie to te, w których odmawia strona VAT',
       tables.zakupy_z_zagranicy!.push({ id: 'z1', tenant_id: T, expense_id: 'IE-77', odpowiedz: 'nie', dzien_uslugi: null });
     }, []],
     ['koszt bez kraju sprzedawcy', () => reklamy('2026-12-12', { seller_country: null }), ['2026-12']],
+    ['koszt z KSeF od sprzedawcy spoza Polski', () => {
+      reklamy('2026-12-12');
+      Object.assign(tables.expenses![0]!, { source: 'ksef_inbox', ksef_invoice_id: 'zakup-1' });
+      tables.invoices!.push({ ...tables.invoices![0]!, id: 'zakup-1', direction: 'incoming', origin: 'ksef_inbox', issue_date: '2026-12-12', sale_date: '2026-12-12' });
+    }, []],
     ['samochód innej firmy', () => { samochod('2026-12-10', 'czeka'); for (const t of ['expenses', 'pojazdy_z_ue']) tables[t]![0]!.tenant_id = 'firma-b'; }, []],
   ])('%s', async (_nazwa, dodaj, miesiace) => {
     dodaj();
@@ -248,4 +256,13 @@ it('firma zwolniona z VAT: obie karty jak bez samochodu i bez pytania o zakupy z
   odczyty = [];
   expect(await karty()).toEqual(przed);
   expect(odczyty).not.toContain('zakupy_z_zagranicy');
+});
+
+it.each([['samochód', null], ['nieudany odczyt listy', 'zakupy_z_zagranicy']])('firma zwolniona z VAT, %s: „Podsumowanie podatku VAT” ma te same kwoty miesiąca i nie ma zdania', async (_nazwa, tabela) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  tables.tenants![0]!.vat_exemption_basis = 'art. 113 ust. 1 ustawy o VAT';
+  samochod('2027-01-12', 'czeka');
+  awaria = tabela;
+  const el = (await VatSummarySlotCard({ supabase: klient(), tenantId: T, nowIso: STYCZEN })) as ReactElement<Record<string, unknown>>;
+  expect(el.props).toMatchObject({ totalNet: 2_000, totalVat: 460, totalGross: 2_460, vatNote: undefined });
 });
