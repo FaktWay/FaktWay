@@ -38,7 +38,6 @@ function zdanieStanu(w: BiuroStanMiesiacaRow, s: StanFirmy): string {
       if (s.bezDokumentow) return 'Miesiąc czeka na zatwierdzenie.';
       return w.rodzaj === 'spolka' ? 'Niczego nie brakuje.' : 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.';
     case 'nieznany':
-    case 'bez_ksef': // Daje go tylko dawna reguła z wierszy listy; znika razem z nią.
       return 'Nie udało się sprawdzić. Odśwież stronę za chwilę.';
   }
 }
