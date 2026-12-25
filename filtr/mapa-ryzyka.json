@@ -164,6 +164,7 @@
         "supabase/migrations/00262_zakupy_z_zagranicy.sql",
         "lib/biuro/ocena-jpk.ts",
         "lib/biuro/kontrola-jpk-plik.ts",
+        "lib/biuro/kontrola-jpk-zapis.ts",
         "app/api/uploads/jpk-v7m/route.ts"
       ]
     },
@@ -1221,7 +1222,9 @@
         "app/actions/pojazd-z-ue.ts",
         "supabase/migrations/00261_biuro_pojazdy_z_ue.sql",
         "supabase/migrations/00271_biuro_kwota_z_programu.sql",
+        "supabase/migrations/00274_biuro_kontrole_jpk.sql",
         "supabase/migrations/00277_biuro_drugi_krok.sql",
+        "supabase/migrations/00281_widoki_zbiorcze_uprawnienia.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
         "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
         "lib/api/mobile/pytania-odpowiedz.ts",

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { PARAMETR_MIESIACA, stanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { monthLabel } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { countLabel, plural } from '@/lib/i18n/plural';
 
@@ -87,7 +88,9 @@ function PustaLista({ wiersze, miesiac, trwa, inneSprawy }: Omit<DzisListaProps,
   const doZatwierdzenia = wiersze.filter((w) => w.rodzaj === 'dzialalnosc' && stanKlienta(w, trwa) === 'gotowy').length;
   // Ukrywa się tylko „Nie ma nic do zrobienia”: trwający miesiąc i czekające działalności to dalej prawda.
   if (inneSprawy && !trwa && doZatwierdzenia === 0) return null;
-  let tytul = 'Nie ma nic do zrobienia';
+  // Nad listą stoi wtedy wiersz „Starsze miesiące” (`DzisStarszePytania`), więc „nic” dotyczy tylko wybranego miesiąca.
+  const starszePytania = wiersze.some((w) => w.starsze_pytania > 0);
+  let tytul = starszePytania ? `Za ${monthLabel(miesiac)} nie ma nic do zrobienia` : 'Nie ma nic do zrobienia';
   let opis: ReactNode = 'Każdy klient ma ten miesiąc gotowy albo zatwierdzony.';
   if (trwa) {
     tytul = inneSprawy ? 'Poza tym na razie niczego nie brakuje' : 'Na razie niczego nie brakuje';

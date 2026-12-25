@@ -44,7 +44,8 @@ const baza = vi.hoisted(() => ({
   /** Listy identyfikatorów, o które menu zapytało tabelę klientów. */
   pytania: [] as string[][],
 }));
-vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => true }));
+const flaga = vi.hoisted(() => ({ biuro: true }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => flaga.biuro }));
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     rpc: async () => ({ data: baza.biura, error: null }),
@@ -260,7 +261,8 @@ describe('menu konta', () => {
     '%s: menu jak dotąd', async (_opis, biuro, pathname) => {
       const menu = await menuKonta(biuro, pathname);
       expect(menu.textContent).toContain('Alfa');
-      expect(adresy(menu)).toEqual(['/settings', '/analizy/sprzedaz', '/moi-klienci', ...(biuro ? ['/biuro'] : [])]);
+      // Z-114: „Moi klienci” prowadziliby pracownika biura tam, gdzie „Panel biura”.
+      expect(adresy(menu)).toEqual(['/settings', '/analizy/sprzedaz', biuro ? '/biuro' : '/moi-klienci']);
       expect(menu.textContent).toContain('Moje firmy');
     });
 });
@@ -287,6 +289,7 @@ describe('„Moje firmy” w menu konta (Z-070)', () => {
   const nazwy = (pozycje: HTMLElement[] | null) => pozycje?.map((p) => p.querySelector('[title]')!.textContent) ?? null;
 
   beforeEach(() => {
+    flaga.biuro = true;
     baza.biura = ['biuro-1'];
     baza.firmy = [KLIENT_A, WLASNA, KLIENT_B];
     baza.klienci = ['klient-a', 'klient-b'];
@@ -312,10 +315,21 @@ describe('„Moje firmy” w menu konta (Z-070)', () => {
     for (const napis of ['Bezpieczeństwo', 'Konto i dane', 'Wyloguj']) expect(menu.textContent).toContain(napis);
   });
 
-  it('ten sam pracownik w firmie klienta ma wszystkie firmy, „Moi klienci” i „Panel biura”', async () => {
+  it('ten sam pracownik w firmie klienta ma wszystkie firmy i „Panel biura” bez „Moich klientów” (Z-114)', async () => {
     const menu = await otworz('/invoices');
-    for (const napis of ['Ustawienia', 'Analiza sprzedaży', 'Moi klienci', 'Panel biura']) expect(menu.textContent).toContain(napis);
+    for (const napis of ['Ustawienia', 'Analiza sprzedaży', 'Panel biura']) expect(menu.textContent).toContain(napis);
+    expect(menu.textContent).not.toContain('Moi klienci');
     expect(nazwy(await mojeFirmy(menu))).toEqual(['Klient Alfa', 'Moja Firma', 'Klient Beta']);
+  });
+
+  it.each([
+    ['księgowy bez biura', () => { baza.biura = []; }],
+    ['wyłączona flaga biura', () => { flaga.biuro = false; }],
+  ])('%s: „Moi klienci” jak dotąd', async (_opis, ustaw) => {
+    ustaw();
+    const menu = await otworz('/invoices', null);
+    expect(menu.querySelector('a[href="/moi-klienci"]')?.textContent).toBe('Moi klienci');
+    expect(menu.textContent).not.toContain('Panel biura');
   });
 
   it('osoba bez biura ma wszystkie firmy, a o klientów biura nikt nie pyta', async () => {
