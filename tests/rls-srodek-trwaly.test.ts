@@ -9,8 +9,6 @@ import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
-vi.mock('@/lib/expenses/srodek-trwaly', async (orig) => ({ ...(await orig<object>()), SRODKI_TRWALE_WLACZONE: true }));
-
 /**
  * 00268 na prawdziwej bazie (Z-106): kto decyduje, czy zakup powyżej 10 000 zł to środek trwały.
  * KLIENT ma biuro A, SAMA nie ma biura, OBCY jest klientem biura B. „ksiegowa” nie pracuje w żadnym biurze.
@@ -276,6 +274,26 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
       await admin.from('tenant_feature_flags').delete().in('tenant_id', FIRMY);
     }
   }, 30_000);
+
+  it('koszt wpisany od razu ręcznie jako „Usługi obce” wchodzi do KPiR bez pytania, także w firmie z biurem, a rzecz czeka na biuro', async () => {
+    const klient = await jako('wlasciciel', KLIENT);
+    const wpisz = async (p_document_number: string, p_category_label: string) => {
+      const { error } = await klient.rpc('expense_create_manual', {
+        p_seller_name: 'Serwery sp. z o.o.', p_seller_nip: null, p_document_type: 'invoice', p_document_number, p_issue_date: '2026-12-01', p_net_amount: 12_000, p_vat_amount: 2_760,
+        p_gross_amount: 14_760, p_vat_deductible_amount: 2_760, p_kpir_column: 'col_13', p_category_label, p_notes: null, p_is_deductible: true,
+      });
+      if (error) throw error;
+    };
+    await wpisz('FV/usluga', 'Usługi obce');
+    await wpisz('FV/serwer', 'Pozostałe wydatki');
+    // Baza nie przyjmuje ręcznego kosztu z datą z przyszłości, a próg działa od 2027 r., więc datę przestawia klucz serwera.
+    expect((await admin.from('expenses').update({ issue_date: '2027-01-12' }).eq('tenant_id', KLIENT)).error).toBeNull();
+    const { data, error } = await klient.from('expenses').select('*').eq('tenant_id', KLIENT);
+    if (error) throw error;
+    const w = await kosztyBezSrodkow(klient, KLIENT, data as (KosztDoProgu & { document_number: string | null })[], [SKALA]);
+    expect(w.koszty.map((k) => k.document_number)).toEqual(['FV/usluga']);
+    expect(w.braki.map((b) => [b.dokument, b.komunikat.includes('Decyduje biuro rachunkowe.')])).toEqual([['FV/serwer', true]]);
+  });
 
   it('korekta z KSeF po „środek trwały”: czeka na własną decyzję, także ujemna i podnosząca cenę', async () => {
     const serwer = await koszt(SAMA, { source: 'ocr_photo' });

@@ -21,6 +21,7 @@ import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environmen
 import { sprawdzDubleKosztow, type ParaKosztow } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { bezPojazdowZUe } from '@/lib/expenses/pojazd-z-ue';
+import { kosztyBezSrodkow, SrodekTrwalyError, type KosztDoProgu } from '@/lib/expenses/srodek-trwaly-dane';
 import { odmowPrzyZakupieZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
 import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
@@ -212,7 +213,7 @@ async function fetchExpensesForExport(
   const rows = await readCompletePagesByKey('expenses', ({ afterId, limit, count, head }) => {
     let query = supabase
       .from('expenses')
-      .select('id, source, ksef_invoice_id, issue_date, document_number, document_type, seller_name, seller_nip, seller_address, net_amount, vat_amount, gross_amount, vat_deductible_amount, kpir_column, category_label, is_reviewed, ocr_extracted_data', count ? { count: 'exact', head } : undefined)
+      .select('id, source, ksef_invoice_id, issue_date, document_number, document_type, seller_name, seller_nip, seller_address, net_amount, vat_amount, gross_amount, vat_deductible_amount, kpir_column, category_label, categorization_method, is_reviewed, ocr_extracted_data', count ? { count: 'exact', head } : undefined)
       .eq('tenant_id', params.tenantId)
       .eq('is_deductible', true)
       .gte('issue_date', params.periodStart)
@@ -229,7 +230,10 @@ async function fetchExpensesForExport(
   const obcyVat = params.okresVat === true ? await odmowPrzyZakupieZZagranicy(supabase, params.tenantId, params.periodStart, params.periodEnd) : null;
   // Dokument z VAT innego kraju (odpowiedź przy koszcie) nie należy do ewidencji zakupu JPK_V7M: bez wiersza, netta i odliczenia.
   const doRaportu = obcyVat ? bezPojazdow.filter((k) => !obcyVat.has(String(k.id))) : bezPojazdow;
-  const eligible = await filterExpensesForKsefEnvironment(supabase, params.tenantId, environment, doRaportu);
+  const wSrodowisku = await filterExpensesForKsefEnvironment(supabase, params.tenantId, environment, doRaportu);
+  // Z-106: środka trwałego nie ma w KPiR, a zakup powyżej 10 000 zł bez decyzji zatrzymuje okres. VAT od niego się odlicza, więc JPK_V7M go ma.
+  // Koszty mają tylko te dwa pliki (export-scope.ts, pilnuje tego test). Bez flagi odmawiamy: pominięta nie może wpisać ceny w koszty.
+  const eligible = params.okresVat === true ? wSrodowisku : await bezSrodkowTrwalych(supabase, params.tenantId, wSrodowisku);
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
   // FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych zatrzymuje
@@ -244,7 +248,8 @@ async function fetchExpensesForExport(
   // FZ-022: ta sama faktura ze zdjęcia (albo ręczna) i ze Skrzynki KSeF to dwa
   // koszty; KPiR i JPK_V7M wpisałyby koszt i VAT do odliczenia podwójnie.
   // Z-077: podejrzenie bez odpowiedzi klienta też zatrzymuje eksport.
-  const pary = await sprawdzDubleKosztow(supabase, params.tenantId, eligible.map((row) => ({
+  // Szukane także wśród środków trwałych (Z-106): ich kopia nie może wejść w koszty po cichu.
+  const pary = await sprawdzDubleKosztow(supabase, params.tenantId, wSrodowisku.map((row) => ({
     id: String(row.id),
     seller_nip: typeof row.seller_nip === 'string' ? row.seller_nip : null,
     document_number: typeof row.document_number === 'string' ? row.document_number : null,
@@ -306,6 +311,12 @@ async function fetchExpensesForExport(
   });
   await attachKsefNumbers(supabase, params.tenantId, out, linked);
   return { koszty: out, pary };
+}
+
+async function bezSrodkowTrwalych<T extends object>(supabase: ReturnType<typeof createAdminClient>, tenantId: string, koszty: T[]): Promise<T[]> {
+  const { koszty: zostaja, braki } = await kosztyBezSrodkow(supabase, tenantId, koszty as (T & KosztDoProgu & { document_number: string | null })[]);
+  if (braki[0]) throw new SrodekTrwalyError(braki[0].komunikat);
+  return zostaja;
 }
 
 const KSEF_LOOKUP_CHUNK = 200;

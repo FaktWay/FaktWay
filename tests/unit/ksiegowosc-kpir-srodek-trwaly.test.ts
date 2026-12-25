@@ -1,11 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getCosts, getCostsWithKsefPurchases } from '@/lib/dashboard/costs';
 import { czytajDecyzjePrzyKoszcie } from '@/lib/expenses/srodek-trwaly-dane';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
+import { exportScopeFor } from '@/lib/exports/export-scope';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import type { Forma, WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajVat } from '@/lib/ksiegowosc/vat-dane';
+import { getKpirData } from '@/lib/reports/kpir-data';
+import { Constants } from '@/types/database';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
 
@@ -13,8 +17,7 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  * Z-106 (art. 22d ust. 1 ustawy o PIT, R-0093-v3): zakup rzeczy droższej niż 10 000 zł czeka na decyzję,
  * czy to środek trwały. Prawdziwe odczyty na bazie w pamięci; kto decyduje: tests/rls-srodek-trwaly.test.ts.
  */
-const m = vi.hoisted(() => ({ wlaczony: true, przelacznik: true }));
-vi.mock('@/lib/expenses/srodek-trwaly', async (orig) => ({ ...(await orig<object>()), get SRODKI_TRWALE_WLACZONE() { return m.przelacznik; } }));
+const m = vi.hoisted(() => ({ wlaczony: true }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczony }) }));
 
 const FIRMA = 'firma-a';
@@ -72,7 +75,6 @@ beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
   zBiurem = true;
   m.wlaczony = true;
-  m.przelacznik = true;
   tabele = {
     tenants: [{ id: FIRMA, nip: '1234567890', name: 'Firma testowa', address_json: null, vat_exemption_basis: null }],
     expenses: [zakup(12_000), koszt('zwykly')],
@@ -228,6 +230,9 @@ describe('działa jak dotąd', () => {
       expect(await kpir()).toEqual({ koszty: [], braki: [] });
       // Karta zostaje, więc osoba z prawem dalej może zmienić decyzję.
       expect(await czytajDecyzjePrzyKoszcie({ ...klient(), rpc: async () => ({ data: [{ ma_biuro: true, moze: true }], error: null }) }, FIRMA, tabele.expenses[0] as never)).toMatchObject({ stan: 'srodek_trwaly', moze: true });
+      m.wlaczony = false;
+      expect((await getCosts(klient() as never, FIRMA, { from: '2027-01-01', toExclusive: '2027-02-01' }))[0]!.cost).toBe(0);
+      m.wlaczony = true;
       // Kwota zmieniona razem z kategorią: decyzja jej nie obejmuje, więc koszt czeka.
       tabele.pojazdy_z_ue = [decyzja('srodek_trwaly', 14_000)];
       expect((await kpir()).braki).toHaveLength(1);
@@ -417,15 +422,6 @@ it('kopia środka trwałego z numerem zapisanym inaczej też zatrzymuje księgę
   await expect(kpir()).rejects.toThrow('Dwa koszty wyglądają na ten sam dokument: ');
 });
 
-it('przed częścią 2 przełącznik jest wyłączony: księga liczy jak dotąd, a karty nie ma', async () => {
-  const { SRODKI_TRWALE_WLACZONE } = await vi.importActual<typeof import('@/lib/expenses/srodek-trwaly')>('@/lib/expenses/srodek-trwaly');
-  m.przelacznik = SRODKI_TRWALE_WLACZONE;
-  tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
-  tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'skala' }];
-  expect(await kpir()).toEqual({ koszty: [['FV/serwer', 1_200_000], ZWYKLY], braki: [] });
-  expect(await czytajDecyzjePrzyKoszcie(klient(), FIRMA, zakup(12_000) as never)).toBeNull();
-});
-
 /** Psuje tylko odczyt decyzji, nie samochodów z UE z tej samej tabeli. */
 const bezDecyzji = () => {
   const dobry = klient();
@@ -494,5 +490,164 @@ describe('karta przy koszcie', () => {
   it('błąd odczytu decyzji albo prawa to „blad”, nie brak karty', async () => {
     expect(await karta(zakup(12_000), bezDecyzji())).toBe('blad');
     expect(await karta(zakup(12_000), klient(), { data: null, error: { message: 'x' } })).toBe('blad');
+  });
+});
+
+describe('raport KPiR, eksport KPiR i Pulpit mówią to samo co księga', () => {
+  const raport = () => getKpirData(klient() as never, FIRMA, { month: '1', year: '2027' });
+  const pulpit = () => getCosts(klient() as never, FIRMA, { from: '2027-01-01', toExclusive: '2027-02-01' });
+  const eksport = (client: unknown = klient()) =>
+    fetchInvoicesForExport(
+      { tenantId: FIRMA, periodStart: '2027-01-01', periodEnd: '2027-01-31', direction: 'both', includeExpenses: true, includeCorrections: true },
+      client as Parameters<typeof fetchInvoicesForExport>[1],
+    );
+  beforeEach(() => {
+    tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'skala' }];
+  });
+
+  it('koszty ma tylko plik KPiR i JPK_V7M, a w JPK_V7M dokument z całym VAT jest przed decyzją i po każdej decyzji', async () => {
+    expect(Constants.public.Enums.export_format_enum.filter((f) => exportScopeFor(f).includeExpenses).sort()).toEqual(['jpk_v7m', 'kpir_excel']);
+    const przedDecyzja = await eksportVat();
+    for (const d of [[], [decyzja('zwykly_koszt')], [decyzja('srodek_trwaly')]]) {
+      tabele.pojazdy_z_ue = d;
+      // Cały plik bez zmian; podział na pola środków trwałych (K_40 i K_41) robi Z-171.
+      expect(await eksportVat()).toEqual(przedDecyzja);
+      expect((await eksportVat()).expenses.map((e) => [e.documentNumber, e.vatDeductibleAmount])).toEqual([['FV/serwer', 2_760], ['FV/zwykly', 23]]);
+    }
+  });
+
+  it('każdy odczyt pobiera kolumny, od których zależy próg: paliwo od automatu czeka wszędzie, a wybrane przez człowieka nigdzie', async () => {
+    // Baza w pamięci oddaje całe wiersze, więc tu koszt traci kolumny progu, których nie ma w `select`.
+    const PROGOWE = ['net_amount', 'vat_amount', 'gross_amount', 'vat_deductible_amount', 'document_type', 'kpir_column', 'category_label', 'categorization_method', 'ksef_invoice_id', 'seller_nip', 'seller_name', 'ocr_extracted_data'];
+    const tylkoWybrane = () => ({
+      ...klient(),
+      from: (t: string) => t !== 'expenses' ? klient().from(t) : {
+        select: (kolumny: string, opcje?: { count: 'exact' }) => {
+          const wybrane = kolumny.split(',').map((x) => x.trim());
+          const expenses = tabele.expenses.map((w) => Object.fromEntries(Object.entries(w).filter(([k]) => kolumny === '*' || !PROGOWE.includes(k) || wybrane.includes(k))));
+          return memoryClient({ expenses }).from(t).select(kolumny, opcje);
+        },
+      },
+    }) as never;
+    for (const [categorization_method, czekaTu] of [['ai_claude', true], ['manual', false]] as const) {
+      tabele.expenses = [zakup(12_000, { category_label: 'Paliwo', categorization_method })];
+      const ksiega = await czytajKpir(tylkoWybrane(), FIRMA, 2027, { wersje: [profil('skala')] });
+      expect(ksiega.ok && ksiega.kpir.braki.length).toBe(czekaTu ? 1 : 0);
+      expect((await getKpirData(tylkoWybrane(), FIRMA, { month: '1', year: '2027' })).currencyBlocked !== null).toBe(czekaTu);
+      expect((await getCosts(tylkoWybrane(), FIRMA, { from: '2027-01-01', toExclusive: '2027-02-01' })).map((k) => k.cost)).toEqual([czekaTu ? 0 : 12_000]);
+      if (czekaTu) await expect(eksport(tylkoWybrane())).rejects.toThrow('Zakup powyżej 10 000 zł: koszt FV/serwer');
+      else expect((await eksport(tylkoWybrane())).expenses.map((e) => e.netAmount)).toEqual([12_000]);
+    }
+  });
+
+  it('korekta z lutego do środka trwałego ze stycznia: luty czeka w raporcie, eksporcie i na Pulpicie, choć zakup jest poza okresem', async () => {
+    const korekta = { ...zakup(-1_000, { document_number: 'KOR/2', issue_date: '2027-02-15' }), id: 'korekta' };
+    tabele.expenses = [zakup(12_000), korekta];
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    const luty = { from: '2027-02-01', toExclusive: '2027-03-01' };
+    const eksportLuty = () => fetchInvoicesForExport({ tenantId: FIRMA, periodStart: '2027-02-01', periodEnd: '2027-02-28', direction: 'both', includeExpenses: true, includeCorrections: true }, klient() as never);
+    expect((await getKpirData(klient() as never, FIRMA, { month: '2', year: '2027' })).currencyBlocked).toContain('korekta KOR/2 z 15.02.2027');
+    await expect(eksportLuty()).rejects.toThrow('korekta KOR/2 z 15.02.2027');
+    expect((await getCosts(klient() as never, FIRMA, luty)).map((k) => [k.id, k.cost])).toEqual([['korekta', 0]]);
+    // Bez wcześniejszego zakupu powyżej progu korekta liczy się od razu.
+    tabele.expenses = [korekta];
+    expect((await eksportLuty()).expenses.map((e) => e.netAmount)).toEqual([-1_000]);
+    expect((await getCosts(klient() as never, FIRMA, luty)).map((k) => k.cost)).toEqual([-1_000]);
+  });
+
+  it('faktura z KSeF bez wydatku powyżej progu nie jest na Pulpicie kosztem, jak w KPiR, ale jest wydatkiem i ma VAT', async () => {
+    const faktura = (id: string, netto: number, pola: Row = {}) => ({ id, tenant_id: FIRMA, direction: 'incoming', origin: 'ksef_import', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', ksef_number: null, internal_number: id, seller_nip: '5252241585', seller_data: null, issue_date: '2027-01-12', net_total: netto, vat_total: netto * 0.23, gross_total: netto * 1.23, fa3_data: { invoiceType: 'Vat' }, linked_expenses: [], ...pola });
+    tabele.expenses = [];
+    tabele.invoices = [faktura('duza', 12_000), faktura('mala', 10_000), faktura('z2026', 12_000, { issue_date: '2026-12-31' })];
+    const karty = async () => (await getCostsWithKsefPurchases(klient() as never, FIRMA, { from: '2026-12-01', toExclusive: '2027-02-01' })).map((k) => [k.id, k.cost, k.outflow, k.vatDeductible]);
+    expect(await karty()).toEqual([['z2026', 12_000, 14_760, 2_760], ['duza', 0, 14_760, 2_760], ['mala', 10_000, 12_300, 2_300]]);
+    tabele.tax_profiles![0]!.forma = 'ryczalt';
+    expect((await karty()).map((k) => k[1])).toEqual([12_000, 12_000, 10_000]);
+  });
+
+  it('zakup od innego sprzedawcy bez środowiska KSeF, z innego miesiąca, nie zatrzymuje okresu', async () => {
+    tabele.invoices = [['f1', 'test'], ['f2', null]].map(([id, ksef_environment]) => ({ id, ksef_environment, tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: 'Vat' } }));
+    tabele.expenses = [koszt('zwykly', { source: 'ksef_inbox', ksef_invoice_id: 'f1' }), zakup(12_000, { seller_name: 'Inny', source: 'ksef_inbox', ksef_invoice_id: 'f2', issue_date: '2027-03-10' })];
+    expect((await raport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+  });
+
+  it('przed decyzją i po każdej decyzji', async () => {
+    expect((await raport()).currencyBlocked).toContain('FV/serwer');
+    await expect(eksport()).rejects.toThrow('Zakup powyżej 10 000 zł: koszt FV/serwer');
+    expect((await pulpit()).map((k) => [k.id, k.cost, k.outflow, k.vatDeductible])).toEqual([['serwer', 0, 14_760, 2_760], ['zwykly', 100, 123, 23]]);
+
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect([(await raport()).currencyBlocked, (await raport()).expenses.map((e) => e.id)]).toEqual([null, ['zwykly']]);
+    expect((await eksport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+    expect((await pulpit()).map((k) => [k.id, k.cost, k.outflow, k.vatDeductible])).toEqual([['serwer', 0, 14_760, 2_760], ['zwykly', 100, 123, 23]]);
+
+    tabele.pojazdy_z_ue = [decyzja('zwykly_koszt')];
+    expect((await raport()).expenses.map((e) => e.id)).toEqual(['serwer', 'zwykly']);
+    expect((await eksport()).expenses.map((e) => e.id)).toEqual(['serwer', 'zwykly']);
+    expect((await pulpit())[0]!.cost).toBe(12_000);
+  });
+
+  it('bez modułu księgowości, przy ryczałcie i bez formy opodatkowania (np. spółka) liczą jak dotąd', async () => {
+    const jakDotad = async () => expect([(await raport()).currencyBlocked, (await eksport()).expenses.length]).toEqual([null, 2]);
+    m.wlaczony = false;
+    await jakDotad();
+    m.wlaczony = true;
+    tabele.tax_profiles![0]!.forma = 'ryczalt';
+    await jakDotad();
+    tabele.tax_profiles = [];
+    await jakDotad();
+  });
+
+  it('wyłączenie modułu nie wpisuje z powrotem w koszty ceny z decyzją „środek trwały”', async () => {
+    m.wlaczony = false;
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect((await raport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+    expect((await eksport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+    expect((await pulpit())[0]!.cost).toBe(0);
+  });
+
+  it('bez modułu korekta środka trwałego też nie zmienia kosztów, chyba że ma decyzję „zwykły koszt”', async () => {
+    m.wlaczony = false;
+    tabele.expenses = [zakup(12_000), { ...zakup(-1_000, { document_number: 'KOR/1', issue_date: '2027-01-20' }), id: 'korekta' }];
+    const wKosztach = async () => [(await raport()).expenses.map((e) => e.id), (await eksport()).expenses.map((e) => e.id), (await pulpit()).filter((k) => k.cost !== 0).map((k) => k.id)];
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect(await wKosztach()).toEqual([[], [], []]);
+    tabele.pojazdy_z_ue.push({ ...decyzja('zwykly_koszt', -1_230), id: 's2', expense_id: 'korekta' });
+    expect(await wKosztach()).toEqual([['korekta'], ['korekta'], ['korekta']]);
+    tabele.pojazdy_z_ue = [];
+    expect(await wKosztach()).toEqual([['serwer', 'korekta'], ['serwer', 'korekta'], ['serwer', 'korekta']]);
+  });
+
+  it('bez modułu i przy ryczałcie drogi zakup z innego miesiąca, bez środowiska KSeF, nie zatrzymuje raportu', async () => {
+    tabele.invoices = [
+      { id: 'f1', tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: 'Vat' } },
+      { id: 'f2', tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: null, currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: 'Vat' } },
+    ];
+    tabele.expenses = [koszt('zwykly', { source: 'ksef_inbox', ksef_invoice_id: 'f1' }), zakup(12_000, { source: 'ksef_inbox', ksef_invoice_id: 'f2', issue_date: '2027-03-10' })];
+    m.wlaczony = false;
+    expect((await raport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+    m.wlaczony = true;
+    tabele.tax_profiles![0]!.forma = 'ryczalt';
+    expect((await raport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
+  });
+
+  it('błąd odczytu decyzji zatrzymuje raport, eksport i Pulpit', async () => {
+    const pada = bezDecyzji() as never;
+    await expect(getKpirData(pada, FIRMA, { month: '1', year: '2027' })).rejects.toThrow('awaria');
+    await expect(getCosts(pada, FIRMA, { from: '2027-01-01', toExclusive: '2027-02-01' })).rejects.toThrow('awaria');
+    await expect(eksport(pada)).rejects.toThrow('awaria');
+  });
+
+  it('kopia środka trwałego zatrzymuje raport i eksport tak samo jak księgę', async () => {
+    const numer = { document_number: 'FV/12', seller_nip: '5252241585' };
+    tabele.expenses = [zakup(12_000, numer), zakup(12_000, { ...numer, id: 'kopia', category_label: 'Usługi obce', source: 'ocr_photo' })];
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect((await raport()).currencyBlocked).toContain('FV/12');
+    await expect(eksport()).rejects.toThrow('FV/12');
+    // Z-077: numer zapisany inaczej to podejrzenie, też szukane wśród środków trwałych.
+    tabele.odpowiedzi_ksiegowe = [];
+    tabele.expenses[1]!.document_number = 'FV 12';
+    expect((await raport()).currencyBlocked).toContain('Dwa koszty wyglądają na ten sam dokument');
+    await expect(eksport()).rejects.toThrow('Dwa koszty wyglądają na ten sam dokument');
   });
 });

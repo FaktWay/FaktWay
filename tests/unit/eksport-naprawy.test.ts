@@ -10,6 +10,8 @@ import {
 import type { ManualExportJobWithFiles } from '@/components/exports/export-formats';
 import { ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { PojazdZUeError, powodPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import { powodSrodkaTrwalego } from '@/lib/expenses/srodek-trwaly';
+import { SrodekTrwalyError } from '@/lib/expenses/srodek-trwaly-dane';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { OptimaForeignCurrencyNotSupportedError } from '@/lib/exports/comarch-optima-generator';
 import { CsvForeignCurrencyNotSupportedError } from '@/lib/exports/csv-generators';
@@ -82,6 +84,11 @@ describe('exportFixFor — prawdziwe błędy z lib/', () => {
     [
       'samochód z innego kraju UE czeka (Z-093)',
       failed(new PojazdZUeError(powodPojazduZUe({ data: '2026-09-18', dokument: 'RE-18' }, false)), 'kpir_excel'),
+      link('Koszty', '/expenses?miesiac=2026-09'),
+    ],
+    [
+      'zakup powyżej 10 000 zł czeka na decyzję (Z-106)',
+      failed(new SrodekTrwalyError(powodSrodkaTrwalego({ data: '2026-09-18', dokument: 'FV/12' }, true)), 'kpir_excel'),
       link('Koszty', '/expenses?miesiac=2026-09'),
     ],
     ['sprzedaż bez PLN', failed(new OutgoingInvoiceCurrencyNotSupportedError(), 'kpir_excel'), link('Faktury', '/invoices')],
