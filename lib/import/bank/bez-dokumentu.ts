@@ -17,7 +17,7 @@ import { STALA_NBP } from '@/lib/ksiegowosc/mikrorachunek';
 
 import { dopasujKoszty, type KosztDoPrzelewu } from './koszty';
 import { rachunekZnormalizowany } from './rachunek';
-import { foldText, nazwaBezAdresu } from './tekst';
+import { foldText, maKodPocztowy, nazwaBezAdresu } from './tekst';
 import type { BankOperation } from './typy';
 
 /** Cyfry od 3. do 13. rachunku składkowego ZUS: 60000002 to numer rozliczeniowy, 026 oznacza ZUS. */
@@ -97,11 +97,15 @@ function slowa(nazwa: string | null): Set<string> {
   return new Set((nazwaOdbiorcy(nazwa) ?? '').split(/[^A-Z0-9]+/).filter((s) => s.length > 1 && !FORMA_PRAWNA.has(s)));
 }
 
-/** Czy odbiorca to właściciel: co najmniej dwa słowa, wszystkie są w nazwie firmy (kolejność bywa odwrotna). */
+/**
+ * Czy odbiorca to właściciel: co najmniej dwa słowa, wszystkie są w nazwie firmy (kolejność bywa odwrotna).
+ * Gdy bank dokleił adres, którego nie da się odciąć w całości („JANA PAWŁA II 10 00-950”), liczą się dwa pierwsze.
+ */
 export function odbiorcaToFirma(odbiorca: string | null, nazwaFirmy: string): boolean {
-  const kto = slowa(odbiorca);
+  const wszystkie = [...slowa(odbiorca)];
+  const kto = maKodPocztowy(odbiorca) ? wszystkie.slice(0, 2) : wszystkie;
   const firma = slowa(nazwaFirmy);
-  return kto.size >= 2 && [...kto].every((s) => firma.has(s));
+  return kto.length >= 2 && kto.every((s) => firma.has(s));
 }
 
 /** Rachunek składkowy ZUS albo mikrorachunek podatkowy, po samym numerze (moduł składek może być wyłączony). */
@@ -221,9 +225,12 @@ export const limitZajety = (limit: number) =>
 export const czescTeraz = (teraz: number, wybrane: number, limit: number) =>
   `Naraz na odpowiedź czeka najwyżej ${limit} pytań o przelewy i auta, więc teraz przekażesz przelewy o największych kwotach (${teraz}). Zostanie: ${wybrane - teraz}. Po odpowiedziach wystarczy wczytać ten sam plik jeszcze raz.`;
 
-export function przekazanoText(przekazane: number, zostalo: number): string {
-  const reszta = zostalo > 0 ? ` Zostało: ${zostalo}. Po odpowiedziach wystarczy wczytać ten sam plik jeszcze raz.` : '';
-  return `Przelewy przekazane biuru: ${przekazane}. Pytanie „Co to było?” czeka w aplikacji FaktWay na telefonie.${reszta}`;
+/** `czeka`: czy któreś pytanie z tego przekazania jest otwarte (po ponowieniu klient mógł już odpowiedzieć na wszystkie). */
+export function przekazanoText({ przekazane, zostalo, czeka, wyciszone }: { przekazane: number; zostalo: number; czeka: boolean; wyciszone: boolean }): string {
+  const zdania = [`Przelewy przekazane biuru: ${przekazane}.`];
+  if (czeka) zdania.push('Pytanie „Co to było?” czeka w aplikacji FaktWay na telefonie.');
+  if (zostalo > 0) zdania.push(`Zostało: ${zostalo}.`, wyciszone ? PASS_MUTED : 'Po odpowiedziach wystarczy wczytać ten sam plik jeszcze raz.');
+  return zdania.join(' ');
 }
 
 /** Dopisek do podsumowania po wczytaniu pliku; lista jest niżej na stronie. */

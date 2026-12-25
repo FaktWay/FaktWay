@@ -278,7 +278,7 @@ describe('ponowienie po przerwanym przekazaniu', () => {
     await odpowiedz('inne');
     const otwarte = pytania().find((k) => k.status === 'open')!;
     await closeProposal({ proposalId: String(otwarte.id), tenantId: FIRMA, userId: 'user-1', decision: 'not_now' });
-    expect(await passBankTransfersToOfficeAction(formularz(plik, dwa))).toEqual({ success: true, message: expect.stringContaining('przekazane biuru: 2.') });
+    expect(await passBankTransfersToOfficeAction(formularz(plik, dwa))).toEqual({ success: true, message: 'Przelewy przekazane biuru: 2.' });
     expect(pytania().map((k) => k.status).sort()).toEqual(['dismissed', 'done']);
   });
 });
@@ -316,6 +316,8 @@ describe('czego na liście nie ma', () => {
   it.each([
     ['Anna Wzorcowa', 'Usługi Remontowe Anna Wzorcowa', true],
     ['Łukasz Żak', 'FIRMA HANDLOWA LUKASZ ZAK', true],
+    ['ANNA WZORCOWA JANA PAWŁA II 10 00-950 WARSZAWA', 'Usługi Remontowe Anna Wzorcowa', true],
+    ['ANNA TESTOWA JANA PAWŁA II 10 00-950 WARSZAWA', 'Usługi Remontowe Anna Wzorcowa', false],
     ['Anna', 'Usługi Remontowe Anna Wzorcowa', false],
     ['Jan Testowy', 'Usługi Remontowe Anna Wzorcowa', false],
     // Wspólna forma prawna nie robi z innej spółki tej samej firmy.

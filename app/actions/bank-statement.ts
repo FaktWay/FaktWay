@@ -907,5 +907,13 @@ export async function passBankTransfersToOfficeAction(formData: FormData): Promi
     if (ile(wynikiNowych, 'limit') > 0) return { success: false, error: limitZajety(czesc.limit) };
     return { success: false, error: ile(wynikiNowych, 'muted') > 0 ? PASS_MUTED : PASS_UNAVAILABLE };
   }
-  return { success: true, message: przekazanoText(wczesniej + przekazaneTeraz, wybrane.length - przekazaneTeraz) };
+  return {
+    success: true,
+    message: przekazanoText({
+      przekazane: wczesniej + przekazaneTeraz,
+      zostalo: wybrane.length - przekazaneTeraz,
+      czeka: ile(wyniki, 'created', 'updated') > 0,
+      wyciszone: czesc.wyciszone,
+    }),
+  };
 }
