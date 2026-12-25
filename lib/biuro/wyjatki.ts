@@ -19,7 +19,7 @@ export const PROGI = {
   miesiaceHistorii: 6,
   /** Kwota nietypowa: co najmniej 1 000 zł brutto… */
   nietypowaOdGr: 100_000,
-  /** …i ponad trzykrotność mediany kosztów z historii… */
+  /** …i ponad trzykrotność mediany kosztów z historii, a gdy są w niej koszty tego samego dostawcy, także ich mediany (Z-147)… */
   krotnoscMediany: 3,
   /** …gdy historia ma co najmniej tyle kosztów. Od tylu kosztów z NIP-em (dokumentów, nie dostawców) ma też sens „nowy dostawca”: w pustej
    * albo krótszej historii (nowy klient biura) nowy byłby prawie każdy i blokowałby zatwierdzenie miesiąca. */
@@ -60,6 +60,9 @@ function podwojonaMediana(kwotyGr: readonly number[]): number {
   return rosnaco[dolny]! + rosnaco[gorny]!;
 }
 
+/** Kwoty, które można porównać: w złotych i czytelne. */
+const kwotyWZlotych = (koszty: readonly KosztKlienta[]) => koszty.flatMap((k) => (k.waluta === 'PLN' && k.bruttoGr !== null ? [k.bruttoGr] : []));
+
 type Powod = { etykieta: string; zdanie: string };
 
 export function wyjatki(dane: DaneStanu): WynikWyjatkow {
@@ -74,7 +77,7 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
   // Kosztów spółki program nie ocenia (Z-037): zostaje opis i odpowiedź „nie wiem”.
   const zHistoria = dane.rodzaj !== 'spolka';
   const znaneNipy = zHistoria && nipyHistorii.length >= PROGI.minKosztowHistorii ? new Set(nipyHistorii) : null;
-  const kwotyHistorii = historia.flatMap((k) => (k.waluta === 'PLN' && k.bruttoGr !== null ? [k.bruttoGr] : []));
+  const kwotyHistorii = kwotyWZlotych(historia);
   const mediana2 = zHistoria && kwotyHistorii.length >= PROGI.minKosztowHistorii ? podwojonaMediana(kwotyHistorii) : null;
 
   const lista: Wyjatek[] = [];
@@ -98,12 +101,13 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
       powody.push({ etykieta: 'nowy dostawca', zdanie: `W ${PROGI.miesiaceHistorii} poprzednich miesiącach nie było kosztu od tego dostawcy (NIP ${k.nip}).` });
     }
     // Kwotę powyżej progu ogląda osoba, która decyduje o środku trwałym (Z-106), więc drugi raz o niej nie mówimy.
-    if (mediana2 !== null && k.srodekTrwaly === undefined && nietypowa(k, mediana2)) {
+    const uDostawcy = k.nip === null ? [] : kwotyWZlotych(historia.filter((h) => h.nip === k.nip));
+    if (mediana2 !== null && k.srodekTrwaly === undefined && nietypowa(k, mediana2, uDostawcy)) {
       powody.push({
         etykieta: 'nietypowa kwota',
         zdanie:
           `Kwota ${kwotaKosztu(k)} brutto to ponad ${PROGI.krotnoscMediany} razy więcej niż typowy koszt firmy: ` +
-          `mediana z ${kwotyHistorii.length} kosztów z ${PROGI.miesiaceHistorii} poprzednich miesięcy to ${formatMoneyPlain(mediana2 / 200, 'PLN')}.`,
+          `mediana z ${kwotyHistorii.length} kosztów z ${PROGI.miesiaceHistorii} poprzednich miesięcy to ${formatMoneyPlain(mediana2 / 200, 'PLN')}.${zwykleUDostawcy(uDostawcy)}`,
       });
     }
     const odpowiedzi = nieWiem.filter((n) => n.kosztId === k.id);
@@ -256,8 +260,22 @@ function wyjatekBezPrzyjecia(f: FakturaBezPrzyjecia): Wyjatek {
 
 const kwotaNetto = (f: KorektaBezPrzyczyny) => (f.nettoGr === null ? 'bez czytelnej kwoty' : `na ${formatMoneyPlain(f.nettoGr / 100, f.waluta)} netto`);
 
-function nietypowa(k: KosztKlienta, mediana2: number): boolean {
-  return k.waluta === 'PLN' && k.bruttoGr !== null && k.bruttoGr >= PROGI.nietypowaOdGr && 2 * k.bruttoGr > PROGI.krotnoscMediany * mediana2;
+/**
+ * Druga mediana (Z-147) tylko zdejmuje pozycje: stały czynsz w firmie, która zwykle kupuje za kilkaset złotych, wracałby co miesiąc.
+ * Dostawca bez NIP-u albo bez wcześniejszego kosztu w złotych nie ma z czym się porównać i liczy się sama mediana firmy.
+ */
+function nietypowa(k: KosztKlienta, mediana2: number, uDostawcy: readonly number[]): boolean {
+  if (k.waluta !== 'PLN' || k.bruttoGr === null || k.bruttoGr < PROGI.nietypowaOdGr) return false;
+  const ponad = (podwojona: number) => 2 * k.bruttoGr! > PROGI.krotnoscMediany * podwojona;
+  return ponad(mediana2) && (uDostawcy.length === 0 || ponad(podwojonaMediana(uDostawcy)));
+}
+
+/** Mediana z samych korekt nie mówi, ile zwykle kosztuje zakup. */
+function zwykleUDostawcy(uDostawcy: readonly number[]): string {
+  const mediana2 = uDostawcy.length === 0 ? 0 : podwojonaMediana(uDostawcy);
+  if (mediana2 <= 0) return '';
+  const kwota = formatMoneyPlain(mediana2 / 200, 'PLN');
+  return uDostawcy.length === 1 ? ` Poprzedni koszt od tego dostawcy to ${kwota}.` : ` Od tego dostawcy jest to zwykle ${kwota}.`;
 }
 
 /**

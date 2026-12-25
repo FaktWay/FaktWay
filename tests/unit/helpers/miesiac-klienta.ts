@@ -61,6 +61,7 @@ export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
   zatwierdzone: ok(null),
   kontrolaJpk: ok({ wynik: kontrola(), doszlo: 0 }),
   wyslane: ok([]),
+  wczesniejZaplacone: ok([]),
   klientMaKonto: ok(true),
   ...o,
 });

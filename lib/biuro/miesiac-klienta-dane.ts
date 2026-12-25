@@ -15,7 +15,7 @@ import { czytajZapisaneDokumenty, type ZapisaneDokumenty } from '@/lib/biuro/dok
 import { czytajKontroleJpk, type KontrolaJpkMiesiaca } from '@/lib/biuro/kontrola-jpk-zapis';
 import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
 import { BEZ_WYLICZENIA, type WyliczenieKlienta, type ZaliczkiBezDnia } from '@/lib/biuro/kwoty-miesiaca';
-import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
+import { czytajPoprzednioZaplacone, czytajWyslaneKwoty, czytajZatwierdzoneKwoty, type BiuroKwotaRow, type PoprzedniaZaplataRow } from '@/lib/biuro/kwoty-zapis';
 import { partiami } from '@/lib/biuro/partiami';
 import { firmyZKontemKlienta } from '@/lib/biuro/powiadomienia';
 import { poczatekPrzychodu, type PrzychodOdStycznia } from '@/lib/biuro/przychod-od-stycznia';
@@ -169,8 +169,8 @@ export interface DaneKlienta {
   /** Biuro, które teraz prowadzi firmę. */
   biuroId: string;
   firma: Odczyt<FirmaKlientaBiura>;
-  /** `null`: spółka albo działalność bez ustawień podatkowych na ten miesiąc. */
-  forma: Odczyt<Forma | null>;
+  /** `null`: spółka albo działalność bez ustawień podatkowych na ten miesiąc. `bez_modulu`: formy nie czytamy. */
+  forma: Odczyt<Forma | 'bez_modulu' | null>;
   koszty: Odczyt<{ miesiac: KosztKlienta[]; historia: KosztKlienta[] }>;
   sprzedaz: Odczyt<SprzedazMiesiaca>;
   pytania: Odczyt<PytanieKlienta[]>;
@@ -187,12 +187,14 @@ export interface DaneKlienta {
   kontrolaJpk: Odczyt<KontrolaJpkMiesiaca | null>;
   /** Co ma teraz klient: ostatnia wysłana wersja, także poprzedniego biura (Z-126). Pusta: niczego nie dostał. */
   wyslane: Odczyt<BiuroKwotaRow[]>;
+  /** Zapłaty kwot innych niż te z `wyslane`, oznaczone przed poprawką (Z-144): najwyżej jedna, ostatnia, na składkę. */
+  wczesniejZaplacone: Odczyt<PoprzedniaZaplataRow[]>;
   /** Czy ktoś spoza biura ma konto z dostępem do firmy, czyli zobaczy kwoty (Z-145). */
   klientMaKonto: Odczyt<boolean>;
 }
 
 /** Z tego wynika stan miesiąca (`stan-klienta.ts`) i to, czy da się go zatwierdzić (`przeszkody`). */
-export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank' | 'kontrolaJpk' | 'wyslane' | 'klientMaKonto'>;
+export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank' | 'kontrolaJpk' | 'wyslane' | 'wczesniejZaplacone' | 'klientMaKonto'>;
 
 /** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
 export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'koszty' | 'sprzedaz' | 'wyliczenie' | 'kwotyBiura' | 'zatwierdzone'>;
@@ -245,16 +247,18 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
   const otwarty = await otworzKlienta(tenantId);
   if (!otwarty.ok) return otwarty;
   const { client, rodzaj } = otwarty;
-  const [stan, forma, bank, wyslane, klientMaKonto, kontrolaJpk] = await Promise.all([
+  const wyslaneKwoty = czytajWyslane(client, tenantId, miesiac, rodzaj);
+  const [stan, forma, bank, wyslane, wczesniejZaplacone, klientMaKonto, kontrolaJpk] = await Promise.all([
     czytajDaneStanu(otwarty, tenantId, miesiac, teraz, () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
-    czytajWyslane(client, tenantId, miesiac, rodzaj),
+    wyslaneKwoty,
+    czesc('wcześniejsze zapłaty', 'Nie udało się sprawdzić, czy klient zapłacił wcześniej inną kwotę.', async () => czytajWczesniejZaplacone(client, miesiac, await wyslaneKwoty)),
     // Dostęp zalogowanego do tej firmy sprawdził wyżej `otworzKlienta`.
     czesc('konto klienta', 'Nie udało się sprawdzić, czy klient ma konto w FaktWay.', async () => (await firmyZKontemKlienta([tenantId])).has(tenantId)),
     czesc('kontrola JPK', 'Nie udało się odczytać wyniku kontroli JPK.', () => czytajKontroleJpk(client, tenantId, miesiac)),
   ]);
-  return { ok: true, dane: { ...stan, forma, bank, wyslane, klientMaKonto, kontrolaJpk } };
+  return { ok: true, dane: { ...stan, forma, bank, wyslane, wczesniejZaplacone, klientMaKonto, kontrolaJpk } };
 }
 
 /**
@@ -355,8 +359,7 @@ async function czytajForme(client: SupabaseClient, tenantId: string, miesiac: st
     return wlaczony ? { forma: await formaMiesiaca(client, tenantId, miesiac) } : null;
   });
   if (!odczyt.ok) return odczyt;
-  if (odczyt.dane === null) return { ok: false, komunikat: 'Formy opodatkowania nie pokazujemy, bo moduł księgowości jest wyłączony dla tej firmy' };
-  return { ok: true, dane: odczyt.dane.forma };
+  return { ok: true, dane: odczyt.dane === null ? 'bez_modulu' : odczyt.dane.forma };
 }
 
 async function czytajZapis(client: SupabaseClient, tenantId: string, miesiac: string): Promise<BiuroMiesiacRow | null> {
@@ -391,6 +394,15 @@ async function czytajWyslane(client: SupabaseClient, tenantId: string, miesiac: 
     if (!wynik.ok) throw new Error(wynik.powod);
     return wynik.kwoty;
   });
+}
+
+/** Ta sama funkcja bazy (00250) co w aplikacji klienta, więc obie strony czytają tę samą zapłatę. Przed pierwszą wersją nie było nic, a bez odczytu `wyslane` nie ma z czym porównać. */
+async function czytajWczesniejZaplacone(client: SupabaseClient, miesiac: string, wyslane: DaneKlienta['wyslane']): Promise<PoprzedniaZaplataRow[]> {
+  const wersja = wyslane.ok ? wyslane.dane[0]?.wersja : undefined;
+  if (wersja === undefined || wersja === 1) return [];
+  const wynik = await czytajPoprzednioZaplacone(client, miesiac, wersja);
+  if (!wynik.ok) throw new Error(wynik.powod);
+  return wynik.zaplaty;
 }
 
 /** RLS oddaje osoby, które mają wspólną aktywną firmę z zalogowanym (00058). */
