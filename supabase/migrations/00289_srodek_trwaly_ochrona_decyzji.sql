@@ -1,15 +1,16 @@
 -- ═══════════════════════════════════════════════════════════════
 -- 00289: ochrona decyzji o środku trwałym przy zmianie i usunięciu kosztu (zadanie Z-106).
 --
--- KIEDY WGRAĆ: PRZED wdrożeniem, po 00268 i 00282. Jeden nowy wyzwalacz na expenses (tylko UPDATE)
+-- KIEDY WGRAĆ: PRZED wdrożeniem, po 00268 i 00282. Jeden nowy wyzwalacz na expenses (UPDATE i DELETE)
 -- i nowe ciało funkcji wyzwalacza z 00282. Istniejących wierszy nie zmienia.
 --
 -- 1. Usunięcie. Decyzja stoi w tabeli spraw samochodu z innego kraju UE (00268), a wyzwalacz z 00282 przy
 --    usunięciu kosztu wpisuje do dziennika usunięcie takiego samochodu. Serwer za 12 000 zł z decyzją „zwykły
 --    koszt” dostałby więc nieprawdziwy wpis. Teraz dostaje własny: dokument, data, decyzja i kwota. Reszta funkcji
 --    jest słowo w słowo z 00282 (pilnuje tego koszt-srodek-trwaly-kategoria.test.ts).
--- 2. Zmiana. Kategoria wybrana przez człowieka zwalnia koszt z pytania, więc w firmie na skali albo podatku liniowym
---    kategorię, datę i kwoty kosztu powyżej 10 000 zł z 2027 r. zmienia tylko osoba, która o nim decyduje (00268). Reguła jest
+-- 2. Zmiana i usunięcie przez sesję. Kategoria wybrana przez człowieka zwalnia koszt z pytania, więc w firmie na skali albo podatku liniowym
+--    kategorię, datę i kwoty kosztu powyżej 10 000 zł z 2027 r. zmienia
+--    i taki koszt usuwa tylko osoba, która o nim decyduje (00268). Reguła jest
 --    celowo szersza niż w programie: który koszt naprawdę czeka, zależy też od VAT, pozycji i kategorii.
 -- Poprzednie wydanie działa: osoba z prawem do decyzji zapisuje jak dotąd, a pozostałym strona pokazuje zdanie z wyzwalacza
 -- (telefon w tym wydaniu mówi tylko, że się nie udało).
@@ -84,48 +85,57 @@ SET search_path = ''
 AS $$
 DECLARE
   -- Koszt powyżej progu z 2027 r. przed zapisem i po nim. Większa z kwot, bo netto, VAT i brutto da się wpisać niezgodnie.
-  -- Kwot w walucie obcej bez kursu i bez złotych potwierdzonych przez klienta nie porównujemy: sprawdzi je potwierdzenie.
+  -- Kwot w walucie obcej bez kursu i bez złotych potwierdzonych przez klienta nie porównujemy: sprawdzi je potwierdzenie. Przy DELETE pola NEW są puste.
   v_przed BOOLEAN := OLD.issue_date >= DATE '2027-01-01' AND GREATEST(OLD.gross_amount, OLD.net_amount + COALESCE(OLD.vat_amount, 0)) > 10000
     AND (upper(btrim(COALESCE(OLD.ocr_extracted_data ->> 'currency', 'PLN'))) = 'PLN' OR jsonb_typeof(OLD.ocr_extracted_data -> 'fx') IS NOT DISTINCT FROM 'object'
          OR jsonb_typeof(OLD.ocr_extracted_data -> 'pln_confirmation') IS NOT DISTINCT FROM 'object');
-  v_po BOOLEAN := NEW.issue_date >= DATE '2027-01-01' AND GREATEST(NEW.gross_amount, NEW.net_amount + COALESCE(NEW.vat_amount, 0)) > 10000;
+  v_po BOOLEAN := NEW.issue_date >= DATE '2027-01-01' AND GREATEST(NEW.gross_amount, NEW.net_amount + COALESCE(NEW.vat_amount, 0)) > 10000
+    AND (upper(btrim(COALESCE(NEW.ocr_extracted_data ->> 'currency', 'PLN'))) = 'PLN' OR jsonb_typeof(NEW.ocr_extracted_data -> 'fx') IS NOT DISTINCT FROM 'object'
+         OR jsonb_typeof(NEW.ocr_extracted_data -> 'pln_confirmation') IS NOT DISTINCT FROM 'object');
   v_kwoty BOOLEAN := ROW(NEW.net_amount, NEW.vat_amount, NEW.gross_amount, NEW.vat_deductible_amount, NEW.document_type, NEW.issue_date, NEW.ocr_extracted_data)
     IS DISTINCT FROM ROW(OLD.net_amount, OLD.vat_amount, OLD.gross_amount, OLD.vat_deductible_amount, OLD.document_type, OLD.issue_date, OLD.ocr_extracted_data);
   v_prawo RECORD;
 BEGIN
-  IF current_user NOT IN ('authenticated', 'anon') THEN RETURN NEW; END IF;
+  IF current_user NOT IN ('authenticated', 'anon') THEN
+    RETURN CASE TG_OP WHEN 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
 
   -- 1. Kwot i daty kosztu powyżej progu, także na niższe i na 2026 r.: inaczej wyszedłby spod pytania bez decyzji.
-  -- 2. Kategorii i włączenia do KPiR, gdy po zapisie koszt jest w KPiR z kategorią, która może go zwolnić. Kategoria od automatu
-  --    nie zwalnia (te same metody co AUTO_METHODS w lib/categorization/methods.ts), a pusta i reguła firmy („learned”) mogą.
-  IF NOT (v_przed AND v_kwoty)
-     AND NOT (v_po AND NEW.is_deductible
-              AND COALESCE(NEW.categorization_method::text, '') NOT IN ('rule_nip', 'rule_keyword', 'rule_global_nip', 'rule_global_keyword', 'ml_heuristic', 'ai_claude')
-              AND (v_kwoty OR ROW(NEW.category_label, NEW.kpir_column, NEW.categorization_method, NEW.is_deductible)
-                              IS DISTINCT FROM ROW(OLD.category_label, OLD.kpir_column, OLD.categorization_method, OLD.is_deductible))) THEN
-    RETURN NEW;
+  -- 2. Kategorii, która może zwolnić koszt, i włączenia do KPiR z taką kategorią. Kategoria od automatu nie zwalnia (te same metody
+  --    co AUTO_METHODS w lib/categorization/methods.ts), a pusta i reguła firmy („learned”) mogą. Także poza KPiR, bo koszt da się
+  --    potem włączyć, a kategoria kopii przechodzi na koszt z KSeF (00217).
+  -- 3. Usunięcia: ten sam zakup wpisany od nowa ręcznie z inną kategorią też wyszedłby spod pytania.
+  IF (TG_OP = 'DELETE' AND v_przed) OR (v_przed AND v_kwoty)
+     OR (v_po AND COALESCE(NEW.categorization_method::text, '') NOT IN ('rule_nip', 'rule_keyword', 'rule_global_nip', 'rule_global_keyword', 'ml_heuristic', 'ai_claude')
+         AND (v_kwoty OR (NEW.is_deductible AND NOT OLD.is_deductible)
+              OR ROW(NEW.category_label, NEW.kpir_column, NEW.categorization_method) IS DISTINCT FROM ROW(OLD.category_label, OLD.kpir_column, OLD.categorization_method))) THEN
+    NULL;
+  ELSE
+    RETURN CASE TG_OP WHEN 'DELETE' THEN OLD ELSE NEW END;
   END IF;
 
   -- Próg dotyczy tylko firm z włączonym modułem księgowości, na skali albo podatku liniowym w dniu kosztu (przed zapisem albo po nim).
   -- Sesja widzi flagę i profil każdej firmy, której koszt może zmienić: polityki SELECT mają ten sam warunek co UPDATE kosztów
   -- (get_current_tenant_id), więc pusty wynik znaczy „nie ma”, a nie „nie widać”. Test puszcza każdą rolę.
-  IF NOT EXISTS (SELECT 1 FROM public.tenant_feature_flags AS f WHERE f.tenant_id = NEW.tenant_id AND f.ksiegowosc_enabled)
+  IF NOT EXISTS (SELECT 1 FROM public.tenant_feature_flags AS f WHERE f.tenant_id = OLD.tenant_id AND f.ksiegowosc_enabled)
      OR NOT EXISTS (
        SELECT 1 FROM unnest(ARRAY[OLD.issue_date, NEW.issue_date]) AS d(dzien)
         WHERE (SELECT p.forma FROM public.tax_profiles AS p
-                WHERE p.tenant_id = NEW.tenant_id AND p.valid_from <= d.dzien
+                WHERE p.tenant_id = OLD.tenant_id AND p.valid_from <= d.dzien
                 ORDER BY p.valid_from DESC LIMIT 1) IN ('skala', 'liniowy')) THEN
-    RETURN NEW;
+    RETURN CASE TG_OP WHEN 'DELETE' THEN OLD ELSE NEW END;
   END IF;
 
-  SELECT s.* INTO v_prawo FROM public.srodek_trwaly_prawo(NEW.id) AS s;
+  SELECT s.* INTO v_prawo FROM public.srodek_trwaly_prawo(OLD.id) AS s;
   IF v_prawo.moze IS NOT TRUE THEN
-    RAISE EXCEPTION '%', 'Kategorię, datę i kwoty kosztu powyżej 10 000 zł zmienia '
+    RAISE EXCEPTION '%', CASE TG_OP WHEN 'DELETE' THEN 'Koszt' ELSE 'Kategorię, datę i kwoty kosztu' END || ' powyżej 10 000 zł '
+      || CASE TG_OP WHEN 'DELETE' THEN 'usuwa ' ELSE 'zmienia ' END
       || CASE WHEN v_prawo.ma_biuro IS FALSE THEN 'właściciel albo administrator firmy' ELSE 'biuro rachunkowe' END
-      || ', bo od nich może zależeć, czy to środek trwały.'
-      USING ERRCODE = '42501', HINT = 'koszt_powyzej_progu';
+      || ', bo od tego może zależeć, czy to środek trwały.'
+      -- Akcja usunięcia pokazuje klientowi zdanie z bazy tylko przy kodzie innym niż 42501 (jak w 00282).
+      USING ERRCODE = CASE TG_OP WHEN 'DELETE' THEN 'P0001' ELSE '42501' END, HINT = 'koszt_powyzej_progu';
   END IF;
-  RETURN NEW;
+  RETURN CASE TG_OP WHEN 'DELETE' THEN OLD ELSE NEW END;
 END;
 $$;
 
@@ -134,5 +144,5 @@ REVOKE ALL ON FUNCTION public.guard_fixed_asset_expense() FROM PUBLIC, anon, aut
 
 DROP TRIGGER IF EXISTS b_guard_fixed_asset_expense ON public.expenses;
 CREATE TRIGGER b_guard_fixed_asset_expense
-  BEFORE UPDATE ON public.expenses
+  BEFORE UPDATE OR DELETE ON public.expenses
   FOR EACH ROW EXECUTE FUNCTION public.guard_fixed_asset_expense();

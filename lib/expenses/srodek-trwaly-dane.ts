@@ -139,8 +139,9 @@ function ponadProg(k: KosztDoProgu, pozycje: Pozycje | null): boolean {
  * Koszt, który rzeczą nie jest, nie czeka, ale tylko gdy kategorię wybrał człowiek. Automat bierze ją ze słów na
  * fakturze, więc panele fotowoltaiczne bywają „Energią”. „Zgadza się” i opisanie bez zmiany kategorii sprawy nie
  * zamykają (kryterium Z-106). `manual` to wpis ręczny albo zapis ze zmianą: formularz pokazuje i zapisuje kategorię razem
- * z kolumną, więc człowiek potwierdza obie. Reguła firmy (`learned`) jest po sprzedawcy, więc zwalnia tylko kolumny 10 i 12:
- * hurtownia nie pyta o każdą dostawę towaru, ale maszyny od sprzedawcy z regułą „towary” program nie złapie.
+ * z kolumną, więc człowiek potwierdza obie. Reguła firmy (`learned`) jest po sprzedawcy, a wyuczyć ją może każdy na małym koszcie,
+ * więc zwalnia tylko kolumny 10 i 12 i tylko po decyzji „zwykły koszt” przy innym zakupie powyżej progu z tej kolumny od tego
+ * sprzedawcy (`srodkiTrwale`): hurtownia pyta raz, a nie o każdą dostawę. Późniejszej maszyny od niej program nie złapie.
  * Przy koszcie powyżej progu wybiera ją tylko osoba, która decyduje (`odmowaZmianyKosztu`), chyba że koszt od razu wpisano ręcznie.
  * Reprezentacji KPiR nie bierze w ogóle. Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
  */
@@ -175,9 +176,10 @@ type ZakupFirmy = KosztDoProgu & { is_deductible: boolean; source: string };
  * Zakupy firmy powyżej progu bez względu na okres: korekta bywa w innym miesiącu albo roku niż zakup. Są tu też samochody
  * z innego kraju UE: ceny takiego samochodu nie ma w KPiR, więc o korektę od jego sprzedawcy też trzeba zapytać.
  */
+// Połowa progu dla netta: VAT nie jest wyższy niż netto, więc nic powyżej progu nie wypadnie, a resztę odrzuca `drogi`.
 async function drogieZakupyFirmy(client: SupabaseClient, tenantId: string): Promise<ZakupFirmy[]> {
   return readAllById<ZakupFirmy>('zakupy powyżej 10 000 zł', (afterId, limit) => {
-    let q = client.from('expenses').select(KOLUMNY_ZAKUPU).eq('tenant_id', tenantId).gte('issue_date', OD_DNIA).or(`gross_amount.gt.${PROG_GR / 100},net_amount.gt.${PROG_GR / 100}`);
+    let q = client.from('expenses').select(KOLUMNY_ZAKUPU).eq('tenant_id', tenantId).gte('issue_date', OD_DNIA).or(`gross_amount.gt.${PROG_GR / 100},net_amount.gt.${PROG_GR / 200}`);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<{ data: ZakupFirmy[] | null; error: { message: string } | null }>;
   });
@@ -237,13 +239,23 @@ export async function srodkiTrwale(
     return q.order('id', { ascending: true }).limit(limit);
   });
   const decyzje = new Map(zapisane.map((d) => [d.expense_id, d]));
-  // Kategorię zmienia każdy, kto edytuje koszty, a decyzję tylko biuro albo właściciel, więc „środek trwały” od kategorii nie zależy.
-  const rzecz = (k: KosztDoProgu) => decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly' || czyRzecz(k);
+  // „Środek trwały” nie zależy od kategorii: zmiana kategorii po decyzji nie wpisuje ceny z powrotem w koszty.
+  const srodek = (k: KosztDoProgu) => decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly';
+  const zReguly = (k: KosztDoProgu) => k.categorization_method === 'learned' && KOLUMNY_BEZ_RZECZY.has(k.kpir_column ?? '') && !czyReprezentacja(k.category_label);
+  const mozeRzecz = (k: KosztDoProgu) => srodek(k) || czyRzecz(k) || zReguly(k);
+  const potrzebne = nowe.some((k) => mozeRzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null || (zReguly(k) && kwotaPonadProg(k))));
+  const zakupyFirmy = potrzebne ? await drogieZakupyFirmy(client, tenantId) : [];
+  const zwykleZDecyzji = zakupyFirmy.filter((z) => decyzje.get(z.id)?.srodek_trwaly === 'zwykly_koszt' && kwotaPonadProg(z));
+  const regulaPotwierdzona = (k: KosztDoProgu) => {
+    const tenSam = new Set(sprzedawca(k));
+    return zwykleZDecyzji.some((z) => z.id !== k.id && z.kpir_column === k.kpir_column && sprzedawca(z).some((s) => tenSam.has(s)));
+  };
+  const rzecz = (k: KosztDoProgu) => srodek(k) || czyRzecz(k) || (zReguly(k) && !regulaPotwierdzona(k));
   const drogi = (k: KosztDoProgu) => rzecz(k) && kwotaPonadProg(k);
   const drogie = nowe.filter(drogi);
   const mozeKorekta = nowe.filter((k) => rzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null));
   const odKorekt = new Set(mozeKorekta.flatMap(sprzedawca));
-  const wszystkie = mozeKorekta.length === 0 ? [] : (await drogieZakupyFirmy(client, tenantId)).filter((k) => sprzedawca(k).some((s) => odKorekt.has(s)) && drogi(k) && (k.is_deductible || decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly'));
+  const wszystkie = zakupyFirmy.filter((k) => sprzedawca(k).some((s) => odKorekt.has(s)) && drogi(k) && (k.is_deductible || srodek(k)));
   if (drogie.length === 0 && wszystkie.length === 0) return new Map();
 
   const profil = wersje ?? (await wersjeFirmy(client, tenantId));
@@ -346,9 +358,10 @@ export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string
 }
 
 type KosztPrzyZapisie = KosztDoProgu & { is_deductible: boolean };
-const POLA_KATEGORII = ['category_label', 'kpir_column', 'categorization_method', 'is_deductible'] as const;
-const POLA_KWOT = ['net_amount', 'vat_amount', 'gross_amount', 'vat_deductible_amount', 'document_type', 'issue_date', 'ocr_extracted_data'] as const;
-const zmieniono = (przed: KosztPrzyZapisie, po: KosztPrzyZapisie, pola: readonly (keyof KosztPrzyZapisie)[]) => pola.some((p) => JSON.stringify(przed[p]) !== JSON.stringify(po[p]));
+const zmienionoKategorie = (a: KosztPrzyZapisie, b: KosztPrzyZapisie) => (['category_label', 'kpir_column', 'categorization_method'] as const).some((p) => a[p] !== b[p]);
+const zmienionoKwoty = (a: KosztPrzyZapisie, b: KosztPrzyZapisie) =>
+  (['net_amount', 'vat_amount', 'gross_amount', 'vat_deductible_amount'] as const).some((p) => groszeZBazy(a[p]) !== groszeZBazy(b[p])) ||
+  a.document_type !== b.document_type || a.issue_date !== b.issue_date || JSON.stringify(a.ocr_extracted_data) !== JSON.stringify(b.ocr_extracted_data);
 
 /** Kwoty dalej w walucie dokumentu: bez kursu i bez złotych potwierdzonych przez klienta. */
 function bezZlotych(k: KosztDoProgu): boolean {
@@ -360,20 +373,21 @@ function bezZlotych(k: KosztDoProgu): boolean {
  * Kategoria wybrana przez człowieka zwalnia koszt z pytania, a niższa kwota albo data z 2026 r. wyprowadza go spod progu. Dlatego
  * kategorię, datę i kwoty kosztu powyżej progu zmienia tylko osoba, która o nim decyduje; liczy się koszt przed zapisem i po nim.
  * Oddaje zdanie odmowy albo `null`. Tę samą regułę ma baza (`guard_fixed_asset_expense`, 00289), ale koszt z KSeF zapisuje się
- * kluczem serwera, więc baza nie widzi, kto go zmienia. Kategoria od automatu nikogo nie zwalnia, a koszt poza KPiR sprawdza
- * jego włączenie. Nieudany odczyt odmawia. Bez włączonego modułu reguły nie ma (tu i w bazie), a przełącznik
+ * kluczem serwera, więc baza nie widzi, kto go zmienia. Kategoria od automatu nikogo nie zwalnia. Usunięcia
+ * pilnuje sama baza, bo kosztu z KSeF nie usuwa nikt. Nieudany odczyt odmawia. Bez włączonego modułu reguły nie ma (tu i w bazie), a przełącznik
  * `SRODKI_TRWALE_WLACZONE` jej nie dotyczy: kategoria zmieniona przed włączeniem funkcji zwalniałaby koszt także po nim.
  */
 export async function odmowaZmianyKosztu(baza: unknown, tenantId: string, przed: KosztPrzyZapisie, po: KosztPrzyZapisie): Promise<string | null> {
-  const powyzej = (k: KosztDoProgu) => k.issue_date >= OD_DNIA && kwotaPonadProg(k);
-  const kwoty = powyzej(przed) && !bezZlotych(przed) && zmieniono(przed, po, POLA_KWOT);
-  const kategoria = powyzej(po) && po.is_deductible && !isAutoCategorized(po.categorization_method) && zmieniono(przed, po, [...POLA_KATEGORII, ...POLA_KWOT]);
+  const powyzej = (k: KosztDoProgu) => k.issue_date >= OD_DNIA && kwotaPonadProg(k) && !bezZlotych(k);
+  const kwoty = powyzej(przed) && zmienionoKwoty(przed, po);
+  const kategoria =
+    powyzej(po) && !isAutoCategorized(po.categorization_method) && (zmienionoKategorie(przed, po) || zmienionoKwoty(przed, po) || (po.is_deductible && !przed.is_deductible));
   if (!kwoty && !kategoria) return null;
   try {
     const profil = await wersjeFirmy(baza as SupabaseClient, tenantId);
     if (![przed, po].some((k) => ['skala', 'liniowy'].includes(wersjaNa(profil, k.issue_date)?.forma ?? ''))) return null;
     const { ma_biuro, moze } = await czytajPrawo(baza, po.id);
-    return moze ? null : `Kategorię, datę i kwoty kosztu powyżej 10 000 zł zmienia ${ma_biuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}, bo od nich może zależeć, czy to środek trwały.`;
+    return moze ? null : `Kategorię, datę i kwoty kosztu powyżej 10 000 zł zmienia ${ma_biuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}, bo od tego może zależeć, czy to środek trwały.`;
   } catch (e) {
     console.error('[koszty] prawo do zmiany kosztu:', e instanceof Error ? e.message : e);
     return 'Nie udało się sprawdzić, kto zmienia koszt powyżej 10 000 zł. Spróbuj ponownie za chwilę.';

@@ -269,9 +269,22 @@ describe('kategoria nadana przez automat', () => {
 
   it.each([
     ['klient sam zmienił kategorię', automat('Usługi obce', { categorization_method: 'manual', is_reviewed: true })],
-    ['reguła firmy: hurtownia towarów (kolumna 10)', automat('Zakup towarów', { categorization_method: 'learned', categorization_confidence: 0.98, kpir_column: 'col_10' })],
   ])('%s: nie czeka', async (_opis, k) => {
     expect(await czeka(k)).toBe(false);
+  });
+
+  it('reguła firmy „towary” zwalnia dostawę dopiero, gdy przy innej tego sprzedawcy zapadła decyzja „zwykły koszt”', async () => {
+    const dostawa = (id: string, pola: Row = {}) => ({ ...automat('Zakup towarów', { categorization_method: 'learned', categorization_confidence: 0.98, kpir_column: 'col_10', seller_nip: '5252241585', document_number: id, ...pola }), id });
+    const czekaja = async (...koszty: Row[]) => { tabele.expenses = koszty; return (await kpir()).braki.map((b) => b.dokument); };
+    expect(await czekaja(dostawa('serwer'), dostawa('druga'))).toEqual(['druga', 'serwer']);
+    tabele.pojazdy_z_ue = [decyzja('zwykly_koszt')];
+    expect(await czekaja(dostawa('serwer'), dostawa('druga'))).toEqual([]);
+    expect(await czekaja(dostawa('serwer'), dostawa('druga', { seller_nip: '1234563218', seller_name: 'Inny' }))).toEqual(['druga']);
+    expect(await czekaja(dostawa('serwer', { kpir_column: 'col_12' }), dostawa('druga'))).toEqual(['druga']);
+    // Decyzja przy samym koszcie obejmuje jego kwotę, a nie późniejszą zmianę.
+    expect(await czekaja(dostawa('serwer', { net_amount: 13_000, vat_amount: 2_990, gross_amount: 15_990, vat_deductible_amount: 2_990 }))).toEqual(['serwer']);
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    expect(await czekaja(dostawa('serwer'), dostawa('druga'))).toEqual(['druga']);
   });
 
   it('reprezentacji nie ma w KPiR przy żadnej decyzji, więc nie czeka i nie ma karty', async () => {

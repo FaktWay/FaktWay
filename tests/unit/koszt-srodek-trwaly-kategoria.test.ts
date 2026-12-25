@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -69,7 +69,7 @@ beforeEach(() => {
   };
 });
 
-const odmowa = (kto: string) => ({ success: false, reason: 'refused', error: `Kategorię, datę i kwoty kosztu powyżej 10 000 zł zmienia ${kto}, bo od nich może zależeć, czy to środek trwały.` });
+const odmowa = (kto: string) => ({ success: false, reason: 'refused', error: `Kategorię, datę i kwoty kosztu powyżej 10 000 zł zmienia ${kto}, bo od tego może zależeć, czy to środek trwały.` });
 
 it('klient firmy z biurem i pracownik firmy bez biura nie zmienią kategorii kosztu powyżej progu', async () => {
   for (const [prawo, kto] of [[KLIENT, 'biuro rachunkowe'], [PRACOWNIK, 'właściciel albo administrator firmy']] as const) {
@@ -105,6 +105,7 @@ it.each<[string, Row, Row]>([
   ['data cofnięta przy koszcie wyłączonym z KPiR', { is_deductible: false }, { issue_date: '2026-12-31' }],
   ['kwota obniżona do progu', {}, kwota(9_000)],
   ['samo netto obniżone do progu', {}, { net_amount: 9_900 }],
+  ['kategoria zmieniona przy koszcie poza KPiR', { is_deductible: false }, USLUGI],
   ['włączenie do KPiR po zmianie kategorii poza KPiR', { ...RECZNA, is_deductible: false }, { is_deductible: true }],
   ['złote powyżej progu potwierdzone razem z kategorią', { ...W_WALUCIE, ...kwota(3_000) }, { ...USLUGI, ...zlote(13_000) }],
   ['złote powyżej progu potwierdzone po zmianie kategorii', { ...W_WALUCIE, ...kwota(3_000), ...RECZNA }, zlote(13_000)],
@@ -119,6 +120,7 @@ it.each<[string, Row, Row]>([
   ['koszt do 10 000 zł brutto', kwota(10_000), USLUGI],
   ['koszt z 2026 r.', { issue_date: '2026-12-31' }, USLUGI],
   ['wyłączenie z KPiR', {}, { is_deductible: false }],
+  ['wyłączenie z KPiR przy własnej kategorii', RECZNA, { is_deductible: false }],
   ['30 000 w walucie bez kursu, a w złotych 1 100', { ...W_WALUCIE, ...kwota(30_000) }, { ...USLUGI, ...zlote(1_100) }],
   ['30 000 w walucie, dalej bez złotych i poza KPiR', { ...W_WALUCIE, ...kwota(30_000) }, { ...USLUGI, is_deductible: false }],
 ])('klient firmy z biurem zapisuje jak dotąd: %s', async (_opis, pola, zmiany) => {
@@ -151,8 +153,23 @@ it('odmowa z bazy (inna droga niż sprawdzenie w programie) to też „refused�
   expect(await reviewExpense({ supabase, userId: 'u1', tenantId: FIRMA }, 'k1', { notes: 'x' })).toEqual({ success: false, reason: 'refused', error: zdanie });
 });
 
-it('baza pomija te same metody automatu co program', () => {
+it('koszt zapisują tylko te miejsca, a kategorię kluczem serwera zmienia samo `reviewExpense` (po sprawdzeniu prawa) i łączenie kopii', () => {
+  const pliki = (katalogi: string[], wzor: RegExp) =>
+    katalogi.flatMap((k) => readdirSync(k, { recursive: true, encoding: 'utf8' }).filter((p) => /\.(tsx?|sql)$/.test(p)).map((p) => `${k}/${p}`)).filter((p) => wzor.test(readFileSync(p, 'utf8'))).sort();
+  // FLO ustawia samo `is_reviewed`, a termin zapłaty same pola płatności. `learnFromCorrection` zapisuje regułę, nie koszty.
+  expect(pliki(['app', 'lib'], /from\(\s*['"]expenses['"][^;]{0,60}?\)\s*\.(update|upsert)\(/)).toEqual(['lib/expenses/platnosc-kosztu-ksef.ts', 'lib/expenses/review.ts', 'lib/flo/functions/expense-review.ts']);
+  // Funkcje bazy, które zmieniają kategorię kosztu: opis kosztu z KSeF (woła go `reviewExpense`) i łączenie kopii. Kategorię kopii
+  // zmieniła osoba z prawem albo wpisano ją od razu ręcznie, bo 00289 pilnuje jej także poza KPiR.
+  const zmienia = /UPDATE\s+public\.expenses(?:(?!;)[\s\S])*?\b(category_label|kpir_column|categorization_method)\s*=/i;
+  expect(pliki(['supabase/migrations'], zmienia).map((p) => p.split('/').pop()!.slice(0, 5))).toEqual(['00127', '00215', '00217']);
+});
+
+it('baza ma ten sam próg, dzień i metody automatu co program', () => {
   const sql = readFileSync('supabase/migrations/00289_srodek_trwaly_ochrona_decyzji.sql', 'utf8');
+  const kod = readFileSync('lib/expenses/srodek-trwaly-dane.ts', 'utf8');
+  const [prog, dzien] = [Number(/PROG_GR = ([\d_]+)/.exec(kod)![1]!.replaceAll('_', '')) / 100, /OD_DNIA = '([\d-]+)'/.exec(kod)![1]];
+  expect([...sql.matchAll(/\) > (\d+)/g)].map((m) => Number(m[1]))).toEqual([prog, prog]);
+  expect([...sql.matchAll(/DATE '([\d-]+)'/g)].map((m) => m[1])).toEqual([dzien, dzien]);
   const lista = /categorization_method::text, ''\) NOT IN \(([^)]+)\)/.exec(sql)![1]!.match(/\w+/g)!;
   expect(lista.sort()).toEqual(Constants.public.Enums.categorization_method.filter((x) => isAutoCategorized(x)).sort());
 });

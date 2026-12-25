@@ -248,6 +248,7 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
         [{ ...uslugi, is_deductible: false }, { is_deductible: true }],
         [{ gross_amount: 9_999 }, uslugi],
         [{}, { ...uslugi, categorization_method: null }],
+        [{ is_deductible: false }, uslugi],
         [{}, { issue_date: '2026-12-31' }],
         [{ is_deductible: false }, { issue_date: '2026-12-31' }],
         [{}, maly],
@@ -259,6 +260,14 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
         [{}, { notes: 'x', is_reviewed: true }], [uslugi, { notes: 'x' }], [uslugi, { is_deductible: false }], [maly, uslugi], [{ issue_date: '2026-12-31' }, uslugi],
         [{}, { is_deductible: false }], [{ is_deductible: false, ocr_extracted_data: { currency: 'AED', fx: null } }, { ...maly, is_deductible: true, ocr_extracted_data: { currency: 'AED', fx: null, pln_confirmation: { confirmed_by: 'x' } } }],
       ]) expect(await klienta(pola!, zmiana!)).toBe('zapisano');
+      // Usunięcie: ten sam zakup wpisany od nowa ręcznie z inną kategorią też ominąłby decyzję.
+      const usun = async (osoba: Osoba, firma: string, pola: Record<string, unknown> = {}) => {
+        const { error, count } = await (await jako(osoba, firma)).from('expenses').delete({ count: 'exact' }).eq('id', await koszt(firma, { source: 'ocr_photo', ...pola }));
+        return error ? [error.code, error.hint, error.message] : count;
+      };
+      expect(await usun('wlasciciel', KLIENT)).toEqual(['P0001', 'koszt_powyzej_progu', 'Koszt powyżej 10 000 zł usuwa biuro rachunkowe, bo od tego może zależeć, czy to środek trwały.']);
+      expect(await usun('pracownik', SAMA)).toContain('koszt_powyzej_progu');
+      expect([await usun('biuro_a', KLIENT), await usun('wlasciciel', SAMA), await usun('wlasciciel', KLIENT, maly), await usun('wlasciciel', KLIENT, { issue_date: '2026-12-31' })]).toEqual([1, 1, 1, 1]);
       await admin.from('tax_profiles').update({ forma: 'ryczalt', stawka_domyslna: 1200 }).eq('tenant_id', KLIENT);
       expect(await klienta({}, uslugi)).toBe('zapisano');
     } finally {
