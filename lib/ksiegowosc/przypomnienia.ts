@@ -19,7 +19,10 @@
  * - Miesiąc, który prowadzi biuro (Z-112): o składkach rozstrzyga ostatnia
  *   wersja kwot wysłana klientowi (`biuro_kwoty`), a podatek dochodowy, VAT
  *   i składki przed wysłaniem stoją w zdaniu, że kwotę podaje biuro. Kwot nie
- *   ma w treści nigdy.
+ *   ma w treści nigdy, a adresem jest Pulpit, bo kwot biura nie ma w „Ten
+ *   miesiąc” (Z-138).
+ * - Klient biura bez wyliczenia modułu (Z-138): same składki z ostatniej
+ *   wysłanej wersji (`profil: null`), a przed wysłaniem nic.
  * - Teksty bez trybu rozkazującego i bez porad (D8); kwoty z podpisem „według
  *   Twoich danych i stawek na {rok}”, jak na stronie (NZ-TRESC-02).
  */
@@ -139,7 +142,8 @@ export function niezaplacone(w: {
   rozliczenia: readonly Rozliczenie[];
   /** Szkic z „Ten miesiąc”, gdy moduł liczy kwoty (`null`, gdy nie liczy). */
   pozycje: readonly PozycjaZeSkrotem[] | null;
-  profil: WersjaProfilu;
+  /** `null` (Z-138): moduł nic nie liczy (wyłączony albo bez ustawień), więc zostają same niezapłacone składki wysłane przez biuro. */
+  profil: WersjaProfilu | null;
   /** Czy MF przyjął już JPK_V7M za ten miesiąc wysłany z FaktWay (tego środowiska); tylko VAT 0 zł. */
   jpkPrzyjete?: boolean;
   /** Mimo etapu bez składek społecznych z końca miesiąca są albo mogą być należne, np. ulga na start minęła (Z-071, Z-113). */
@@ -171,6 +175,8 @@ export function niezaplacone(w: {
       });
     });
   }
+  const { profil } = w;
+  if (profil === null) return [];
   const { vatBiura, ...reszta } = w;
   if (vatBiura !== undefined && w.grupy.includes('vat')) {
     const najnowsza = aktualne(w.rozliczenia).get('vat');
@@ -181,7 +187,7 @@ export function niezaplacone(w: {
   }
   const wynik: PozycjaPrzypomnienia[] = [];
   for (const rodzaj of w.grupy.flatMap((g) => RODZAJE_GRUPY[g])) {
-    const etapBezSkladek = (w.profil.zusEtap === 'ulga_na_start' || w.profil.zusEtap === 'etat_obok') && !skladkiBezKwoty(w.profil);
+    const etapBezSkladek = (profil.zusEtap === 'ulga_na_start' || profil.zusEtap === 'etat_obok') && !skladkiBezKwoty(profil);
     if (rodzaj === 'zus_spoleczne' && etapBezSkladek && !w.brakSkladekSpolecznych) continue;
     const ostatnia = aktualne(w.rozliczenia).get(rodzaj) ?? null;
     const szkic = w.pozycje?.find((p) => p.rodzaj === rodzaj && p.ok);
@@ -234,10 +240,11 @@ const lista = (pozycje: readonly PozycjaPrzypomnienia[]) =>
 export interface Tresc {
   tytul: string;
   tresc: string;
-  /** Strona „Ten miesiąc” za ten miesiąc. */
+  /** Strona „Ten miesiąc” za ten miesiąc, a w miesiącu, który prowadzi biuro, Pulpit (Z-138). */
   adres: string;
 }
 
+const PULPIT = '/dashboard';
 const adres = (miesiac: string) => `/reports/ten-miesiac?month=${Number(miesiac.slice(5, 7))}&year=${miesiac.slice(0, 4)}`;
 
 /** Podpis kwot (NZ-TRESC-02), jak na stronie „Ten miesiąc”; treść bez kwot nie ma podpisu. Od formy zależy rok zdrowotnej (Z-021). */
@@ -249,7 +256,15 @@ function podpisKwot(miesiac: string, pozycje: readonly PozycjaPrzypomnienia[], f
 /** VAT 0 zł (F11-B5): nie ma czego zapłacić, więc idzie osobnym zdaniem o JPK_V7M. */
 const jestVatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && p.kwotaGr === 0;
 
-export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed; pozycje: readonly PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma'] }): Tresc {
+export function trescTerminu(w: {
+  miesiac: string;
+  termin: Termin;
+  dni: DniPrzed;
+  pozycje: readonly PozycjaPrzypomnienia[];
+  forma?: WersjaProfilu['forma'];
+  /** Miesiąc prowadzi biuro, więc jego kwoty i zapłata są w aplikacji na telefonie, a nie w „Ten miesiąc” (Z-138). */
+  miesiacBiura?: boolean;
+}): Tresc {
   const data = formatIsoDatePl(w.termin.faktyczny);
   const kiedy = w.dni === 1 ? 'Jutro' : `Za ${w.dni} dni`;
   const poZaplacie = w.pozycje.filter((p) => p.poZaplacie && !p.zdanie);
@@ -274,7 +289,7 @@ export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed
   return {
     tytul: `Termin ${data}: rozliczenie za ${monthLabel(w.miesiac)}`,
     tresc: zdania.join(' '),
-    adres: adres(w.miesiac),
+    adres: w.miesiacBiura ? PULPIT : adres(w.miesiac),
   };
 }
 

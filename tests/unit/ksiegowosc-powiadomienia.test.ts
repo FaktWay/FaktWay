@@ -93,6 +93,11 @@ const baza = {
       l.limit = async () => (mocks.bladJpk ? { data: null, error: mocks.bladJpk } : { data: mocks.wysylkiJpk, error: null });
       return l;
     }
+    if (tabela === 'global_feature_flags') {
+      // Flaga `biuroEnabled` bez wiersza, czyli wyłączona: firmy z biurem sprawdza ksiegowosc-terminy-klient-biura.test.ts (Z-138).
+      const l = { select: () => l, eq: () => l, maybeSingle: async () => ({ data: null, error: null }) };
+      return l;
+    }
     if (tabela !== 'tax_notifications') throw new Error(`nieoczekiwana tabela ${tabela}`);
     return {
       insert: async (w: Record<string, unknown>) => {

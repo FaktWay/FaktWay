@@ -11,15 +11,15 @@ import { EmailLogo } from './EmailLogo';
 export interface TerminRozliczeniaProps {
   tytul: string;
   tresc: string;
-  /** Pełny adres strony „Ten miesiąc” za ten miesiąc. */
+  /** Pełny adres strony „Ten miesiąc” za ten miesiąc; w miesiącu biura nieużywany, bo mail nie ma wtedy przycisku. */
   adres: string;
-  /**
-   * Z-112: miesiąc prowadzi biuro albo tego nie wiadomo. Zapłaty nie oznacza się wtedy w „Ten miesiąc”, więc mail o tym nie pisze.
-   */
+  /** Z-112: nie wiadomo, czy miesiąc prowadzi biuro, albo rozliczyło go biuro, które odeszło (Z-132), więc mail nie pisze, gdzie oznacza się zapłatę. */
   bezZdaniaOZaplacie?: true;
+  /** Z-138: miesiąc prowadzi biuro. Jego kwot nie ma w „Ten miesiąc”, a bez modułu nie ma też tej strony, więc zamiast przycisku stoi zdanie o aplikacji. */
+  miesiacBiura?: true;
 }
 
-export default function TerminRozliczenia({ tytul, tresc, adres, bezZdaniaOZaplacie }: TerminRozliczeniaProps) {
+export default function TerminRozliczenia({ tytul, tresc, adres, bezZdaniaOZaplacie, miesiacBiura }: TerminRozliczeniaProps) {
   return (
     <Html lang="pl">
       <Head />
@@ -28,15 +28,22 @@ export default function TerminRozliczenia({ tytul, tresc, adres, bezZdaniaOZapla
           <EmailLogo />
           <Heading style={headingStyle}>{tytul}</Heading>
           <Text style={textStyle}>{tresc}</Text>
-          {!bezZdaniaOZaplacie && (
+          {miesiacBiura && (
+            <Text style={textSmallStyle}>
+              Kwoty składek wysłane przez biuro, dane do przelewu i oznaczenie zapłaty są w aplikacji FaktWay na telefonie.
+            </Text>
+          )}
+          {!bezZdaniaOZaplacie && !miesiacBiura && (
             <Text style={textSmallStyle}>
               Dane do przelewu i oznaczanie zapłaty są w FaktWay, w zakładce „Ten miesiąc”. Gdy zapłata jest tam oznaczona,
               przypomnienia o tym rozliczeniu ustają.
             </Text>
           )}
-          <Button href={adres} style={buttonStyle}>
-            „Ten miesiąc” w FaktWay
-          </Button>
+          {!miesiacBiura && (
+            <Button href={adres} style={buttonStyle}>
+              „Ten miesiąc” w FaktWay
+            </Button>
+          )}
         </Container>
       </Body>
     </Html>

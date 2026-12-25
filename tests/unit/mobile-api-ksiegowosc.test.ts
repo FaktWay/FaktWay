@@ -167,6 +167,18 @@ describe('GET /api/mobile/v1/ksiegowosc', () => {
     expect(await podpis()).toBe('Według Twoich danych i stawek na 2026 r.');
   });
 
+  it('Z-148: brak w ewidencji ma w telefonie ten sam tekst, a miesiąc braku z panelu biura do odpowiedzi nie wchodzi', async () => {
+    const brak = 'Ewidencja przychodów ma braki w miesiącach: marzec 2026. Dopóki są, ryczałtu i progu zdrowotnej nie liczymy; lista jest w zakładce „Ewidencja”.';
+    const odpowiedz = async (reszta: object) => {
+      const d = dane();
+      fake.czytaj.mockResolvedValue({ ...d, pozycje: [d.pozycje[0], d.pozycje[1], { ok: false, rodzaj: 'zdrowotna', termin, brak, ...reszta }] });
+      return ((await (await miesiacRoute(req('ksiegowosc'))).json()) as TenMiesiacOdpowiedz).pozycje;
+    };
+    const pozycje = await odpowiedz({ miesiacBraku: '2026-03' });
+    expect(pozycje[2]).toMatchObject({ rodzaj: 'zdrowotna', kwotaGr: null, brak });
+    expect(pozycje).toEqual(await odpowiedz({}));
+  });
+
   it('domyślnie poprzedni miesiąc, jak strona; pozycje z danymi do przelewu, stanem i dopłatą', async () => {
     const response = await miesiacRoute(req('ksiegowosc'));
     expect(response.status).toBe(200);
