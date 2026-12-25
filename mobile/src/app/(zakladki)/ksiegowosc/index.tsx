@@ -1,4 +1,4 @@
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -14,6 +14,7 @@ import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
 import { RzadLiczb } from '@/komponenty/rzad-liczb';
 import { Tekst } from '@/komponenty/tekst';
 import { dataKrotka, dataPelna, dniMiedzy, kwota } from '@/lib/format';
+import { miesiacPoLinku, type LinkMiesiaca, type OtwartyMiesiac } from '@/lib/kwoty-biura';
 import { kiedyTermin } from '@/lib/status-faktury';
 import { otworzStrone } from '@/komponenty/na-stronie';
 import { StanPusty } from '@/komponenty/stan-pusty';
@@ -33,14 +34,20 @@ const MIESIACE = ['październik 2026', 'wrzesień 2026', 'sierpień 2026'];
 
 export default function EkranKsiegowosci() {
   const konto = useKontoFirmy();
+  const firma = konto?.firma?.id;
+  const link = useLocalSearchParams<LinkMiesiaca>();
+  // Nad kluczem firmy: ekran firmy montuje się od nowa, a dotknięcie sprzed zmiany firmy ma się już nie liczyć.
+  const [zapisany, setOtwarty] = useState(() => miesiacPoLinku(null, link, firma));
+  const otwarty = miesiacPoLinku(zapisany, link, firma);
+  if (otwarty !== zapisany) setOtwarty(otwarty);
   // Klucz firmy: wpisana nadwyżka VAT i otwarty formularz zapłaty nie przechodzą na inną firmę (zakładka zostaje otwarta).
-  if (konto) return <KsiegowoscKonta key={konto.firma?.id ?? ''} konto={konto} />;
+  if (konto) return <KsiegowoscKonta key={firma ?? ''} konto={konto} otwarty={otwarty} setMiesiac={(miesiac) => setOtwarty({ ...otwarty, miesiac })} />;
   return <EkranKsiegowosciPrzyklad />;
 }
 
 /** Kwoty od biura (Z-036) albo, tylko gdy serwer powie, że firma nie ma biura, własne wyliczenie. */
-function KsiegowoscKonta({ konto }: { konto: KontoFirmy }) {
-  const [miesiac, setMiesiac] = useState<string>();
+function KsiegowoscKonta({ konto, otwarty, setMiesiac }: { konto: KontoFirmy; otwarty: OtwartyMiesiac; setMiesiac: (m: string) => void }) {
+  const { miesiac } = otwarty;
   // P_39 wpisane przy pozycji VAT (pełne złote, same cyfry), jak `?nadwyzka=` strony. Tutaj, żeby przetrwało nieudany odczyt biura.
   const [nadwyzka, setNadwyzka] = useState<string>();
   const { widok, odswiez } = useKwotyBiura(miesiac);
@@ -52,7 +59,7 @@ function KsiegowoscKonta({ konto }: { konto: KontoFirmy }) {
     setNadwyzka(undefined);
     setMiesiac(m);
   };
-  return <EkranKwotBiura widok={widok} odswiez={odswiez} miesiac={miesiac} onMiesiac={zmienMiesiac} />;
+  return <EkranKwotBiura widok={widok} odswiez={odswiez} miesiac={miesiac} onMiesiac={zmienMiesiac} klik={otwarty.klik} />;
 }
 
 /** Podpis stanu pozycji jak `StatusRozliczenia` strony, krótko. */

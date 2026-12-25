@@ -14,29 +14,34 @@ import { CEL_DOTYKU, MARGINES, ODSTEP, SKALA_PIONOWA } from '@/wyglad/odstepy';
 type Props = {
   dzis: string;
   terminy: { termin: string; pozycje: { klucz: string; nazwa: string; kwotaGr: number }[] }[];
-  onPress: () => void;
+  /** Dostaje `klucz` dotkniętej pozycji. */
+  onPress: (klucz: string) => void;
 };
 
 export function KartyTerminow({ dzis, terminy, onPress }: Props) {
   const stylKarty = useStylKarty();
   // Przy dużym tekście kwota obok nazwy wychodziła poza ekran, więc stoi pod nią.
-  const pionowo = useWindowDimensions().fontScale >= SKALA_PIONOWA;
+  const { fontScale, width } = useWindowDimensions();
+  const pionowo = fontScale >= SKALA_PIONOWA;
+  // Długa nazwa („Składki za październik 2026, kwota zmieniona”) zawija się, zamiast wypychać kwotę poza ekran (Z-139).
+  const najszersza = { maxWidth: width - 2 * MARGINES };
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.terminy}>
       {terminy.map(({ termin, pozycje }) => (
-        <View key={termin} style={styles.grupa}>
-          <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={styles.kiedy}>
+        // Sam termin nie wystarcza: wcześniejszy miesiąc (Z-139) może mieć taki sam.
+        <View key={`${termin}-${pozycje[0]?.klucz}`} style={styles.grupa}>
+          <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={[styles.kiedy, najszersza]}>
             {`${dataKrotka(termin)}, ${kiedyTermin(dzis, termin)}`}
           </Tekst>
           <View style={styles.platnosci}>
             {pozycje.map((p) => (
               <Pressable
                 key={p.klucz}
-                onPress={onPress}
+                onPress={() => onPress(p.klucz)}
                 accessibilityRole="button"
                 accessibilityLabel={`${p.nazwa}, ${kwota(p.kwotaGr)}, termin ${dataKrotka(termin)}`}
-                style={[styles.platnosc, pionowo ? styles.platnoscPionowa : null, stylKarty]}>
-                <Tekst styl="callout">{p.nazwa}</Tekst>
+                style={[styles.platnosc, pionowo ? styles.platnoscPionowa : null, najszersza, stylKarty]}>
+                <Tekst styl="callout" style={styles.nazwa}>{p.nazwa}</Tekst>
                 <Tekst styl="callout" waga="semibold" cyfry>
                   {kwota(p.kwotaGr)}
                 </Tekst>
@@ -54,6 +59,7 @@ const styles = StyleSheet.create({
   grupa: { gap: ODSTEP.xs },
   kiedy: { paddingLeft: ODSTEP.xxs },
   platnosci: { flexDirection: 'row', gap: ODSTEP.s },
-  platnosc: { minHeight: CEL_DOTYKU + ODSTEP.xxs, paddingHorizontal: ODSTEP.m - 2, flexDirection: 'row', alignItems: 'center', gap: ODSTEP.s },
+  platnosc: { minHeight: CEL_DOTYKU + ODSTEP.xxs, paddingHorizontal: ODSTEP.m - 2, paddingVertical: ODSTEP.xs, flexDirection: 'row', alignItems: 'center', gap: ODSTEP.s },
+  nazwa: { flexShrink: 1 },
   platnoscPionowa: { flexDirection: 'column', alignItems: 'flex-start', gap: ODSTEP.linia, paddingVertical: ODSTEP.s },
 });
