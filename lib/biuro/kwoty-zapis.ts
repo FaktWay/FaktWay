@@ -180,11 +180,13 @@ async function najnowszaWersja(
   tenantId: string,
   miesiac: string | undefined,
   tylkoWyslane: boolean,
+  przedWersja?: number,
 ): Promise<WynikKwot> {
   try {
     let zapytanie = client.from('biuro_kwoty').select('*').eq('tenant_id', tenantId);
     if (miesiac !== undefined) zapytanie = zapytanie.eq('miesiac', `${miesiac}-01`);
     if (tylkoWyslane) zapytanie = zapytanie.not('wyslano_o', 'is', null);
+    if (przedWersja !== undefined) zapytanie = zapytanie.lt('wersja', przedWersja);
     // Wersja ma najwyżej jeden wiersz na rodzaj, więc pierwsze wiersze to cała najnowsza.
     const { data, error } = await zapytanie
       .order('miesiac', { ascending: false })
@@ -206,6 +208,22 @@ async function najnowszaWersja(
  */
 export function czytajWyslaneKwoty(client: SupabaseClient, tenantId: string, miesiac?: string): Promise<WynikKwot> {
   return najnowszaWersja(client, tenantId, miesiac, true);
+}
+
+/** Kwoty i terminy bez źródła i biura: po tym poznajemy, czy dla klienta coś się zmienia. */
+export const kluczKwot = (kwoty: readonly KwotaDoZatwierdzenia[]): string => kwoty.map((k) => `${k.rodzaj}:${k.kwota_gr}:${k.termin}`).sort().join();
+
+/**
+ * Czy ta wersja poprawia kwoty, które klient już dostał (Z-145): przed nią wysłano inną kwotę albo termin. Sam numer tego
+ * nie mówi: wersja 2 bywa pierwszą wysłaną, a nowe biuro wysyła czasem te same kwoty co poprzednie. `null`: nie wiadomo.
+ */
+export async function czyPoprawka(client: SupabaseClient, kwoty: readonly BiuroKwotaRow[]): Promise<boolean | null> {
+  const [ta] = kwoty;
+  if (!ta) return null;
+  if (ta.wersja === 1) return false;
+  const wczesniej = await najnowszaWersja(client, ta.tenant_id, ta.miesiac.slice(0, 7), true, ta.wersja);
+  if (!wczesniej.ok) return null;
+  return wczesniej.kwoty.length > 0 && kluczKwot(wczesniej.kwoty) !== kluczKwot(kwoty);
 }
 
 /** Jedna kwota firmy, jeśli ta osoba ją widzi (RLS): klient nie dostaje cudzej, niewysłanej ani zastąpionej nowszą. */

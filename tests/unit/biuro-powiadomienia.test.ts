@@ -223,28 +223,34 @@ describe('powiadomienie o pytaniach', () => {
 });
 
 describe('powiadomienie o kwotach', () => {
-  it('jedno na wersję; poprawka dostaje własne', async () => {
-    expect(await powiadomOKwotach(TENANT, '2026-11', 1)).toEqual({ status: 'zapisane', nowe: 1 });
-    expect(await powiadomOKwotach(TENANT, '2026-11', 1)).toEqual({ status: 'zapisane', nowe: 0 });
-    expect(await powiadomOKwotach(TENANT, '2026-11', 2)).toEqual({ status: 'zapisane', nowe: 1 });
-    expect(m.wpisy).toEqual([1, 2].map((wersja) => ({
-      p_tenant_id: TENANT, p_kind: 'biuro_kwoty', p_object_key: `2026-11:${wersja}`, p_title: 'Biuro Wzorcowe: kwoty do zapłaty za listopad',
-      p_body: 'Kwoty i terminy są w aplikacji FaktWay na telefonie.', p_link: null,
-    })));
+  it('jedno na wersję; poprawka dostaje własne, z innym tekstem i bez kwoty (Z-145)', async () => {
+    const wyslij = (wersja: number, poprawka: boolean) => powiadomOKwotach(TENANT, '2026-11', { wersja, poprawka });
+    expect(await wyslij(1, false)).toEqual({ status: 'zapisane', nowe: 1 });
+    expect(await wyslij(1, false)).toEqual({ status: 'zapisane', nowe: 0 });
+    expect(await wyslij(2, true)).toEqual({ status: 'zapisane', nowe: 1 });
+    expect(await wyslij(2, true)).toEqual({ status: 'zapisane', nowe: 0 });
+    const wpis = { p_tenant_id: TENANT, p_kind: 'biuro_kwoty', p_link: null };
+    expect(m.wpisy).toEqual([
+      { ...wpis, p_object_key: '2026-11:1', p_title: 'Biuro Wzorcowe: kwoty do zapłaty za listopad', p_body: 'Kwoty i terminy są w aplikacji FaktWay na telefonie.' },
+      {
+        ...wpis, p_object_key: '2026-11:2', p_title: 'Biuro Wzorcowe: poprawione kwoty za listopad',
+        p_body: 'Kwoty wysłane wcześniej się zmieniły. Aktualne kwoty i terminy są w aplikacji FaktWay na telefonie.',
+      },
+    ]);
   });
 
   it('firma bez biura nie dostaje wpisu, a błąd zapisu wraca jako wynik', async () => {
     m.biuro = null;
-    expect(await powiadomOKwotach(TENANT, '2026-11', 1)).toEqual({ status: 'bez_biura' });
+    expect(await powiadomOKwotach(TENANT, '2026-11', { wersja: 1, poprawka: false })).toEqual({ status: 'bez_biura' });
     Object.assign(m, { biuro: 'Wzorcowe', bladZapisu: true });
-    expect(await powiadomOKwotach(TENANT, '2026-11', 1)).toEqual({ status: 'blad' });
+    expect(await powiadomOKwotach(TENANT, '2026-11', { wersja: 1, poprawka: false })).toEqual({ status: 'blad' });
     expect(m.wpisy).toEqual([]);
   });
 
   it.each([['2026-13', 1], ['2026-11-01', 1], ['2026-11', 0], ['2026-11', 1.5]])(
     'miesiąc %s i wersja %s: błąd bez zapisu',
     async (miesiac, wersja) => {
-      expect(await powiadomOKwotach(TENANT, miesiac, wersja)).toEqual({ status: 'blad' });
+      expect(await powiadomOKwotach(TENANT, miesiac, { wersja, poprawka: false })).toEqual({ status: 'blad' });
       expect(m.proby).toBe(0);
     },
   );
@@ -271,8 +277,9 @@ describe('treść', () => {
 
   it('oba rodzaje bez kwoty i nazwy kontrahenta, z pustym linkiem', async () => {
     await zapytajKlienta(TENANT, [przelew(1), AUTO]);
-    await powiadomOKwotach(TENANT, '2026-11', 1);
-    expect(m.wpisy.map((w) => w.p_kind)).toEqual(['biuro_pytania', 'biuro_kwoty']);
+    await powiadomOKwotach(TENANT, '2026-11', { wersja: 1, poprawka: false });
+    await powiadomOKwotach(TENANT, '2026-11', { wersja: 2, poprawka: true });
+    expect(m.wpisy.map((w) => w.p_kind)).toEqual(['biuro_pytania', 'biuro_kwoty', 'biuro_kwoty']);
     for (const w of m.wpisy) {
       const tekst = `${w.p_title} ${w.p_body}`;
       expect(tekst).not.toMatch(/zł|PLN|\d[ \u00a0]?\d|\d,\d|2300|284/);

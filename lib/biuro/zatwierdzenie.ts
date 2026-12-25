@@ -8,7 +8,7 @@
 
 import { zKwotamiBiura, type SkladkaMiesiaca } from '@/lib/biuro/kwota-biura';
 import { kwotyKlienta, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
-import { RODZAJE_KWOT, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
+import { kluczKwot, RODZAJE_KWOT, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import type { DaneKlienta, DaneStanu, ZatwierdzonyMiesiac } from '@/lib/biuro/miesiac-klienta-dane';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { monthRange } from '@/lib/expenses/month';
@@ -206,6 +206,5 @@ export function powodPonowienia(dane: ZatwierdzonyMiesiac): string | null {
   if (teraz.length < RODZAJE_KWOT.length) return 'Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.';
   // Bez źródła: ta sama kwota wpisana przez biuro po zatwierdzeniu kwoty programu nic klientowi nie zmienia,
   // a `biuro_wyslij_kwoty` też porównuje kwoty, więc wysłanie idzie. Zapisane źródło mówi, skąd była kwota w chwili zatwierdzenia.
-  const klucz = (kwoty: readonly KwotaDoZatwierdzenia[]) => kwoty.map((k) => `${k.rodzaj}:${k.kwota_gr}:${k.termin}`).sort().join();
-  return klucz(zatwierdzone.kwoty) === klucz(teraz) ? null : 'Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.';
+  return kluczKwot(zatwierdzone.kwoty) === kluczKwot(teraz) ? null : 'Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.';
 }

@@ -136,8 +136,8 @@ describe.skipIf(!hasDatabase)('00249: powiadomienia od biura na prawdziwym Postg
     const dzien = todayInWarsaw();
     expect(await zapytajKlienta(FIRMA, [przelew(1), przelew(2)])).toMatchObject([{ status: 'created' }, { status: 'created' }]);
     expect(await zapytajKlienta(FIRMA, [przelew(1), przelew(2)])).toMatchObject([{ status: 'updated' }, { status: 'updated' }]);
-    expect(await powiadomOKwotach(FIRMA, '2026-11', 1)).toEqual({ status: 'zapisane', nowe: 2 });
-    expect(await powiadomOKwotach(FIRMA, '2026-11', 1)).toEqual({ status: 'zapisane', nowe: 0 });
+    expect(await powiadomOKwotach(FIRMA, '2026-11', { wersja: 1, poprawka: false })).toEqual({ status: 'zapisane', nowe: 2 });
+    expect(await powiadomOKwotach(FIRMA, '2026-11', { wersja: 1, poprawka: false })).toEqual({ status: 'zapisane', nowe: 0 });
 
     const wpisy = [
       { tenant_id: FIRMA, kind: 'biuro_pytania', object_key: dzien, title: 'Biuro Wzorcowe: 3 krótkie pytania', link: null },
@@ -159,7 +159,7 @@ describe.skipIf(!hasDatabase)('00249: powiadomienia od biura na prawdziwym Postg
   });
 
   it('firma, w której jest tylko pracownik biura: nikt nie dostaje wpisu, a wysłanie nie zgłasza zaległego powiadomienia', async () => {
-    expect(await powiadomOKwotach(FIRMA_BEZ_KLIENTA, '2026-10', 1)).toEqual({ status: 'zapisane', nowe: 0 });
+    expect(await powiadomOKwotach(FIRMA_BEZ_KLIENTA, '2026-10', { wersja: 1, poprawka: false })).toEqual({ status: 'zapisane', nowe: 0 });
     const bez = () => firmyBezPowiadomieniaOKwotach('2026-10', new Map([[FIRMA, 1], [FIRMA_BEZ_KLIENTA, 1]]));
     expect(await bez()).toEqual(new Set([FIRMA]));
     // Klient dołączył po wysłaniu: jego powiadomienie jest zaległe.
@@ -188,7 +188,7 @@ describe.skipIf(!hasDatabase)('00249: powiadomienia od biura na prawdziwym Postg
 
   it('firma bez biura: karta powstaje, powiadomienia nie ma', async () => {
     expect(await zapytajKlienta(FIRMA_BEZ_BIURA, [przelew(3)])).toMatchObject([{ status: 'created' }]);
-    expect(await powiadomOKwotach(FIRMA_BEZ_BIURA, '2026-11', 1)).toEqual({ status: 'bez_biura' });
+    expect(await powiadomOKwotach(FIRMA_BEZ_BIURA, '2026-11', { wersja: 1, poprawka: false })).toEqual({ status: 'bez_biura' });
     expect(await dzwonek('obcy', FIRMA_BEZ_BIURA)).toEqual([]);
   });
 
