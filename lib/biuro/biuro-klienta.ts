@@ -11,7 +11,7 @@ import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { czyKluczLogoBiura } from '@/lib/storage/logo-biura';
 
-import type { BiuroKlientaRow } from './db-types';
+import type { BiuroKlientaRow, BiuroKlientRow } from './db-types';
 
 export interface BiuroKlienta {
   biuroId: string;
@@ -48,4 +48,17 @@ export async function czytajBiuroKlienta(db: KlientRpc, tenantId: string): Promi
     logoKlucz = null;
   }
   return { biuroId: wiersz.biuro_id, nazwa: wiersz.nazwa, logoKlucz };
+}
+
+/**
+ * Rodzaj firmy u jej biura (`biuro_rodzaj_klienta`, 00273), z tym samym dostępem co
+ * `czytajBiuroKlienta`. Wołaj dla firmy, która ma biuro: brak rodzaju rzuca jak błąd bazy.
+ */
+export async function czytajRodzajKlienta(db: KlientRpc, tenantId: string): Promise<BiuroKlientRow['rodzaj']> {
+  const { data, error } = await db.rpc('biuro_rodzaj_klienta', { p_tenant: tenantId });
+  if (error || (data !== 'dzialalnosc' && data !== 'spolka')) {
+    console.error('[biuro] rodzaj firmy:', error?.message ?? 'odpowiedź poza kształtem z 00273');
+    throw new Error('Nie udało się odczytać rodzaju firmy');
+  }
+  return data;
 }
