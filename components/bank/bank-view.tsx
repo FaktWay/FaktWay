@@ -16,6 +16,7 @@ import {
   confirmBankOperationAction,
   importBankStatementAction,
   proposeBankExpensePaymentsAction,
+  proposeBankQuestionsAction,
   skipBankOperationAction,
   undoBankOperationAction,
 } from '@/app/actions/bank-statement';
@@ -37,6 +38,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { formatPlInt } from '@/lib/format/pl';
+import { PRIVACY_NOTE_QUESTIONS, QUESTIONS_FAILED, podsumowaniePrzelewow, type ProposeBankQuestionsResult } from '@/lib/import/bank/bez-dokumentu';
 import type { MatchKind, MatchResult } from '@/lib/import/bank/dopasowanie';
 import {
   BANK_LOAD_FAILED,
@@ -70,6 +72,7 @@ import { formatPaymentMoney } from '@/lib/invoices/invoice-payments';
 import { cn } from '@/lib/utils';
 
 import { BankExpenseSection } from './bank-expense-section';
+import { BankQuestionSection, type PytaniaZPliku } from './bank-question-section';
 import { BankTaxSection } from './bank-tax-section';
 
 /**
@@ -110,6 +113,8 @@ interface BankViewProps {
   expenses?: ZaplatyKosztowEkranu | null;
   /** Zapłaty kosztów potwierdza owner, admin albo member (jak „Oznacz jako zapłacone”). */
   canWriteExpenses?: boolean;
+  /** Firma z biurem i pytaniami w aplikacji (Z-135): po wczytaniu pliku także „Przelewy bez dokumentu”. */
+  bankQuestions?: boolean;
 }
 
 async function safely<T extends { success: boolean }>(run: () => Promise<T>, fallback: string): Promise<T | { success: false; error: string }> {
@@ -120,11 +125,12 @@ async function safely<T extends { success: boolean }>(run: () => Promise<T>, fal
   }
 }
 
-export function BankView({ data, invoices, proposals, canWrite, tax = null, canWriteTax = false, expenses, canWriteExpenses = false }: BankViewProps) {
+export function BankView({ data, invoices, proposals, canWrite, tax = null, canWriteTax = false, expenses, canWriteExpenses = false, bankQuestions = false }: BankViewProps) {
   const byId = useMemo(() => new Map((invoices ?? []).map((invoice) => [invoice.id, invoice])), [invoices]);
   const withProposal = data ? data.pending.filter((op) => isConfirmable(proposals[op.id])).length : 0;
   // Przelewy do dostawców z wgranych plików: tylko w przeglądarce, do decyzji klienta (00196).
   const [expenseProposals, setExpenseProposals] = useState<PropozycjeKosztow | null>(null);
+  const [questions, setQuestions] = useState<(PytaniaZPliku & { nr: number }) | null>(null);
 
   return (
     <div className="flex flex-col gap-6">
@@ -154,7 +160,10 @@ export function BankView({ data, invoices, proposals, canWrite, tax = null, canW
       )}
 
       {canWrite ? (
-        <ImportCard onExpenseProposals={(wynik) => setExpenseProposals((prev) => scalPropozycje(prev, wynik))} />
+        <ImportCard
+          onExpenseProposals={(wynik) => setExpenseProposals((prev) => scalPropozycje(prev, wynik))}
+          onQuestions={bankQuestions ? (pytania) => setQuestions((prev) => (pytania ? { ...pytania, nr: (prev?.nr ?? 0) + 1 } : null)) : null}
+        />
       ) : (
         <Alert>
           <AlertDescription>{READ_ONLY}</AlertDescription>
@@ -219,7 +228,12 @@ export function BankView({ data, invoices, proposals, canWrite, tax = null, canW
         />
       ) : null}
 
-      <p className="text-muted-foreground text-xs">{tax ? PRIVACY_NOTE_TAX : PRIVACY_NOTE}</p>
+      {questions ? <BankQuestionSection key={questions.nr} wynik={questions.wynik} plik={questions.plik} /> : null}
+
+      <p className="text-muted-foreground text-xs">
+        {tax ? PRIVACY_NOTE_TAX : PRIVACY_NOTE}
+        {bankQuestions ? ` ${PRIVACY_NOTE_QUESTIONS}` : ''}
+      </p>
     </div>
   );
 }
@@ -228,7 +242,14 @@ function isConfirmable(proposal: MatchResult | undefined): proposal is Extract<M
   return proposal !== undefined && 'invoiceId' in proposal && proposal.amount !== 'over';
 }
 
-function ImportCard({ onExpenseProposals }: { onExpenseProposals: (wynik: ProposeBankExpensesResult) => void }) {
+function ImportCard({
+  onExpenseProposals,
+  onQuestions,
+}: {
+  onExpenseProposals: (wynik: ProposeBankExpensesResult) => void;
+  /** Przelewy bez dokumentu z tego pliku; `null` w argumencie: plik nie ma takich wypływów. Bez biura nie pytamy serwera. */
+  onQuestions: ((pytania: PytaniaZPliku | null) => void) | null;
+}) {
   const router = useRouter();
   const inputId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -262,7 +283,14 @@ function ImportCard({ onExpenseProposals }: { onExpenseProposals: (wynik: Propos
         onExpenseProposals(wynik);
         koszty = wynik.success ? podsumowanieKosztow(wynik.przelewy.length, wynik.znane) : null;
       }
-      setMessage({ ok: true, text: koszty ? `${importSummaryText(result)} ${koszty}` : importSummaryText(result) });
+      let pytania: string | null = null;
+      if (onQuestions) {
+        const wynik: ProposeBankQuestionsResult | null =
+          result.debitsSkipped > 0 ? await safely(() => proposeBankQuestionsAction(form), QUESTIONS_FAILED) : null;
+        onQuestions(wynik ? { wynik, plik: file } : null);
+        pytania = wynik?.success && wynik.czesc ? podsumowaniePrzelewow(wynik.czesc.przelewy.length) : null;
+      }
+      setMessage({ ok: true, text: [importSummaryText(result), koszty, pytania].filter(Boolean).join(' ') });
       if (input.current) input.current.value = '';
       router.refresh();
     });

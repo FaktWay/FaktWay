@@ -10,12 +10,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * serwerowe, router, toast, okna bez portalu.
  */
 
-const actions = vi.hoisted(() => ({ importFile: vi.fn(), confirm: vi.fn(), skip: vi.fn(), undo: vi.fn() }));
+const actions = vi.hoisted(() => ({ importFile: vi.fn(), confirm: vi.fn(), skip: vi.fn(), undo: vi.fn(), proposeExpenses: vi.fn(), questions: vi.fn(), pass: vi.fn() }));
 vi.mock('@/app/actions/bank-statement', () => ({
   importBankStatementAction: actions.importFile,
   confirmBankOperationAction: actions.confirm,
   skipBankOperationAction: actions.skip,
   undoBankOperationAction: actions.undo,
+  proposeBankExpensePaymentsAction: actions.proposeExpenses,
+  proposeBankQuestionsAction: actions.questions,
+  passBankTransfersToOfficeAction: actions.pass,
 }));
 const router = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
@@ -51,6 +54,7 @@ const { BankView } = await import('@/components/bank/bank-view');
 import type { BankOperationsData } from '@/lib/import/bank/ekran';
 import type { BankInvoiceOption } from '@/lib/import/bank/kandydaci';
 import type { MatchResult } from '@/lib/import/bank/dopasowanie';
+import type { CzescPrzelewow, Pominiete } from '@/lib/import/bank/bez-dokumentu';
 
 const OP = '66666666-6666-4666-8666-666666666666';
 const OP_OVER = '77777777-7777-4777-8777-777777777777';
@@ -160,5 +164,92 @@ describe('ekran Bank', () => {
     expect(buttons('Potwierdź')).toHaveLength(0);
     expect(buttons('Wybierz fakturę ręcznie')).toHaveLength(0);
     expect(buttons('Pomiń')).toHaveLength(2);
+  });
+});
+
+describe('„Przelewy bez dokumentu” po wczytaniu pliku (Z-135)', () => {
+  const puste: BankOperationsData = { ...data, pending: [], pendingTotal: 0 };
+  const bezPominietych: Pominiete = { waluta: 0, bez_rachunku: 0, podatki: 0, wlasny: 0, miesiac: 0, wczesniej: 0, dokument: 0, prywatny: 0 };
+  const klucz = (n: number) => `v1:${String(n).padStart(64, '0')}`;
+  const czesc = (ile: number, o: Partial<CzescPrzelewow> = {}): CzescPrzelewow => ({
+    przelewy: Array.from({ length: ile }, (_, i) => ({ key: klucz(i), data: '2026-11-12', kwotaGr: 230_000 - i * 1000, odbiorca: `Odbiorca ${i + 1}` })),
+    pominiete: bezPominietych, wolne: 5, limit: 5, wyciszone: false, ...o,
+  });
+  const plik = new File(['<Document/>'], 'wyciag.xml');
+
+  async function wczytaj(wynik: unknown, bankQuestions = true) {
+    actions.importFile.mockResolvedValue({ success: true, format: 'camt053', inserted: 0, duplicates: 0, debitsSkipped: 3, otherCurrencySkipped: 0 });
+    actions.proposeExpenses.mockResolvedValue({ success: true, fileFormat: 'camt053', przelewy: [], koszty: [], znane: 0 });
+    actions.questions.mockResolvedValue(wynik);
+    await renderuj(<BankView data={puste} invoices={[]} proposals={{}} canWrite canWriteExpenses bankQuestions={bankQuestions} />);
+    Object.defineProperty(container.querySelector('input[type="file"]')!, 'files', { value: [plik], configurable: true });
+    await klik(buttons('Wgraj wyciąg')[0]);
+  }
+
+  it('„Przekaż biuru” wysyła ten sam plik i klucze wierszy bez „Nie przekazuj”, bez kwot i nazw', async () => {
+    actions.pass.mockResolvedValue({ success: true, message: 'Przelewy przekazane biuru: 2.' });
+    await wczytaj({ success: true, czesc: czesc(3, { pominiete: { ...bezPominietych, podatki: 2 } }) });
+    expect(tekst()).toContain('których nie ma na liście: 2 (do ZUS albo na mikrorachunek podatkowy: 2)');
+    expect(tekst()).toContain('Biuro zobaczy kwotę, dzień i nazwę odbiorcy');
+    expect(tekst()).toContain('przyjdzie w aplikacji FaktWay na telefonie');
+    expect(tekst()).toContain('Przelew bez dokumentu zapisujemy tylko po kliknięciu „Przekaż biuru”');
+    expect(tekst()).toContain('Przelewy bez dokumentu (3) są niżej');
+    expect(buttons('Przekaż biuru (3)')).toHaveLength(1);
+
+    await klik(buttons('Nie przekazuj')[1]);
+    expect(actions.pass).not.toHaveBeenCalled();
+    await klik(buttons('Przekaż biuru (2)')[0]);
+    const form = actions.pass.mock.calls[0]![0] as FormData;
+    expect(form.get('file')).toBe(plik);
+    expect(form.get('tenantId')).toBe('firma-karty');
+    expect(JSON.parse(String(form.get('klucze')))).toEqual([klucz(0), klucz(2)]);
+    expect([...form.keys()].sort()).toEqual(['file', 'klucze', 'tenantId']);
+    expect(tekst()).toContain('Przelewy przekazane biuru: 2.');
+    expect(tekst()).not.toContain('Odbiorca 1');
+  });
+
+  it('„Przywróć” cofa „Nie przekazuj”, a gdy nic nie zostało, przycisk jest nieczynny', async () => {
+    await wczytaj({ success: true, czesc: czesc(1) });
+    await klik(buttons('Nie przekazuj')[0]);
+    expect(buttons('Przekaż biuru (0)')[0]!.disabled).toBe(true);
+    await klik(buttons('Przywróć')[0]);
+    expect(buttons('Przekaż biuru (1)')[0]!.disabled).toBe(false);
+  });
+
+  it('więcej przelewów niż wolnych miejsc: ile idzie teraz i ile zostaje', async () => {
+    await wczytaj({ success: true, czesc: czesc(12, { wolne: 4 }) });
+    expect(tekst()).toContain('teraz przekażesz przelewy o największych kwotach (4). Zostanie: 8.');
+    expect(buttons('Przekaż biuru (4)')).toHaveLength(1);
+  });
+
+  it.each([
+    ['brak wolnych miejsc', { wolne: 0 }, 'ile może naraz (5)'],
+    ['pytania odłożone przez „Nie teraz”', { wyciszone: true }, 'nowych na razie nie zadajemy'],
+  ])('%s: lista z wyjaśnieniem, bez przycisku', async (_opis, stan, zdanie) => {
+    await wczytaj({ success: true, czesc: czesc(2, stan) });
+    expect(tekst()).toContain(zdanie);
+    expect(tekst()).not.toContain('Przekaż biuru (');
+  });
+
+  it('błąd listy to komunikat, a błąd przekazania zostawia listę do ponowienia', async () => {
+    await wczytaj({ success: false, error: 'Nie udało się przygotować listy.' });
+    expect(tekst()).toContain('Nie udało się przygotować listy.');
+    expect(tekst()).not.toContain('Przekaż biuru (');
+
+    actions.pass.mockRejectedValue(new Error('sieć'));
+    await wczytaj({ success: true, czesc: czesc(1) });
+    await klik(buttons('Przekaż biuru (1)')[0]);
+    expect(tekst()).toContain('Nie udało się przekazać wszystkich przelewów');
+    expect(buttons('Przekaż biuru (1)')).toHaveLength(1);
+  });
+
+  it('bez biura ekran jest jak dziś: nie pyta serwera i nie ma dopisku; `czesc: null` też nic nie rysuje', async () => {
+    await wczytaj({ success: true, czesc: czesc(1) }, false);
+    expect(actions.questions).not.toHaveBeenCalled();
+    expect(tekst()).not.toContain('bez dokumentu');
+    await wczytaj({ success: true, czesc: null });
+    expect(actions.questions).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('ul[aria-label="Przelewy bez dokumentu"]')).toBeNull();
+    expect(tekst()).not.toContain('Przelewy bez dokumentu');
   });
 });

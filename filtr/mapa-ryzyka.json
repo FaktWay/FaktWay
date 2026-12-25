@@ -1248,6 +1248,7 @@
         "supabase/migrations/00277_biuro_drugi_krok.sql",
         "supabase/migrations/00281_widoki_zbiorcze_uprawnienia.sql",
         "supabase/migrations/00287_biuro_dokumenty_zatwierdzenia.sql",
+        "supabase/migrations/00288_biuro_wczesniejsza_kwota.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
         "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
         "lib/api/mobile/pytania-odpowiedz.ts",
