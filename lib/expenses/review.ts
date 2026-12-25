@@ -21,7 +21,7 @@ import {
   withPlnConfirmation,
   type PlnConfirmationCategoryBefore,
 } from '@/lib/expenses/ocr-currency-review';
-import { zapisujeSerwer, zwolnienieBezDecyzji } from '@/lib/expenses/srodek-trwaly-dane';
+import { odmowaZmianyKosztu } from '@/lib/expenses/srodek-trwaly-dane';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { Constants, type Database, type Json } from '@/types/database';
@@ -306,13 +306,6 @@ async function closeReviewCard(tenantId: string, expenseId: string): Promise<voi
   }
 }
 
-/** Pola, których przy koszcie powyżej 10 000 zł nie zapisze sesja użytkownika (`guard_fixed_asset_expense`, 00289). */
-function withoutGuarded(patch: Database['public']['Tables']['expenses']['Update']): Database['public']['Tables']['expenses']['Update'] {
-  const rest = { ...patch };
-  for (const field of ['category_label', 'kpir_column', 'categorization_method', 'categorization_confidence', 'net_amount', 'vat_amount', 'gross_amount', 'vat_deductible_amount', 'issue_date', 'ocr_extracted_data'] as const) delete rest[field];
-  return rest;
-}
-
 const refuse = (reason: ExpenseReviewRefusal, error: string): ExpenseReviewResult => ({ success: false, error, reason });
 
 const MISSING = 'Wydatek nie istnieje';
@@ -353,7 +346,6 @@ export async function reviewExpense(
   // jest waluta powiązanej faktury, a nie opcjonalny JSON przy wydatku.
   let excludedWithoutCurrencyReview = false;
   let missingKsefFxRate = false;
-  let foreignKsef = false;
   if (existing.source === 'ksef_inbox') {
     const { data: invoice, error: invoiceError } = existing.ksef_invoice_id
       ? await supabase
@@ -372,7 +364,6 @@ export async function reviewExpense(
       }
       excludedWithoutCurrencyReview = true;
     } else if (currency !== 'PLN') {
-      foreignKsef = true;
       missingKsefFxRate = !hasKsefCurrencyRate(
         existing.ocr_extracted_data,
         currency,
@@ -508,17 +499,10 @@ export async function reviewExpense(
       );
   }
 
-  // Z-106: kategoria nie może zastąpić decyzji o zakupie powyżej 10 000 zł. Liczy się koszt po zapisie, a kwot, które dalej
-  // są w walucie obcej, z progiem nie porównujemy: taki koszt nie wchodzi do KPiR, a sprawdzi go potwierdzenie złotych.
-  const saved = { ...existing, ...patch, id: expenseId };
-  const inPlnAfter = !missingKsefFxRate && !excludedWithoutCurrencyReview && (awaitingPlnCurrency === null || plnConfirmed);
-  const inPlnBefore = awaitingPlnCurrency === null && !(foreignKsef && !existing.is_deductible);
-  const costChanged = categoryChanged || !inPlnBefore
-    || (['net_amount', 'vat_amount', 'gross_amount', 'issue_date'] as const).some((field) => saved[field] !== existing[field]);
-  if (costChanged && inPlnAfter) {
-    const refusal = await zwolnienieBezDecyzji(supabase, tenantId, { ...existing, id: expenseId, wZlotych: inPlnBefore }, saved);
-    if (refusal) return refuse('refused', refusal);
-  }
+  // Z-106: kategoria nie może zastąpić decyzji o zakupie powyżej 10 000 zł.
+  const beforeSave = { ...existing, id: expenseId };
+  const refusal = await odmowaZmianyKosztu(supabase, tenantId, beforeSave, { ...beforeSave, ...patch });
+  if (refusal) return refuse('refused', refusal);
 
   if (isKsefExpense) {
     // The only privileged write path for a KSeF expense. The service-role-only
@@ -538,19 +522,13 @@ export async function reviewExpense(
       return refuse('conflict', 'Wydatek zmienił się w międzyczasie. Odśwież stronę.');
     }
   } else {
-    // Koszt powyżej 10 000 zł: kategorii i kwot nie zapisze sesja (00289). Najpierw sesja zapisuje resztę, więc RLS i strażnicy
-    // połączonych kosztów działają jak dotąd, a potem serwer dopisuje sprawdzone pola. Gdy drugi zapis padnie, koszt zostaje „do opisania”.
-    const byServer = zapisujeSerwer(saved);
-    const { data: written, error: writeError } = await supabase
+    const { data: updated, error } = await supabase
       .from('expenses')
-      .update(byServer ? { ...withoutGuarded(patch), is_reviewed: false } : patch)
+      .update(patch)
       .eq('id', expenseId)
       .eq('tenant_id', tenantId)
       .select('id')
       .maybeSingle();
-    const { data: updated, error } = !byServer || writeError || !written
-      ? { data: written, error: writeError }
-      : await createAdminClient().from('expenses').update(patch).eq('id', expenseId).eq('tenant_id', tenantId).select('id').maybeSingle();
 
     // Strona pokazuje treść błędu bazy jak dotąd; telefon dostaje z `reason` własne zdanie.
     if (error) return refuse('write_failed', error.message);

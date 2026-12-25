@@ -8,9 +8,10 @@
 --    usunięciu kosztu wpisuje do dziennika usunięcie takiego samochodu. Serwer za 12 000 zł z decyzją „zwykły
 --    koszt” dostałby więc nieprawdziwy wpis. Teraz dostaje własny: dokument, data, decyzja i kwota. Reszta funkcji
 --    jest słowo w słowo z 00282 (pilnuje tego koszt-srodek-trwaly-kategoria.test.ts).
--- 2. Zmiana. Kategoria może zwolnić koszt z pytania, więc zapisana wprost przez PostgREST ominęłaby biuro. Prawo
---    sprawdza program (lib/expenses/review.ts), bo próg zależy od formy opodatkowania, VAT i pozycji.
--- Poprzednie wydanie działa: do wdrożenia przy takim koszcie pokazuje zdanie niżej, a próg to koszty z 2027 r.
+-- 2. Zmiana. Kategoria wybrana przez człowieka zwalnia koszt z pytania, więc w firmie na skali albo podatku liniowym
+--    kategorię i kwoty kosztu powyżej 10 000 zł z 2027 r. zmienia tylko osoba, która o nim decyduje (00268). Reguła jest
+--    celowo szersza niż w programie: który koszt naprawdę czeka, zależy też od VAT, pozycji i kategorii.
+-- Poprzednie wydanie działa: osoba z prawem do decyzji zapisuje jak dotąd, a pozostałym strona pokazuje zdanie z wyzwalacza.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE OR REPLACE FUNCTION public.pojazd_z_ue_przed_usunieciem_kosztu()
@@ -72,24 +73,46 @@ $$;
 
 -- ─── Zmiana kosztu powyżej 10 000 zł ────────────────────────────
 
--- Jak przy płatnościach (00177): sesja użytkownika nie zapisze tych pól sama, robi to program kluczem serwera.
--- INSERT kosztów sesja nie ma od 00123, a koszt z KSeF zapisuje tylko review_ksef_expense (00127).
+-- Koszt z KSeF zapisuje tylko review_ksef_expense kluczem serwera, więc tę samą regułę sprawdza przed nim program
+-- (`odmowaZmianyKosztu` w lib/expenses/srodek-trwaly-dane.ts). Nowego kosztu sesja nie doda od 00127.
 CREATE OR REPLACE FUNCTION public.guard_fixed_asset_expense()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY INVOKER
 SET search_path = ''
 AS $$
+DECLARE
+  v_prawo RECORD;
 BEGIN
-  IF current_user IN ('authenticated', 'anon')
-     AND NEW.gross_amount > 10000 AND NEW.issue_date >= DATE '2027-01-01'
-     AND ROW(NEW.category_label, NEW.kpir_column, NEW.categorization_method, NEW.net_amount, NEW.vat_amount, NEW.gross_amount,
-             NEW.vat_deductible_amount, NEW.document_type, NEW.issue_date, NEW.ocr_extracted_data)
-         IS DISTINCT FROM
-         ROW(OLD.category_label, OLD.kpir_column, OLD.categorization_method, OLD.net_amount, OLD.vat_amount, OLD.gross_amount,
-             OLD.vat_deductible_amount, OLD.document_type, OLD.issue_date, OLD.ocr_extracted_data) THEN
-    RAISE EXCEPTION 'Kategorię i kwoty kosztu powyżej 10 000 zł zapisuje program, gdy sprawdzi, kto decyduje o środku trwałym. Odśwież stronę i zapisz koszt jeszcze raz.'
-      USING ERRCODE = '42501';
+  IF current_user NOT IN ('authenticated', 'anon') THEN RETURN NEW; END IF;
+
+  -- Kategoria od automatu nikogo nie zwalnia, a koszt poza KPiR w nim nie jest: sprawdzi go włączenie do KPiR.
+  -- Do progu większa z kwot, bo netto, VAT i brutto da się wpisać niezgodnie.
+  IF NEW.is_deductible IS NOT TRUE OR NEW.categorization_method IS DISTINCT FROM 'manual'
+     OR NEW.issue_date < DATE '2027-01-01'
+     OR GREATEST(NEW.gross_amount, NEW.net_amount + COALESCE(NEW.vat_amount, 0)) <= 10000
+     OR ROW(NEW.category_label, NEW.kpir_column, NEW.categorization_method, NEW.is_deductible, NEW.net_amount, NEW.vat_amount, NEW.gross_amount,
+            NEW.vat_deductible_amount, NEW.document_type, NEW.issue_date, NEW.ocr_extracted_data)
+        IS NOT DISTINCT FROM
+        ROW(OLD.category_label, OLD.kpir_column, OLD.categorization_method, OLD.is_deductible, OLD.net_amount, OLD.vat_amount, OLD.gross_amount,
+            OLD.vat_deductible_amount, OLD.document_type, OLD.issue_date, OLD.ocr_extracted_data) THEN
+    RETURN NEW;
+  END IF;
+
+  -- Próg dotyczy tylko firm z włączonym modułem księgowości, na skali albo podatku liniowym w dniu kosztu.
+  IF NOT EXISTS (SELECT 1 FROM public.tenant_feature_flags AS f WHERE f.tenant_id = NEW.tenant_id AND f.ksiegowosc_enabled)
+     OR COALESCE((SELECT p.forma FROM public.tax_profiles AS p
+                   WHERE p.tenant_id = NEW.tenant_id AND p.valid_from <= NEW.issue_date
+                   ORDER BY p.valid_from DESC LIMIT 1), '') NOT IN ('skala', 'liniowy') THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT s.* INTO v_prawo FROM public.srodek_trwaly_prawo(NEW.id) AS s;
+  IF v_prawo.moze IS NOT TRUE THEN
+    RAISE EXCEPTION '%', 'Kategorię i kwoty kosztu powyżej 10 000 zł zmienia '
+      || CASE WHEN v_prawo.ma_biuro IS FALSE THEN 'właściciel albo administrator firmy' ELSE 'biuro rachunkowe' END
+      || ', bo od nich zależy, czy to środek trwały.'
+      USING ERRCODE = '42501', HINT = 'koszt_powyzej_progu';
   END IF;
   RETURN NEW;
 END;

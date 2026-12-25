@@ -5,11 +5,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
 
 /**
- * Z-106, kryterium 5: o zakupie powyżej 10 000 zł decyduje biuro, a bez biura właściciel albo administrator. Zmiana
- * kategorii na taką, która nie czeka, dałaby ten sam skutek co „zwykły koszt”, więc przy czekającym koszcie wymaga tego
- * samego prawa. Prawdziwa droga strony i telefonu: `reviewExpense`; prawo liczy baza (`srodek_trwaly_prawo`, 00268).
+ * Z-106, kryterium 5: o zakupie powyżej 10 000 zł decyduje biuro, a bez biura właściciel albo administrator. Kategoria
+ * wybrana ręcznie dałaby ten sam skutek co „zwykły koszt”, więc wymaga tego samego prawa. Prawdziwa droga strony i telefonu:
+ * `reviewExpense`. Zapis wprost do tabeli zatrzymuje baza: tests/rls-srodek-trwaly.test.ts.
  */
-const m = vi.hoisted(() => ({ prawo: {} as { ma_biuro: boolean; moze: boolean } | null, zapis: vi.fn(), serwer: vi.fn(), regula: vi.fn() }));
+const m = vi.hoisted(() => ({ prawo: {} as { ma_biuro: boolean; moze: boolean } | null, zapis: vi.fn(), regula: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/expenses/srodek-trwaly', async (orig) => ({ ...(await orig<object>()), SRODKI_TRWALE_WLACZONE: true }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: true }) }));
@@ -17,13 +17,7 @@ vi.mock('@/lib/categorization', async (orig) => ({ ...(await orig<object>()), le
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     rpc: async (_n: string, a: { p_expense_id: string; p_patch: Row }) => { m.zapis(a.p_patch); return { data: a.p_expense_id, error: null }; },
-    from: (t: string) => ({
-      update: (patch: Row) => {
-        if (t === 'expenses') m.serwer(patch);
-        const q = { eq: () => q, in: async () => ({ error: null }), select: () => q, maybeSingle: async () => ({ data: { id: 'k1' }, error: null }) };
-        return q;
-      },
-    }),
+    from: () => ({ update: () => { const q = { eq: () => q, in: async () => ({ error: null }) }; return q; } }),
   }),
 }));
 
@@ -74,16 +68,13 @@ beforeEach(() => {
   };
 });
 
-it('klient firmy z biurem i pracownik firmy bez biura nie zwolnią czekającego kosztu zmianą kategorii', async () => {
+const odmowa = (kto: string) => ({ success: false, reason: 'refused', error: `Kategorię i kwoty kosztu powyżej 10 000 zł zmienia ${kto}, bo od nich zależy, czy to środek trwały.` });
+
+it('klient firmy z biurem i pracownik firmy bez biura nie zmienią kategorii kosztu powyżej progu', async () => {
   for (const [prawo, kto] of [[KLIENT, 'biuro rachunkowe'], [PRACOWNIK, 'właściciel albo administrator firmy']] as const) {
     m.prawo = prawo!;
-    for (const zmiany of [USLUGI, { kpir_column: 'col_10', category_label: 'Zakup towarów' }, { ...USLUGI, is_deductible: false }]) {
-      expect(await opisz(zmiany)).toEqual({ success: false, reason: 'refused', error: `Ten koszt powyżej 10 000 zł czeka na decyzję, czy to środek trwały. Do tego czasu jego kategorię zmienia ${kto}.` });
-    }
+    for (const zmiany of [USLUGI, { kpir_column: 'col_10', category_label: 'Zakup towarów' }]) expect(await opisz(zmiany)).toEqual(odmowa(kto));
   }
-  // Wyłączony z KPiR sam w sobie nie otwiera drogi: po włączeniu miałby już zwalniającą kategorię.
-  tabele.expenses![0]!.is_deductible = false;
-  expect(await opisz(USLUGI)).toMatchObject({ success: false, reason: 'refused' });
   expect([m.zapis.mock.calls, m.regula.mock.calls]).toEqual([[], []]);
 });
 
@@ -95,62 +86,48 @@ it('kto decyduje, zmienia kategorię jak dotąd', async () => {
   expect(m.zapis).toHaveBeenCalledTimes(2);
 });
 
-it.each<[string, Row, Row]>([
-  ['„Zgadza się” bez zmiany kategorii', {}, { category_label: 'Energia', kpir_column: 'col_13' }],
-  ['kategoria, która dalej czeka', {}, { category_label: 'Pozostałe wydatki' }],
-  ['koszt do 10 000 zł', { net_amount: 10_000, vat_amount: 2_300, gross_amount: 12_300, vat_deductible_amount: 2_300 }, USLUGI],
-  ['koszt z 2026 r.', { issue_date: '2026-12-31' }, USLUGI],
-])('klient zapisuje jak dotąd: %s', async (_opis, pola, zmiany) => {
-  Object.assign(tabele.expenses![0]!, pola);
-  expect(await opisz(zmiany)).toEqual({ success: true });
-});
-
+const RECZNA = { ...USLUGI, categorization_method: 'manual' };
 /** Paragon: VAT z niego nie odlicza się, więc do KPiR idzie 12 300 zł, a nie 10 000 zł. */
 const PARAGON = { source: 'ocr_photo', ksef_invoice_id: null, document_type: 'receipt', net_amount: 10_000, vat_amount: 2_300, gross_amount: 12_300, vat_deductible_amount: 2_300 };
 const kwota = (netto: number) => ({ net_amount: netto, vat_amount: 0, gross_amount: netto });
 const W_WALUCIE = { ...PARAGON, document_type: 'invoice', is_deductible: false, ocr_extracted_data: { currency: 'AED' } };
+const zlote = (netto: number) => ({ ...kwota(netto), confirmPlnAmounts: true, is_deductible: true });
 
-it.each<[string, Row, Row, boolean]>([
-  ['paragon, od którego VAT się nie odlicza', PARAGON, USLUGI, false],
-  ['kwota poprawiona w tym samym zapisie na niższą', {}, { ...USLUGI, ...kwota(1_476) }, true],
-  ['kwota poprawiona w tym samym zapisie na wyższą', { ...PARAGON, ...kwota(1_476) }, { ...USLUGI, ...kwota(14_760) }, false],
-  ['30 000 w walucie bez kursu, a w złotych 1 100', { ...W_WALUCIE, ...kwota(30_000) }, { ...USLUGI, ...kwota(1_100), confirmPlnAmounts: true, is_deductible: true }, true],
-  ['3 000 w walucie bez kursu, a w złotych 13 000', { ...W_WALUCIE, ...kwota(3_000) }, { ...USLUGI, ...kwota(13_000), confirmPlnAmounts: true, is_deductible: true }, false],
-  ['30 000 w walucie, dalej bez złotych i poza KPiR', { ...W_WALUCIE, ...kwota(30_000) }, { ...USLUGI, is_deductible: false }, true],
-])('liczy się kwota po zapisie: %s', async (_opis, pola, zmiany, zapisane) => {
+it.each<[string, Row, Row]>([
+  ['paragon, od którego VAT się nie odlicza', PARAGON, USLUGI],
+  ['kategoria od automatu, której KPiR nie bierze', { category_label: 'Reprezentacja' }, USLUGI],
+  ['brutto wpisane niezgodnie z netto', { gross_amount: 9_999 }, USLUGI],
+  ['kwota podniesiona ponad próg', { ...RECZNA, ...kwota(9_000) }, kwota(12_000)],
+  ['kwota zmieniona po decyzji', RECZNA, { net_amount: 50_000, gross_amount: 61_500 }],
+  ['włączenie do KPiR po zmianie kategorii poza KPiR', { ...RECZNA, is_deductible: false }, { is_deductible: true }],
+  ['złote powyżej progu potwierdzone razem z kategorią', { ...W_WALUCIE, ...kwota(3_000) }, { ...USLUGI, ...zlote(13_000) }],
+  ['złote powyżej progu potwierdzone po zmianie kategorii', { ...W_WALUCIE, ...kwota(3_000), ...RECZNA }, zlote(13_000)],
+])('klient firmy z biurem dostaje odmowę: %s', async (_opis, pola, zmiany) => {
   Object.assign(tabele.expenses![0]!, pola);
-  expect((await opisz(zmiany)).success).toBe(zapisane);
+  expect(await opisz(zmiany)).toEqual(odmowa('biuro rachunkowe'));
 });
 
-it('dwa kroki dają to samo co jeden: potwierdzenie złotych i kwota ponad próg nie zwalniają kosztu z kategorią od klienta', async () => {
-  const odKlienta = { ...USLUGI, categorization_method: 'manual' };
-  Object.assign(tabele.expenses![0]!, W_WALUCIE, kwota(30_000));
-  expect(await opisz({ ...USLUGI, is_deductible: false })).toEqual({ success: true });
-  Object.assign(tabele.expenses![0]!, odKlienta);
-  const zlote = { ...USLUGI, ...kwota(35_000), confirmPlnAmounts: true, is_deductible: true };
-  expect(await opisz(zlote)).toMatchObject({ success: false, reason: 'refused' });
-  m.prawo = BIURO!;
-  expect(await opisz(zlote)).toEqual({ success: true });
-
-  m.prawo = KLIENT!;
-  Object.assign(tabele.expenses![0]!, PARAGON, odKlienta, kwota(9_000), { ocr_extracted_data: null, is_deductible: true });
-  expect(await opisz(kwota(12_000))).toMatchObject({ success: false, reason: 'refused' });
-  // Koszt od początku powyżej progu, wpisany przez klienta jako usługa: poprawka kwoty działa jak dotąd (kryterium 3).
-  Object.assign(tabele.expenses![0]!, { ...kwota(12_000), source: 'manual' });
-  expect(await opisz(kwota(13_000))).toEqual({ success: true });
+it.each<[string, Row, Row]>([
+  ['„Zgadza się” bez zmiany kategorii', {}, { category_label: 'Energia', kpir_column: 'col_13' }],
+  ['„Zgadza się” i notatka przy własnej kategorii', RECZNA, { ...USLUGI, net_amount: 12_000, vat_amount: 2_760, gross_amount: 14_760, notes: 'x' }],
+  ['koszt do 10 000 zł brutto', kwota(10_000), USLUGI],
+  ['koszt z 2026 r.', { issue_date: '2026-12-31' }, USLUGI],
+  ['kwota poprawiona w tym samym zapisie na niższą', {}, { ...USLUGI, ...kwota(1_476) }],
+  ['30 000 w walucie bez kursu, a w złotych 1 100', { ...W_WALUCIE, ...kwota(30_000) }, { ...USLUGI, ...zlote(1_100) }],
+  ['30 000 w walucie, dalej bez złotych i poza KPiR', { ...W_WALUCIE, ...kwota(30_000) }, { ...USLUGI, is_deductible: false }],
+])('klient firmy z biurem zapisuje jak dotąd: %s', async (_opis, pola, zmiany) => {
+  Object.assign(tabele.expenses![0]!, pola);
+  expect(await opisz(zmiany)).toEqual({ success: true });
 });
 
-it('koszt ze zdjęcia powyżej progu: sesja zapisuje resztę, a kategorię i kwoty serwer; poniżej progu wszystko sesja', async () => {
-  m.prawo = BIURO!;
-  Object.assign(tabele.expenses![0]!, PARAGON);
-  expect(await opisz({ ...USLUGI, notes: 'x' })).toEqual({ success: true });
-  expect(m.serwer.mock.calls).toEqual([[expect.objectContaining({ ...USLUGI, categorization_method: 'manual', is_reviewed: true })]]);
-  // W tabeli z sesji (baza w pamięci) kategoria się nie zmieniła, a koszt do drugiego zapisu jest „do opisania”.
-  expect(tabele.expenses![0]).toMatchObject({ notes: 'x', category_label: 'Energia', is_reviewed: false });
-  Object.assign(tabele.expenses![0]!, kwota(500));
+it('ryczałt i firma bez formy opodatkowania bez zmian, a nieudany odczyt prawa odmawia', async () => {
+  tabele.tax_profiles![0]!.forma = 'ryczalt';
   expect(await opisz(USLUGI)).toEqual({ success: true });
-  expect(m.serwer).toHaveBeenCalledTimes(1);
-  expect(tabele.expenses![0]).toMatchObject({ ...USLUGI, is_reviewed: true });
+  tabele.tax_profiles = [];
+  expect(await opisz(USLUGI)).toEqual({ success: true });
+  tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'liniowy' }];
+  m.prawo = null;
+  expect(await opisz(USLUGI)).toMatchObject({ success: false, reason: 'refused', error: expect.stringContaining('Spróbuj ponownie') });
 });
 
 it('00289 zmienia w wyzwalaczu usunięcia z 00282 tylko jeden warunek', () => {
@@ -162,22 +139,4 @@ it('00289 zmienia w wyzwalaczu usunięcia z 00282 tylko jeden warunek', () => {
   const [od, doMiejsca] = [nowe.indexOf('  -- Zmiana od 00282'), nowe.indexOf('  -- Bez zalogowanej osoby (operator')];
   expect(od).toBeGreaterThan(0);
   expect(nowe.slice(0, od) + nowe.slice(doMiejsca)).toBe(cialo('00282_pojazdy_z_ue_usuniecie_kosztu.sql'));
-});
-
-it('samochód z innego kraju UE ma swoją sprawę, więc o środku trwałym nie mówimy', async () => {
-  tabele.pojazdy_z_ue = [{ id: 's1', tenant_id: FIRMA, expense_id: 'k1', stan: 'czeka', srodek_trwaly: null }];
-  expect(await opisz(USLUGI)).toEqual({ success: true });
-});
-
-it('po decyzji biura klient zmienia kategorię, a nieudany odczyt prawa odmawia', async () => {
-  tabele.pojazdy_z_ue = [{ id: 's1', tenant_id: FIRMA, expense_id: 'k1', stan: 'zwykly', srodek_trwaly: 'zwykly_koszt', srodek_trwaly_brutto: 14_760 }];
-  expect(await opisz(USLUGI)).toEqual({ success: true });
-  tabele.pojazdy_z_ue = [];
-  m.prawo = null;
-  expect(await opisz(USLUGI)).toMatchObject({ success: false, reason: 'refused', error: expect.stringContaining('Spróbuj ponownie') });
-  // Awaria odczytu nie blokuje opisania kosztu do progu.
-  tabele.invoices!.push({ id: 'f2', tenant_id: FIRMA, currency: 'PLN', ksef_status: 'accepted', ksef_environment: null, direction: 'incoming' });
-  tabele.expenses!.push({ ...tabele.expenses![0]!, id: 'k2', ksef_invoice_id: 'f2', issue_date: '2027-01-05' });
-  Object.assign(tabele.expenses![0]!, { net_amount: 100, vat_amount: 23, gross_amount: 123, vat_deductible_amount: 23 });
-  expect(await opisz(USLUGI)).toEqual({ success: true });
 });

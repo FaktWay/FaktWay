@@ -12,7 +12,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { czyKorekta, type RodzajDokumentu } from '@/lib/biuro/korygowane-faktury';
 import { czyReprezentacja, kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { isAutoCategorized } from '@/lib/categorization/methods';
-import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
 import { DECYZJE, powodSrodkaTrwalego, SRODKI_TRWALE_WLACZONE, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
@@ -142,7 +141,7 @@ function ponadProg(k: KosztDoProgu, pozycje: Pozycje | null): boolean {
  * zamykają (kryterium Z-106). `manual` to wpis ręczny albo zapis ze zmianą: formularz pokazuje i zapisuje kategorię razem
  * z kolumną, więc człowiek potwierdza obie. Reguła firmy (`learned`) jest po sprzedawcy, więc zwalnia tylko kolumny 10 i 12:
  * hurtownia nie pyta o każdą dostawę towaru, ale maszyny od sprzedawcy z regułą „towary” program nie złapie.
- * Gdy koszt już czeka, kategorię, która by go zwolniła, zapisze tylko osoba z prawem do decyzji (`zwolnienieBezDecyzji`).
+ * Przy koszcie powyżej progu wybiera ją tylko osoba, która decyduje (`odmowaZmianyKosztu`), chyba że koszt od razu wpisano ręcznie.
  * Reprezentacji KPiR nie bierze w ogóle. Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
  */
 function czyRzecz(k: Pick<KosztDoProgu, 'category_label' | 'categorization_method' | 'kpir_column' | 'ocr_extracted_data'>): boolean {
@@ -178,10 +177,16 @@ type ZakupFirmy = KosztDoProgu & { is_deductible: boolean; source: string };
  */
 async function drogieZakupyFirmy(client: SupabaseClient, tenantId: string): Promise<ZakupFirmy[]> {
   return readAllById<ZakupFirmy>('zakupy powyżej 10 000 zł', (afterId, limit) => {
-    let q = client.from('expenses').select(KOLUMNY_ZAKUPU).eq('tenant_id', tenantId).gte('issue_date', OD_DNIA).gt('gross_amount', PROG_GR / 100);
+    let q = client.from('expenses').select(KOLUMNY_ZAKUPU).eq('tenant_id', tenantId).gte('issue_date', OD_DNIA).or(`gross_amount.gt.${PROG_GR / 100},net_amount.gt.${PROG_GR / 100}`);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<{ data: ZakupFirmy[] | null; error: { message: string } | null }>;
   });
+}
+
+/** Czy koszt w ogóle może przekroczyć próg. Większa z kwot, bo netto, VAT i brutto da się wpisać niezgodnie, a do KPiR idzie netto. */
+function kwotaPonadProg(k: KosztDoProgu): boolean {
+  const [netto, vat, brutto] = [k.net_amount, k.vat_amount ?? 0, k.gross_amount].map((x) => groszeZBazy(x));
+  return netto === null || vat === null || brutto === null || Math.max(brutto!, netto! + vat!) > PROG_GR;
 }
 
 /** Po czym poznać tego samego sprzedawcę: NIP albo nazwa, bo zdjęcie bywa bez NIP (inaczej zapisanej nazwy nie połączy). */
@@ -234,7 +239,7 @@ export async function srodkiTrwale(
   const decyzje = new Map(zapisane.map((d) => [d.expense_id, d]));
   // Kategorię zmienia każdy, kto edytuje koszty, a decyzję tylko biuro albo właściciel, więc „środek trwały” od kategorii nie zależy.
   const rzecz = (k: KosztDoProgu) => decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly' || czyRzecz(k);
-  const drogi = (k: KosztDoProgu) => rzecz(k) && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR;
+  const drogi = (k: KosztDoProgu) => rzecz(k) && kwotaPonadProg(k);
   const drogie = nowe.filter(drogi);
   const mozeKorekta = nowe.filter((k) => rzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null));
   const odKorekt = new Set(mozeKorekta.flatMap(sprzedawca));
@@ -318,15 +323,21 @@ export async function kosztyBezSrodkow<T extends KosztDoProgu & { document_numbe
   };
 }
 
+/** Kto decyduje o tym koszcie: `srodek_trwaly_prawo` (00268), ta sama reguła co przy zapisie decyzji. */
+async function czytajPrawo(client: unknown, expenseId: string): Promise<{ ma_biuro: boolean; moze: boolean }> {
+  const { data, error } = await (client as { rpc(n: string, a: object): PromiseLike<{ data: unknown; error: { message: string } | null }> }).rpc('srodek_trwaly_prawo', { p_expense_id: expenseId });
+  const prawo = Array.isArray(data) ? (data[0] as { ma_biuro: boolean; moze: boolean } | undefined) : undefined;
+  if (error || !prawo) throw new Error(error?.message ?? 'zła odpowiedź');
+  return prawo;
+}
+
 /** Karta przy jednym koszcie; `null`: próg go nie dotyczy. `blad`: nie wiadomo, więc ekran to mówi. */
 export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string, koszt: KosztDoProgu & { is_deductible: boolean }): Promise<DecyzjaPrzyKoszcie | 'blad' | null> {
   if (!koszt.is_deductible) return null;
   try {
     const wynik = (await srodkiTrwale(client, tenantId, [koszt])).get(koszt.id);
     if (!wynik) return null;
-    const { data, error } = await (client as { rpc(n: string, a: object): PromiseLike<{ data: unknown; error: { message: string } | null }> }).rpc('srodek_trwaly_prawo', { p_expense_id: koszt.id });
-    const prawo = Array.isArray(data) ? (data[0] as { ma_biuro: boolean; moze: boolean } | undefined) : undefined;
-    if (error || !prawo) throw new Error(error?.message ?? 'zła odpowiedź');
+    const prawo = await czytajPrawo(client, koszt.id);
     return { ...wynik, brutto: Number(koszt.gross_amount), maBiuro: prawo.ma_biuro, moze: prawo.moze };
   } catch (e) {
     console.error('[koszty] środek trwały:', e instanceof Error ? e.message : e);
@@ -334,32 +345,24 @@ export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string
   }
 }
 
-/** Koszt, którego kategorię i kwoty zapisuje program kluczem serwera, bo sesji odmawia baza (00289). */
-export const zapisujeSerwer = (k: Pick<KosztDoProgu, 'issue_date' | 'gross_amount'>): boolean =>
-  k.issue_date >= OD_DNIA && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR;
+const POLA_KOSZTU = ['category_label', 'kpir_column', 'categorization_method', 'is_deductible', 'net_amount', 'vat_amount', 'gross_amount', 'vat_deductible_amount', 'document_type', 'issue_date'] as const;
+type KosztPrzyZapisie = KosztDoProgu & { is_deductible: boolean };
 
 /**
- * Zapis, po którym kategoria wybrana przez człowieka (np. „Usługi obce”) zwalnia koszt powyżej progu, to ta sama decyzja
- * co „zwykły koszt”, więc zrobi go tylko osoba, która decyduje. Dotyczy zmiany kategorii, podniesienia kwoty ponad próg
- * i potwierdzenia złotych przy koszcie w walucie. Oddaje zdanie odmowy albo `null`. Koszt wyłączony z KPiR sprawdzamy tak,
- * jakby w niej był: inaczej wystarczyłoby go wyłączyć, zmienić kategorię i włączyć. Koszt, który tak zwolniony był już
- * przed zapisem (np. wpisany ręcznie jako „Usługi obce”), działa jak dotąd: to kryterium 3 zadania Z-106.
+ * Kategoria wybrana przez człowieka zwalnia koszt z pytania, więc kategorię i kwoty kosztu powyżej progu zmienia tylko osoba,
+ * która o nim decyduje. Oddaje zdanie odmowy albo `null`. Tę samą regułę ma baza (`guard_fixed_asset_expense`, 00289), ale
+ * koszt z KSeF zapisuje się kluczem serwera, więc baza nie widzi, kto go zmienia. Kategoria od automatu nikogo nie zwalnia,
+ * a koszt poza KPiR sprawdza dopiero jego włączenie. Nieudany odczyt odmawia.
  */
-export async function zwolnienieBezDecyzji(
-  client: unknown,
-  tenantId: string,
-  przed: KosztDoProgu & { wZlotych: boolean },
-  po: KosztDoProgu,
-): Promise<string | null> {
-  if (czyRzecz(po)) return null;
-  const powyzej = (k: KosztDoProgu) => (groszeZBazy(kpirCostAmount(k)) ?? Infinity) > PROG_GR;
-  if (przed.wZlotych && !czyRzecz(przed) && przed.issue_date >= OD_DNIA && (powyzej(przed) || !powyzej(po))) return null;
-  // Bez kategorii: pytamy, czy sam koszt czekałby na decyzję.
-  const d = await czytajDecyzjePrzyKoszcie(client, tenantId, { ...po, kpir_column: null, category_label: null, is_deductible: true });
-  // Bez odczytu nie wiadomo, kto decyduje. Koszt do progu mógłby czekać tylko jako korekta, więc awaria go nie blokuje.
-  if (d === 'blad') return zapisujeSerwer(po) ? 'Nie udało się sprawdzić, czy ten koszt czeka na decyzję o środku trwałym. Spróbuj ponownie za chwilę.' : null;
-  if (d?.stan !== 'czeka' || d.moze) return null;
-  // Samochód z innego kraju UE ma swoją sprawę (Z-093), a jego ceny nie ma w KPiR przy żadnej kategorii.
-  if ((await stanyPojazdow(client, tenantId)).has(po.id)) return null;
-  return `Ten koszt ${d.korekta ? 'to korekta zakupu powyżej 10 000 zł i' : 'powyżej 10 000 zł'} czeka na decyzję, czy to środek trwały. Do tego czasu jego kategorię zmienia ${d.maBiuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}.`;
+export async function odmowaZmianyKosztu(baza: unknown, tenantId: string, przed: KosztPrzyZapisie, po: KosztPrzyZapisie): Promise<string | null> {
+  if (!SRODKI_TRWALE_WLACZONE || !po.is_deductible || po.categorization_method !== 'manual' || po.issue_date < OD_DNIA || !kwotaPonadProg(po)) return null;
+  if (POLA_KOSZTU.every((p) => po[p] === przed[p])) return null;
+  try {
+    if (!['skala', 'liniowy'].includes(wersjaNa(await wersjeFirmy(baza as SupabaseClient, tenantId), po.issue_date)?.forma ?? '')) return null;
+    const { ma_biuro, moze } = await czytajPrawo(baza, po.id);
+    return moze ? null : `Kategorię i kwoty kosztu powyżej 10 000 zł zmienia ${ma_biuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}, bo od nich zależy, czy to środek trwały.`;
+  } catch (e) {
+    console.error('[koszty] prawo do zmiany kosztu:', e instanceof Error ? e.message : e);
+    return 'Nie udało się sprawdzić, kto zmienia koszt powyżej 10 000 zł. Spróbuj ponownie za chwilę.';
+  }
 }

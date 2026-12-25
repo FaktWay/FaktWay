@@ -4,13 +4,12 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
-import { kosztyBezSrodkow, type KosztDoProgu, zwolnienieBezDecyzji } from '@/lib/expenses/srodek-trwaly-dane';
+import { kosztyBezSrodkow, type KosztDoProgu } from '@/lib/expenses/srodek-trwaly-dane';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
 vi.mock('@/lib/expenses/srodek-trwaly', async (orig) => ({ ...(await orig<object>()), SRODKI_TRWALE_WLACZONE: true }));
-vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: true }) }));
 
 /**
  * 00268 na prawdziwej bazie (Z-106): kto decyduje, czy zakup powyżej 10 000 zł to środek trwały.
@@ -222,39 +221,38 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await zapisane(bezSprawy)).toBeNull();
   });
 
-  it('kategorii, kwot i daty kosztu powyżej 10 000 zł z 2027 r. nikt nie zapisze wprost do tabeli', async () => {
+  it('kategorię i kwoty kosztu powyżej 10 000 zł zmienia tylko osoba, która decyduje, także wprost w tabeli (00289)', async () => {
     const wprost = async (osoba: Osoba, firma: string, pola: Record<string, unknown>, zmiana: Record<string, unknown>) => {
       const k = await koszt(firma, { source: 'ocr_photo', category_label: 'Energia', kpir_column: 'col_13', categorization_method: 'ai_claude', ...pola });
-      return (await (await jako(osoba, firma)).from('expenses').update(zmiana).eq('id', k)).error?.code ?? 'zapisano';
+      return (await (await jako(osoba, firma)).from('expenses').update(zmiana).eq('id', k)).error?.message ?? 'zapisano';
     };
     const uslugi = { category_label: 'Usługi obce', categorization_method: 'manual' };
-    for (const [osoba, firma] of [['wlasciciel', KLIENT], ['pracownik', KLIENT], ['biuro_a', KLIENT], ['pracownik', SAMA]] as const) expect(await wprost(osoba, firma, {}, uslugi)).toBe('42501');
     const maly = { net_amount: 5_000, vat_amount: 1_150, gross_amount: 6_150 };
-    expect(await wprost('wlasciciel', KLIENT, maly, { net_amount: 12_000, vat_amount: 2_760, gross_amount: 14_760 })).toBe('42501');
-    expect(await wprost('wlasciciel', KLIENT, { issue_date: '2026-12-31' }, { issue_date: '2027-01-02' })).toBe('42501');
-    expect(await wprost('wlasciciel', KLIENT, { ocr_extracted_data: { currency: 'AED' } }, { ocr_extracted_data: { currency: 'AED', pln_confirmation: { confirmed_by: 'x' } } })).toBe('42501');
-    // Reszta działa jak dotąd: opis przy drogim koszcie, kategoria przy tanim i koszt z 2026 r.
-    expect(await wprost('wlasciciel', KLIENT, {}, { notes: 'x', is_reviewed: false, is_deductible: false })).toBe('zapisano');
-    expect(await wprost('wlasciciel', KLIENT, maly, uslugi)).toBe('zapisano');
-    expect(await wprost('wlasciciel', KLIENT, { issue_date: '2026-12-31' }, uslugi)).toBe('zapisano');
-  });
-
-  it('kategorię, która zwolniłaby czekający koszt, zapisze program tylko dla osoby z prawem do decyzji', async () => {
-    const odmowa = async (osoba: Osoba, firma: string) => {
-      const u = await jako(osoba, firma);
-      const k = await koszt(firma, { source: 'ocr_photo', category_label: 'Energia', kpir_column: 'col_13', categorization_method: 'ai_claude' });
-      const { data, error } = await u.from('expenses').select('*').eq('id', k).single();
-      if (error) throw error;
-      return zwolnienieBezDecyzji(u, firma, { ...(data as KosztDoProgu), wZlotych: true }, { ...(data as KosztDoProgu), category_label: 'Usługi obce', categorization_method: 'manual' });
-    };
-    for (const firma of [KLIENT, SAMA]) await zapisz('tax_profiles', { tenant_id: firma, valid_from: '2026-01-01', forma: 'skala', zus_etap: 'pelny' });
+    const klienta = async (pola: Record<string, unknown>, zmiana: Record<string, unknown>) => wprost('wlasciciel', KLIENT, pola, zmiana);
+    // Bez modułu i formy opodatkowania reguły nie ma.
+    expect(await klienta({}, uslugi)).toBe('zapisano');
+    for (const firma of [KLIENT, SAMA]) {
+      await admin.from('tenant_feature_flags').upsert({ tenant_id: firma, ksiegowosc_enabled: true });
+      await zapisz('tax_profiles', { tenant_id: firma, valid_from: '2026-01-01', forma: 'skala', zus_etap: 'pelny' });
+    }
     try {
-      for (const osoba of ['wlasciciel', 'pracownik'] as const) expect(await odmowa(osoba, KLIENT)).toContain('zmienia biuro rachunkowe.');
-      expect(await odmowa('biuro_a', KLIENT)).toBeNull();
-      expect(await odmowa('pracownik', SAMA)).toContain('zmienia właściciel albo administrator firmy.');
-      expect(await odmowa('wlasciciel', SAMA)).toBeNull();
+      for (const osoba of ['wlasciciel', 'pracownik', 'ksiegowa'] as const) expect(await wprost(osoba, KLIENT, {}, uslugi)).toContain('zmienia biuro rachunkowe,');
+      for (const osoba of ['pracownik', 'ksiegowa'] as const) expect(await wprost(osoba, SAMA, {}, uslugi)).toContain('zmienia właściciel albo administrator firmy,');
+      expect([await wprost('biuro_a', KLIENT, {}, uslugi), await wprost('wlasciciel', SAMA, {}, uslugi)]).toEqual(['zapisano', 'zapisano']);
+      for (const [pola, zmiana] of [
+        [{ ...uslugi, ...maly }, { net_amount: 12_000, vat_amount: 2_760, gross_amount: 14_760 }],
+        [{ ...uslugi, issue_date: '2026-12-31' }, { issue_date: '2027-01-02' }],
+        [{ ...uslugi, is_deductible: false }, { is_deductible: true }],
+        [{ gross_amount: 9_999 }, uslugi],
+      ]) expect(await klienta(pola!, zmiana!)).toContain('zmienia biuro rachunkowe,');
+      for (const [pola, zmiana] of [
+        [{}, { notes: 'x', is_reviewed: true }], [uslugi, { notes: 'x' }], [uslugi, { is_deductible: false }], [maly, uslugi], [{ issue_date: '2026-12-31' }, uslugi],
+      ]) expect(await klienta(pola!, zmiana!)).toBe('zapisano');
+      await admin.from('tax_profiles').update({ forma: 'ryczalt', stawka_domyslna: 1200 }).eq('tenant_id', KLIENT);
+      expect(await klienta({}, uslugi)).toBe('zapisano');
     } finally {
       await admin.from('tax_profiles').delete().in('tenant_id', FIRMY);
+      await admin.from('tenant_feature_flags').delete().in('tenant_id', FIRMY);
     }
   });
 
