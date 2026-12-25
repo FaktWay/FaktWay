@@ -32,6 +32,7 @@ const RYCZALT: Profil = {
   najem: false,
   inneOsoby: 'nie',
   wylaczenieUlg: 'nie',
+  wyzszaPodstawa: 'nie',
 };
 
 function wersja(nadpisz: Partial<WersjaProfilu>): WersjaProfilu {
@@ -55,7 +56,7 @@ describe('schemat profilu', () => {
   it('ulga na start i preferencyjne wymagają daty, pełne i etat obok nie', () => {
     expect(profilSchema.safeParse({ ...RYCZALT, zusEtap: 'ulga_na_start' }).success).toBe(false);
     expect(profilSchema.safeParse({ ...RYCZALT, zusEtap: 'preferencyjny', zusOd: '2026-07-01' }).success).toBe(true);
-    expect(profilSchema.safeParse({ ...RYCZALT, zusEtap: 'etat_obok' }).success).toBe(true);
+    expect(profilSchema.safeParse({ ...RYCZALT, zusEtap: 'etat_obok', najnizszaPensja: 'nie' }).success).toBe(true);
   });
 
   it('data od 2026 r. i prawdziwa data kalendarzowa', () => {
@@ -177,7 +178,7 @@ describe('fail-closed', () => {
       zus_od: null, chorobowe: false, nrs_zus: null,
     };
     expect(await czytajWersjeProfilu(klient({ data: [wiersz], error: null }), 'f')).toEqual([
-      { id: 'p1', validFrom: '2027-01-01', forma: 'ryczalt', stawkaDomyslna: 850, zusEtap: 'pelny', zusOd: null, chorobowe: false, najem: false, nrsZus: null, inneOsoby: null, wylaczenieUlg: null },
+      { id: 'p1', validFrom: '2027-01-01', forma: 'ryczalt', stawkaDomyslna: 850, zusEtap: 'pelny', zusOd: null, chorobowe: false, najem: false, nrsZus: null, inneOsoby: null, wylaczenieUlg: null, wyzszaPodstawa: null, najnizszaPensja: null },
     ]);
     expect(await czytajWersjeProfilu(klient({ data: null, error: { code: 'PGRST205', message: 'brak tabeli' } }), 'f')).toEqual([]);
     await expect(czytajWersjeProfilu(klient({ data: null, error: { code: '57014', message: 'timeout' } }), 'f')).rejects.toThrow(

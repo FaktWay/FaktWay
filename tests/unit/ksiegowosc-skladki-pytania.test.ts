@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import { kwotyKlienta, UWAGA_ZDROWOTNEJ } from '@/lib/biuro/kwoty-miesiaca';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
@@ -49,6 +49,11 @@ beforeAll(() => {
   for (const [rok, zPliku] of Object.entries(Z_PLIKU)) {
     const p = structuredClone(zeStopaFunduszuPracy(zPliku, STOPA_FUNDUSZU_PRACY_PB));
     for (const sekcja of Object.values(p)) if (typeof sekcja === 'object') sekcja.sprawdzila = { kto: 'test', data: '2026-12-01' };
+    // Zdrowotna przy ryczałcie na 2027 r. nie jest jeszcze ogłoszona, więc ma kwoty z atrapy.
+    if (Number(rok) === 2027) {
+      const liczby = p.zdrowotna.liczby as Record<string, { wartosc: number | null }>;
+      Object.assign(liczby, { ryczaltDo60Tys: { wartosc: 55_000 }, ryczaltDo300Tys: { wartosc: 90_000 }, ryczaltPonad300Tys: { wartosc: 160_000 } });
+    }
     podstaw(Number(rok), p);
   }
 });
@@ -78,7 +83,7 @@ const baza = {
   },
 } as unknown as SupabaseClient;
 
-const NIE = { zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie' };
+const NIE = { zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie' };
 const wiersz = (z: Wiersz = {}): Wiersz => ({
   id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'preferencyjny', zus_od: '2026-01-01', chorobowe: true, nrs_zus: null, najem: false, ...z,
 });
@@ -166,8 +171,8 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
     expect(zawiera(/import [^;]*\btenMiesiac\b[^;]*from/)).toEqual(['lib/ksiegowosc/ten-miesiac-dane.ts']);
     expect(zawiera(/import [^;]*\bniezaplacone\b[^;]*from/)).toEqual(['lib/jobs/runners/ksiegowosc-terminy.ts']);
     ustaw({});
-    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg'];
-    for (const w of await czytajWersjeProfilu(baza, 't1')) expect([w.inneOsoby, w.wylaczenieUlg]).toEqual([null, null]);
+    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg', 'zus_wyzsza_podstawa', 'zus_najnizsza_pensja'];
+    for (const w of await czytajWersjeProfilu(baza, 't1')) expect([w.inneOsoby, w.wylaczenieUlg, w.wyzszaPodstawa, w.najnizszaPensja]).toEqual([null, null, null, null]);
   });
 
   it('wyłączenie ulgi nie zatrzymuje pełnych składek ani etatu obok', async () => {
@@ -184,8 +189,14 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
   });
 
   it('przed migracją: odczyt działa bez nowych kolumn i daje brak, bez 00168 też', async () => {
-    ustaw({});
-    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg'];
+    // Przed 00272: dawne odpowiedzi zostają, a nowe są puste.
+    ustaw({ ...NIE, zus_wyzsza_podstawa: 'tak', zus_najnizsza_pensja: 'nie_wiem' });
+    const nowe = async () => (await czytajWersjeProfilu(baza, 't1')).map((w) => [w.inneOsoby, w.wylaczenieUlg, w.wyzszaPodstawa, w.najnizszaPensja]);
+    expect(await nowe()).toEqual([['nie', 'nie', 'tak', 'nie_wiem']]);
+    m.brakKolumn = ['zus_wyzsza_podstawa', 'zus_najnizsza_pensja'];
+    expect(await nowe()).toEqual([['nie', 'nie', null, null]]);
+    expect(await brak()).toContain('brakuje odpowiedzi na pytanie o podstawę składek wyższą niż najniższa');
+    m.brakKolumn.push('zus_inne_osoby', 'zus_wylaczenie_ulg');
     expect(await brak()).toContain(INNE);
     expect(m.zapytania.at(-1)).toContain('najem');
     m.brakKolumn.push('najem');
@@ -244,6 +255,176 @@ describe('Mały ZUS plus', () => {
   });
 });
 
+/** Faktury roku w złotych; dzień 10. każdego miesiąca. */
+const sprzedaz = (zl: Record<string, number>) =>
+  void (m.faktury = Object.entries(zl).map(([miesiac, kwotaZl]) => ({ ...(m.faktury[0] as FakturaEwidencji), id: miesiac, numer: miesiac, dataWystawienia: `${miesiac}-10`, dataSprzedazy: `${miesiac}-10`, nettoGr: Math.round(kwotaZl * 100) })));
+const zdrowotna = async (miesiac: string) => kwotyKlienta((await policz(miesiac)).dane).find((p) => p.rodzaj === 'zdrowotna')!;
+const powodZdrowotnej = async (miesiac: string) => {
+  const p = await zdrowotna(miesiac);
+  if (p.stan !== 'brak') throw new Error('kwota zamiast braku');
+  return p.powod;
+};
+const BEZ_NIE = [null, 'tak', 'nie_wiem'] as const;
+
+describe('podstawa wyższa niż najniższa (Z-111)', () => {
+  const PELNE = { ...NIE, zus_etap: 'pelny', zus_od: null };
+  const PODSTAWA = 'podstawę składek wyższą niż najniższa';
+
+  it.each(BEZ_NIE)('przychód 80 000 zł, odpowiedź %s: „brak” składek społecznych i zdrowotnej, także w samym module', async (odpowiedz) => {
+    ustaw({ ...PELNE, zus_wyzsza_podstawa: odpowiedz });
+    sprzedaz({ '2026-10': 80_000 });
+    const spoleczne = await brak('2026-10');
+    expect(spoleczne).toContain(PODSTAWA);
+    expect(spoleczne).toContain('składek społecznych za październik 2026 nie liczymy');
+    expect(spoleczne).toContain(GDZIE);
+
+    const powod = await powodZdrowotnej('2026-10');
+    expect(powod).toContain(PODSTAWA);
+    expect(powod).toContain('ponad próg 60 000,00 zł');
+    expect(powod).toContain('składki zdrowotnej za październik 2026 nie liczymy');
+    expect(powod).toContain(GDZIE);
+    // Firma bez biura czyta pozycje modułu, bez `kwotyKlienta`.
+    expect((await policz('2026-10')).pozycja('zdrowotna')).toMatchObject({ ok: false, brak: powod });
+  });
+
+  it('przychód 80 000 zł i „nie”: zdrowotna 830,58 zł, a składki społeczne liczy moduł', async () => {
+    ustaw(PELNE);
+    sprzedaz({ '2026-10': 80_000 });
+    expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'kwota', kwotaGr: 83_058 });
+    expect((await policz('2026-10')).spoleczne).toMatchObject({ ok: true, kwotaGr: 192_676 });
+  });
+
+  it.each(['nie', ...BEZ_NIE])('zdrowotna do 60 000 zł włącznie to 498,35 zł przy odpowiedzi %s', async (odpowiedz) => {
+    ustaw({ ...PELNE, zus_wyzsza_podstawa: odpowiedz });
+    for (const zl of [50_000, 60_000]) {
+      sprzedaz({ '2026-10': zl });
+      expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'kwota', kwotaGr: 49_835 });
+    }
+  });
+
+  it('nie zależy od roku i działa też przy składkach preferencyjnych', async () => {
+    ustaw(NIE);
+    expect((await policz('2027-01')).spoleczne.ok).toBe(true);
+    ustaw({ ...NIE, zus_wyzsza_podstawa: null });
+    expect(await brak()).toContain(PODSTAWA);
+  });
+
+  it('próg zdrowotnej zależy od składek z całego roku, więc liczy się też odpowiedź z wcześniejszej wersji', async () => {
+    const [stara, nowa] = [{ ...PELNE, zus_wyzsza_podstawa: 'tak' }, { ...PELNE, id: 'p2', valid_from: '2026-09-01' }];
+    sprzedaz({ '2026-10': 80_000 });
+    ustaw(stara, nowa);
+    expect((await policz('2026-10')).spoleczne.ok).toBe(true);
+    expect(await powodZdrowotnej('2026-10')).toContain('W ustawieniach podatkowych od 01.01.2026');
+    // Późniejsza zmiana niczego nie zmienia w październiku.
+    ustaw(PELNE, { ...stara, id: 'p2', valid_from: '2026-11-01' });
+    expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'kwota', kwotaGr: 83_058 });
+  });
+
+  it('w nowym roku liczą się jeszcze składki za grudzień, płacone w styczniu, a wcześniejsze nie', async () => {
+    const wersje = (nowaOd: string) => ustaw({ ...PELNE, zus_wyzsza_podstawa: 'tak' }, { ...PELNE, id: 'p2', valid_from: nowaOd });
+    sprzedaz({ '2027-02': 90_000 });
+    wersje('2027-01-01');
+    expect(await powodZdrowotnej('2027-02')).toContain(PODSTAWA);
+    wersje('2026-12-01');
+    // Sam moduł: kwoty biura czekają jeszcze na prognozowane wynagrodzenie na 2027 r.
+    expect((await policz('2027-02')).pozycja('zdrowotna')).toMatchObject({ ok: true, kwotaGr: 90_000 });
+  });
+
+  it('etap bez tego pytania: odpowiedź z innego etapu niczego nie zatrzymuje', async () => {
+    sprzedaz({ '2026-10': 80_000 });
+    ustaw({ ...NIE, zus_etap: 'etat_obok', zus_od: null, zus_wyzsza_podstawa: 'tak' });
+    expect((await policz('2026-10')).spoleczne).toMatchObject({ ok: true, kwotaGr: 0 });
+    expect((await policz('2026-10')).pozycja('zdrowotna')).toMatchObject({ ok: true, kwotaGr: 83_058 });
+  });
+});
+
+// Płaca minimalna 2026 r.: 4 806 zł, połowa 2 403 zł; 2027 r.: 4 950 zł, połowa 2 475 zł.
+describe('najniższa pensja na etacie (Z-111)', () => {
+  const ETAT = { ...NIE, zus_etap: 'etat_obok', zus_od: null, zus_wyzsza_podstawa: null };
+  const PENSJA = 'najniższą pensję na etacie';
+  const KWOTA = { stan: 'kwota', kwotaGr: 49_835, uwaga: UWAGA_ZDROWOTNEJ };
+  /** Październik 2026 r. z podanym przychodem, od stycznia 32 000 zł razem z 2 000 zł października. */
+  const pazdziernik = (odpowiedz: string | null, zl = 2_000) => {
+    ustaw({ ...ETAT, zus_najnizsza_pensja: odpowiedz });
+    sprzedaz({ '2026-03': 30_000, '2026-10': zl });
+  };
+
+  it('mały przychód i „nie”: 498,35 zł z uwagą, a składki społeczne bez zmian', async () => {
+    pazdziernik('nie');
+    expect(await zdrowotna('2026-10')).toMatchObject(KWOTA);
+    expect((await policz('2026-10')).spoleczne).toMatchObject({ ok: true, kwotaGr: 0 });
+  });
+
+  it.each([
+    [null, 'W ustawieniach podatkowych od 01.01.2026 brakuje odpowiedzi'],
+    ['tak', 'pensja brutto z umowy o pracę to najniższa krajowa, a program nie rozstrzyga, czy zwolnienie ze składki przysługuje'],
+    ['nie_wiem', 'jest odpowiedź „nie wiem”'],
+  ])('mały przychód i odpowiedź %s: „brak” z powodem i miejscem, a moduł i składki społeczne bez zmian', async (odpowiedz, fragment) => {
+    pazdziernik(odpowiedz);
+    const powod = await powodZdrowotnej('2026-10');
+    expect(powod).toContain('tej składki może nie być');
+    expect(powod).toContain(fragment);
+    expect(powod).toContain(GDZIE);
+    const { spoleczne, pozycja } = await policz('2026-10');
+    expect(spoleczne).toMatchObject({ ok: true, kwotaGr: 0 });
+    expect(pozycja('zdrowotna')).toMatchObject({ ok: true, kwotaGr: 49_835 });
+  });
+
+  it.each(['nie', ...BEZ_NIE])('przychód 2 403,01 zł przy odpowiedzi %s: kwota', async (odpowiedz) => {
+    pazdziernik(odpowiedz, 2_403.01);
+    expect(await zdrowotna('2026-10')).toMatchObject(KWOTA);
+    if (odpowiedz === 'nie') return;
+    pazdziernik(odpowiedz, 2_403);
+    expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'brak' });
+  });
+
+  it('płaca minimalna roku bez podpisu: „nie” daje kwotę, bez odpowiedzi jest „brak”', async () => {
+    const zus = PARAMETRY[2026]!.zus as { sprawdzila: unknown };
+    const podpis = zus.sprawdzila;
+    zus.sprawdzila = null;
+    try {
+      for (const zl of [2_000, 10_000]) {
+        pazdziernik('nie', zl);
+        expect(await zdrowotna('2026-10')).toMatchObject(KWOTA);
+        pazdziernik(null, zl);
+        expect(await powodZdrowotnej('2026-10')).toContain('płaca minimalna na ten rok czeka u nas na potwierdzenie');
+      }
+    } finally {
+      zus.sprawdzila = podpis;
+    }
+  });
+
+  it('odpowiedź liczy się tylko w roku, w którym zaczyna się wersja ustawień', async () => {
+    sprzedaz({ '2026-10': 2_000, '2027-01': 2_000 });
+    const wersja = { ...ETAT, valid_from: '2026-06-01', zus_najnizsza_pensja: 'nie' };
+    ustaw(wersja);
+    expect(await zdrowotna('2026-10')).toMatchObject(KWOTA);
+    const powod = await powodZdrowotnej('2027-01');
+    expect(powod).toContain(`potrzebna jest odpowiedź na pytanie o ${PENSJA} na 2027 r., w ustawieniach od 01.01.2027`);
+    expect(powod).toContain(GDZIE);
+    ustaw(wersja, { ...wersja, id: 'p2', valid_from: '2027-01-01' });
+    expect(await zdrowotna('2027-01')).toMatchObject({ stan: 'kwota', kwotaGr: 55_000 });
+  });
+
+  it.each([
+    ['skala', ETAT],
+    ['liniowy', ETAT],
+    ['ryczalt', { ...ETAT, zus_etap: 'pelny', zus_wyzsza_podstawa: 'nie' }],
+    ['ryczalt', { ...ETAT, zus_etap: 'preferencyjny', zus_od: '2026-01-01', zus_wyzsza_podstawa: 'nie' }],
+    ['ryczalt', { ...ETAT, zus_etap: 'ulga_na_start', zus_od: '2026-08-01' }],
+    ['ryczalt', { ...ETAT, zus_etap: 'maly_zus_plus' }],
+  ])('%s, %o: odpowiedź o pensji niczego nie zmienia', async (forma, z) => {
+    sprzedaz({ '2026-03': 30_000, '2026-10': 2_000 });
+    const lista = async (odpowiedz: string | null) => {
+      ustaw({ ...z, forma, stawka_domyslna: forma === 'ryczalt' ? 1200 : null, zus_najnizsza_pensja: odpowiedz });
+      return kwotyKlienta((await policz('2026-10')).dane);
+    };
+    const wzor = await lista(null);
+    expect(wzor.find((p) => p.rodzaj === 'zdrowotna')).toMatchObject(forma === 'ryczalt' ? KWOTA : { stan: 'brak' });
+    for (const odpowiedz of ['nie', 'tak', 'nie_wiem']) expect(await lista(odpowiedz)).toEqual(wzor);
+  });
+});
+
 describe('treść powodów (NZ-TRESC-04)', () => {
   // Te same zasady co w tests/filtr/niezmienniki/braki.test.ts, który odpowiedzi nie zna.
   const ZAKAZANE = /(?<![\p{L}])(?:zapłać\p{L}*|musisz|powinieneś|powinnaś|należy|zalecamy|radzimy|wybierz\p{L}*|lepiej|uzupełnij|sprawdź|dodaj|wpisz|zmień|przejdź|ustaw|podaj|popraw|zaznacz)(?![\p{L}])/iu;
@@ -251,7 +432,7 @@ describe('treść powodów (NZ-TRESC-04)', () => {
   it('każdy powód ma nazwę braku w pierwszym zdaniu i skutek, bez trybu rozkazującego i długich myślników', async () => {
     const powody = new Set<string>();
     for (const zus_etap of ETAPY_ZUS) {
-      for (const pole of ['zus_inne_osoby', 'zus_wylaczenie_ulg']) {
+      for (const pole of ['zus_inne_osoby', 'zus_wylaczenie_ulg', 'zus_wyzsza_podstawa']) {
         for (const odpowiedz of [null, 'tak', 'nie_wiem']) {
           ustaw({ ...NIE, zus_etap, zus_od: '2026-09-01', [pole]: odpowiedz });
           const { spoleczne } = await policz();
@@ -259,10 +440,30 @@ describe('treść powodów (NZ-TRESC-04)', () => {
         }
       }
     }
-    expect(powody.size).toBe(7);
+    expect(powody.size).toBe(10);
     for (const powod of powody) {
       expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/ustawie|etap/iu);
       expect(powod).toMatch(/składek społecznych za listopad 2026 nie liczymy/);
+      expect(powod).not.toMatch(ZAKAZANE);
+      expect(powod).not.toMatch(/[—–]/);
+    }
+  });
+
+  it('powody braku składki zdrowotnej (Z-111)', async () => {
+    const powody = new Set<string>();
+    for (const odpowiedz of [null, 'tak', 'nie_wiem']) {
+      sprzedaz({ '2026-10': 80_000 });
+      ustaw({ ...NIE, zus_etap: 'pelny', zus_wyzsza_podstawa: odpowiedz });
+      powody.add(await powodZdrowotnej('2026-10'));
+      sprzedaz({ '2026-10': 2_000, '2027-01': 2_000 });
+      ustaw({ ...NIE, zus_etap: 'etat_obok', zus_najnizsza_pensja: odpowiedz });
+      for (const miesiac of ['2026-10', '2027-01']) powody.add(await powodZdrowotnej(miesiac));
+    }
+    // Trzy o podstawie, trzy o pensji i jeden o nowym roku.
+    expect(powody.size).toBe(7);
+    for (const powod of powody) {
+      expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/ustawie|kwot[ay]/iu);
+      expect(powod).toMatch(/składki zdrowotnej (?:za październik 2026 nie liczymy|nie pokazujemy)/);
       expect(powod).not.toMatch(ZAKAZANE);
       expect(powod).not.toMatch(/[—–]/);
     }
@@ -272,7 +473,7 @@ describe('treść powodów (NZ-TRESC-04)', () => {
 describe('zmiana odpowiedzi w trakcie miesiąca', () => {
   const zmiana = (z: Wiersz) => ustaw(NIE, { ...NIE, id: 'p2', valid_from: '2026-11-15', ...z });
 
-  it.each([{ zus_inne_osoby: 'tak' }, { zus_wylaczenie_ulg: 'nie_wiem' }])('%o: brak tego miesiąca, a poprzedni bez zmian', async (z) => {
+  it.each([{ zus_inne_osoby: 'tak' }, { zus_wylaczenie_ulg: 'nie_wiem' }, { zus_wyzsza_podstawa: 'tak' }])('%o: brak tego miesiąca, a poprzedni bez zmian', async (z) => {
     zmiana(z);
     expect(await brak()).toContain('zmieniają się w trakcie miesiąca (od 15.11.2026)');
     expect((await policz('2026-10')).spoleczne.ok).toBe(true);

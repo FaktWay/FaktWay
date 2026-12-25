@@ -445,6 +445,9 @@ export async function invalidateRulesForTenant(
 // Wykonawca
 // ═══════════════════════════════════════════════════════════════
 
+/** Odpowiedź z aplikacji (Z-052). */
+export const ZAWSZE_TAK = { id: 'zawsze_tak', label: 'Zawsze tak' } as const;
+
 /**
  * „Tak, zawsze tak księguj” — zapisujemy regułę razem z widełkami.
  *
@@ -460,8 +463,6 @@ export async function invalidateRulesForTenant(
  * „Zawsze tak” z aplikacji (Z-052) jest tylko informacją w szczegółach decyzji:
  * granice tej odpowiedzi czekają na zatwierdzoną kartę reguły.
  */
-export const ZAWSZE_TAK = { id: 'zawsze_tak', label: 'Zawsze tak' } as const;
-
 registerFloHandler('expense.rule', async (ctx) => {
   if (ctx.input?.value === ZAWSZE_TAK.id) {
     return {

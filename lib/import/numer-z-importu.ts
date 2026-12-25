@@ -23,6 +23,12 @@ export function dawnyNumerZImportu(row: WierszZNumerem): string | null {
 }
 
 /**
+ * Znacznik w śladzie importu (`fa3_data.import`): numer jest taki jak w dokumencie, więc „&#47;” to jego prawdziwa
+ * część. Zapisuje go każdy import od Z-108 i zadanie, które poprawia dawne numery (`runners/numery-z-importu.ts`).
+ */
+export const NUMER_ROZKODOWANY = 'numerRozkodowany';
+
+/**
  * Numer z oryginału KSeF, zapisany przy uzupełnieniu faktury z dawnym zapisem numeru
  * (`backfillImportedContent`), obok niezmienionego `internal_number`.
  */
