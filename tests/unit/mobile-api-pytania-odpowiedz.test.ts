@@ -57,6 +57,7 @@ import { buildExpenseReviewProposal } from '@/lib/flo/functions/expense-review';
 import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
 import { NIE_WIEM } from '@/lib/flo/functions/pytanie-klienta';
 import type { CreateProposalInput } from '@/lib/flo/proposals';
+import type { FloApproveInput } from '@/types/flo';
 
 import { createFakeDb } from './flo-fake-db';
 
@@ -332,7 +333,7 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
   });
 
   /** Wykonanie przerwane po zużyciu zgody: karta `approved`, zgoda z tą samą chwilą. */
-  function przerwana(karta: Parameters<typeof dodajKarte>[0], input: { value: string } | null): FloProposalRow {
+  function przerwana(karta: Parameters<typeof dodajKarte>[0], input: FloApproveInput | null): FloProposalRow {
     const chwila = '2026-12-20T09:00:00.000Z';
     const wynik = dodajKarte(karta, { status: 'approved', approved_at: chwila, approved_by: SUB.owner });
     db.tables.flo_approvals.push({
@@ -349,6 +350,23 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     // Ta sama zgoda ponowiona na stronie dalej tworzy regułę.
     expect(await approveFloProposal({ tenantId: ORG_A, userId: SUB.owner, role: 'owner' }, karta.id, proposalApprovalVersion(karta))).toEqual({ ok: true });
     expect(db.tables.categorization_rules).toHaveLength(1);
+  });
+
+  it.each([
+    ['z poprawioną treścią', { editedBody: 'Inna kategoria' }],
+    ['z inną wartością', { value: 'col_10' }],
+  ])('koszt potwierdzany na stronie %s i przerwany: telefon go nie domyka', async (_opis, input) => {
+    const karta = structuredClone(przerwana(przeglad(dodajKoszt()), input));
+    const przed = stan();
+    expect(await wynik(await odpowiedz(karta, 'zgadza_sie'))).toEqual([409, 'question_closed']);
+    expect(stan()).toEqual(przed);
+  });
+
+  it('agent wyłączony w trakcie zapisu: 422 bez zachęty do ponawiania, karta otwarta', async () => {
+    const karta = structuredClone(dodajKarte(przelew()));
+    m.przedZapisem = () => void (m.agentWylaczony = true);
+    expect(await wynik(await odpowiedz(karta, 'prywatne'))).toEqual([422, 'question_refused']);
+    expect(wiersz(karta.id).status).toBe('open');
   });
 
   it('karta zamknięta po zmianie treści: ta sama odpowiedź do starej wersji to 409, nie potwierdzenie', async () => {
@@ -396,7 +414,8 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
   });
 
   it.each([
-    ['koszt', () => przerwana(przeglad(dodajKoszt()), null), 'zgadza_sie'],
+    ['koszt, zgoda ze strony bez zmian', () => przerwana(przeglad(dodajKoszt()), null), 'zgadza_sie'],
+    ['koszt, zgoda z telefonu', () => przerwana(przeglad(dodajKoszt()), { value: 'zgadza_sie' }), 'zgadza_sie'],
     ['reguła', () => przerwana(regula(), { value: 'zawsze_tak' }), 'zawsze_tak'],
   ] as const)('przerwane wykonanie (%s): ta sama odpowiedź je domyka, stara wersja i inna odpowiedź to 409', async (_opis, utworz, id) => {
     const karta = structuredClone(utworz());

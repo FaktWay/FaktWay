@@ -39,6 +39,9 @@ export const EXECUTION_FAILED_MESSAGE = 'Nie udało mi się tego dokończyć. Za
 /** Pytanie z wyborem wróciło do otwartych: odpowiedź się nie zapisała i można ją wysłać jeszcze raz. */
 export const ANSWER_NOT_SAVED_MESSAGE = 'Odpowiedź się nie zapisała. Spróbuj jeszcze raz.';
 
+/** Operator wyłączył agenta albo rodzaj: ponowienie nic nie da, dopóki go nie włączy. */
+export const KIND_DISABLED_MESSAGE = 'Ta funkcja jest teraz wyłączona.';
+
 export interface ExecuteProposalInput {
   proposalId: string;
   tenantId: string;
@@ -140,7 +143,7 @@ export async function executeProposal(
       () => getGlobalFlagForExecution('killFloAgent'),
     );
     if (!verdict.enabled) {
-      return { ok: false, reason: 'blocked', message: 'Ta funkcja jest teraz wyłączona.' };
+      return { ok: false, reason: 'blocked', message: KIND_DISABLED_MESSAGE };
     }
   } catch {
     return { ok: false, reason: 'blocked', message: 'Nie udało się sprawdzić dostępności tej funkcji.' };

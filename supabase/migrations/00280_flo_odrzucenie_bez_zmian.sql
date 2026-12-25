@@ -13,7 +13,8 @@
 -- p_expected: treść karty z odczytu, pola objęte wersją z aplikacji
 -- (proposalApprovalVersion w lib/flo/approval-version.ts), które może zmienić
 -- odświeżenie karty. FOR UPDATE czeka na trwające odświeżenie i sprawdza warunek
--- na nowym wierszu, a potem trzyma kartę do końca transakcji.
+-- na nowym wierszu, a potem trzyma kartę do końca transakcji. Zwykłe „=” wystarcza:
+-- wszystkie porównywane kolumny są NOT NULL od 00061.
 --
 -- Zwraca true, gdy zamknęła kartę. false znaczy: karty nie ma, jest cudza, nie
 -- jest otwarta albo ma już inną treść, i nic się nie zapisało.
