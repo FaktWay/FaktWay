@@ -187,6 +187,7 @@
         "lib/biuro/zatwierdzenie.ts",
         "lib/biuro/{stan-klienta,stany-klientow,partiami}.ts",
         "lib/biuro/kwota-biura.ts",
+        "lib/biuro/przychod-od-stycznia.ts",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/pole-kwoty-biura.tsx",
         "lib/biuro/wysylka.ts",
         "app/actions/biuro-wysylka.ts",
