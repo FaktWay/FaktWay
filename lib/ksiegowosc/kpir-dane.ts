@@ -18,7 +18,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
-import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
+import { czyReprezentacja, kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { attachKsefNumbers, type ExportExpense } from '@/lib/exports/data-fetcher';
 import { assertKsefExpensesReadyForPln, KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { zdublowanyDokument, type ZdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
@@ -250,15 +250,5 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
     spisy,
     pytania: faktury.pytania,
   };
-}
-
-/**
- * Kategoria „Reprezentacja” (także nadana przez Skrzynkę albo OCR, np. dla
- * restauracji): wydatki na reprezentację, w tym usługi gastronomiczne, nie są
- * kosztem uzyskania przychodu (art. 23 ust. 1 pkt 23 ustawy o PIT), więc nie
- * wchodzą do KPiR ani JPK_PKPIR (F11-C2). Koszt zostaje w Kosztach.
- */
-function czyReprezentacja(kategoria: string | null): boolean {
-  return /^\s*reprezentacj/i.test(kategoria ?? '');
 }
 

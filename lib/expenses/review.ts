@@ -21,6 +21,7 @@ import {
   withPlnConfirmation,
   type PlnConfirmationCategoryBefore,
 } from '@/lib/expenses/ocr-currency-review';
+import { zmianaKategoriiOmijaDecyzje } from '@/lib/expenses/srodek-trwaly-dane';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { Constants, type Database, type Json } from '@/types/database';
@@ -427,6 +428,15 @@ export async function reviewExpense(
     updates.category_label !== undefined &&
     updates.category_label !== existing.category_label;
   const categoryChanged = kpirChanged || labelChanged;
+
+  // Z-106: kategoria nie może zastąpić decyzji biura o zakupie powyżej 10 000 zł.
+  if (categoryChanged) {
+    const odmowa = await zmianaKategoriiOmijaDecyzje(supabase, tenantId, { id: expenseId, ...existing }, {
+      kpir_column: updates.kpir_column ?? existing.kpir_column,
+      category_label: updates.category_label ?? existing.category_label,
+    });
+    if (odmowa) return refuse('refused', odmowa);
+  }
 
   const patch = buildExpenseUpdatePatch(updates, categoryChanged);
   if (excludedWithoutCurrencyReview || missingKsefFxRate) patch.is_reviewed = false;
