@@ -225,19 +225,22 @@ export function wersjaMiesiaca(wersje: readonly WersjaProfilu[], miesiac: string
 }
 
 /**
- * Czy wersja nie ma w tym miesiącu składek społecznych: etat obok albo trwająca ulga na start (RP-ZUS-ULGA-01). `nastepnaOd` to
- * dzień, od którego obowiązuje kolejna wersja z tego miesiąca (`null`: ta działa do jego końca). Rok bez parametrów (Z-071): etat ich nie potrzebuje, a długość ulgi jest w parametrach roku,
- * w którym się zaczęła. Przy uldze `ok` z silnika znaczy wyłącznie, że trwa: po jej końcu jest brak, nigdy kwota.
+ * Czy wersja nie ma w tym miesiącu składek społecznych: etat obok albo trwająca ulga na start (RP-ZUS-ULGA-01). Rok bez parametrów
+ * (Z-071): etat ich nie potrzebuje, a długość ulgi jest w parametrach roku, w którym się zaczęła. Przy uldze `ok` z silnika znaczy
+ * wyłącznie, że trwa: po jej końcu jest brak, nigdy kwota. `zastapiona`: w tym samym miesiącu obowiązuje już kolejna wersja.
  */
-function bezSpolecznych(w: WejscieMiesiaca, wersja: WersjaProfilu, nastepnaOd: string | null): boolean {
+function bezSpolecznych(w: WejscieMiesiaca, wersja: WersjaProfilu, zastapiona: boolean): boolean {
   if (wersja.zusEtap !== 'etat_obok' && wersja.zusEtap !== 'ulga_na_start') return false;
   const p = w.parametry(Number(w.miesiac.slice(0, 4))) ?? (wersja.zusOd === null ? null : w.parametry(Number(wersja.zusOd.slice(0, 4))));
   if (!p) return wersja.zusEtap === 'etat_obok' && !skladkiBezKwoty(wersja);
   if (skladkiSpoleczne(w.miesiac, wersja, p.zus.liczby).ok) return true;
-  // Silnik ocenia cały miesiąc, a wersja mogła przestać obowiązywać wcześniej: ulga, która minęła dopiero w `nastepnaOd` albo później, trwała przez cały jej czas.
+  // Ulga zaczęta w trakcie miesiąca: czy miesiąc, w którym mija 6 miesięcy od startu, jest jeszcze cały bez składek, jest pytaniem
+  // otwartym w rejestrze (RP-ZUS-ULGA-01). Wersja, którą w tym miesiącu zastąpiła kolejna, nie rozstrzyga go na niekorzyść klienta.
   const miesiecy = p.zus.liczby.ulgaNaStartMiesiecy.wartosc;
-  if (nastepnaOd === null || wersja.zusEtap !== 'ulga_na_start' || wersja.zusOd === null || miesiecy === null || brakZPytan(w.miesiac, wersja) !== null) return false;
-  return wersja.zusOd < nastepnaOd && dodajMiesiace(wersja.zusOd, miesiecy) >= nastepnaOd;
+  if (!zastapiona || wersja.zusEtap !== 'ulga_na_start' || wersja.zusOd === null || miesiecy === null || brakZPytan(w.miesiac, wersja) !== null) return false;
+  const { from: pierwszy, to: ostatni } = monthRange(w.miesiac);
+  const koniecUlgi = dodajMiesiace(wersja.zusOd, miesiecy);
+  return koniecUlgi > pierwszy && koniecUlgi <= ostatni;
 }
 
 /**
@@ -260,13 +263,11 @@ function zPoprawkami(wersja: WersjaProfilu, pozniejsza: WersjaProfilu): WersjaPr
 /** Z-113: czy którakolwiek wersja ustawień z tego miesiąca ma za swoje dni składki społeczne, np. pełne do dnia, od którego jest etat obok. */
 function spoleczneWMiesiacu(w: WejscieMiesiaca): boolean {
   const { from: od, to: koniec } = monthRange(w.miesiac);
-  let nastepnaOd: string | null = null;
   let pozniejsza: WersjaProfilu | null = null;
   for (const v of w.wersje.filter((x) => x.validFrom <= koniec).sort((a, b) => b.validFrom.localeCompare(a.validFrom))) {
     const wersja: WersjaProfilu = pozniejsza ? zPoprawkami(v, pozniejsza) : v;
-    if (!bezSpolecznych(w, wersja, nastepnaOd)) return true;
+    if (!bezSpolecznych(w, wersja, pozniejsza !== null)) return true;
     if (v.validFrom <= od) return false;
-    nastepnaOd = v.validFrom;
     pozniejsza = wersja;
   }
   return false;

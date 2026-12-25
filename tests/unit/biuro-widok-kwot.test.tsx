@@ -446,9 +446,9 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     ['data ulgi poprawiona z 15.01 na 1.02', ulga('2026-01-15'), ulga('2026-02-01'), false],
     ['pełny ZUS do 9.07, potem etat obok (Z-113)', { zusEtap: 'pelny', zusOd: null }, ETAT, true],
     ['składki preferencyjne do 9.07, potem etat obok', { zusEtap: 'preferencyjny', zusOd: '2026-01-01' }, ETAT, true],
-    ['ulga skończona 5.07, od 10.07 etat obok', ulga('2026-01-06'), ETAT, true],
-    ['ulga skończona 9.07, w ostatnim dniu swojej wersji, potem etat obok', ulga('2026-01-10'), ETAT, false],
-    ['ulga skończona 8.07, dzień przed zmianą, potem etat obok', ulga('2026-01-09'), ETAT, true],
+    ['ulga od 1.01 skończona 30.06, od 10.07 etat obok', ulga('2026-01-01'), ETAT, true],
+    // Start w trakcie miesiąca: czy ulga obejmuje cały lipiec, jest pytaniem otwartym w rejestrze (RP-ZUS-ULGA-01), więc bez zmian.
+    ['ulga od 5.01, od 10.07 etat obok: jak przed Z-113', ulga('2026-01-05'), ETAT, false],
     ['data ulgi poprawiona z 1.01 na 1.02: ulga trwa', ulga('2026-01-01'), ulga('2026-02-01'), false],
     ['po uldze od 1.01 nowa ulga od 10.07: 1-9.07 są po pierwszej', ulga('2026-01-01'), ulga('2026-07-10'), true],
     ['ulga bez odpowiedzi, potem etat z odpowiedzią: pytanie o wyłączenie ulgi zostaje otwarte', { ...ulga('2026-06-01'), inneOsoby: null, wylaczenieUlg: null }, { ...ETAT, inneOsoby: 'nie', wylaczenieUlg: null }, true],
@@ -528,6 +528,7 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
   it.each([
     ['ulga, potem etat obok: żadna wersja ich nie ma', ulga('2026-06-01'), ETAT, false],
     ['pełne składki do 9.07, potem etat obok', PELNE, ETAT, true],
+    ['ulga od 5.01, potem etat obok', ulga('2026-01-05'), ETAT, false],
     ['po uldze od 1.01 nowa ulga od 10.07', ulga('2026-01-01'), ulga('2026-07-10'), true],
   ])('Z-113: firma z VAT, zmiana w trakcie miesiąca: %s', async (_n, przed, po, sa) => {
     m.vat = vatZKwota();
@@ -535,6 +536,9 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     m.kolejneWersje = [{ id: 'p2', validFrom: '2026-07-10', ...po }];
     expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
     for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+    // Bez kwoty: miesiąc ze zmianą etapu silnik zawsze oddaje jako brak, nigdy jako kwotę pełnego miesiąca albo 0 zł.
+    const silnik = tenMiesiac({ miesiac: '2026-07', wersje: [przed, po].map((w, i) => ({ ...PROFIL_PODSTAWA, ...w, validFrom: i ? '2026-07-10' : '2026-01-01' }) as never), platnosci: [], parametry: (await import('@/lib/ksiegowosc/parametry')).parametryRoku, ewidencja: { rok: 2026, braki: [], pominiete: [], ryczaltWRoku: true, wiersze: [] } as never });
+    expect(silnik.ok && silnik.wynik.pozycje.find((p) => p.rodzaj === 'zus_spoleczne')?.ok).toBe(false);
   });
 
   // Spisane na kodzie sprzed Z-113: etapy ze składkami społecznymi wymieniają je zawsze.
