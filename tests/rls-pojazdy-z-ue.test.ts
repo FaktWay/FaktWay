@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajPojazdyBiura } from '@/lib/biuro/pojazdy-z-ue';
 import { sprawyZBazy } from '@/lib/biuro/pojazdy-z-ue-fakty';
@@ -9,6 +9,13 @@ import { bezPojazdowZUe, czytajPojazdyZUe, ODMOWA_POJAZDU_Z_UE } from '@/lib/exp
 import { czytajFakty } from '@/lib/ksiegowosc/pojazd-z-ue-fakty';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+/** Akcja strony na prawdziwej bazie: atrapą jest tylko sesja z ciasteczek (kto i w której firmie). */
+const sesjaStrony = vi.hoisted(() => ({ supabase: null as unknown, tenantId: '' }));
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('@/lib/supabase/auth-context', async (oryginal) => ({ ...(await oryginal<object>()), requireUserAndActiveOrg: async () => sesjaStrony }));
+
+import { deleteExpenseAction } from '@/app/actions/expenses';
 
 /**
  * 00258 na prawdziwej bazie (Z-093): kto zmienia i kto zamyka sprawę samochodu
@@ -94,6 +101,18 @@ async function dziennik(expense: string): Promise<unknown[]> {
     .from('audit_logs').select('user_id, metadata').eq('entity_id', expense).eq('action', 'expense.eu_vehicle_changed').order('created_at');
   if (error) throw error;
   return data.map((w) => [w.user_id, w.metadata]);
+}
+/** Usunięcie kosztu tak, jak robi to strona: „usunięto” albo zdanie, które widzi klient. */
+async function usun(osoba: Osoba, expense: string, firma: string = KLIENT): Promise<string> {
+  Object.assign(sesjaStrony, { supabase: await jako(osoba, firma), tenantId: firma });
+  const wynik = await deleteExpenseAction(expense);
+  return wynik.success ? 'usunięto' : wynik.error;
+}
+const jestKoszt = async (expense: string) => (await admin.from('expenses').select('id').eq('id', expense)).data?.length === 1;
+async function wpisyUsuniecia(expense: string): Promise<{ user_id: string | null; metadata: Record<string, unknown> }[]> {
+  const { data, error } = await admin.from('audit_logs').select('user_id, metadata').eq('entity_id', expense).eq('action', 'expense.eu_vehicle_deleted');
+  if (error) throw error;
+  return data;
 }
 async function sprzatnij() {
   await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
@@ -314,6 +333,81 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
       const [{ fakty: zapisane, zmienionoO }] = await sprawy() as [Awaited<ReturnType<typeof sprawy>>[number]];
       expect((await fakty('biuro_a', k, zapisane)).status).toBe('bez_zmian');
       expect((await sprawy())[0]!.zmienionoO).toBe(zmienionoO);
+    });
+  });
+
+  describe('usunięcie kosztu ze sprawą (00274, Z-128)', () => {
+    it.each(['wlasciciel', 'administrator', 'ksiegowa', 'pracownik'] as const)('w firmie z biurem %s nie usunie kosztu, gdy sprawa czeka', async (osoba) => {
+      const k = await zeZdjecia();
+      expect(await usun(osoba, k)).toBe(
+        'Ten koszt to samochód z innego kraju UE, a jego sprawa czeka na biuro rachunkowe. Najpierw sprawę zamyka biuro, potem koszt da się usunąć.',
+      );
+      expect(await jestKoszt(k)).toBe(true);
+      expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
+      expect(await wpisyUsuniecia(k)).toEqual([]);
+    });
+
+    it.each(['zalatwione', 'zwykly'])('po „%s” od biura klient usuwa koszt, a dziennik ma jeden wpis: dokument, stan, kto i kiedy zamknął', async (na) => {
+      const k = await zeZdjecia();
+      expect(await zmien('biuro_a', k, na)).toBe('zapisano');
+      const { data: sprawa } = await admin.from('pojazdy_z_ue').select('zmieniono_o').eq('expense_id', k).single();
+      // Drugie kliknięcie nie dokłada drugiego wpisu.
+      expect([await usun('wlasciciel', k), await usun('wlasciciel', k)]).toEqual(['usunięto', 'Wydatek nie istnieje']);
+      expect(await stan(k)).toBeNull();
+      expect(await wpisyUsuniecia(k)).toEqual([
+        { user_id: id.wlasciciel, metadata: { dokument: 'RE-18', data: '2027-01-18', stan: na, zamknal: id.biuro_a, zamknieto_o: sprawa!.zmieniono_o } },
+      ]);
+    });
+
+    it('dwa usunięcia naraz: jeden wpis', async () => {
+      const k = await zeZdjecia(SAMA);
+      const u = await jako('wlasciciel', SAMA);
+      const wyniki = await Promise.all([1, 2].map(() => u.from('expenses').delete({ count: 'exact' }).eq('id', k)));
+      expect(wyniki.map((w) => w.count).sort()).toEqual([0, 1]);
+      expect(await wpisyUsuniecia(k)).toHaveLength(1);
+    });
+
+    it('pracownik biura usuwa także czekającą sprawę: wpis mówi, że nikt jej nie zamknął', async () => {
+      const k = await zeZdjecia();
+      expect(await usun('biuro_a', k)).toBe('usunięto');
+      expect(await wpisyUsuniecia(k)).toEqual([
+        { user_id: id.biuro_a, metadata: { dokument: 'RE-18', data: '2027-01-18', stan: 'czeka', zamknal: null, zamknieto_o: null } },
+      ]);
+    });
+
+    it('firma bez biura i biuro bez dostępu do firmy nie blokują, a zwykły koszt znika bez wpisu', async () => {
+      expect(await usun('wlasciciel', await zeZdjecia(SAMA), SAMA)).toBe('usunięto');
+      const czlonek = (status: string) => admin.from('memberships').update({ status }).eq('organization_id', KLIENT).eq('user_id', id.biuro_a);
+      const k = await zeZdjecia();
+      expect((await czlonek('suspended')).error).toBeNull();
+      try {
+        expect(await usun('wlasciciel', k)).toBe('usunięto');
+      } finally {
+        await czlonek('active');
+      }
+      expect(await wpisyUsuniecia(k)).toHaveLength(1);
+      const zwykly = await koszt();
+      expect(await usun('wlasciciel', zwykly)).toBe('usunięto');
+      expect(await wpisyUsuniecia(zwykly)).toEqual([]);
+    });
+
+    it('usunięcie całej firmy z biurem i czekającą sprawą przechodzi', async () => {
+      const firma = await zapisz('tenants', { nip: '9930000127', name: 'Firma do usunięcia' });
+      await zapisz('memberships', { organization_id: firma, user_id: id.biuro_a, role: 'accountant', status: 'active' });
+      await zapisz('biuro_klienci', { biuro_id: BIURO_A, tenant_id: firma, rodzaj: 'dzialalnosc' });
+      const k = await zeZdjecia(firma);
+      expect((await admin.from('tenants').delete().eq('id', firma)).error).toBeNull();
+      expect([await jestKoszt(k), await stan(k)]).toEqual([false, null]);
+    });
+
+    it('po usunięciu konta osoby, która zamknęła sprawę, wpis nie ma jej identyfikatora, a dokument zostaje', async () => {
+      const k = await zeZdjecia();
+      await zmien('biuro_a', k, 'zalatwione');
+      await usun('wlasciciel', k);
+      expect((await admin.rpc('anonymize_user_audit_logs', { p_user_id: id.biuro_a })).error).toBeNull();
+      expect(await wpisyUsuniecia(k)).toEqual([
+        { user_id: id.wlasciciel, metadata: expect.objectContaining({ dokument: 'RE-18', stan: 'zalatwione', zamknal: null }) },
+      ]);
     });
   });
 });

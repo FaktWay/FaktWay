@@ -122,6 +122,8 @@ export function terminyPojazdu(f: FaktyPojazdu): Ustalenia {
   warunek(f.aukcja === 'nie', 'Nie ma potwierdzenia, że auto nie jest z aukcji.');
   warunek(f.naKlienta === 'tak', 'Nie ma potwierdzenia, że klient kupuje auto na siebie.');
   warunek(f.uzywanie === 'firma' || f.uzywanie === 'mieszane', 'Nie ma potwierdzenia, że auto jest do działalności.');
+  // Reguła R-0095-v7 obejmuje auto do używania w działalności, a nie towar na sprzedaż.
+  warunek(f.naSprzedaz === 'nie', 'Nie ma potwierdzenia, że auto nie jest na sprzedaż.');
   warunek(f.odbior !== null, 'Brakuje dnia odbioru.');
   warunek(f.faktura !== null, 'Brakuje dnia wystawienia faktury.');
 
