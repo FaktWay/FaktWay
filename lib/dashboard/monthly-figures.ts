@@ -420,9 +420,7 @@ export interface SalesSeries {
    * kwoty, faktury są w `vatBezMiesiaca`. Pokazują ją tylko karty „Finanse”
    * i „VAT należny”; telefon bierze z Pulpitu samą liczbę faktur. Wszystkie serie są zaokrąglone do
    * groszy per miesiąc.
-   *
-   * To sam VAT z faktur sprzedaży: karta, która go pokazuje, zabiera jeszcze kwoty miesiącom z zakupem
-   * z zagranicy (`bezVatOdZakupow`, Z-122).
+   * Karta zabiera jeszcze kwoty miesiącom z zakupem z zagranicy (`bezVatOdZakupow`, Z-122).
    */
   vatSeries: (number | null)[];
   /** Tylko gdy któryś miesiąc `vatSeries` nie ma kwoty: numery faktur, których miesiąca VAT program nie ustala. */

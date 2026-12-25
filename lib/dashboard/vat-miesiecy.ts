@@ -148,9 +148,8 @@ interface ZakupBezVat {
 export type ZakupyBezVat = 'blad' | { zBiurem: boolean; miesiace: Readonly<Record<string, readonly ZakupBezVat[]>> };
 
 /**
- * Zakupy, od których VAT nalicza kupujący, a FaktWay go nie liczy: samochód z innego kraju UE (Z-093, Z-095) i zakup od
- * firmy z zagranicy (Z-101). Miesiące wybierają te same funkcje, przez które odmawia strona VAT. `months` od najstarszego,
- * bez przerw. `null`: każdy miesiąc ma kwotę. Nie rzuca, bo przychód i koszty karty od tej listy nie zależą.
+ * Samochód z innego kraju UE (Z-093, Z-095) i zakup od firmy z zagranicy (Z-101): miesiące wybierają te same funkcje, przez
+ * które odmawia strona VAT. `months` od najstarszego, bez przerw. Nie rzuca, bo przychód i koszty karty od tej listy nie zależą.
  */
 export async function czytajZakupyBezVat(supabase: unknown, tenantId: string, months: readonly string[]): Promise<ZakupyBezVat | null> {
   try {
@@ -221,7 +220,7 @@ function zdaniaZakupow(z: ZakupyBezVat, keys?: readonly string[]): string[] {
   return zdania;
 }
 
-/** Zdania pod kartą: miesiące bez kwoty przez faktury (`zdanieBezVat`) i przez zakupy z zagranicy; `undefined`, gdy nie ma o czym mówić. */
+/** Zdania pod kartą: miesiące bez kwoty przez faktury i przez zakupy z zagranicy. */
 export function zdaniaBezVat(w: { vatBezMiesiaca?: VatBezMiesiaca; zakupyBezVat?: ZakupyBezVat }, keys?: readonly string[]): string | undefined {
   const faktury = zdanieBezVat(w.vatBezMiesiaca, keys);
   const zdania = [...(faktury ? [faktury] : []), ...(w.zakupyBezVat ? zdaniaZakupow(w.zakupyBezVat, keys) : [])];

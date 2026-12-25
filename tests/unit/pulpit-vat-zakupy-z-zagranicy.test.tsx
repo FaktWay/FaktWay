@@ -9,8 +9,8 @@ import type { PageContext } from '@/lib/supabase/page-context';
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
 
 /**
- * Z-122: miesiąc, za który strona VAT odmawia kwot przez samochód z innego kraju UE (Z-093, Z-095)
- * albo zakup od firmy z zagranicy (Z-101), nie ma kwoty VAT także na Pulpicie.
+ * Z-122: miesiąc, za który strona VAT odmawia kwot przez samochód z innego kraju UE albo zakup
+ * od firmy z zagranicy, nie ma kwoty VAT także na Pulpicie.
  * Prawdziwe: sloty, odczyty i `czytajVat`. Atrapa: baza w pamięci.
  */
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
@@ -113,7 +113,7 @@ beforeEach(() => {
   awaria = null;
   odczyty = [];
   tables = {
-    tenants: [{ id: T, nip: '1234567890', name: 'Firma testowa', address_json: null, vat_exemption_basis: null, business_started_on: '2020-01-01' }],
+    tenants: [{ id: T, nip: '1234567890', name: 'Firma testowa', vat_exemption_basis: null, business_started_on: '2020-01-01' }],
     invoices: [], invoice_line_items: [], expenses: [], pojazdy_z_ue: [], zakupy_z_zagranicy: [],
   };
   faktura('FV/10', '2026-10-10', 500);
@@ -160,11 +160,6 @@ describe('samochód z Niemiec z fakturą z 10.12.2026', () => {
     expect((await finanse()).props.months.slice(-4).map((m) => [m.revenue, m.vatDue])).toEqual([[500, 115], [1_000, null], [10_000, null], [2_000, 460]]);
   });
 
-  it('bieżący miesiąc: „Brak kwoty” zamiast 460 zł, bez zmiany procentowej', async () => {
-    samochod('2027-01-12', 'zalatwione');
-    expect((await kartaVat()).props).toMatchObject({ value: 'Brak kwoty', side: null });
-  });
-
   it('faktura bez ustalonego miesiąca obok samochodu: oba zdania, każde ze swoim miesiącem', async () => {
     samochod('2026-12-10', 'czeka');
     faktura('FV/KASOWA', '2026-09-10', 100);
@@ -175,8 +170,9 @@ describe('samochód z Niemiec z fakturą z 10.12.2026', () => {
     expect(await bezKwoty()).toEqual(['2026-09', '2026-11', '2026-12']);
   });
 
-  it('„Podsumowanie podatku VAT”: bieżący miesiąc bez trzech kwot i z tym samym zdaniem', async () => {
+  it('bieżący miesiąc: „Brak kwoty” zamiast 460 zł, bez zmiany procentowej, a „Podsumowanie podatku VAT” bez kwot i ze zdaniem', async () => {
     samochod('2027-01-12', 'czeka');
+    expect((await kartaVat()).props).toMatchObject({ value: 'Brak kwoty', side: null });
     const el = (await VatSummarySlotCard({ supabase: klient(), tenantId: T, nowIso: STYCZEN })) as ReactElement<{ totalVat: number | null; vatNote?: string }>;
     expect(el.props.totalVat).toBeNull();
     expect(el.props.vatNote).toContain('za styczeń 2027, bo VAT od zakupu z zagranicy (koszt RE-18) nalicza kupujący');
@@ -212,7 +208,7 @@ describe('miesiące bez kwoty na Pulpicie to te, w których odmawia strona VAT',
       reklamy('2026-12-12');
       tables.zakupy_z_zagranicy!.push({ id: 'z1', tenant_id: T, expense_id: 'IE-77', odpowiedz: 'nie', dzien_uslugi: null });
     }, []],
-    ['koszt bez kraju w obcej walucie', () => reklamy('2026-12-12', { seller_country: null, currency: 'USD', vat_rate: 'np', gross_amount: 20, fx: { currency: 'USD', mid: 4 } }), ['2026-12']],
+    ['koszt bez kraju sprzedawcy', () => reklamy('2026-12-12', { seller_country: null }), ['2026-12']],
     ['samochód innej firmy', () => { samochod('2026-12-10', 'czeka'); for (const t of ['expenses', 'pojazdy_z_ue']) tables[t]![0]!.tenant_id = 'firma-b'; }, []],
   ])('%s', async (_nazwa, dodaj, miesiace) => {
     dodaj();

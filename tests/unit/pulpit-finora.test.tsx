@@ -96,8 +96,7 @@ const NOW = new Date('2026-10-23T08:00:00Z');
  * Odwołanie D-W (02.11.2026) świadomie +1: prawdziwa firma ma w Należnościach
  * `getReceivables` (faktury, korekty i ROZ) zamiast wpływów od dziś z korektami.
  * Z-093 świadomie +1: odczyt kosztów pyta o samochody z innego kraju UE (`pojazdy_z_ue`).
- * Z-122 świadomie +7: Finanse i VAT pytają o zakupy z zagranicy (po 3 odczyty), a Finanse o zwolnienie z VAT.
- * W jednym zakresie `cache()` to +2 (`tests/unit/pulpit-jeden-odczyt.test.tsx`).
+ * Z-122 świadomie +7 (zakupy z zagranicy i zwolnienie z VAT); w jednym zakresie `cache()` to +2 (`pulpit-jeden-odczyt`).
  */
 const READS_PULPITU = 33;
 const ZWERYFIKOWANA: Proof = { verifiedAt: '2026-10-12T08:00:00Z', verifiedEnvironment: 'test' };

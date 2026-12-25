@@ -89,7 +89,7 @@ const KLASY_FINORY: string[] = JSON.parse(
 const KLASY_DODANE = [
   'truncate',
   'min-w-0',
-  // Z-122: podpis „Odłóż na podatek” bywa całym powodem ze strony VAT, a kilka linii pod pierścieniem stoi na środku.
+  // Z-122: podpis „Odłóż na podatek” bywa długim powodem.
   'text-center',
   // E12 (D-P): klasy plakietki „Dane przykładowe” (components/dashboard/demo-badge.tsx), jedyny nowy element.
   '[a]:hover:bg-secondary/80',
