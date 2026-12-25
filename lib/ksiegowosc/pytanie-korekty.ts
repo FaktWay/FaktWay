@@ -12,3 +12,9 @@ type CzytajPytanie = (client: SupabaseClient, tenantId: string, korekta: { id: s
  * w części, która podłącza regułę do ksiąg i VAT. Do tego czasu `zapiszOdpowiedz` też odmawia (nie ma takiego pytania).
  */
 export const czytajPytanieOKorekte: CzytajPytanie = async () => null;
+
+/** Miesiąc, z którym strona zapisuje odpowiedź: `zapiszOdpowiedz` szuka pytania tylko w jego własnych miesiącach, więc bierzemy go z nich. */
+export const miesiacZapisu = (p: Pick<PytanieOKorekte, 'faktura' | 'miesiace'>): string => {
+  const wystawienia = p.faktura.dataWystawienia.slice(0, 7);
+  return p.miesiace.includes(wystawienia) ? wystawienia : (p.miesiace.at(-1) ?? wystawienia);
+};

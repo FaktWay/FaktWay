@@ -35,7 +35,7 @@ vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<object>()),
   czytajEwidencje: async () => ({ ok: true, pytania: m.pytania }),
 }));
-vi.mock('@/lib/ksiegowosc/pytanie-korekty', () => ({ czytajPytanieOKorekte: async () => m.pytania[0] ?? null }));
+vi.mock('@/lib/ksiegowosc/pytanie-korekty', async (orig) => ({ ...(await orig<object>()), czytajPytanieOKorekte: async () => m.pytania[0] ?? null }));
 vi.mock('@/lib/ksiegowosc/kpir-dane', () => ({ czytajKpir: async () => ({ ok: true, pytania: m.pytania }) }));
 vi.mock('@/components/invoices/invoice-detail-view', () => ({ InvoiceDetailView: () => <p>widok faktury</p> }));
 
@@ -106,6 +106,19 @@ describe('pytanie o korektę na jej stronie', () => {
     for (const zmiana of [{ rodzaj: 'okres_uslugi' }, { dotyczy: 'szablon' }]) expect(await odpowiedzOKorekteAction({ ...dobre, ...zmiana })).toMatchObject({ success: false });
     expect(await odpowiedzOKorekteAction({ ...dobre, odpowiedz: { okres: 'nie' } })).toMatchObject({ success: false });
     expect(m.rpc).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Partial<PytanieOKorekte>]>([
+    ['data sprzedaży w innym miesiącu niż wystawienie', { faktura: { ...PYTANIE.faktura, dataSprzedazy: '2027-03-01' }, miesiace: ['2027-01', '2027-02', '2027-03'] }],
+    ['korekta ze stycznia do sprzedaży z grudnia', { faktura: { ...PYTANIE.faktura, dataWystawienia: '2027-01-05' }, miesiace: ['2026-12', '2027-01'] }],
+    ['pytanie bez miesiąca wystawienia', { miesiace: ['2027-01'] }],
+  ])('%s: odpowiedź trafia do pytania i się zapisuje', async (_, zmiana) => {
+    m.pytania = [{ ...PYTANIE, przyczyna: 'nowa_okolicznosc', oOmylke: null, ...zmiana }];
+    await otworz({ issue_date: zmiana.faktura?.dataWystawienia ?? PYTANIE.faktura.dataWystawienia });
+    await zaznacz(OKOLICZNOSCI, 'Nie');
+    await zapisz();
+    expect(ekran.querySelector('[role="alert"]')).toBeNull();
+    expect(m.rpc).toHaveBeenCalledWith('odpowiedz_ksiegowa_zapisz', expect.objectContaining({ p_dotyczy_id: KOREKTA, p_odpowiedz: { przyczyna: 'nowa_okolicznosc', okolicznosci: 'nie' } }));
   });
 
   it('niepełna odpowiedź: komunikat przy polu, bez zapisu', async () => {

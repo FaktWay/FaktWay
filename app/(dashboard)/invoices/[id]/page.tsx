@@ -41,8 +41,8 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { jestFakturaSpozaKsef } from '@/lib/import/outside-ksef-teksty';
 import { rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { stanEwidencji } from '@/lib/ksiegowosc/ewidencja-pliki';
-import { pytanieDlaTelefonu } from '@/lib/ksiegowosc/pytania';
-import { czytajPytanieOKorekte } from '@/lib/ksiegowosc/pytanie-korekty';
+import { pytanieOKorekteDlaTelefonu } from '@/lib/ksiegowosc/korekty';
+import { czytajPytanieOKorekte, miesiacZapisu } from '@/lib/ksiegowosc/pytanie-korekty';
 import { oznaczeniaDoPrzelacznikow } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { stanWykonania, type StanWykonania } from '@/lib/ksiegowosc/wykonanie-zamowienia';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
@@ -352,8 +352,8 @@ export default async function InvoiceDetailPage({
           <PytanieOKorekteForm
             key={JSON.stringify(pytanie)}
             firma={invoice.tenant_id as string}
-            miesiac={(invoice.issue_date as string).slice(0, 7)}
-            pytanie={pytanieDlaTelefonu(pytanie)}
+            miesiac={miesiacZapisu(pytanie)}
+            pytanie={pytanieOKorekteDlaTelefonu(pytanie)}
             przyczyna={pytanie.przyczyna}
           />
         )}
