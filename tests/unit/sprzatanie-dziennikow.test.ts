@@ -311,7 +311,7 @@ describe('migracja 00157 (tekst; zachowanie na bazie: rls-sprzatanie-dziennikow)
 });
 
 it('czyszczenie i odczyty, które polegają na wpisach, mają jeden okres pamięci dziennika (Z-121)', async () => {
-  fakeDatabase({ [AUDIT]: 3 });
+  fakeDatabase({ [AUDIT]: 3, [RUNS]: 0, [HEALTH]: 0 });
   await runCleanupAuditLogs(context().ctx);
   expect(calls(AUDIT)[0]).toMatchObject({ p_retention_months: MIESIACE_DZIENNIKA });
   expect(dziennikPamietaOd(new Date('2027-01-20T03:00:00Z')).toISOString()).toBe('2026-01-20T03:00:00.000Z');
