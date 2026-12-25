@@ -137,7 +137,8 @@ async function wierszMiesiaca(tenantId: string, miesiac: string) {
 
 /**
  * Czy miesiąc (`RRRR-MM`) firmy bez biura rozliczyło biuro, które odeszło: zatwierdziło go albo wysłało za niego kwoty
- * (Z-132). Wiersz miesiąca zostaje wtedy bez biura (00244, `biuro_id` ON DELETE SET NULL). Sam komplet dokumentów to nie rozliczenie.
+ * (Z-132). Wysłać można tylko zatwierdzone kwoty (`biuro_wyslij_kwoty`, 00245), więc przy obecnym biurze (`miesiacProwadziBiuro`)
+ * wystarcza zatwierdzenie. Wiersz miesiąca zostaje wtedy bez biura (00244, `biuro_id` ON DELETE SET NULL). Sam komplet dokumentów to nie rozliczenie.
  */
 async function rozliczyloDawneBiuro(tenantId: string, miesiac: string): Promise<boolean> {
   const w = await wierszMiesiaca(tenantId, miesiac);

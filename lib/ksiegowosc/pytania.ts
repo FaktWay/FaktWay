@@ -35,7 +35,7 @@ export type OkresFaktury =
   | { stan: 'dzien'; dzien: string }
   | { stan: 'pytanie'; numer: string; powod: PowodOkresu; miesiace: string[] }
   | { stan: 'ksiegowa'; numer: string; miesiace: string[] }
-  | { stan: 'przed_wykonaniem'; numer: string; wykonanie: string; miesiace: string[] };
+  | { stan: 'przed_wykonaniem'; dokument: 'rozliczenie' | 'zaliczka' | 'korekta'; numer: string; wykonanie: string; miesiace: string[] };
 
 // ─── Odpowiedź ───────────────────────────────────────────────────────────────
 
@@ -162,9 +162,15 @@ const POWODY: Readonly<Record<PowodOkresu, string>> = {
   zapisana: 'ma zapisaną odpowiedź, której nie da się użyć',
 };
 
-/** Rozliczenie wystawione przed wykonaniem i zaliczki, które ono rozlicza (Z-132, R-0032-v4 i R-0076-v4). */
+const CZYM_JEST = {
+  rozliczenie: () => 'rozlicza zamówienie',
+  zaliczka: (numer: string) => `to zaliczka rozliczona fakturą ${numer}`,
+  korekta: (numer: string) => `to korekta faktury ${numer}`,
+} as const;
+
+/** Rozliczenie wystawione przed wykonaniem, jego zaliczki i korekty (Z-132, R-0032-v4 i R-0076-v4). */
 const brakPrzedWykonaniem = (numer: string, o: Extract<OkresFaktury, { stan: 'przed_wykonaniem' }>, miesiac: string): string =>
-  `Faktura ${numer} ${numer === o.numer ? 'rozlicza zamówienie' : `to zaliczka rozliczona fakturą ${o.numer}`} z dniem wykonania ${formatIsoDatePl(o.wykonanie)}, ` +
+  `Faktura ${numer} ${CZYM_JEST[o.dokument](o.numer)} z dniem wykonania ${formatIsoDatePl(o.wykonanie)}, ` +
   'późniejszym niż miesiąc wystawienia rozliczenia. Przychodem jest pełna kwota zamówienia w dniu wykonania, a faktura powstała, zanim zamówienie wykonano, ' +
   `więc tego miesiąca (${monthLabel(miesiac)}) FaktWay nie liczy. Miesiąc policzymy ręcznie po zgłoszeniu w Pomocy.`;
 

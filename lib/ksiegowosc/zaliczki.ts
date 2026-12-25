@@ -249,7 +249,7 @@ export type OkresPrzedWykonaniem = Extract<OkresFaktury, { stan: 'przed_wykonani
 /** Rozliczenie z dniem wykonania w miesiącu późniejszym niż wystawienie: brak od jednego do drugiego; `null`: daty tego nie mówią. */
 export function rozliczeniePrzedWykonaniem(numer: string, r: { issue_date: string; sale_date: string | null }): OkresPrzedWykonaniem | null {
   if (!r.sale_date || miesiac(r.sale_date) <= miesiac(r.issue_date)) return null;
-  return { stan: 'przed_wykonaniem', numer, wykonanie: r.sale_date, miesiace: miesiaceMiedzy(miesiac(r.issue_date), miesiac(r.sale_date)) };
+  return { stan: 'przed_wykonaniem', dokument: 'rozliczenie', numer, wykonanie: r.sale_date, miesiace: miesiaceMiedzy(miesiac(r.issue_date), miesiac(r.sale_date)) };
 }
 
 /**
@@ -258,7 +258,7 @@ export function rozliczeniePrzedWykonaniem(numer: string, r: { issue_date: strin
  */
 export function zaliczkaPrzedWykonaniem(rozliczenie: OkresPrzedWykonaniem | undefined, z: { issue_date: string; sale_date: string | null }): OkresPrzedWykonaniem | null {
   const otrzymana = miesiac(dzienZDat(z.sale_date, z.issue_date));
-  return rozliczenie?.miesiace.includes(otrzymana) ? { ...rozliczenie, miesiace: [otrzymana] } : null;
+  return rozliczenie?.miesiace.includes(otrzymana) ? { ...rozliczenie, dokument: 'zaliczka', miesiace: [otrzymana] } : null;
 }
 
 /** Tyle identyfikatorów na jedno zapytanie (długość adresu PostgREST). */
@@ -432,9 +432,12 @@ export async function zaliczkiOkresowe(
       const przed = rozliczeniePrzedWykonaniem(numerDokumentu(r, 'faktura bez numeru'), r);
       const dzien = przed ? przed.wykonanie : dzienZDat(r.sale_date, r.issue_date);
       for (const id of r.advance_invoice_ids ?? []) {
-        if (przed) wynik.przedWykonaniem.set(id, przed);
         const dotychczas = wynik.rozliczonaDnia.get(id);
-        if (!dotychczas || dzien < dotychczas) wynik.rozliczonaDnia.set(id, dzien);
+        if (dotychczas && dzien >= dotychczas) continue;
+        wynik.rozliczonaDnia.set(id, dzien);
+        // Brak zaliczki idzie za tym samym rozliczeniem co jej dzień, więc nie zależy od kolejności wierszy.
+        if (przed) wynik.przedWykonaniem.set(id, przed);
+        else wynik.przedWykonaniem.delete(id);
       }
     }
   }
