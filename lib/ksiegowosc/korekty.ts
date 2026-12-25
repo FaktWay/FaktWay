@@ -1,7 +1,7 @@
 /**
  * Miesiąc przychodu z korekty sprzedaży (Z-076, reguły R-0031-v5, R-0075-v7 i R-0039-v4, decyzja D35).
- * Funkcje czyste; dane zbiera `korekty-dane.ts`, a wynik podłącza do `ewidencja.ts` i `kpir.ts` następna część Z-076;
- * do tego czasu nowych przyczyn nie da się zapisać (`ISSUE_CORRECTION_CAUSES`).
+ * Funkcje czyste; dane zbiera `korekty-dane.ts`, a wynik podłącza do `ewidencja.ts` i `kpir.ts` następna część Z-076.
+ * Do tego czasu kolumna `invoices.correction_cause` przyjmuje tylko trzy dawne przyczyny (CHECK z 00222 i `CORRECTION_CAUSES`).
  *
  * Art. 14 ust. 1m ustawy o PIT (ryczałt przez art. 6 ust. 1 ustawy o ryczałcie): korekta, której nie spowodował
  * „błąd rachunkowy” ani „inna oczywista omyłka”, zmienia przychód okresu, w którym wystawiono fakturę korygującą,
@@ -20,11 +20,12 @@ import { z } from 'zod';
 import type { PytanieTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
-import { CORRECTION_CAUSES, type CorrectionCause } from '@/lib/validators/invoice-validators';
+import { CORRECTION_CAUSES } from '@/lib/validators/invoice-validators';
 
-/** Przyczyna korekty (kolumna `invoices.correction_cause`, 00222 i 00285). */
-export type PrzyczynaKorekty = CorrectionCause;
-export const przyczynaKorekty = (v: unknown): PrzyczynaKorekty | null => CORRECTION_CAUSES.find((p) => p === v) ?? null;
+/** Trzy przyczyny, które zna korekta przy wystawieniu, i dwie znane na razie tylko odpowiedzi na pytanie o korektę (00285). */
+export const PRZYCZYNY_KOREKTY = [...CORRECTION_CAUSES, 'bledny_nip', 'cofniecie_korekty'] as const;
+export type PrzyczynaKorekty = (typeof PRZYCZYNY_KOREKTY)[number];
+export const przyczynaKorekty = (v: unknown): PrzyczynaKorekty | null => PRZYCZYNY_KOREKTY.find((p) => p === v) ?? null;
 
 export const NAZWY_PRZYCZYN: Readonly<Record<PrzyczynaKorekty, string>> = {
   blad_rachunkowy: 'Błąd rachunkowy albo oczywista omyłka',
@@ -41,7 +42,7 @@ const TAK_NIE = ['nie', 'tak', 'nie_wiem'] as const;
 /** `przyczyna` ma pierwszeństwo przed zapisaną na korekcie, której po przyjęciu w KSeF nie da się zmienić; `omylka`: czy cofana korekta była oczywistą omyłką;
  * `nowa`: czy faktura innego nabywcy na te same kwoty co wyzerowana jest za tę samą sprzedaż. */
 const schematOdpowiedzi = z
-  .object({ przyczyna: z.enum(CORRECTION_CAUSES), okolicznosci: z.enum(TAK_NIE), omylka: z.enum(TAK_NIE).optional(), nowa: z.enum(TAK_NIE).optional() })
+  .object({ przyczyna: z.enum(PRZYCZYNY_KOREKTY), okolicznosci: z.enum(TAK_NIE), omylka: z.enum(TAK_NIE).optional(), nowa: z.enum(TAK_NIE).optional() })
   .strict();
 export type OdpowiedzKorekta = z.infer<typeof schematOdpowiedzi>;
 
@@ -333,7 +334,7 @@ export function pytanieOKorekteDlaTelefonu(p: PytanieOKorekte): PytanieTelefonu 
       `Korekta poprawia fakturę ${p.poprawia}. Od odpowiedzi zależy, w którym miesiącu zmienia przychód.${p.przyczyna ? ` Na korekcie jest przyczyna: ${NAZWY_PRZYCZYN[p.przyczyna]}.` : ''} ${OPIS_OMYLKI} ` +
       `Szczególne okoliczności tej sprzedaży to: ${p.okolicznosci.join('; ')}.`,
     pola: [
-      { klucz: 'przyczyna', rodzaj: 'wybor', etykieta: 'Przyczyna korekty', opcje: CORRECTION_CAUSES.map((c) => ({ wartosc: c, nazwa: NAZWY_PRZYCZYN[c] })) },
+      { klucz: 'przyczyna', rodzaj: 'wybor', etykieta: 'Przyczyna korekty', opcje: PRZYCZYNY_KOREKTY.map((c) => ({ wartosc: c, nazwa: NAZWY_PRZYCZYN[c] })) },
       ...(p.oOmylke
         ? [{ klucz: 'omylka', rodzaj: 'wybor' as const, etykieta: `Czy cofana korekta ${p.oOmylke} była oczywistą omyłką?`, opcje: OPCJE_TAK_NIE, gdy: { klucz: 'przyczyna', wartosc: 'cofniecie_korekty' } }]
         : []),

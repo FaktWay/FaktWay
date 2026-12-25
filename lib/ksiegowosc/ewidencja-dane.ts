@@ -55,10 +55,10 @@ import type { PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
-import { miesiaceMozliwe, type OkresFaktury, type Pytanie } from '@/lib/ksiegowosc/pytania';
+import { miesiaceMozliwe, okresKorekty, type OkresFaktury, type Pytanie } from '@/lib/ksiegowosc/pytania';
 import { czytajPodstawyOkresu, firmaMaUslugiZaOkres, okresyFaktur, zakresFaktur, type DokumentOkresu } from '@/lib/ksiegowosc/pytania-dane';
 import { czytajWpisyReczne } from '@/lib/ksiegowosc/wpisy-reczne';
-import { czytajDniWykonania, firmaMaZaliczki, POWOD_ZALICZKA_CZEKA, zaliczkaCzeka, zaliczkiOkresowe, type BezPowiazaniaZaliczki, type RozliczoneZaliczki, type ZaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
+import { czytajDniWykonania, firmaMaZaliczki, POWOD_ZALICZKA_CZEKA, rozliczeniePrzedWykonaniem, zaliczkaCzeka, zaliczkaPrzedWykonaniem, zaliczkiOkresowe, type BezPowiazaniaZaliczki, type RozliczoneZaliczki, type ZaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
 import { nbpRateForCost } from '@/lib/nbp/client';
 import type { KsefEnvironment } from '@/types/ksef';
 
@@ -682,6 +682,21 @@ export async function czytajFakturyRoku(
       odpowiedzi,
       wzory,
     );
+    // Z-132: rozliczenie wystawione przed wykonaniem i jego zaliczki mają brak, a nie przychód; paragon jest w raporcie kasy.
+    for (const w of wszystkie) {
+      if (isReceiptInvoiceColumns(w.fp_paragon, w.fp)) continue;
+      const rozliczenie = rodzajFaktury(w.invoice_kind, w.invoice_type) === 'rozliczenie' || zaliczkaAlboRozliczenieZImportu(w) === 'rozliczenie';
+      const okres = rozliczenie ? rozliczeniePrzedWykonaniem(numerFaktury(w), w) : zaliczkaPrzedWykonaniem(zaliczki.przedWykonaniem.get(w.id), w);
+      if (okres) okresy.set(w.id, okres);
+    }
+    // Korekta idzie za rozliczeniem, jak za zwykłą fakturą; korekta zaliczki przychodu nie zmienia w żadnym miesiącu.
+    for (const [id, pierwotna] of poprawiane) {
+      const rozliczenie = okresy.get(pierwotna.id);
+      const k = poId.get(id);
+      if (!k || rozliczenie?.stan !== 'przed_wykonaniem' || rozliczenie.dokument !== 'rozliczenie') continue;
+      const okres = okresKorekty({ dataWystawienia: k.issue_date, bladRachunkowy: przyczynaKorekty(k.correction_cause) === 'blad_rachunkowy' }, rozliczenie);
+      if (okres?.stan === 'przed_wykonaniem') okresy.set(id, { ...okres, dokument: 'korekta' });
+    }
     const dolaczone = zBrzegow.filter((w) => wRokuOkresu(okresy.get(w.id), rok));
     if (dolaczone.some((w) => !w.ksef_environment)) return { ok: false, komunikat: KOMUNIKAT_SRODOWISKO };
     const doFaktury = (w: WierszFaktury) => zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne, okresy.get(w.id) ?? null);

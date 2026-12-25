@@ -14,6 +14,7 @@ import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
+import { firmaMaBiuro } from '@/lib/biuro/widok-kwot';
 import { mikrorachunekZNip } from '@/lib/ksiegowosc/mikrorachunek';
 import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
@@ -101,6 +102,16 @@ export async function czytajRozliczeniaZaplat(client: SupabaseClient, tenantId: 
   }));
 }
 
+/** Zależy od tego tylko tekst przy przelewie, więc błąd odczytu (`null`) nie zabiera sekcji. */
+async function czyKwotyPodajeBiuro(tenantId: string): Promise<boolean | null> {
+  try {
+    return await firmaMaBiuro(tenantId);
+  } catch (error) {
+    Sentry.captureException(error, { tags: { area: 'bank.zaplaty-podatkow' }, extra: { tenantId, krok: 'biuro-firmy' } });
+    return null;
+  }
+}
+
 type RpcResult = PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>;
 /** `bank_tax_operations` z 00189; do czasu typów z produkcji przez ten kształt. */
 interface TaxReadRpc {
@@ -132,13 +143,14 @@ export async function czytajPrzelewyPodatkowe(client: SupabaseClient, tenantId: 
     });
   }
 
+  const maBiuro = dane.pending.length > 0 ? await czyKwotyPodajeBiuro(tenantId) : false;
   const potwierdzone = new Map(dane.links.flatMap((link) => link.settlementIds.map((id) => [id, link.id] as const)));
   const pending = dane.pending.map((op) => {
     if (!rozliczenia) return { ...op, propozycja: null, opis: null };
-    const propozycja = propozycjaZaplaty(op, rozliczenia, potwierdzone);
+    const propozycja = propozycjaZaplaty(op, rozliczenia, potwierdzone, maBiuro);
     return { ...op, propozycja, opis: opisPropozycji(op, propozycja) };
   });
   const poId = new Map((rozliczenia ?? []).map((r) => [r.id, r]));
   const decided = dane.decided.map((d) => ({ ...d, ...opisRozstrzygniecia(d, poId) }));
-  return { ok: true, pending, pendingTotal: dane.pendingTotal, decided, bladRozliczen: rozliczenia === null };
+  return { ok: true, pending, pendingTotal: dane.pendingTotal, decided, bladRozliczen: rozliczenia === null, maBiuro };
 }

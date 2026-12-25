@@ -143,7 +143,7 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
     const KOREKTA = uuid('a8');
     const kor = (z: { odpowiedz?: object; firma?: string; id?: string; dotyczy?: string } = {}) => ({ rodzaj: 'korekta', id: KOREKTA, odpowiedz: { przyczyna: 'nowa_okolicznosc', okolicznosci: 'nie' }, ...z });
     bezBledu(await admin.from('invoices').delete().eq('id', KOREKTA));
-    bezBledu(await admin.from('invoices').insert({ ...faktura('KOR/1', KOREKTA, FIRMA), invoice_type: 'KOR', correction_cause: 'cofniecie_korekty' }));
+    bezBledu(await admin.from('invoices').insert({ ...faktura('KOR/1', KOREKTA, FIRMA), invoice_type: 'KOR', correction_cause: 'nowa_okolicznosc' }));
     try {
       for (const osoba of ['owner', 'admin', 'ksiegowa'] as const) {
         const dodane = await noweSlady(async () => {
@@ -168,7 +168,8 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
       }
       // Rodzaj bez własnego CHECK kształtu: śmieciowy wpis zatrzymałby migrację zadania, które ten CHECK dodaje.
       expect(await zapisz('owner', { rodzaj: 'nieznany', id: KOREKTA, odpowiedz: { a: 1 } })).toEqual({ status: 'refused', code: 'kind' });
-      expect((await admin.from('invoices').update({ correction_cause: 'inna' }).eq('id', KOREKTA)).error?.code).toBe('23514');
+      // Kolumna faktury zostaje przy trzech przyczynach z 00222, także dla klucza serwisowego: dwóch nowych ewidencja i KPiR jeszcze nie liczą.
+      for (const przyczyna of ['bledny_nip', 'cofniecie_korekty', 'inna']) expect((await admin.from('invoices').update({ correction_cause: przyczyna }).eq('id', KOREKTA)).error?.code, przyczyna).toBe('23514');
       expect(await wBazie()).toEqual([]);
     } finally {
       await admin.from('invoices').delete().eq('id', KOREKTA);

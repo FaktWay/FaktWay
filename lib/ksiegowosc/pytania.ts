@@ -29,12 +29,14 @@ export type PowodOkresu = 'cykliczna' | 'najem' | 'import' | 'sprzedaz_pozniej' 
 /**
  * Okres faktury dla silnika ewidencji i KPiR. `dzien`: przychód ostatniego dnia
  * okresu; `pytanie`: bez odpowiedzi; `ksiegowa`: to nie usługa za okres, a sprzedaż
- * jest z miesiąca późniejszego niż wystawienie. Dwa ostatnie dają brak w `miesiace`.
+ * jest z miesiąca późniejszego niż wystawienie; `przed_wykonaniem` (Z-132): faktura rozliczająca
+ * `numer` powstała w miesiącu wcześniejszym niż wykonanie `wykonanie`. Trzy ostatnie dają brak w `miesiace`.
  */
 export type OkresFaktury =
   | { stan: 'dzien'; dzien: string }
   | { stan: 'pytanie'; numer: string; powod: PowodOkresu; miesiace: string[] }
-  | { stan: 'ksiegowa'; numer: string; miesiace: string[] };
+  | { stan: 'ksiegowa'; numer: string; miesiace: string[] }
+  | { stan: 'przed_wykonaniem'; dokument: 'rozliczenie' | 'zaliczka' | 'korekta'; numer: string; wykonanie: string; miesiace: string[] };
 
 // ─── Odpowiedź ───────────────────────────────────────────────────────────────
 
@@ -87,7 +89,7 @@ export interface FakturaDoPytania {
 }
 
 /** Miesiące od `a` do `b` w dowolnej kolejności; przy odległych (literówka w dacie sprzedaży) same końce. */
-function miesiaceMiedzy(a: string, b: string): string[] {
+export function miesiaceMiedzy(a: string, b: string): string[] {
   const [od, doMiesiaca] = a <= b ? [a, b] : [b, a];
   const wynik = [od];
   while (wynik.at(-1)! < doMiesiaca && wynik.length < 36) wynik.push(shiftMonth(wynik.at(-1)!, 1));
@@ -161,6 +163,18 @@ const POWODY: Readonly<Record<PowodOkresu, string>> = {
   zapisana: 'ma zapisaną odpowiedź, której nie da się użyć',
 };
 
+const CZYM_JEST = {
+  rozliczenie: () => 'rozlicza zamówienie',
+  zaliczka: (numer: string) => `to zaliczka rozliczona fakturą ${numer}`,
+  korekta: (numer: string) => `to korekta faktury ${numer}`,
+} as const;
+
+/** Rozliczenie wystawione przed wykonaniem, jego zaliczki i korekty (Z-132, R-0032-v4 i R-0076-v4). */
+const brakPrzedWykonaniem = (numer: string, o: Extract<OkresFaktury, { stan: 'przed_wykonaniem' }>, miesiac: string): string =>
+  `Faktura ${numer} ${CZYM_JEST[o.dokument](o.numer)} z dniem wykonania ${formatIsoDatePl(o.wykonanie)}, ` +
+  'późniejszym niż miesiąc wystawienia rozliczenia. Przychodem jest pełna kwota zamówienia w dniu wykonania, a faktura powstała, zanim zamówienie wykonano, ' +
+  `więc tego miesiąca (${monthLabel(miesiac)}) FaktWay nie liczy. Miesiąc policzymy ręcznie po zgłoszeniu w Pomocy.`;
+
 /** Braki faktury bez ustalonego okresu, po jednym na miesiąc, do którego przychód może należeć; `null`: okres nie przeszkadza. */
 export function brakiOkresuFaktury(f: { numer: string; dataWystawienia: string; okres?: OkresFaktury | null }, dzienZDat: string): { dzien: string; komunikat: string }[] | null {
   const o = f.okres;
@@ -170,7 +184,8 @@ export function brakiOkresuFaktury(f: { numer: string; dataWystawienia: string; 
     // Miesiąc wcześniejszy kończyłby się ostatnim dniem okresu, późniejszy zaczyna się od niewiadomej.
     const dzien = m === miesiacDnia(dzienZDat) ? dzienZDat : m < miesiacDnia(dzienZDat) ? monthRange(m).to : monthRange(m).from;
     const komunikat =
-      o.stan === 'pytanie'
+      o.stan === 'przed_wykonaniem' ? brakPrzedWykonaniem(f.numer, o, m)
+      : o.stan === 'pytanie'
         ? `${czyja} ${POWODY[o.powod]}, a nie wiadomo, za jaki okres. Przychód z usługi rozliczanej okresami powstaje ostatniego dnia okresu, ` +
           `więc tego miesiąca (${monthLabel(m)}) FaktWay nie liczy, dopóki nie ma odpowiedzi. ` +
           'Pytanie o okres jest w najnowszej aplikacji FaktWay na telefonie, w Księgowości, na ekranie księgi.'

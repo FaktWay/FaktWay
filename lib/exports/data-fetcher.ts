@@ -11,7 +11,6 @@ import { isReceiptInvoiceFa3 } from '@/lib/invoices/receipt-invoice';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
 import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
 import { parseVatUe } from '@/lib/invoices/vat-ue';
-import { przyczynaKorekty } from '@/lib/ksiegowosc/korekty';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
@@ -698,7 +697,7 @@ function correctionStatesFields(row: InvoiceRow): Pick<JpkInvoice, 'correctionSt
 
 /** D35: przyczyna korekty z kolumny (00222); wartość spoza listy to „nieznana”. */
 function correctionCauseOf(value: string | null | undefined): JpkInvoice['correctionCause'] {
-  return przyczynaKorekty(value);
+  return value === 'blad_rachunkowy' || value === 'blad_w_dniu_sprzedazy' || value === 'nowa_okolicznosc' ? value : null;
 }
 
 /** Koperta korekty FaktWay (`special_data.correctionData`, A4b) albo `undefined`. */
@@ -788,7 +787,7 @@ function jpkLines(lines: EnvelopeLine[], amounts: ReadonlyArray<{ netAmount: num
  * pozycja bez zmian z tymi samymi kwotami w stanie po. Koperta sprzed zapisu
  * kwot (bez `recordedAmounts`) liczy stan przed od ilości × ceny.
  */
-function correctionStatesOf(rawBefore: unknown, rawAfter: unknown): { before: JpkInvoiceLine[]; after: JpkInvoiceLine[] } | null {
+export function correctionStatesOf(rawBefore: unknown, rawAfter: unknown): { before: JpkInvoiceLine[]; after: JpkInvoiceLine[] } | null {
   const before = envelopeLines(rawBefore);
   const after = envelopeLines(rawAfter);
   if (!before || !after) return null;
