@@ -3,14 +3,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { czytajFakturyRoku } from '@/lib/ksiegowosc/ewidencja-dane';
-import type { PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
-
-/** Moduł liczy od 2026 r. (00166), więc o starsze korekty nikt nie pyta. */
-const PIERWSZY_ROK = 2026;
+import { PIERWSZY_ROK, type PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
 
 /**
  * `null`: program o nic nie pyta; `komunikat`: nie da się teraz sprawdzić, czy pyta. Szuka w tym samym odczycie roku co księga
- * i `zapiszOdpowiedz`. Zdanie jest ogólne, bo powód z odczytu mówi o całym roku i bywa w nim numer innej korekty.
+ * i `zapiszOdpowiedz`, tylko bez pytania NBP o kursy: kurs zmienia kwotę w złotych, a nie to, o co program pyta. O korekty sprzed
+ * pierwszego roku modułu nikt nie pyta. Zdanie jest ogólne, bo powód z odczytu mówi o całym roku i bywa w nim numer innej korekty.
  */
 export async function czytajPytanieOKorekte(client: SupabaseClient, tenantId: string, korekta: { id: string; dataWystawienia: string }): Promise<PytanieOKorekte | { komunikat: string } | null> {
   const rok = Number(korekta.dataWystawienia.slice(0, 4));
