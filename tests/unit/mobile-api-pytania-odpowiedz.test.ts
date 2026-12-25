@@ -51,6 +51,7 @@ vi.mock('@/lib/rate-limit', async (orig) => ({
 }));
 
 import { POST } from '@/app/api/mobile/v1/biuro/pytania/[id]/odpowiedz/route';
+import { GET } from '@/app/api/mobile/v1/biuro/pytania/route';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import type { FloProposalRow } from '@/lib/flo/db-types';
@@ -367,7 +368,7 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     const chwila = '2026-12-20T09:00:00.000Z';
     const wynik = dodajKarte(karta, { status: 'approved', approved_at: chwila, approved_by: SUB.owner });
     db.tables.flo_approvals.push({
-      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wynik.id, user_id: SUB.owner, snapshot: { input }, consumed_at: chwila, expires_at: '2026-12-20T09:30:00.000Z',
+      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: wynik.id, user_id: SUB.owner, snapshot: { input, clickedAt: '2026-12-20T08:59:59.990Z' }, consumed_at: chwila, expires_at: '2026-12-20T09:30:00.000Z',
     });
     return wynik;
   }
@@ -380,6 +381,68 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     // Ta sama zgoda ponowiona na stronie dalej tworzy regułę.
     expect(await approveFloProposal({ tenantId: ORG_A, userId: SUB.owner, role: 'owner' }, karta.id, proposalApprovalVersion(karta))).toEqual({ ok: true });
     expect(db.tables.categorization_rules).toHaveLength(1);
+  });
+
+  it('wykonawca pada po zużyciu zgody: pytanie wraca na listę, ta sama odpowiedź opisuje koszt, a potem lista jest pusta', async () => {
+    const lista = async () => {
+      const r = await GET(new Request('https://app.example.test/api/mobile/v1/biuro/pytania', { headers: { 'x-active-org': ORG_A, authorization: `Bearer ${token('owner')}` } }));
+      return ((await r.json()) as { pytania: { id: string; wersja: string; odpowiedzi: { id: string }[] }[] }).pytania;
+    };
+    const kosztId = dodajKoszt();
+    const karta = structuredClone(dodajKarte(przeglad(kosztId)));
+    let padl = false;
+    m.przedZapisem = () => {
+      if (padl || wiersz(karta.id).status !== 'executing' || !db.tables.flo_approvals.some((z) => z.consumed_at !== null)) return;
+      padl = true;
+      throw new Error('baza nie odpowiada');
+    };
+    expect((await odpowiedz(karta, 'zgadza_sie')).status).toBe(503);
+    expect(padl).toBe(true);
+    expect(wiersz(karta.id).status).toBe('approved');
+
+    const [pytanie, ...reszta] = await lista();
+    expect(reszta).toEqual([]);
+    expect(pytanie).toMatchObject({ id: karta.id, wersja: proposalApprovalVersion(karta), odpowiedzi: [{ id: 'zgadza_sie' }] });
+    expect(await wynik(await odpowiedz(karta, 'zgadza_sie'))).toEqual(ZAPISANA);
+    expect(db.tables.expenses.find((k) => k.id === kosztId)).toMatchObject({ is_reviewed: true });
+    expect(await lista()).toEqual([]);
+  });
+
+  it('ponowienie przerwane przed zużyciem zgody (Z-124): liczy się poprzednia zgoda, więc telefon dalej domyka pytanie', async () => {
+    const karta = przerwana(regula(), { value: 'zawsze_tak' });
+    // Przejęcie wpisało nową chwilę, a zgoda się nie zużyła: żadna nie ma czasu z karty.
+    Object.assign(wiersz(karta.id), { approved_at: '2026-12-20T09:30:00.000Z' });
+    expect(await wynik(await odpowiedz(structuredClone(karta), 'zawsze_tak'))).toEqual(ZAPISANA);
+    expect(wiersz(karta.id).status).toBe('done');
+  });
+
+  /** Zegar bazy spieszy się tu o 15 ms względem zegara aplikacji: `created_at` jest późniejsze niż `approved_at`. Proces padł między przejęciem karty a zużyciem zgody: zgoda powstaje wcześniej, więc jest, tylko niezużyta. */
+  function przerwanaPrzedZuzyciem(karta: Parameters<typeof dodajKarte>[0], input: FloApproveInput | null): FloProposalRow {
+    const wynik = przerwana(karta, input);
+    Object.assign(db.tables.flo_approvals.at(-1)!, { consumed_at: null, created_at: '2026-12-20T09:00:00.015Z' });
+    return wynik;
+  }
+
+  it('proces padł, zanim zużył zgodę z telefonu (Z-124): ta sama odpowiedź naprawdę opisuje koszt', async () => {
+    const kosztId = dodajKoszt();
+    const karta = structuredClone(przerwanaPrzedZuzyciem(przeglad(kosztId), { value: 'zgadza_sie' }));
+    expect(db.tables.expenses.find((k) => k.id === kosztId)).toMatchObject({ is_reviewed: false });
+    expect(await wynik(await odpowiedz(karta, 'zgadza_sie'))).toEqual(ZAPISANA);
+    expect(wiersz(karta.id).status).toBe('done');
+    expect(db.tables.expenses.find((k) => k.id === kosztId)).toMatchObject({ is_reviewed: true });
+    // Zgoda z przerwanej próby nie zostaje: nikt jej już nie zużyje drugi raz.
+    expect(db.tables.flo_approvals.filter((z) => z.consumed_at === null)).toEqual([]);
+  });
+
+  it('niezużyta zgoda ze strony na regułę blokuje domknięcie, także obok zużytej z telefonu', async () => {
+    const sama = structuredClone(przerwanaPrzedZuzyciem(regula(), null));
+    const obok = structuredClone(przerwanaPrzedZuzyciem(regula(), null));
+    db.tables.flo_approvals.push({
+      id: uuid(++licznik), tenant_id: ORG_A, proposal_id: obok.id, user_id: SUB.owner, snapshot: { input: { value: 'zawsze_tak' } }, consumed_at: '2026-12-20T08:00:00.000Z', expires_at: '2026-12-20T08:30:00.000Z',
+    });
+    const przed = stan();
+    for (const karta of [sama, obok]) expect(await wynik(await odpowiedz(karta, 'zawsze_tak'))).toEqual([409, 'question_closed']);
+    expect(stan()).toEqual(przed);
   });
 
   it.each([

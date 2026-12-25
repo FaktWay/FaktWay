@@ -239,6 +239,23 @@ describe.skipIf(!hasDatabase)('Z-052: odpowiedź z aplikacji na prawdziwym Postg
     expect(await wiersze('expenses')).toMatchObject([{ id: expenseId, is_reviewed: true }]);
   });
 
+  it('niezużyta zgoda innej osoby z firmy (00061: zgody widzi cała firma) blokuje domknięcie przerwanej karty', async () => {
+    const pytanie = await karta(regula());
+    const chwila = new Date(Date.now() - 3_600_000).toISOString();
+    const zgoda = (user_id: string, input: object | null, consumed_at: string | null) => ({
+      proposal_id: pytanie.id, tenant_id: FIRMA, user_id, consumed_at, expires_at: chwila, snapshot: { input, clickedAt: chwila },
+    });
+    await ok(admin.from('flo_proposals').update({ status: 'approved', approved_at: chwila }).eq('id', pytanie.id));
+    const ktosInny = crypto.randomUUID();
+    await ok(admin.from('flo_approvals').insert([zgoda(klient, { value: 'zawsze_tak' }, chwila), zgoda(ktosInny, null, null)]));
+    expect(await odpowiedz(pytanie, 'zawsze_tak')).toBe(409);
+    expect((await wiersz(pytanie.id)).status).toBe('approved');
+
+    await ok(admin.from('flo_approvals').delete().eq('user_id', ktosInny));
+    expect(await odpowiedz(pytanie, 'zawsze_tak')).toBe(200);
+    expect((await wiersz(pytanie.id)).status).toBe('done');
+  });
+
   it('firma bez biura (Z-134): odmowa, a karta zostaje bez zmian; po powrocie biura ta sama odpowiedź przechodzi', async () => {
     const pytanie = await karta(regula());
     await ok(admin.from('biuro_klienci').delete().eq('tenant_id', FIRMA));
