@@ -11,7 +11,7 @@ import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supaba
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
-import { czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import { partiami } from '@/lib/biuro/partiami';
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
@@ -146,10 +146,12 @@ export interface DaneKlienta {
   zapis: Odczyt<BiuroMiesiacRow | null>;
   /** `null`: miesiąca nikt jeszcze nie zatwierdził. */
   zatwierdzone: Odczyt<ZatwierdzoneKwoty | null>;
+  /** Co ma teraz klient: ostatnia wysłana wersja, także poprzedniego biura (Z-126). Pusta: niczego nie dostał. */
+  wyslane: Odczyt<BiuroKwotaRow[]>;
 }
 
 /** Z tego wynika stan miesiąca (`stan-klienta.ts`) i to, czy da się go zatwierdzić (`przeszkody`). */
-export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank'>;
+export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank' | 'wyslane'>;
 
 /** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
 export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'wyliczenie' | 'kwotyBiura' | 'zatwierdzone'>;
@@ -202,17 +204,20 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
   const otwarty = await otworzKlienta(tenantId);
   if (!otwarty.ok) return otwarty;
   const { client, rodzaj } = otwarty;
-  const [stan, forma, bank] = await Promise.all([
+  const [stan, forma, bank, wyslane] = await Promise.all([
     czytajDaneStanu(otwarty, tenantId, miesiac, teraz, () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
+    czytajWyslane(client, tenantId, miesiac, rodzaj),
   ]);
-  return { ok: true, dane: { ...stan, forma, bank } };
+  return { ok: true, dane: { ...stan, forma, bank, wyslane } };
 }
 
 /**
  * Te same dane co na stronie klienta dla wielu firm (Z-117). Zalogowanego i jego biuro czytamy raz, a nazwa
  * i połączenie z KSeF są w wierszach listy, więc na firmę zostają tylko jej własne odczyty. `null`: firmy nie udało się odczytać.
+ * `moi_klienci_biura` pyta o `auth.uid()`, a nie o firmę z nagłówka, więc jedno wywołanie daje tę samą odpowiedź co `otworzKlienta`
+ * dla każdej firmy osobno. Firma spoza niej nie dostaje klienta, więc nic z niej nie czytamy (test na bazie: „odmowa na liście wielu firm”).
  */
 export async function czytajDaneKlientow(client: SupabaseClient, wiersze: readonly BiuroStanMiesiacaRow[], miesiac: string, teraz: Date): Promise<(DaneStanu | null)[]> {
   const moje = await firmyZalogowanego(client);
@@ -320,6 +325,15 @@ async function czytajZatwierdzone(client: SupabaseClient, tenantId: string, mies
   const [wynik, nazwy] = await Promise.all([czytajZatwierdzoneKwoty(client, tenantId, miesiac), czytajNazwy(client, osoba ? [osoba] : [])]);
   if (!wynik.ok) throw new Error(wynik.powod);
   return { kto: ktoTo(nazwy, osoba), kiedy: zapis.zatwierdzono_o, kwoty: wynik.kwoty };
+}
+
+async function czytajWyslane(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['wyslane']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: [] };
+  return czesc('wysłane kwoty', 'Nie wiadomo, jaką kwotę ma klient, bo nie udało się jej odczytać.', async () => {
+    const wynik = await czytajWyslaneKwoty(client, tenantId, miesiac);
+    if (!wynik.ok) throw new Error(wynik.powod);
+    return wynik.kwoty;
+  });
 }
 
 /** RLS oddaje osoby, które mają wspólną aktywną firmę z zalogowanym (00058). */

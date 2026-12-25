@@ -405,14 +405,22 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
         return wynik.ok && wynik.kwoty.map((k) => [k.rodzaj, k.kwota_gr, k.termin]);
       };
       expect(await klientWidzi()).toEqual([]);
+      // Strona biura mówi to samo, co ma klient (Z-126).
+      const stronaBiura = async () => {
+        const { wyslane: w } = await czytaj();
+        return w.ok && w.dane.map((k) => [k.rodzaj, k.kwota_gr, k.termin]);
+      };
+      expect(await stronaBiura()).toEqual([]);
       await wyslij();
       const wyslane = [['zus_spoleczne', 42_086, '2026-12-21'], ['zdrowotna', 85_894, '2026-12-21']];
       expect(await klientWidzi()).toEqual(wyslane);
+      expect(await stronaBiura()).toEqual(wyslane);
 
       expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '900' })).toEqual({ success: true });
       expect(powodPonowienia(await czytaj())).toContain('Dane się zmieniły');
       expect(await zatwierdzEkran()).toEqual({ success: true });
       expect(await klientWidzi()).toEqual(wyslane);
+      expect(await stronaBiura()).toEqual(wyslane);
       await wyslij();
       expect(await klientWidzi()).toEqual([wyslane[0], ['zdrowotna', 90_000, '2026-12-21']]);
     });

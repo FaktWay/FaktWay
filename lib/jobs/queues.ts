@@ -133,6 +133,9 @@ export const CRON_JOBS: readonly CronJobDef[] = [
   { queue: 'cron.inbox-polling', cron: '* * * * *', tz: TZ },
   // K2: co 15 minut domyka faktury bez kosztu/XML.
   { queue: 'cron.inbox-backfill', cron: '7,22,37,52 * * * *', tz: TZ },
+  // Z-108: dawne numery faktur z importu („FV&#47;1”). 05:20, po nocnym wdrożeniu (03:30) i retencji faktur
+  // (04:00), zanim ktoś zacznie wystawiać korekty. Po poprawieniu wszystkich to dwa zapytania na dobę.
+  { queue: 'cron.import-number-repair', cron: '20 5 * * *', tz: TZ },
   { queue: 'cron.jobs-watchdog', cron: '*/15 * * * *', tz: TZ },
   { queue: 'cron.ksef-health-check', cron: '* * * * *', tz: TZ },
   // Historia KSeF (decyzja Bartosza 22.10.2026): co 15 min — wybór firm i fan-out;
