@@ -27,7 +27,7 @@ ALTER TABLE public.tax_profiles
 COMMENT ON COLUMN public.tax_profiles.zus_wyzsza_podstawa IS
   'Podstawa składek społecznych wyższa niż najniższa (lib/ksiegowosc/skladki-pytania.ts). NULL = bez odpowiedzi albo etap bez tego pytania.';
 COMMENT ON COLUMN public.tax_profiles.zus_najnizsza_pensja IS
-  'Pensja z etatu to najniższa krajowa; liczy się tylko w roku valid_from. NULL = bez odpowiedzi albo ustawienia bez tego pytania.';
+  'Pensja z etatu to najniższa krajowa; liczy się tylko w roku valid_from, co sprawdza kod liczący kwoty, a nie baza. NULL = bez odpowiedzi albo ustawienia bez tego pytania.';
 
 DROP FUNCTION IF EXISTS public.skladki_zus_zapisz(DATE, TEXT, DATE, BOOLEAN, TEXT, TEXT);
 

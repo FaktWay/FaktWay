@@ -226,7 +226,14 @@ export function zWiersza(w: WierszProfilu): WersjaZBazy {
   };
 }
 
-export function doWiersza(tenantId: string, p: Profil) {
+/** `przed`: zapisana wersja od tego samego dnia, którą ten zapis poprawia. */
+export function doWiersza(tenantId: string, p: Profil, przed: WersjaProfilu | null = null) {
+  // Te same zasady co w `skladki_zus_zapisz` (00272). Odpowiedź na pytanie, które nie stoi przy etapie i formie, znika.
+  // Formularz jeszcze o to nie pyta (pole `undefined`), więc w tej samej wersji i przy tym samym etapie kolumny nie ma w upsercie i odpowiedź zostaje.
+  const nowaOdpowiedz = (kolumna: 'zus_wyzsza_podstawa' | 'zus_najnizsza_pensja', stoi: boolean, odpowiedz: Odpowiedz | null | undefined) => {
+    if (stoi && odpowiedz === undefined && przed?.zusEtap === p.zusEtap) return {};
+    return { [kolumna]: stoi ? (odpowiedz ?? null) : null };
+  };
   return {
     tenant_id: tenantId,
     valid_from: p.validFrom,
@@ -239,9 +246,8 @@ export function doWiersza(tenantId: string, p: Profil) {
     zus_inne_osoby: p.inneOsoby ?? null,
     // Pytanie, które nie stoi przy etapie, nie ma odpowiedzi.
     zus_wylaczenie_ulg: pytaniaEtapu(p.zusEtap).some((q) => q.pole === 'wylaczenieUlg') ? (p.wylaczenieUlg ?? null) : null,
-    // Formularz właściciela jeszcze o to nie pyta: bez pola kolumny nie ma w upsercie, więc odpowiedź tej samej wersji zostaje.
-    ...(p.wyzszaPodstawa === undefined ? {} : { zus_wyzsza_podstawa: p.wyzszaPodstawa }),
-    ...(p.najnizszaPensja === undefined ? {} : { zus_najnizsza_pensja: p.najnizszaPensja }),
+    ...nowaOdpowiedz('zus_wyzsza_podstawa', p.zusEtap === 'pelny' || p.zusEtap === 'preferencyjny', p.wyzszaPodstawa),
+    ...nowaOdpowiedz('zus_najnizsza_pensja', p.zusEtap === 'etat_obok' && p.forma === 'ryczalt', p.najnizszaPensja),
     nrs_zus: p.nrsZus,
   };
 }

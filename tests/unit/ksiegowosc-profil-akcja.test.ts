@@ -138,11 +138,43 @@ describe('zapis profilu podatkowego', () => {
     ]);
   });
 
-  it('Z-111: zapis bez nowych pól nie rusza ich kolumn, więc odpowiedzi księgowej w tej samej wersji zostają', async () => {
-    await zapiszProfilPodatkowyAction(WEJSCIE);
-    expect(Object.keys(mocks.zapisy[0]!.wiersz).filter((k) => /podstawa|pensja/.test(k))).toEqual([]);
-    await zapiszProfilPodatkowyAction({ ...WEJSCIE, wyzszaPodstawa: 'tak', najnizszaPensja: null });
-    expect(mocks.zapisy[1]!.wiersz).toMatchObject({ zus_wyzsza_podstawa: 'tak', zus_najnizsza_pensja: null });
+  // Z-111: te same zasady ma funkcja księgowej (00272), tests/rls-skladki-podstawa-i-pensja.test.ts.
+  describe('odpowiedzi o podstawie i o pensji', () => {
+    const [ETAT, PELNY, PREFERENCYJNY] = [{ zusEtap: 'etat_obok' as const }, { zusEtap: 'pelny' as const }, { zusEtap: 'preferencyjny' as const, zusOd: '2027-01-01', wylaczenieUlg: 'nie' as const }];
+    const SKALA = { forma: 'skala' as const, stawkaDomyslna: null };
+    const wBazie = (zus_etap: string, valid_from = '2027-01-01') =>
+      void (mocks.istniejace = [{
+        id: 'p1', valid_from, forma: 'ryczalt', stawka_domyslna: 1200, zus_etap, zus_od: null, chorobowe: false, nrs_zus: null,
+        zus_wyzsza_podstawa: zus_etap === 'etat_obok' ? null : 'tak', zus_najnizsza_pensja: zus_etap === 'etat_obok' ? 'nie' : null,
+      }]);
+    /** Kolumny z upsertu; brak klucza znaczy, że baza zostawia, co ma. */
+    const zapisane = async (z: object) => {
+      expect(await zapiszProfilPodatkowyAction({ ...WEJSCIE, ...z })).toMatchObject({ success: true });
+      return Object.fromEntries(Object.entries(mocks.zapisy.at(-1)!.wiersz).filter(([k]) => /podstawa|pensja/.test(k)));
+    };
+
+    it('zapis bez tych pól: przy tym samym etapie odpowiedź zostaje, a po zmianie etapu, formy albo w nowej wersji znika', async () => {
+      const PUSTE = { zus_wyzsza_podstawa: null, zus_najnizsza_pensja: null };
+      wBazie('pelny');
+      expect(await zapisane(PELNY)).toEqual({ zus_najnizsza_pensja: null });
+      expect(await zapisane(PREFERENCYJNY)).toEqual(PUSTE);
+      expect(await zapisane(ETAT)).toEqual(PUSTE);
+      wBazie('etat_obok');
+      expect(await zapisane(ETAT)).toEqual({ zus_wyzsza_podstawa: null });
+      expect(await zapisane(PELNY)).toEqual(PUSTE);
+      expect(await zapisane({ ...ETAT, ...SKALA })).toEqual(PUSTE);
+      wBazie('pelny', '2026-06-01');
+      expect(await zapisane(PELNY)).toEqual(PUSTE);
+    });
+
+    it('odpowiedź idzie do bazy tylko przy etapie i formie, przy których stoi pytanie', async () => {
+      const obie = { wyzszaPodstawa: 'tak' as const, najnizszaPensja: 'nie' as const };
+      expect(await zapisane({ ...PELNY, ...obie })).toEqual({ zus_wyzsza_podstawa: 'tak', zus_najnizsza_pensja: null });
+      expect(await zapisane({ ...PREFERENCYJNY, ...obie })).toEqual({ zus_wyzsza_podstawa: 'tak', zus_najnizsza_pensja: null });
+      expect(await zapisane({ ...ETAT, ...obie })).toEqual({ zus_wyzsza_podstawa: null, zus_najnizsza_pensja: 'nie' });
+      expect(await zapisane({ ...ETAT, ...SKALA, ...obie })).toEqual({ zus_wyzsza_podstawa: null, zus_najnizsza_pensja: null });
+      expect(await zapisane({ ...obie, zusEtap: 'maly_zus_plus' })).toEqual({ zus_wyzsza_podstawa: null, zus_najnizsza_pensja: null });
+    });
   });
 
   it('zmiana formy w trakcie roku: odmowa przed zapisem', async () => {
@@ -165,7 +197,7 @@ describe('zapis profilu podatkowego', () => {
         wiersz: {
           tenant_id: 'firma-1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200,
           zus_etap: 'pelny', zus_od: null, chorobowe: false, najem: false, nrs_zus: null,
-          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null,
+          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null, zus_najnizsza_pensja: null,
         },
         opcje: { onConflict: 'tenant_id,valid_from' },
       },
