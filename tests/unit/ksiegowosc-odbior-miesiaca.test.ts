@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
-import { kwotyDoZapisu, przeszkody } from '@/lib/biuro/zatwierdzenie';
+import { kwotyDoZapisu, przeszkody, pytaniaDoBiura } from '@/lib/biuro/zatwierdzenie';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { brakujace, PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
@@ -488,6 +488,33 @@ describe('uwaga przy kwocie składek ZUS', () => {
       { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: TERMIN },
     ]);
     expect(przeszkody(ekran, new Date('2026-12-10T12:00:00Z'))).toEqual([]);
+  });
+
+  // Składki społeczne wpływają na zdrowotną, więc kwota ZUS z programu biura nie może iść razem ze zdrowotną policzoną od innych.
+  describe.each([0, 42_086, 178_829, 500_000])('ZUS wpisany przez biuro (%i gr) a zdrowotna z programu', (kwotaGr) => {
+    const zZus = async (ustawienia: Partial<WersjaProfilu>, przychodGr: number) => {
+      m.profil = profil(ustawienia);
+      m.faktury = [faktura('2026-11-10', przychodGr)];
+      const { dane } = await miesiac(LISTOPAD);
+      return daneEkranu({ wyliczenie: ok(dane), kwotyBiura: ok([{ rodzaj: 'zus_spoleczne', kwotaGr, kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z' }]) });
+    };
+    const NA_10_GRUDNIA = new Date('2026-12-10T12:00:00Z');
+
+    it.each<[string, Partial<WersjaProfilu>, number]>([
+      ['skala', { forma: 'skala', stawkaDomyslna: null }, 1_000_000],
+      ['podatek liniowy', { forma: 'liniowy', stawkaDomyslna: null }, 1_000_000],
+      ['ryczałt, próg zależy od składek', {}, 6_500_000],
+    ])('%s: „brak” zdrowotnej dalej blokuje', async (_opis, ustawienia, przychodGr) => {
+      const ekran = await zZus(ustawienia, przychodGr);
+      expect(kwotyDoZapisu(ekran).map((k) => k.rodzaj)).toEqual(['zus_spoleczne']);
+      expect(przeszkody(ekran, NA_10_GRUDNIA)).toEqual([expect.stringContaining('Składka zdrowotna: brak kwoty.')]);
+    });
+
+    it('ryczałt z dala od progu: kwota jest ta sama przy każdych składkach do pełnych, a o wyższe pyta biuro', async () => {
+      const ekran = await zZus({}, 1_000_000);
+      expect(kwotyDoZapisu(ekran)).toMatchObject([{ kwota_gr: kwotaGr, zrodlo: 'biuro' }, { kwota_gr: 49_835, zrodlo: 'program' }]);
+      expect(pytaniaDoBiura(ekran).map((p) => p.id)).toEqual(['sprzedaz_albo_zawieszenie', 'wyzsze_skladki']);
+    });
   });
 
   it('„brak” nie ma uwagi', async () => {

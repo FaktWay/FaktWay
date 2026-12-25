@@ -10,6 +10,7 @@
 import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
+import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
 import { czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
@@ -138,13 +139,15 @@ export interface DaneKlienta {
   bank: Odczyt<WplatyMiesiaca>;
   /** `null` dla spółki: składek właściciela działalności jej nie liczymy. */
   wyliczenie: Odczyt<DaneMiesiaca | null>;
+  /** Składki wpisane przez to biuro z jego programu (Z-103); u spółki puste. */
+  kwotyBiura: Odczyt<KwotaBiura[]>;
   zapis: Odczyt<BiuroMiesiacRow | null>;
   /** `null`: miesiąca nikt jeszcze nie zatwierdził. */
   zatwierdzone: Odczyt<ZatwierdzoneKwoty | null>;
 }
 
 /** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
-export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'biuroId' | 'wyliczenie' | 'zatwierdzone'>;
+export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'wyliczenie' | 'kwotyBiura' | 'zatwierdzone'>;
 
 /** Do wysłania kwot (Z-054): także sprzedaż i sprawdzone wyjątki, bo faktura spoza wyliczenia nie zmienia kwoty (`sprzedazDoSprawdzenia`). */
 export type MiesiacDoWysylki = ZatwierdzonyMiesiac & Pick<DaneKlienta, 'rodzaj' | 'sprzedaz' | 'zapis'>;
@@ -187,7 +190,7 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
   kopie.catch(() => undefined);
   const zapisany = czytajZapis(client, tenantId, miesiac);
   zapisany.catch(() => undefined);
-  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone] = await Promise.all([
+  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, kwotyBiura, zapis, zatwierdzone] = await Promise.all([
     czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
@@ -196,10 +199,11 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, await kopie)),
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
+    czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => zapisany),
     czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
   ]);
-  return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone } };
+  return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, kwotyBiura, zapis, zatwierdzone } };
 }
 
 /** Dla wysyłki do wielu firm naraz (Z-054): te same odczyty co na stronie klienta, bez reszty miesiąca. Dostęp do firmy sprawdza `otworzKlienta`, zanim cokolwiek przeczyta. */
@@ -208,12 +212,13 @@ export async function czytajMiesiacDoWysylki(tenantId: string, miesiac: string):
   if (!otwarty.ok) return otwarty;
   const { client, userId, biuroId, rodzaj } = otwarty;
   const zapis = await czesc('zapis miesiąca', KWOTY_NIEODCZYTANE, () => czytajZapis(client, tenantId, miesiac));
-  const [sprzedaz, wyliczenie, zatwierdzone] = await Promise.all([
+  const [sprzedaz, wyliczenie, kwotyBiura, zatwierdzone] = await Promise.all([
     czytajSprzedaz(client, tenantId, miesiac, rodzaj),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
+    czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     zapis.ok ? czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, () => czytajZatwierdzone(client, tenantId, miesiac, zapis.dane)) : zapis,
   ]);
-  return { ok: true, dane: { rodzaj, biuroId, sprzedaz, wyliczenie, zapis, zatwierdzone } };
+  return { ok: true, dane: { miesiac, rodzaj, biuroId, sprzedaz, wyliczenie, kwotyBiura, zapis, zatwierdzone } };
 }
 
 async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<T>): Promise<Odczyt<T>> {
@@ -252,12 +257,23 @@ async function czytajZapis(client: SupabaseClient, tenantId: string, miesiac: st
   return data as BiuroMiesiacRow | null;
 }
 
+const ktoTo = (nazwy: ReadonlyMap<string, string>, osoba: string | null) => (osoba === null ? 'konto usunięte' : (nazwy.get(osoba) ?? 'osoba spoza firmy'));
+
+async function czytajKwotyBiura(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj'], biuroId: string): Promise<DaneKlienta['kwotyBiura']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: [] };
+  return czesc('kwoty biura', 'Nie udało się odczytać kwot wpisanych przez biuro.', async () => {
+    const wiersze = await czytajWpisaneKwoty(client, tenantId, miesiac, biuroId);
+    const nazwy = await czytajNazwy(client, wiersze.flatMap((w) => w.wpisal ?? []));
+    return wiersze.map((w) => ({ rodzaj: w.rodzaj, kwotaGr: w.kwota_gr, kto: ktoTo(nazwy, w.wpisal), kiedy: w.wpisano_o }));
+  });
+}
+
 async function czytajZatwierdzone(client: SupabaseClient, tenantId: string, miesiac: string, zapis: BiuroMiesiacRow | null): Promise<ZatwierdzoneKwoty | null> {
   if (!zapis?.zatwierdzono_o) return null;
   const osoba = zapis.zatwierdzil;
   const [wynik, nazwy] = await Promise.all([czytajZatwierdzoneKwoty(client, tenantId, miesiac), czytajNazwy(client, osoba ? [osoba] : [])]);
   if (!wynik.ok) throw new Error(wynik.powod);
-  return { kto: osoba === null ? 'konto usunięte' : (nazwy.get(osoba) ?? 'osoba spoza firmy'), kiedy: zapis.zatwierdzono_o, kwoty: wynik.kwoty };
+  return { kto: ktoTo(nazwy, osoba), kiedy: zapis.zatwierdzono_o, kwoty: wynik.kwoty };
 }
 
 /** RLS oddaje osoby, które mają wspólną aktywną firmę z zalogowanym (00058). */
