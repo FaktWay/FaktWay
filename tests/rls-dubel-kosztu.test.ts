@@ -240,6 +240,10 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
   });
 
   it('odpowiedź o parze zapisuje tylko jej własna funkcja: ogólny zapis z 00260 i zapis wprost do tabeli odpadają', async () => {
+    const zatrzymane = ({ error }: { error: { code: string; message: string } | null }) => {
+      expect(error?.code).toBe('42501');
+      expect(error?.message).toBe('dubel_kosztu is written only by dubel_kosztu_zapisz');
+    };
     const przed = (await slady()).length;
     const klucz = kluczPary(ZDJECIE, RECZNY);
     const wiersz = { tenant_id: FIRMA, rodzaj: 'dubel_kosztu', dotyczy: 'koszt', dotyczy_id: klucz, odpowiedz: { dokument: 'rozne' } };
@@ -248,13 +252,12 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
       expect((ogolny.data as { status?: string } | null)?.status, osoba).not.toBe('saved');
       expect((await klienci[osoba].from('odpowiedzi_ksiegowe').insert(wiersz)).error?.code, osoba).toBe('42501');
     }
-    for (const odpowiedz of [{ dokument: 'rozne' }, { dokument: 'ten_sam', wylacz: RECZNY }]) expect((await admin.from('odpowiedzi_ksiegowe').insert({ ...wiersz, odpowiedz })).error?.code).toBe('42501');
+    for (const odpowiedz of [{ dokument: 'rozne' }, { dokument: 'ten_sam', wylacz: RECZNY }]) zatrzymane(await admin.from('odpowiedzi_ksiegowe').insert({ ...wiersz, odpowiedz }));
     expect(await wBazie()).toEqual([]);
     expect(await slady()).toHaveLength(przed);
     // Zapisanej odpowiedzi też nie da się podmienić obok funkcji, a usunięcie osoby, która odpowiedziała, przechodzi.
     expect(await zapisz('owner', { dokument: 'ten_sam', wylacz: RECZNY })).toEqual({ status: 'saved' });
-    const zapisane = admin.from('odpowiedzi_ksiegowe');
-    expect((await zapisane.update({ odpowiedz: { dokument: 'rozne' } }).eq('tenant_id', FIRMA)).error?.code).toBe('42501');
+    zatrzymane(await admin.from('odpowiedzi_ksiegowe').update({ odpowiedz: { dokument: 'rozne' } }).eq('tenant_id', FIRMA));
     bezBledu(await admin.from('odpowiedzi_ksiegowe').update({ odpowiedzial: null }).eq('tenant_id', FIRMA));
     expect(await wBazie()).toMatchObject([{ odpowiedz: { dokument: 'ten_sam', wylacz: RECZNY }, odpowiedzial: null }]);
   });
