@@ -176,11 +176,11 @@ iPhone 17e z 25 grudnia 2026 r., dlatego terminy z 21 grudnia już na nich minę
 
 #### Przygotowanie aplikacji
 
-1. Najpierw „Przygotowanie” wyżej: strona, worker, Redis i dane demo.
-   Bez logo aplikacja pokazuje samą nazwę biura. Logo dodaje `--logo` (sekcja „Polecenia”), a reset go nie usuwa.
-2. Aplikacja musi już być w symulatorze. Gdy jej nie ma, zbuduj ją według [`mobile/AGENTS.md`](../../mobile/AGENTS.md).
-   Na Macu z 16 GB nie buduj jej ani strony przy włączonym symulatorze.
-3. Ustaw w powłoce albo w `mobile/.env.local` (poza gitem) trzy zmienne. Bez adresu i klucza bazy aplikacja pokazuje dane przykładowe zamiast demo.
+1. Aplikacja musi już być w symulatorze. Gdy jej nie ma, zbuduj ją według [`mobile/AGENTS.md`](../../mobile/AGENTS.md),
+   zanim uruchomisz cokolwiek innego, i zamknij Xcode. Na Macu z 16 GB build w Xcode, build strony i start bazy idą po kolei, nigdy razem.
+2. Potem „Przygotowanie” wyżej: baza, strona, worker, Redis i dane demo. Symulator włącz dopiero po zbudowaniu strony.
+   Bez logo aplikacja pokazuje samą nazwę biura. Logo dodaje `--logo` (sekcja „Polecenia”). Reset z ekranu „Dane demo” go nie usuwa, a polecenie `--reset` tak.
+3. Ustaw w powłoce albo w `mobile/.env.local` (poza gitem) trzy zmienne. Bez adresu i klucza bazy aplikacja działa na danych przykładowych zamiast demo.
 
    | Zmienna | Wartość |
    |---|---|
@@ -189,7 +189,7 @@ iPhone 17e z 25 grudnia 2026 r., dlatego terminy z 21 grudnia już na nich minę
    | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | to samo co `NEXT_PUBLIC_SUPABASE_ANON_KEY` strony |
 
 4. W katalogu `mobile/` uruchom serwer aplikacji, a potem otwórz FaktWay w symulatorze.
-   Po zmianie zmiennych uruchom go od nowa. Inny port niż 8081 opisuje `mobile/AGENTS.md`, „Pułapki”.
+   Po zmianie zmiennych uruchom go od nowa, a FaktWay zamknij i otwórz jeszcze raz. Inny port niż 8081 opisuje `mobile/AGENTS.md`, „Pułapki”.
 
    ```bash
    pnpm start
@@ -197,13 +197,13 @@ iPhone 17e z 25 grudnia 2026 r., dlatego terminy z 21 grudnia już na nich minę
 
 #### Kolejność ekranów w aplikacji
 
-**1. Klient loguje się** na `klient-demo@ksef-saas.test` hasłem ze zmiennej `BIURO_DEMO_HASLO_KLIENTA`.
-Gdy iPhone zapyta, czy zachować hasło, wybierz „Nie teraz”.
+**A1. Klient loguje się** na `klient-demo@ksef-saas.test` hasłem ze zmiennej `BIURO_DEMO_HASLO_KLIENTA`.
+Gdy iPhone zapyta, czy zachować hasło, albo aplikacja zaproponuje Face ID, wybierz „Nie teraz”.
 
 <img src="biuro-demo/01-logowanie.jpg" width="260" alt="Logowanie: e-mail konta demo i ukryte hasło">
 
-**2. Pulpit** ma na górze znak biura, a niżej „2 pytania od biura” i „Biuro jeszcze nie wysłało kwot za listopad 2026”.
-Karta wyniku liczy bieżący miesiąc, a dokumenty demo są z poprzedniego, więc stoi na niej 0,00 zł.
+**A2. Pulpit** ma na górze znak biura, a niżej „2 pytania od biura”. Po przewinięciu w dół, w „Nadchodzące”, stoi „Biuro jeszcze nie wysłało kwot za listopad 2026”.
+Karta wyniku liczy bieżący miesiąc, a dokumenty demo kończą się na listopadzie, więc stoi na niej 0,00 zł.
 
 <img src="biuro-demo/02-pulpit.jpg" width="260" alt="Pulpit z dwoma pytaniami"> <img src="biuro-demo/02-pulpit-ciemny.jpg" width="260" alt="Pulpit w trybie ciemnym">
 
@@ -211,53 +211,56 @@ Liczby miesiąca demo pokazują „Więcej”, „Analizy” po wybraniu listopa
 
 <img src="biuro-demo/03-analizy-listopad.jpg" width="260" alt="Analizy, sprzedaż za listopad 2026">
 
-**3. „Księgowość” przed wysłaniem kwot** mówi, że biuro ich jeszcze nie wysłało. Tak samo jest po zatwierdzeniu miesiąca, dopóki biuro nie kliknie „Wyślij kwoty”.
+**A3. „Księgowość” przed wysłaniem kwot** mówi, że biuro ich jeszcze nie wysłało. Tak samo jest po zatwierdzeniu miesiąca, dopóki biuro nie kliknie „Wyślij kwoty”.
 
 <img src="biuro-demo/04-przed-wyslaniem.jpg" width="260" alt="Księgowość bez kwot od biura">
 
-**4. Pierwsze pytanie.** Na Pulpicie dotknij „2 pytania od biura”. Przy paliwie za 284,60 zł wybierz „Bus dostawczy”.
+**A4. Pierwsze pytanie.** Na Pulpicie dotknij „2 pytania od biura”. Przy paliwie za 284,60 zł wybierz „Bus dostawczy”.
 
 <img src="biuro-demo/05-pytanie-auto.jpg" width="260" alt="Pytanie o auto"> <img src="biuro-demo/05-pytanie-auto-ciemny.jpg" width="260" alt="Pytanie o auto w trybie ciemnym">
 
-**5. Drugie pytanie** otwiera się samo. Przy przelewie na 2300,00 zł wybierz „Podwykonawca, mam rachunek”.
+**A5. Drugie pytanie** otwiera się samo. Przy przelewie na 2300,00 zł wybierz „Podwykonawca, mam rachunek”.
 
 <img src="biuro-demo/06-pytanie-przelew.jpg" width="260" alt="Pytanie o przelew">
 
-**6. „Dziękujemy, to wszystko”** znaczy, że obie odpowiedzi są zapisane. Dotknij „Wróć na Pulpit”.
+**A6. „Dziękujemy, to wszystko”** znaczy, że obie odpowiedzi są zapisane. Dotknij „Wróć na Pulpit”.
 
 <img src="biuro-demo/07-koniec-pytan.jpg" width="260" alt="Koniec pytań">
 
 **Panel biura, kroki od 2 do 8** z tabeli wyżej: odpowiedzi klienta, zatwierdzenie i „Wyślij klientom”.
 
-**7. Kwoty na Pulpicie.** Przejdź na inną zakładkę i wróć na Pulpit. W „Nadchodzące” są 420,86 zł i 498,35 zł.
+**A7. Kwoty na Pulpicie.** Przejdź na inną zakładkę i wróć na Pulpit. W „Nadchodzące” są dwie karty: 420,86 zł i, po przesunięciu w bok, 498,35 zł.
 
 <img src="biuro-demo/08-pulpit-po-wyslaniu.jpg" width="260" alt="Pulpit z kwotami od biura">
 
-**8. „Do zapłaty”** w zakładce „Księgowość”: razem 919,21 zł, termin 21 grudnia i znak biura pod kwotami. Podatek dochodowy i VAT mają napis „policzy biuro”.
+**A8. „Do zapłaty”** w zakładce „Księgowość”: razem 919,21 zł, termin 21 grudnia i znak biura pod kwotami. Podatek dochodowy i VAT mają napis „policzy biuro”.
 
 <img src="biuro-demo/09-do-zaplaty.jpg" width="260" alt="Do zapłaty po wysłaniu kwot"> <img src="biuro-demo/09-do-zaplaty-ciemny.jpg" width="260" alt="Do zapłaty w trybie ciemnym">
 
-**9. „Zapłacone”.** Dotknij składki, a w „Dane do przelewu” wybierz „Oznacz jako zapłacone”. Arkusz sam się zamyka. Zrób to samo z drugą składką.
+**A9. „Zapłacone”.** Dotknij składki, a w „Dane do przelewu” wybierz „Oznacz jako zapłacone”. Arkusz sam się zamyka. Zrób to samo z drugą składką.
 
 <img src="biuro-demo/10-przelew.jpg" width="260" alt="Dane do przelewu"> <img src="biuro-demo/11-zaplacone.jpg" width="260" alt="Obie składki zapłacone">
 
-**Panel biura, kroki 10 i 11:** „Statystyki”, a potem „Zresetuj dane demo”.
-
-**10. Po resecie** przejdź na inną zakładkę i wróć na Pulpit. Klient ma znowu dwa pytania i żadnych kwot, a konto zostaje zalogowane.
-
-<img src="biuro-demo/13-po-resecie.jpg" width="260" alt="Pulpit po resecie">
-
-**Dodatkowo, przed resetem: poprawka wysłanej kwoty.** W panelu wpisz klientowi inną kwotę składek społecznych, zatwierdź ponownie i wyślij.
-Klient widzi nową kwotę obok poprzedniej, już zapłaconej, i zdanie, żeby o dopłatę albo zwrot zapytał biuro.
+**Dodatkowo: poprawka wysłanej kwoty.** W panelu wpisz klientowi inną kwotę składek społecznych, odpowiedz jeszcze raz „Nie” na pytania,
+kliknij „Zatwierdź ponownie”, a potem „Wyślij klientom”. Klient widzi nową kwotę, pod nią poprzednią, już zapłaconą, i zdanie, żeby o dopłatę albo zwrot zapytał biuro.
 
 <img src="biuro-demo/12-poprawka.jpg" width="260" alt="Zmieniona kwota po zapłacie">
 
+**Panel biura, kroki 10 i 11:** „Statystyki”, a potem „Zresetuj dane demo”.
+
+**A10. Po resecie** przejdź na inną zakładkę i wróć na Pulpit. Klient ma znowu dwa pytania i zostaje zalogowany. Kwot nie ma: w „Nadchodzące” i w „Księgowości” stoi to samo zdanie co w krokach A2 i A3.
+
+<img src="biuro-demo/13-po-resecie.jpg" width="260" alt="Pulpit po resecie">
+
 #### Gdy krok w aplikacji się nie uda
 
-- **„Nie możemy się połączyć” albo „Bez internetu”:** strona albo baza nie działa, albo zmienna z przygotowania ma zły adres. Popraw, uruchom serwer aplikacji od nowa i dotknij „Spróbuj ponownie”.
-- **Na Pulpicie jest inna firma niż „Remonty Gipsoria”:** aplikacja nie ma adresu bazy i pokazuje dane przykładowe albo jest zalogowana na inne konto. Sprawdź zmienne, wyloguj się w „Więcej” i zaloguj od nowa.
+- **„Nie możemy się połączyć” albo „Bez internetu”:** strona albo baza nie działa, albo zmienna ma zły adres. Gdy nie działały, uruchom je i spróbuj ponownie. Po zmianie zmiennej uruchom od nowa serwer aplikacji, a FaktWay zamknij i otwórz jeszcze raz.
+- **„Coś poszło nie tak” przy logowaniu:** brakuje `EXPO_PUBLIC_API_URL`. Dalej jak wyżej.
+- **Zamiast logowania jest blokada, aplikacja pyta o kod 2FA albo w „Więcej” stoi inna firma niż „Remonty Gipsoria”:** aplikacja nie ma adresu albo klucza bazy i działa na danych przykładowych. Ustaw zmienne i zrób to samo co wyżej. Gdy zmienne są dobre, wyloguj się w „Więcej”: to było inne konto.
 - **Kwoty albo pytania są sprzed zmiany w panelu:** pociągnij ekran w dół albo przejdź na inną zakładkę i wróć.
 - **Przy kwotach stoi „Termin minął”:** pokaz jest po 21 grudnia 2026 r. Kwoty są poprawne.
+- **Aplikacja pisze o grudniu 2026 albo późniejszym miesiącu zamiast o listopadzie:** pokaz jest po 31 grudnia 2026 r. Bez wysłanych kwot aplikacja mówi zawsze o miesiącu poprzedzającym dzisiejszy,
+  a po wysłaniu listopada dopisuje, że na nowszy biuro jeszcze nie wysłało kwot. Reset tego nie zmieni; listopad wybierzesz ikoną kalendarza w „Księgowości”.
 - **„Kwoty na tym ekranie były nieaktualne”:** biuro zmieniło kwotę, gdy klient miał otwarty arkusz. Zapłata się nie zapisała: sprawdź nową kwotę i zapisz ją jeszcze raz.
 - **W „Więcej” przy KSeF jest „Niepołączony”:** firmy demo nie mają danych logowania do KSeF. Na pokazie tego nie zmieniaj.
 - **Aplikacja odmawia logowania albo nie ma pytań:** patrz „Gdy krok się nie uda” wyżej.
