@@ -94,6 +94,7 @@
         "app/actions/ksiegowosc-profil.ts",
         "components/ksiegowosc/ustawienia-podatkowe-form.tsx",
         "supabase/migrations/00166_*.sql",
+        "supabase/migrations/00272_*.sql",
         "supabase/migrations/00255_*.sql",
         "supabase/migrations/00253_*.sql"
       ]
@@ -177,10 +178,12 @@
         "lib/biuro/{miesiac-klienta-dane,lista-kontrolna,wyjatki}.ts",
         "lib/biuro/zatwierdzenie.ts",
         "lib/biuro/kwota-biura.ts",
+        "app/(dashboard)/biuro/klient/[tenantId]/_components/pole-kwoty-biura.tsx",
         "lib/biuro/wysylka.ts",
         "app/actions/biuro-wysylka.ts",
         "app/(dashboard)/biuro/klienci/_components/wyslij-klientom.tsx",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/zatwierdzenie.tsx",
+        "app/(dashboard)/biuro/_components/co-ma-klient.ts",
         "lib/api/mobile/ksiegowosc.ts",
         "app/api/mobile/v1/ksiegowosc/**",
         "lib/api/mobile/{kwoty-biura,kontrakt-kwoty-biura}.ts",
@@ -188,7 +191,8 @@
         "app/actions/ksiegowosc-ten-miesiac.ts",
         "components/ksiegowosc/ten-miesiac-akcje.tsx",
         "supabase/migrations/{00168,00172}_*.sql",
-        "supabase/migrations/00252_*.sql"
+        "supabase/migrations/00252_*.sql",
+        "supabase/migrations/00279_*.sql"
       ]
     },
     {
@@ -543,6 +547,7 @@
         "app/api/mobile/v1/import/**",
         "lib/ksef/{hwm,history-fetcher}.ts",
         "lib/jobs/runners/{inbox-backfill,bulk-import}.ts",
+        "lib/jobs/runners/numery-z-importu.ts",
         "app/actions/import-danych.ts",
         "app/actions/faktury-spoza-ksef.ts",
         "app/api/uploads/import/route.ts"
@@ -612,6 +617,8 @@
         "lib/exports/{jpk-v7m-generator,jpk-v7m-validator,jpk-fa-generator,jpk-fa-validator,jpk-fa-readiness,jpk-schema-check,suspended-formats,taxpayer-email,tax-office,tax-offices,issuer-address,export-scope,data-fetcher}.ts",
         "lib/exports/eksport-reczny.ts",
         "lib/exports/okres-vat.ts",
+        "lib/exports/odliczenie-dane.ts",
+        "supabase/migrations/00266_odliczenie_vat_odpowiedzi.sql",
         "lib/exports/schemas/{jpk-v7m3,jpk-fa4}/**"
       ]
     },
@@ -1216,7 +1223,9 @@
         "app/actions/pojazd-z-ue.ts",
         "supabase/migrations/00261_biuro_pojazdy_z_ue.sql",
         "supabase/migrations/00271_biuro_kwota_z_programu.sql",
+        "supabase/migrations/00277_biuro_drugi_krok.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
+        "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
         "app/api/mobile/v1/biuro/**",
         "app/api/biuro/dane-demo/logo/route.ts",
         "lib/biuro/kwoty-zapis.ts",

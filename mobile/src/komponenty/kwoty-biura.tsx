@@ -273,6 +273,8 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
   }
 
   const zaplacone = s.zaplacono !== null;
+  // Klient już coś za tę kwotę zapłacił, więc zamiast terminu stoi to samo zdanie co nad sumą.
+  const zmieniona = !zaplacone && s.zmiana !== null && s.kwotaGr > 0;
   // Przy 0 zł nie ma czego płacić, ale wcześniejsze oznaczenie da się cofnąć.
   const przycisk = widok.mozeOznaczyc && (zaplacone || s.kwotaGr > 0);
 
@@ -310,8 +312,8 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
         podpis={`${s.nazwa}, ${nazwaMiesiaca(widok.miesiac)}`}
         podpisWyrozniony
         wartosc={kwota(s.kwotaGr)}
-        status={s.zaplacono ? `Zapłacone ${dataPelna(s.zaplacono)}` : s.poTerminie || s.kwotaGr === 0 ? s.opis : `${s.opis}, ${kiedyTermin(dzis, s.termin)}`}
-        statusKolor={zaplacone ? 'sukces' : s.poTerminie ? 'ostrzezenie' : 'etykietaDrugorzedna'}
+        status={s.zaplacono ? `Zapłacone ${dataPelna(s.zaplacono)}` : zmieniona ? widok.status : s.poTerminie || s.kwotaGr === 0 ? s.opis : `${s.opis}, ${kiedyTermin(dzis, s.termin)}`}
+        statusKolor={zaplacone ? 'sukces' : zmieniona || s.poTerminie ? 'ostrzezenie' : 'etykietaDrugorzedna'}
       />
       <Sekcja naglowek="Dane do przelewu" stopka="Przytrzymaj tekst, żeby go zaznaczyć i skopiować.">
         <Wiersz tytul="Kwota" wartosc={kwota(s.kwotaGr)} wartoscKolor="etykieta" zaznaczalna />

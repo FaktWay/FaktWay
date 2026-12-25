@@ -37,7 +37,7 @@ import {
   wersjaNa,
 } from '@/lib/ksiegowosc/profil';
 import { SKLADKI_BEZ_USTAWIEN, skladkiPrzedPierwszaWersja, sprawdzSkladkiZus } from '@/lib/ksiegowosc/skladki-ksiegowej';
-import { NAZWY_ODPOWIEDZI, ODPOWIEDZI, pytaniaEtapu, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
+import { NAZWY_ODPOWIEDZI, ODPOWIEDZI, pytaniaUstawien, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 /** Pola formularza, które należą do wersji ustawień. */
 interface Pola {
@@ -47,6 +47,8 @@ interface Pola {
   zusOd: string;
   chorobowe: boolean;
   odpowiedzi: Record<PoleZus, Odpowiedz | null>;
+  /** Rok (RRRR), którego dotyczy odpowiedź o pensji: liczy się tylko w roku początku wersji (Z-111). */
+  rokPensji: string;
   najem: boolean;
   nrsZus: string;
 }
@@ -57,7 +59,13 @@ const polaWersji = (w: WersjaProfilu | null): Pola => ({
   zusEtap: w?.zusEtap ?? '',
   zusOd: w?.zusOd ?? '',
   chorobowe: w?.chorobowe ?? false,
-  odpowiedzi: { inneOsoby: w?.inneOsoby ?? null, wylaczenieUlg: w?.wylaczenieUlg ?? null },
+  odpowiedzi: {
+    inneOsoby: w?.inneOsoby ?? null,
+    wylaczenieUlg: w?.wylaczenieUlg ?? null,
+    wyzszaPodstawa: w?.wyzszaPodstawa ?? null,
+    najnizszaPensja: w?.najnizszaPensja ?? null,
+  },
+  rokPensji: w?.validFrom.slice(0, 4) ?? '',
   najem: w?.najem ?? false,
   nrsZus: w?.nrsZus ?? '',
 });
@@ -109,8 +117,11 @@ export function UstawieniaPodatkoweForm({
   const skladkiKsiegowej = !canEdit && tylkoSkladki && poczatkowa !== null;
   const edycjaSkladek = canEdit || skladkiKsiegowej;
 
-  const pytania = pytaniaEtapu(zusEtap);
-  const odpowiedz = (pole: PoleZus) => (pytania.some((p) => p.pole === pole) ? odpowiedzi[pole] : null);
+  const pytania = pytaniaUstawien(zusEtap, forma);
+  const rokOd = validFrom.slice(0, 4);
+  // Wersja od nowego roku nie bierze odpowiedzi o pensji ze starej: płaca minimalna jest już inna.
+  const odpowiedz = (pole: PoleZus) =>
+    pytania.some((p) => p.pole === pole) && (pole !== 'najnizszaPensja' || pola.rokPensji === rokOd) ? odpowiedzi[pole] : null;
   const zSkladkamiSpolecznymi = zusEtap === 'preferencyjny' || zusEtap === 'pelny';
 
   // Komunikat znika, gdy klient zmieni pole, którego dotyczy, albo pole, od którego ono zależy.
@@ -158,6 +169,8 @@ export function UstawieniaPodatkoweForm({
     chorobowe: zSkladkamiSpolecznymi ? chorobowe : false,
     inneOsoby: odpowiedz('inneOsoby'),
     wylaczenieUlg: odpowiedz('wylaczenieUlg'),
+    wyzszaPodstawa: odpowiedz('wyzszaPodstawa'),
+    najnizszaPensja: odpowiedz('najnizszaPensja'),
   });
   const wejscie = () => ({
     ...skladki(),
@@ -169,7 +182,7 @@ export function UstawieniaPodatkoweForm({
   });
 
   const zapisz = () => {
-    const parsed = canEdit ? profilSchema.safeParse(wejscie()) : sprawdzSkladkiZus(skladki());
+    const parsed = canEdit ? profilSchema.safeParse(wejscie()) : sprawdzSkladkiZus(skladki(), forma as Forma);
     // Zakres modułu potwierdza ten, kto wpisuje całe ustawienia.
     const bezZakresu = canEdit && !zakresV1;
     if (!parsed.success || bezZakresu) {
@@ -271,7 +284,7 @@ export function UstawieniaPodatkoweForm({
             disabled={!canEdit || pending}
             onValueChange={(v) => {
               zmien({ forma: v as Forma });
-              wyczysc('forma', 'stawkaDomyslna');
+              wyczysc('forma', 'stawkaDomyslna', 'najnizszaPensja');
             }}
           >
             {FORMY.map((f) => (
@@ -369,7 +382,7 @@ export function UstawieniaPodatkoweForm({
             disabled={!edycjaSkladek || pending}
             onValueChange={(v) => {
               zmien({ zusEtap: v as EtapZus });
-              wyczysc('zusEtap', 'zusOd', 'inneOsoby', 'wylaczenieUlg');
+              wyczysc('zusEtap', 'zusOd', 'inneOsoby', 'wylaczenieUlg', 'wyzszaPodstawa', 'najnizszaPensja');
             }}
           >
             {ETAPY_ZUS.map((e) => (
@@ -418,10 +431,10 @@ export function UstawieniaPodatkoweForm({
             <RadioGroup
               aria-labelledby={`profil-${p.pole}`}
               aria-describedby={[`pytanie-${p.pole}`, opisBledu(p.pole)].filter(Boolean).join(' ')}
-              value={odpowiedzi[p.pole] ?? ''}
+              value={odpowiedz(p.pole) ?? ''}
               disabled={!edycjaSkladek || pending}
               onValueChange={(v) => {
-                zmien({ odpowiedzi: { ...odpowiedzi, [p.pole]: v as Odpowiedz } });
+                zmien({ odpowiedzi: { ...odpowiedzi, [p.pole]: v as Odpowiedz }, ...(p.pole === 'najnizszaPensja' ? { rokPensji: rokOd } : {}) });
                 wyczysc(p.pole);
               }}
             >
@@ -435,7 +448,7 @@ export function UstawieniaPodatkoweForm({
           </div>
         </Field>
       ))}
-      {pytania.length > 0 ? <FieldDescription>Składki społeczne liczymy tylko przy odpowiedzi „nie”. Firma, która zgłasza do ZUS inne osoby, jest poza zakresem modułu.</FieldDescription> : null}
+      {pytania.length > 0 ? <FieldDescription>Składki społeczne liczymy tylko przy odpowiedzi „nie”{pytania.some((p) => p.pole === 'najnizszaPensja') ? ' na pytanie o inne osoby w ZUS' : ''}. Firma, która zgłasza do ZUS inne osoby, jest poza zakresem modułu.</FieldDescription> : null}
 
       {zSkladkamiSpolecznymi ? (
         <Field orientation="horizontal">

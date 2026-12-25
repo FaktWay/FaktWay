@@ -3,6 +3,9 @@
  * `GET /biuro/kwoty`. Podłączenie ekranów wchodzi
  * osobnym PR i ma własny test. Przed zmianą firma z biurem widziała tu własne wyliczenie aplikacji.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import type { FirmaBezBiura, KwotaOdBiura, KwotyBiuraCzekaja, KwotyBiuraOdpowiedz, KwotyBiuraSpolki, KwotyBiuraWyslane, PodatekPoliczyBiuro } from '../../mobile/src/lib/api/kontrakt-kwoty-biura';
@@ -42,7 +45,10 @@ const SPOLKA: KwotyBiuraSpolki = { biuro: { nazwa: 'Rachunkowe Testowe' }, stan:
 const BEZ_BIURA: FirmaBezBiura = { biuro: null };
 const DAWNE: FirmaBezBiura = { biuro: null, wyslane: { miesiac: '2026-11', zatwierdzonoO: '2026-12-10T09:00:00Z', pozycje: [zus({ zaplaconoO: '2026-12-14T10:00:00Z' }), zdrowotna()] } };
 
-const gotowe = (dane: KwotyBiuraOdpowiedz, blad?: string) => ({ stan: 'gotowe' as const, dane, blad });
+/** Odczyt, na który odpowiedź przyszła po otwarciu ekranu. */
+const gotowe = (dane: KwotyBiuraOdpowiedz, blad?: string) => ({ stan: 'gotowe' as const, dane, blad, swiezy: true });
+/** Odpowiedź zapamiętana z poprzedniego ekranu, nowa jeszcze nie przyszła. */
+const zapamietane = (dane: KwotyBiuraOdpowiedz, blad?: string) => ({ ...gotowe(dane, blad), swiezy: false });
 const widok = (d: KwotyBiuraOdpowiedz, dzis = DZIS, wybrany?: string) => widokKwot(gotowe(d), null, wybrany, dzis);
 
 function kwoty(d: KwotyBiuraOdpowiedz, dzis = DZIS, wybrany?: string): KwotyMiesiaca {
@@ -118,6 +124,11 @@ describe('kwota zmieniona po zapłacie', () => {
     expect(s.zmiana?.poprzednia.replace(/\s/g, ' ')).toBe('Poprzednia: 1500,00 zł, zapłacona 12 grudnia 2026');
     expect(s.zmiana?.zdanie).toBe('Biuro zmieniło tę kwotę. O dopłatę albo zwrot zapytaj biuro.');
     expect(k.sumaGr).toBe(nowaGr + 49_835);
+    // Cała nowa kwota nie stoi pod „do zapłaty” ani „termin minął”, także po terminie.
+    for (const dzis of [DZIS, '2026-12-28']) {
+      const w = kwoty(wyslane([zus({ kwotaGr: nowaGr, poprzednia }), zdrowotna()]), dzis);
+      expect([w.status, w.statusKolor, w.skladki[0]?.poTerminie, w.skladki[0]?.opis]).toEqual(['Zmieniona kwota, zapytaj biuro', 'ostrzezenie', false, 'Termin 21 grudnia']);
+    }
     const tresc = JSON.stringify(k);
     expect(tresc).not.toContain(roznica);
     expect(tresc).not.toContain(String(Math.abs(nowaGr - poprzednia.kwotaGr)));
@@ -150,15 +161,29 @@ describe('własne wyliczenie tylko w firmie bez biura', () => {
     expect(widok(BEZ_BIURA)).toEqual({ rodzaj: 'bez-biura' });
   });
 
+  it('zapamiętane „bez biura” i kwoty dawnego biura czekają na nową odpowiedź, także przy starym błędzie', () => {
+    for (const d of [BEZ_BIURA, DAWNE]) {
+      expect(widokKwot(zapamietane(d), null, undefined, DZIS)).toEqual({ rodzaj: 'ladowanie' });
+      expect(widokKwot(zapamietane(d, 'Awaria.'), null, undefined, DZIS)).toEqual({ rodzaj: 'ladowanie' });
+    }
+    // Miesiąc świeży, ale ostatni odczyt jeszcze nie.
+    expect(widokKwot(zapamietane(DAWNE), gotowe(BEZ_BIURA), '2026-12', DZIS)).toEqual({ rodzaj: 'ladowanie' });
+    // Kwoty obecnego biura widać od razu: to nie jest własne wyliczenie.
+    expect(widokKwot(zapamietane(wyslane()), null, undefined, DZIS)).toMatchObject({ rodzaj: 'kwoty', sumaGr: 214_516 });
+  });
+
   it('stara odpowiedź „bez biura” za inny miesiąc nie włącza własnego wyliczenia, gdy biuro już jest', () => {
-    expect(widokKwot(gotowe(wyslane()), { ...gotowe(BEZ_BIURA), swiezy: false }, '2026-10', DZIS)).toEqual({ rodzaj: 'ladowanie' });
+    expect(widokKwot(gotowe(wyslane()), zapamietane(BEZ_BIURA), '2026-10', DZIS)).toEqual({ rodzaj: 'ladowanie' });
     // Obie świeże, a sprzeczne: ponowienie zamiast wiecznego ładowania.
-    expect(widokKwot(gotowe(wyslane()), { ...gotowe(BEZ_BIURA), swiezy: true }, '2026-10', DZIS)).toMatchObject({ rodzaj: 'blad' });
+    expect(widokKwot(gotowe(wyslane()), gotowe(BEZ_BIURA), '2026-10', DZIS)).toMatchObject({ rodzaj: 'blad' });
   });
 
   it('nieudane odświeżenie zostawia kwoty biura i mówi o tym', () => {
     const w = widokKwot(gotowe(wyslane(), 'Brak sieci.'), null, undefined, DZIS);
     expect(w).toMatchObject({ rodzaj: 'kwoty', sumaGr: 214_516, blad: 'Brak sieci.' });
+    // Błąd odczytu innego miesiąca nie dotyczy świeżych kwot tego miesiąca.
+    const pazdziernik = widokKwot(gotowe(wyslane(), 'Brak sieci.'), gotowe(wyslane(undefined, { miesiac: '2026-10' })), '2026-10', DZIS);
+    expect(pazdziernik).toMatchObject({ rodzaj: 'kwoty', miesiac: '2026-10', blad: undefined });
   });
 
   it('inny miesiąc: do odpowiedzi ładowanie, przy błędzie błąd, nigdy kwoty innego miesiąca', () => {
@@ -198,14 +223,14 @@ describe('VAT', () => {
   it('otwiera się tylko, gdy ostatni odczyt mówi, że firma nie ma biura', () => {
     expect(drogaVat({ stan: 'ladowanie' })).toEqual({ rodzaj: 'ladowanie' });
     // Zapamiętane biuro mogło w tym czasie odejść.
-    expect(drogaVat({ ...gotowe(wyslane()), swiezy: false })).toEqual({ rodzaj: 'ladowanie' });
-    for (const d of [wyslane(), CZEKA, SPOLKA]) expect(drogaVat({ ...gotowe(d), swiezy: true })).toEqual({ rodzaj: 'ten-miesiac' });
+    expect(drogaVat(zapamietane(wyslane()))).toEqual({ rodzaj: 'ladowanie' });
+    for (const d of [wyslane(), CZEKA, SPOLKA]) expect(drogaVat(gotowe(d))).toEqual({ rodzaj: 'ten-miesiac' });
     expect(drogaVat({ stan: 'blad', blad: 'Awaria.', swiezy: true })).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
-    expect(drogaVat({ ...gotowe(BEZ_BIURA, 'Awaria.'), swiezy: true })).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
+    expect(drogaVat(gotowe(BEZ_BIURA, 'Awaria.'))).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
     for (const d of [BEZ_BIURA, DAWNE]) {
-      expect(drogaVat({ ...gotowe(d), swiezy: true })).toEqual({ rodzaj: 'vat' });
+      expect(drogaVat(gotowe(d))).toEqual({ rodzaj: 'vat' });
       // „Bez biura” zapamiętane z poprzedniego ekranu: biuro mogło dojść od tego czasu.
-      expect(drogaVat({ ...gotowe(d), swiezy: false })).toEqual({ rodzaj: 'ladowanie' });
+      expect(drogaVat(zapamietane(d))).toEqual({ rodzaj: 'ladowanie' });
     }
   });
 });
@@ -297,12 +322,17 @@ describe('„Nadchodzące” na Pulpicie', () => {
 
   it('kwota zmieniona po zapłacie: Pulpit mówi o zmianie, żeby nikt nie zapłacił drugi raz całości', () => {
     const zmieniona = zus({ kwotaGr: 120_050, poprzednia: { kwotaGr: 150_000, zaplaconoO: '2026-12-12T10:00:00Z' } });
-    expect(pulpit(wyslane([zmieniona]))).toMatchObject({ rodzaj: 'terminy', zdanie: expect.stringContaining('Biuro zmieniło kwotę, którą oznaczono jako zapłaconą') });
+    expect(pulpit(wyslane([zmieniona]))).toMatchObject({ rodzaj: 'terminy', terminy: [{ pozycje: [{ nazwa: 'Składki społeczne, kwota zmieniona' }] }], zdanie: expect.stringContaining('Biuro zmieniło kwotę, którą oznaczono jako zapłaconą') });
     expect(pulpit(wyslane())).toMatchObject({ zdanie: 'Podatek dochodowy i VAT policzy biuro.' });
   });
 });
 
 describe('miesiące', () => {
+  it('lista zaczyna się w tym samym miesiącu co w API strony', () => {
+    const strona = readFileSync(join(__dirname, '../../lib/api/mobile/ksiegowosc-vat.ts'), 'utf8');
+    expect(strona).toContain(`const PIERWSZY_MIESIAC = '${miesiaceKwot('2026-05-01').at(-1)}';`);
+  });
+
   it('ścieżka, poprzedni miesiąc i lista jak w „Ten miesiąc”', () => {
     expect([sciezkaKwot(), sciezkaKwot('2026-10')]).toEqual(['biuro/kwoty', 'biuro/kwoty?miesiac=2026-10']);
     expect([poprzedniMiesiac('2027-01-05'), poprzedniMiesiac(DZIS)]).toEqual(['2026-12', '2026-11']);

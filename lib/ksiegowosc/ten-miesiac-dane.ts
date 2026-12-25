@@ -70,7 +70,14 @@ export interface Rozliczenie {
 export type PozycjaPoliczona = { ok: true; wejsciaHash: string } & PozycjaDoZaplaty;
 export type PozycjaZeSkrotem = PozycjaPoliczona | ({ ok: false } & BrakPozycji);
 
-export type DaneMiesiaca =
+export type DaneMiesiaca = {
+  /**
+   * Tylko dla przypomnienia o terminie (Z-071, Z-113): etap z końca miesiąca nie ma składek społecznych, a mimo to są należne albo
+   * nie da się tego wykluczyć, np. ulga na start minęła albo przez część miesiąca były pełne składki. W firmie z VAT i bez. To samo
+   * „tak” bez kwoty, więc nie czeka na podpis sekcji, księgi ani VAT. Przy innym etapie pola nie ma: przypomnienie zawsze je wymienia.
+   */
+  brakSkladekSpolecznych?: true;
+} & (
   | {
       ok: true;
       wynik: WynikMiesiaca;
@@ -86,12 +93,6 @@ export type DaneMiesiaca =
        * ma brak. To błąd odczytu, nie brak z danych: crony ponawiają zadanie, a ostatnia próba idzie dalej bez kwoty.
        */
       bladOdczytuPoprzedniego?: true;
-      /**
-       * Tylko dla przypomnienia o terminie (Z-018): etap ZUS bez składek społecznych, potwierdzony przez silnik, gdy ich
-       * pozycję zasłania zasada biura. Bez tego przypomnienie wzięłoby brak za koniec ulgi. Sekcja ZUS bez podpisu nie
-       * potwierdza niczego, więc wtedy pola nie ma i przypomnienie wymienia składki jak dotąd.
-       */
-      bezSkladekSpolecznych?: true;
       /**
        * Tylko dla przypomnienia o terminie (Z-018): w firmie z biurem pozycja VAT w `pozycje` jest zawsze bez kwoty, a tu
        * jest pozycja sprzed zasłonięcia. Przypomnienie decyduje na niej, czy wychodzi, i samo nie podaje kwoty. `null`:
@@ -111,13 +112,8 @@ export type DaneMiesiaca =
        * co firma zapłaciła. Crony po ostatniej próbie nie wysyłają wtedy zdania „bez oznaczonej zapłaty”.
        */
       bladOdczytuRozliczen?: true;
-      /**
-       * Tylko dla przypomnienia o terminie, firma bez VAT (Z-071): etap z ustawień nie ma składek społecznych, a mogą być
-       * należne, np. ulga na start minęła. Bez pozycji przypomnienie nie wie tego znikąd indziej. To samo „tak” bez kwoty,
-       * więc nie czeka na podpis sekcji (opis zadania Z-071).
-       */
-      brakSkladekSpolecznych?: true;
-    };
+    }
+);
 
 export const KOLUMNY_ROZLICZENIA =
   'id, okres, rodzaj, wersja, kwota_gr, termin, status, wejscia_hash, zatwierdzone_o, zaplacone_o, spoleczne_bez_fp:migawka->spoleczneBezFpGr, reczna:migawka->reczna';
@@ -221,7 +217,7 @@ export interface OpcjeMiesiaca {
   nadwyzkaVat?: number | null;
   /** Kto zobaczy kwoty (Z-018); bez opcji klient. `biuro` podaje tylko panel biura, z id zalogowanego z sesji. */
   odbiorca?: OdbiorcaKwot;
-  /** Tylko `ksiegowosc-terminy` (Z-018): dokłada `vatBiura`, `bezSkladekSpolecznych` i `brakSkladekSpolecznych` (Z-071); bez opcji wynik ich nie ma. */
+  /** Tylko `ksiegowosc-terminy` (Z-018): dokłada `vatBiura` i `brakSkladekSpolecznych` (Z-071); bez opcji wynik ich nie ma. */
   dlaPrzypomnienia?: true;
 }
 
@@ -236,32 +232,31 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
   // który jej używa, więc nie zabiera ona miesięcy, które jej nie potrzebują.
   const brakPodpisu: BrakPodpisu = (r, sekcja) => brakujace(r, [sekcja]).find((b) => b.powod !== 'brak_liczby') ?? null;
   // Z-018: oznaczone tu, przed każdym wyjściem niżej, więc ekran klienta nie pokaże ich także przy błędzie ksiąg czy ustawień.
-  const zapisane = { rozliczenia: rozliczeniaMiesiaca(odczyt.w, miesiac, brakPodpisu), zaplatyReczne: zaplatySpozaWyliczenia(odczyt.w, miesiac) };
+  const wiersze = { rozliczenia: rozliczeniaMiesiaca(odczyt.w, miesiac, brakPodpisu), zaplatyReczne: zaplatySpozaWyliczenia(odczyt.w, miesiac) };
   if (!wersjeOdczyt.ok) {
     console.error('[ten-miesiac] profil', trescBledu(wersjeOdczyt.e));
-    return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], ...zapisane, bladOdczytu: true };
+    return { ok: false, braki: [BLAD_ODCZYTU_ROZLICZEN], ...wiersze, bladOdczytu: true };
   }
   const platnosci = zaplacone(odczyt.w);
-  const policz = (zVat: VatWejscie | null, ksiegi: Ksiegi, wersje: readonly WersjaProfilu[] = wersjeOdczyt.w) =>
-    tenMiesiac({ miesiac, ...ksiegi, vat: zVat, wersje, platnosci, parametry: parametryRoku });
-  // Z-071: składki społeczne nie zależą od ksiąg, więc silnik odpowiada bez nich, także gdy miesiąc skończy się niżej bez pozycji.
-  // Tylko firma zwolniona z VAT: firma z VAT ma pozycje, a jej przypomnienie zostaje, jakie było. Wersja z ostatniego dnia miesiąca
-  // (`monthRange().to` należy do miesiąca), ta sama, z której `przypomnijOTerminie` bierze etap ZUS, a nie `wersjaMiesiaca` (pierwszy dzień).
-  const wersjaPrzypomnienia = opcje.dlaPrzypomnienia && daneVat?.ok === false && daneVat.zwolniona ? wersjaNa(wersjeOdczyt.w, monthRange(miesiac).to) : null;
-  const brakSkladek = wersjaPrzypomnienia !== null && spoleczneMimoEtapu(wersjaPrzypomnienia, policz(null, {}, [wersjaPrzypomnienia]));
-  const bezPozycji = { ...zapisane, ...(brakSkladek ? { brakSkladekSpolecznych: true as const } : {}) };
+  const policz = (zVat: VatWejscie | null, ksiegi: Ksiegi) =>
+    tenMiesiac({ miesiac, ...ksiegi, vat: zVat, wersje: wersjeOdczyt.w, platnosci, parametry: parametryRoku });
+  // Z-071: składki społeczne nie zależą od ksiąg ani VAT, więc silnik odpowiada bez nich, także gdy miesiąc skończy się niżej bez pozycji.
+  // Etap z ostatniego dnia miesiąca (`monthRange().to` należy do miesiąca), ten sam, który czyta `przypomnijOTerminie`.
+  const etap = opcje.dlaPrzypomnienia ? wersjaNa(wersjeOdczyt.w, monthRange(miesiac).to)?.zusEtap : undefined;
+  const brakSkladek = (etap === 'ulga_na_start' || etap === 'etat_obok') && policz(null, {}).brakSpolecznych === true;
+  const zapisane = { ...wiersze, ...(brakSkladek ? { brakSkladekSpolecznych: true as const } : {}) };
   const forma = wersjaMiesiaca(wersjeOdczyt.w, miesiac)?.forma ?? 'ryczalt';
   // Skala i liniowy (K7) za obszarem `kpir`; wołający sprawdził już globalny stop i flagę firmy.
-  if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...bezPozycji };
+  if (forma !== 'ryczalt' && !statusObszaru('kpir').wlaczony) return { ok: false, braki: [KPIR_WYLACZONA], ...zapisane };
 
-  const { d7, dlaBiura, pytanieOVat, vat, zusZasloniety, bezKsiag } = await ktoCoWidzi({ tenantId, miesiac, forma, brakPodpisu, daneVat, odbiorca: opcje.odbiorca ?? 'klient' });
-  if (bezKsiag) return { ok: false, braki: bezKsiag, ...bezPozycji };
+  const { d7, dlaBiura, pytanieOVat, vat, bezKsiag } = await ktoCoWidzi({ tenantId, miesiac, forma, brakPodpisu, daneVat, odbiorca: opcje.odbiorca ?? 'klient' });
+  if (bezKsiag) return { ok: false, braki: bezKsiag, ...zapisane };
 
   const ksiegi = await czytajKsiegi(client, tenantId, miesiac, forma, wersjeOdczyt.w, dlaBiura);
-  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...bezPozycji, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
+  if (!ksiegi.ok) return { ok: false, braki: [ksiegi.komunikat], ...zapisane, ...(ksiegi.bladOdczytu ? { bladOdczytu: true as const } : {}) };
 
   const wynik = policz(vat, ksiegi.wejscie);
-  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...bezPozycji };
+  if (!wynik.ok) return { ok: false, braki: wynik.braki, ...zapisane };
 
   const maskowane: PozycjaMiesiaca[] = wynik.wynik.pozycje.map((poz) => {
     const brak = d7.get(poz.rodzaj);
@@ -280,22 +275,13 @@ export async function czytajTenMiesiac(client: SupabaseClient, tenantId: string,
     pozycje: kontrola.pozycje.map((poz) => zeSkrotem(miesiac, poz)),
     parametryWersja: skrotParametrow(miesiac, forma),
     ...zapisane,
-    ...(opcje.dlaPrzypomnienia ? polaPrzypomnienia({ tenantId, miesiac, pytanieOVat, vat, policz: (zVat) => policz(zVat, ksiegi.wejscie), wynik: wynik.wynik, zusZasloniety }) : {}),
+    ...(opcje.dlaPrzypomnienia ? polaPrzypomnienia({ tenantId, miesiac, pytanieOVat, vat, policz: (zVat) => policz(zVat, ksiegi.wejscie) }) : {}),
     ...(ksiegi.bladOdczytuPoprzedniego ? { bladOdczytuPoprzedniego: true as const } : {}),
   };
 }
 
 /** Dane ksiąg dla silnika: ewidencja albo KPiR, według formy, i sprzedaż poza składką zdrowotną. */
 type Ksiegi = Pick<Parameters<typeof tenMiesiac>[0], 'ewidencja' | 'kpir' | 'pozaZdrowotna'>;
-
-/**
- * Z-071 (RP-ZUS-ULGA-01): etap z ustawień nie ma składek społecznych, ale silnik tego za ten miesiąc nie potwierdza:
- * ulga na start minęła, kończy się w jego trakcie albo nie da się tego policzyć.
- */
-function spoleczneMimoEtapu(wersja: WersjaProfilu, wynik: ReturnType<typeof tenMiesiac>): boolean {
-  if (wersja.zusEtap !== 'ulga_na_start' && wersja.zusEtap !== 'etat_obok') return false;
-  return wynik.ok ? wynik.wynik.pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && !p.ok) : wynik.brakSpolecznych === true;
-}
 
 /** Bramka D7 podana przez `czytajTenMiesiac`: brak podpisu księgowej pod sekcją roku albo `null`. */
 type BrakPodpisu = (rok: number, sekcja: NazwaSekcji) => Brak | null;
@@ -381,7 +367,7 @@ async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaP
   // Powód braku VAT stoi obok zasady biura: bez niego klient nie wiedziałby, że ma coś uzupełnić.
   const brakVat = podpisane.length > 0 && vat && !vat.ok ? [vat.brak] : [];
   const bezKsiag = d7.size === sekcje.length && !vatNaEkranie(vat) ? [...new Set([...d7.values(), ...brakVat])] : null;
-  return { d7, dlaBiura, pytanieOVat, vat, bezKsiag, zusZasloniety: !dlaBiura && podpisane.some(([rodzaj]) => rodzaj === 'zus_spoleczne') };
+  return { d7, dlaBiura, pytanieOVat, vat, bezKsiag };
 }
 
 /** Zapłacone rozliczenia jako płatności dla silnika (odliczenia liczą się po dniu zapłaty). */
@@ -408,7 +394,7 @@ function skrotParametrow(miesiac: string, forma: WersjaProfilu['forma']): string
   return skrot(stabilnyJson({ ...podatek, zus: wartosci(p?.zus), zdrowotna: wartosci(pz?.zdrowotna) })).slice(0, 16);
 }
 
-/** Pola tylko dla przypomnienia o terminie (Z-018): `vatBiura` i `bezSkladekSpolecznych`, opis przy `DaneMiesiaca`. */
+/** Pole tylko dla przypomnienia o terminie (Z-018): `vatBiura`, opis przy `DaneMiesiaca`. */
 function polaPrzypomnienia(d: {
   tenantId: string;
   miesiac: string;
@@ -416,11 +402,7 @@ function polaPrzypomnienia(d: {
   pytanieOVat: VatWejscie | null;
   vat: VatWejscie | null;
   policz: (vat: VatWejscie | null) => ReturnType<typeof tenMiesiac>;
-  /** Wynik silnika sprzed zasłonięcia. */
-  wynik: WynikMiesiaca;
-  /** Sekcja ZUS ma podpis, a jej pozycję zasłania zasada biura. */
-  zusZasloniety: boolean;
-}): Pick<Extract<DaneMiesiaca, { ok: true }>, 'vatBiura' | 'bezSkladekSpolecznych'> {
+}): Pick<Extract<DaneMiesiaca, { ok: true }>, 'vatBiura'> {
   const { pytanieOVat, vat } = d;
   let vatBiura: PozycjaZeSkrotem | null | undefined;
   if (pytanieOVat && vat && !vat.ok && vat.brak === VAT_POLICZY_BIURO) {
@@ -431,8 +413,7 @@ function polaPrzypomnienia(d: {
     zglosAlarmy(jawnaKontrola?.alarmy.filter((a) => a.rodzaj === 'vat') ?? [], { tenantId: d.tenantId, straznik: 'ten-miesiac' });
     vatBiura = jawnaPozycja ? zeSkrotem(d.miesiac, jawnaPozycja) : null;
   }
-  const bezSkladek = d.zusZasloniety && sprawdzTenMiesiac(d.wynik).pozycje.some((p) => p.rodzaj === 'zus_spoleczne' && p.ok && p.kwotaGr === 0);
-  return { ...(vatBiura !== undefined ? { vatBiura } : {}), ...(bezSkladek ? { bezSkladekSpolecznych: true as const } : {}) };
+  return vatBiura !== undefined ? { vatBiura } : {};
 }
 
 /**

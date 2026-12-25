@@ -6,7 +6,8 @@ import { z } from 'zod';
 
 import { logAuditWithResult } from '@/lib/audit/log';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
-import { zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
+import { kwotaZPola, wpiszKwoteBiura, wycofajKwoteBiura } from '@/lib/biuro/kwota-biura';
+import { RODZAJE_KWOT, zatwierdzMiesiacKlienta, type Odmowa } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { kwotyDoZapisu, odmowaZOdpowiedzi, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
@@ -63,6 +64,45 @@ export async function sprawdzWyjatekAction(wejscie: z.input<typeof wejscieSchema
   return { success: true };
 }
 
+const skladkaSchema = z.object({ ...firmaIMiesiac, rodzaj: z.enum(RODZAJE_KWOT) });
+/** Tekst z pola: serwer sam sprawdza format i zamienia go na grosze. */
+const kwotaSchema = skladkaSchema.extend({ kwota: z.string().max(40) });
+
+/**
+ * Wspólne dla zapisu i wycofania kwoty z programu biura (Z-103). O dostępie do firmy decyduje baza (00271),
+ * która pisze też dziennik, bez kwoty. Ponowienie nic nie zmienia.
+ */
+async function zmienKwoteBiura(tenantId: string, zapis: (client: SupabaseClient) => Promise<{ ok: true } | Odmowa>): Promise<WynikSprawdzenia> {
+  try {
+    const { supabase } = await requireVerifiedUser();
+    if (!(await maDostepDoBiura())) return { success: false, error: 'Panel biura jest niedostępny. Odśwież stronę.' };
+    const wynik = await zapis(supabase as unknown as SupabaseClient);
+    if (!wynik.ok) return { success: false, error: wynik.powod === 'brak_dostepu' ? BRAK_DOSTEPU : BLAD_ZAPISU };
+  } catch (e) {
+    if (e instanceof ActionAuthError) return { success: false, error: e.message };
+    console.error('[biuro] kwota z programu biura:', e instanceof Error ? e.message : e);
+    return { success: false, error: BLAD_ZAPISU };
+  }
+  revalidatePath(`/biuro/klient/${tenantId}`);
+  return { success: true };
+}
+
+/** Kwota składki z programu biura: wpisanie albo poprawka. */
+export async function wpiszKwoteBiuraAction(wejscie: z.input<typeof kwotaSchema>): Promise<WynikSprawdzenia> {
+  const dane = kwotaSchema.safeParse(wejscie);
+  if (!dane.success) return { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' };
+  const kwotaGr = kwotaZPola(dane.data.kwota);
+  if (kwotaGr === null) return { success: false, error: 'Wpisz kwotę w złotych od 0,00 zł, z najwyżej dwoma miejscami po przecinku.' };
+  return zmienKwoteBiura(dane.data.tenantId, (client) => wpiszKwoteBiura(client, dane.data, kwotaGr));
+}
+
+/** Po wycofaniu wraca kwota albo „brak” programu. */
+export async function wycofajKwoteBiuraAction(wejscie: z.input<typeof skladkaSchema>): Promise<WynikSprawdzenia> {
+  const dane = skladkaSchema.safeParse(wejscie);
+  if (!dane.success) return { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' };
+  return zmienKwoteBiura(dane.data.tenantId, (client) => wycofajKwoteBiura(client, dane.data));
+}
+
 const odpowiedzSchema = z.enum(['tak', 'nie']).optional();
 const zatwierdzenieSchema = z.object({
   ...firmaIMiesiac,
@@ -72,15 +112,15 @@ const zatwierdzenieSchema = z.object({
 });
 
 /**
- * „Zatwierdź miesiąc” (Z-035). Serwer czyta miesiąc jeszcze raz i zapisuje kwoty, które sam
- * policzył; z żądania bierze tylko skrót ekranu i odpowiedzi biura. Spółki, końca miesiąca
- * ani przeszkód baza nie sprawdza (00245), więc odmawia tu akcja. Nic nie wysyła do klienta.
+ * „Zatwierdź miesiąc” (Z-035). Serwer czyta miesiąc jeszcze raz i zapisuje kwoty, które sam policzył albo które
+ * biuro wpisało wcześniej (Z-103); z żądania bierze tylko skrót ekranu i odpowiedzi biura. Spółkę, trwający
+ * miesiąc i brak składki odrzuca też baza (00271), a pozostałe przeszkody tylko ta akcja. Nic nie wysyła do klienta.
  *
  * Ponowienie po każdym kroku jest bezpieczne: drugi wpis z odpowiedziami to druga odpowiedź,
  * a te same kwoty nie tworzą w bazie nowej wersji. Wpis z odpowiedziami nie znaczy, że miesiąc
  * zatwierdzono: o tym mówi osobny wpis bazy (`biuro.month_approved`).
- * Zmiana danych w ułamku sekundy między odczytem a zapisem jest przyjętym ryzykiem: zapisują się
- * kwoty z tego odczytu, a strona pokaże „Zatwierdź ponownie”, gdy są już inne.
+ * Kwotę wpisaną albo wycofaną między odczytem a zapisem baza zauważy i odmówi. Zmiana innych danych w tym ułamku
+ * sekundy jest przyjętym ryzykiem: zapisują się kwoty z tego odczytu, a strona pokaże „Zatwierdź ponownie”, gdy są już inne.
  */
 export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzenieSchema>): Promise<WynikSprawdzenia> {
   const parsed = zatwierdzenieSchema.safeParse(wejscie);
@@ -119,8 +159,7 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     if (!zapisano) return { success: false, error: BLAD_ZAPISU };
 
     // Kwoty swoich klientów ustala biuro, więc baza pilnuje tu granicy dostępu (przypisanie klienta i membership, 00245),
-    // z firmy podanej w argumencie i osoby z sesji, nie z aktywnej firmy w nagłówku. Akcja chroni przed
-    // pomyłką. Odmowę bazy dla spółki, przed końcem miesiąca i bez jednej ze składek dodaje Z-103.
+    // z firmy podanej w argumencie i osoby z sesji, nie z aktywnej firmy w nagłówku. Akcja chroni przed pomyłką.
     const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane));
     // Kwotę wpisano albo wycofano między odczytem a zapisem (00271).
     if (!zapis.ok && zapis.powod === 'zmienione') {
