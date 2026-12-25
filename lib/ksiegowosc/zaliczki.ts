@@ -29,7 +29,7 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
 import type { FakturaEwidencji, PominietaFaktura } from '@/lib/ksiegowosc/ewidencja';
-import { toGrosze } from '@/lib/xml/invoice-calculator';
+import { multiplyToGrosze, toGrosze } from '@/lib/xml/invoice-calculator';
 import type { KsefEnvironment } from '@/types/ksef';
 
 const POWOD_ZALICZKA =
@@ -285,6 +285,12 @@ export async function firmaMaZaliczki(client: SupabaseClient, tenantId: string, 
 }
 
 /**
+ * Wartość zamówienia z faktury w groszach, dla księgi i strony faktury; `null`: to nie liczba. Zaokrąglenie dziesiętne,
+ * jak `round(numeric, 2)` w `zaliczki_wykonanie_zapisz`: inny grosz znaczyłby przyjęty dzień bez przychodu.
+ */
+export const wartoscZamowieniaGr = (wartosc: unknown): number | null => (typeof wartosc === 'number' ? multiplyToGrosze(wartosc, 1) : null);
+
+/**
  * Zamówienia, których zaliczki (przyjęte w tym środowisku KSeF, w złotych) dają razem dokładnie jego wartość brutto
  * z faktury. FaktWay wystawia zaliczki tylko w złotych, a dnia kursu dla waluty obcej żadna reguła jeszcze nie wskazuje, więc daje ona brak. To samo sprawdza zapis (00279), ale przychodem jest suma zaliczek, więc odczyt nie wierzy samemu wpisowi.
  */
@@ -312,7 +318,7 @@ async function zamowieniaWCalejCenie(client: SupabaseClient, tenantId: string, s
   const pelne = new Set<string>();
   for (const [zamowienie, lista] of zamowienia) {
     const razem = lista.reduce((s, z) => s + toGrosze(Number(z?.gross_total ?? 0)), 0);
-    if (lista.every((z) => z && typeof z.wartosc === 'number' && toGrosze(z.wartosc) === razem && waluta(z.currency) === 'PLN')) pelne.add(zamowienie);
+    if (lista.every((z) => z && wartoscZamowieniaGr(z.wartosc) === razem && waluta(z.currency) === 'PLN')) pelne.add(zamowienie);
   }
   return pelne;
 }

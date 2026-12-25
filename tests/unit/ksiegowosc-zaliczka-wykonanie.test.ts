@@ -105,6 +105,12 @@ describe('dzień wykonania zamówienia opłaconego zaliczkami', () => {
     expect(await zdania(2027, '2027-01-31', faktury, dni)).toBeNull();
   });
 
+  it('wartość zamówienia z połówką grosza: ten sam grosz co w bazie, więc przyjęty dzień daje przychód', async () => {
+    // Baza zaokrągla dziesiętnie: 9 840,005 to 9 840,01. Liczba zmiennoprzecinkowa dawała 9 840,00, czyli brak.
+    const faktury = [zaliczka('zal-1', '2026-12-15', 8_000, { gross_total: 9_840.01, fa3_data: { advanceEnvelope: { totalContractAmount: 9_840.005 } } })];
+    expect(await przychod('2027-01', faktury, wykonanie('2027-01-14', 'zal-1'))).toBe(8_000);
+  });
+
   it('przyjęta faktura rozliczająca: liczy się jej data i kwota, a wpisany dzień nic nie zmienia', async () => {
     const dni = wykonanie('2027-01-14', 'zal-1', 'zal-2');
     const zaliczki = [zaliczka('zal-1', '2026-12-15', 3_000, zamowienie(8_000)), zaliczka('zal-2', '2026-12-16', 5_000, zamowienie(8_000))];

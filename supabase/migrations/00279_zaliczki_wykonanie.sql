@@ -120,8 +120,9 @@ BEGIN
          pg_catalog.count(DISTINCT COALESCE(
            'nip:' || NULLIF(pg_catalog.regexp_replace(i.buyer_nip, '\D', '', 'g'), ''),
            'ue:' || NULLIF(pg_catalog.upper(pg_catalog.regexp_replace(i.buyer_data ->> 'vatUeNumber', '\s', '', 'g')), ''),
-           'nazwa:' || pg_catalog.lower(pg_catalog.btrim(pg_catalog.regexp_replace(i.buyer_data ->> 'name', '\s+', ' ', 'g'))),
-           ''
+           'nazwa:' || NULLIF(pg_catalog.lower(pg_catalog.btrim(pg_catalog.regexp_replace(i.buyer_data ->> 'name', '\s+', ' ', 'g'))), ''),
+           -- Bez nabywcy nie wiadomo, czy to jedno zamówienie: każda taka faktura jest osobna.
+           'faktura:' || i.id::text
          )) AS nabywcow,
          pg_catalog.count(k.wartosc) AS z_wartoscia,
          pg_catalog.min(k.wartosc) AS wartosc_min,

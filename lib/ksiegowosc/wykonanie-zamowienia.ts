@@ -10,7 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
-import { czytajDniWykonania } from '@/lib/ksiegowosc/zaliczki';
+import { czytajDniWykonania, wartoscZamowieniaGr } from '@/lib/ksiegowosc/zaliczki';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 
 export interface ZaliczkaZamowienia {
@@ -43,7 +43,7 @@ interface Wiersz {
   buyer_nip: string | null;
   vat_ue: string | null;
   nazwa: string | null;
-  wartosc: number | string | null;
+  wartosc: unknown;
   fp: string | boolean | null;
   fp_paragon: unknown;
   ksef_environment: string | null;
@@ -54,11 +54,12 @@ const KOLUMNY =
   'wartosc:fa3_data->advanceEnvelope->totalContractAmount, fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt';
 
 const numer = (w: Pick<Wiersz, 'internal_number' | 'ksef_number'>) => (w.internal_number ?? w.ksef_number ?? '').trim() || 'bez numeru';
-/** Ten sam nabywca jak w `zaliczki_wykonanie_zapisz`: NIP, bez niego numer VAT UE, bez niego nazwa. */
+/** Ten sam nabywca jak w `zaliczki_wykonanie_zapisz`: NIP, bez niego numer VAT UE, bez niego nazwa; bez żadnego z nich nabywca nie jest wspólny. */
 function nabywca(w: Wiersz): string {
   const nip = (w.buyer_nip ?? '').replace(/\D/g, '');
   const ue = (w.vat_ue ?? '').replace(/\s/g, '').toUpperCase();
-  return nip ? `nip:${nip}` : ue ? `ue:${ue}` : `nazwa:${(w.nazwa ?? '').replace(/\s+/g, ' ').trim().toLowerCase()}`;
+  const nazwa = (w.nazwa ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return nip ? `nip:${nip}` : ue ? `ue:${ue}` : nazwa ? `nazwa:${nazwa}` : `faktura:${w.id}`;
 }
 const waluta = (w: Wiersz) => (w.currency ?? 'PLN').trim().toUpperCase() || 'PLN';
 function zaliczka(w: Wiersz): ZaliczkaZamowienia {
@@ -98,12 +99,12 @@ async function stan(client: SupabaseClient, tenantId: string, invoiceId: string)
   if (zapisany) return { rodzaj: 'zapisany', dzien: zapisany.dzien, zaliczki: zamowienie.map(zaliczka) };
 
   if (waluta(ta) !== 'PLN') return { rodzaj: 'waluta', waluta: waluta(ta) };
-  if (ta.wartosc === null) return { rodzaj: 'bez_wartosci' };
-  const wartoscGr = toGrosze(Number(ta.wartosc));
+  const wartoscGr = wartoscZamowieniaGr(ta.wartosc);
+  if (wartoscGr === null) return { rodzaj: 'bez_wartosci' };
   const rozliczone = new Set(rozliczenia.flatMap((r) => r.advance_invoice_ids ?? []));
   const inne = wiersze.filter(
     (w) =>
-      w.id !== ta.id && waluta(w) === 'PLN' && w.ksef_environment === ta.ksef_environment && nabywca(w) === nabywca(ta) && w.wartosc !== null && toGrosze(Number(w.wartosc)) === wartoscGr &&
+      w.id !== ta.id && waluta(w) === 'PLN' && w.ksef_environment === ta.ksef_environment && nabywca(w) === nabywca(ta) && wartoscZamowieniaGr(w.wartosc) === wartoscGr &&
       toGrosze(Number(w.gross_total ?? 0)) < wartoscGr && !rozliczone.has(w.id) && !dni.has(w.id) && !isReceiptInvoiceColumns(w.fp_paragon, w.fp),
   );
   const zTa = zaliczka(ta);

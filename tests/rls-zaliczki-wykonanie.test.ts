@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { czytajDniWykonania } from '@/lib/ksiegowosc/zaliczki';
+import { czytajDniWykonania, zaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
 import { stanWykonania } from '@/lib/ksiegowosc/wykonanie-zamowienia';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -171,9 +171,12 @@ describe.skipIf(!hasDatabase)('00279: dzień wykonania zamówienia na prawdziwym
     expect((await klienci.obcy.from('zaliczki_wykonanie').select('invoice_id')).data).toEqual([]);
   });
 
-  it('wartość zamówienia liczy się co do grosza, jak w pliku FA(3)', async () => {
-    bezBledu(await admin.from('invoices').insert(faktura(F.GROSZE, 100.01, 100.005)));
+  it('wartość zamówienia z połówką grosza: strona, zapis i księga liczą ten sam grosz', async () => {
+    bezBledu(await admin.from('invoices').insert(faktura(F.GROSZE, 9_840.01, 9_840.005)));
+    expect(await stanWykonania(klienci.owner, FIRMA, F.GROSZE)).toMatchObject({ rodzaj: 'bez_dnia', wartoscGr: 984_001, ta: { bruttoGr: 984_001 } });
     expect(await zapisz('owner', [F.GROSZE], '2026-12-01')).toEqual({ status: 'saved' });
+    const okres = await zaliczkiOkresowe(klienci.owner, FIRMA, 'test', [], await czytajDniWykonania(klienci.owner, FIRMA));
+    expect([[...okres.wykonanaDnia], [...okres.nieCalaCena]]).toEqual([[[F.GROSZE, '2026-12-01']], []]);
   });
 
   it('dzień otrzymania zaliczki i dzisiejszy są przyjęte', async () => {
