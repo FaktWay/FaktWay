@@ -198,7 +198,6 @@ export function NadchodzaceOdBiura({ widok, odswiez }: { widok: WidokBiura; odsw
       </Sekcja>
     );
   }
-  if (n.rodzaj === 'pusto') return nieOdswiezono ? <Nota>{nieOdswiezono}</Nota> : null;
   return (
     <Sekcja naglowek="Nadchodzące" stopka={nieOdswiezono || undefined}>
       <Wiersz tytul={n.tytul} podtytul={n.opis} strzalka onPress={otworz} />

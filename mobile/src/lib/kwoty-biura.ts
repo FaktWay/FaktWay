@@ -1,6 +1,6 @@
 /**
  * „Do zapłaty” w firmie z biurem (Z-036): z odpowiedzi `GET /biuro/kwoty` robi to,
- * co rysują `komponenty/kwoty-biura.tsx` i Pulpit. Kwoty, terminy i nazwy przepisuje
+ * co rysują ekrany „Ten miesiąc”, przelew i Pulpit (podłącza je osobny PR). Kwoty, terminy i nazwy przepisuje
  * z serwera; sam liczy tylko sumę niezapłaconych. Różnicy po zmianie zapłaconej kwoty
  * nie liczy nigdzie: o dopłatę albo zwrot klient pyta biuro.
  *
@@ -83,7 +83,7 @@ export type KwotyMiesiaca = {
   podatki: PodatekPoliczyBiuro[];
   /** Kto i kiedy zatwierdził. */
   zatwierdzenie: string;
-  /** Biuro nie wysłało jeszcze kwot za miesiąc, na który klient czeka. */
+  /** Czego te kwoty nie obejmują: nowszy miesiąc albo podatki po odejściu biura. */
   uwaga: string | null;
   mozeOznaczyc: boolean;
   /** Dlaczego nie ma przycisku zapłaty; `null`, gdy jest. */
@@ -180,7 +180,7 @@ function poBiurze(d: NonNullable<FirmaBezBiura['wyslane']>, dzis: string): Kwoty
     ...podsumuj(d.pozycje, dzis, true),
     podatki: [],
     zatwierdzenie: `Kwoty zatwierdziło biuro, które wcześniej prowadziło firmę, ${dzienZapisu(d.zatwierdzonoO)}.`,
-    uwaga: null,
+    uwaga: 'To same składki, bez podatku dochodowego i VAT.',
     mozeOznaczyc: false,
     bezPrzycisku: 'Tych kwot nie da się już oznaczyć, bo firma nie ma teraz tego biura.',
     dawne: true,
@@ -199,6 +199,8 @@ export function widokKwot(glowny: Odczyt, dokladny: Odczyt, wybrany: string | un
   if (d.biuro === null) {
     // Stare „bez biura” nie wystarcza: firma mogła od tego czasu dostać biuro.
     if (blad) return { rodzaj: 'blad', zdanie: blad };
+    // Odpowiedzi się wykluczają: ostatni odczyt mówi o biurze, a ten o miesiącu nie. Stara ustąpi nowej, przy nowej pomoże ponowienie.
+    if (glowny?.dane?.biuro) return zrodlo.swiezy ? { rodzaj: 'blad', zdanie: SPROBUJ } : { rodzaj: 'ladowanie' };
     return d.wyslane?.miesiac === (wybrany ?? poprzedniMiesiac(dzis)) ? poBiurze(d.wyslane, dzis) : { rodzaj: 'bez-biura' };
   }
   const biuro = nazwaZBiurem(d.biuro.nazwa);
@@ -221,11 +223,11 @@ export function widokKwot(glowny: Odczyt, dokladny: Odczyt, wybrany: string | un
 
 /** Czy wolno otworzyć ekran VAT z własnym wyliczeniem: tylko, gdy odpowiedź przyszła po jego otwarciu i mówi, że firma nie ma biura. */
 export function drogaVat(glowny: Odczyt): { rodzaj: 'ladowanie' | 'vat' | 'ten-miesiac' } | { rodzaj: 'blad'; zdanie: string } {
-  if (glowny?.dane?.biuro) return { rodzaj: 'ten-miesiac' };
-  // Stary błąd też czeka na nową odpowiedź.
-  if (glowny && !glowny.swiezy) return { rodzaj: 'ladowanie' };
-  if (glowny?.blad || glowny?.stan === 'blad') return { rodzaj: 'blad', zdanie: glowny.blad ?? SPROBUJ };
-  return { rodzaj: glowny?.dane ? 'vat' : 'ladowanie' };
+  // Stara odpowiedź i stary błąd czekają na nową: biuro mogło dojść albo odejść.
+  if (!glowny?.swiezy) return { rodzaj: 'ladowanie' };
+  if (glowny.dane?.biuro) return { rodzaj: 'ten-miesiac' };
+  if (glowny.blad || glowny.stan === 'blad') return { rodzaj: 'blad', zdanie: glowny.blad ?? SPROBUJ };
+  return { rodzaj: glowny.dane ? 'vat' : 'ladowanie' };
 }
 
 /** Płatność do arkusza „Dane do przelewu”; pozycja spoza kwot biura nie ma w nim żadnej kwoty. */
@@ -233,24 +235,28 @@ export function skladkaZWidoku(widok: WidokKwot, rodzaj: string | undefined): Sk
   return widok.rodzaj === 'kwoty' ? (widok.skladki.find((k) => k.rodzaj === rodzaj) ?? null) : null;
 }
 
-/** „Nadchodzące” na Pulpicie firmy z biurem; `pusto`: nic nie zostało do zapłaty, więc sekcji nie ma. */
+/** „Nadchodzące” na Pulpicie firmy z biurem. */
 export type NadchodzaceBiura =
   | { rodzaj: 'terminy'; terminy: { termin: string; pozycje: { rodzaj: string; nazwa: string; kwotaGr: number }[] }[]; zdanie: string }
-  | { rodzaj: 'zdanie'; tytul: string; opis: string }
-  | { rodzaj: 'pusto' };
+  | { rodzaj: 'zdanie'; tytul: string; opis: string };
 
-/** Te same kwoty co w „Ten miesiąc”. Brak wysłanych kwot to zdanie, bo pusta sekcja znaczyłaby „nic do zapłaty”. */
+/**
+ * Te same kwoty co w „Ten miesiąc”. Sekcja nigdy nie znika: pusta znaczyłaby „nic do zapłaty”,
+ * a po zapłaconych składkach zostają podatki, których kwot aplikacja nie zna.
+ */
 export function nadchodzaceBiura(widok: Extract<WidokKwot, { rodzaj: 'spolka' | 'czeka' | 'kwoty' }>): NadchodzaceBiura {
   if (widok.rodzaj !== 'kwoty') return { rodzaj: 'zdanie', tytul: widok.rodzaj === 'czeka' ? widok.zdanie : 'Kwoty i terminy podaje Twoje biuro', opis: widok.rodzaj === 'czeka' ? widok.biuro : widok.zdanie };
   const grupy = new Map<string, { rodzaj: string; nazwa: string; kwotaGr: number }[]>();
   for (const s of widok.skladki) {
     if (doZaplaty(s) > 0) grupy.set(s.termin, [...(grupy.get(s.termin) ?? []), { rodzaj: s.rodzaj, nazwa: s.nazwa, kwotaGr: s.kwotaGr }]);
   }
+  const podatki = widok.podatki.length > 0 ? 'Podatek dochodowy i VAT policzy biuro.' : null;
   if (grupy.size > 0) {
-    const podatki = widok.podatki.length > 0 ? 'Podatek dochodowy i VAT policzy biuro.' : '';
-    return { rodzaj: 'terminy', terminy: [...grupy].map(([termin, pozycje]) => ({ termin, pozycje })), zdanie: [widok.uwaga, podatki].filter(Boolean).join(' ') };
+    const zmiana = widok.skladki.some((s) => doZaplaty(s) > 0 && s.zmiana) ? 'Biuro zmieniło kwotę, którą oznaczono jako zapłaconą: szczegóły są w „Ten miesiąc”.' : null;
+    return { rodzaj: 'terminy', terminy: [...grupy].map(([termin, pozycje]) => ({ termin, pozycje })), zdanie: [zmiana, widok.uwaga, podatki].filter(Boolean).join(' ') };
   }
-  return widok.uwaga ? { rodzaj: 'zdanie', tytul: widok.uwaga.replace(/\.$/, ''), opis: 'Z ostatnich wysłanych kwot nie zostało nic do zapłaty.' } : { rodzaj: 'pusto' };
+  if (widok.uwaga && !widok.dawne) return { rodzaj: 'zdanie', tytul: widok.uwaga.replace(/\.$/, ''), opis: 'Z ostatnich wysłanych składek nie zostało nic do zapłaty.' };
+  return { rodzaj: 'zdanie', tytul: widok.status, opis: [widok.uwaga, podatki].filter(Boolean).join(' ') };
 }
 
 /** Status w arkuszu i podpis wiersza: „Zapłacone 18 gru” albo nic. */

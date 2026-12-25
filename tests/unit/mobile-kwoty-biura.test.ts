@@ -1,7 +1,7 @@
 /**
  * „Do zapłaty” z kwotami od biura w aplikacji (Z-036): decyzje ekranu z odpowiedzi
- * `GET /biuro/kwoty`. Podłączenie ekranów sprawdza
- * `mobile-kwoty-biura-ekrany.test.ts`. Przed zmianą firma z biurem widziała tu własne wyliczenie aplikacji.
+ * `GET /biuro/kwoty`. Podłączenie ekranów wchodzi
+ * osobnym PR i ma własny test. Przed zmianą firma z biurem widziała tu własne wyliczenie aplikacji.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -150,6 +150,12 @@ describe('własne wyliczenie tylko w firmie bez biura', () => {
     expect(widok(BEZ_BIURA)).toEqual({ rodzaj: 'bez-biura' });
   });
 
+  it('stara odpowiedź „bez biura” za inny miesiąc nie włącza własnego wyliczenia, gdy biuro już jest', () => {
+    expect(widokKwot(gotowe(wyslane()), { ...gotowe(BEZ_BIURA), swiezy: false }, '2026-10', DZIS)).toEqual({ rodzaj: 'ladowanie' });
+    // Obie świeże, a sprzeczne: ponowienie zamiast wiecznego ładowania.
+    expect(widokKwot(gotowe(wyslane()), { ...gotowe(BEZ_BIURA), swiezy: true }, '2026-10', DZIS)).toMatchObject({ rodzaj: 'blad' });
+  });
+
   it('nieudane odświeżenie zostawia kwoty biura i mówi o tym', () => {
     const w = widokKwot(gotowe(wyslane(), 'Brak sieci.'), null, undefined, DZIS);
     expect(w).toMatchObject({ rodzaj: 'kwoty', sumaGr: 214_516, blad: 'Brak sieci.' });
@@ -191,7 +197,9 @@ describe('firma, której biuro już nie ma', () => {
 describe('VAT', () => {
   it('otwiera się tylko, gdy ostatni odczyt mówi, że firma nie ma biura', () => {
     expect(drogaVat({ stan: 'ladowanie' })).toEqual({ rodzaj: 'ladowanie' });
-    for (const d of [wyslane(), CZEKA, SPOLKA]) expect(drogaVat(gotowe(d))).toEqual({ rodzaj: 'ten-miesiac' });
+    // Zapamiętane biuro mogło w tym czasie odejść.
+    expect(drogaVat({ ...gotowe(wyslane()), swiezy: false })).toEqual({ rodzaj: 'ladowanie' });
+    for (const d of [wyslane(), CZEKA, SPOLKA]) expect(drogaVat({ ...gotowe(d), swiezy: true })).toEqual({ rodzaj: 'ten-miesiac' });
     expect(drogaVat({ stan: 'blad', blad: 'Awaria.', swiezy: true })).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
     expect(drogaVat({ ...gotowe(BEZ_BIURA, 'Awaria.'), swiezy: true })).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
     for (const d of [BEZ_BIURA, DAWNE]) {
@@ -263,19 +271,34 @@ describe('„Nadchodzące” na Pulpicie', () => {
     expect(w.sumaGr).toBe(49_835 + 164_681);
   });
 
-  it('brak wysłanych kwot to zdanie, a po zapłacie sekcji nie ma', () => {
+  it('brak wysłanych kwot to zdanie, a po zapłacie składek zostaje zdanie o podatkach', () => {
     const zaplaconoO = '2026-12-14T10:00:00Z';
     expect(pulpit(CZEKA)).toEqual({ rodzaj: 'zdanie', tytul: 'Biuro jeszcze nie wysłało kwot za listopad 2026', opis: 'Biuro Rachunkowe Testowe' });
     expect(pulpit(SPOLKA)).toEqual({ rodzaj: 'zdanie', tytul: 'Kwoty i terminy podaje Twoje biuro', opis: SPOLKA.zdanie });
-    expect(pulpit(wyslane([zus({ zaplaconoO }), zdrowotna({ zaplaconoO })]))).toEqual({ rodzaj: 'pusto' });
+    expect(pulpit(wyslane([zus({ zaplaconoO }), zdrowotna({ zaplaconoO })]))).toEqual({ rodzaj: 'zdanie', tytul: 'Składki zapłacone', opis: 'Podatek dochodowy i VAT policzy biuro.' });
+    expect(pulpit(wyslane([zus({ kwotaGr: 0 })]))).toEqual({ rodzaj: 'zdanie', tytul: 'Bez składek do zapłaty', opis: 'Podatek dochodowy i VAT policzy biuro.' });
     // Październik zapłacony, a listopada biuro jeszcze nie wysłało: pusta sekcja znaczyłaby „nic do zapłaty”.
     for (const s of [zus({ zaplaconoO }), zus({ kwotaGr: 0 })]) {
       expect(pulpit(wyslane([s], { miesiac: '2026-10' }))).toEqual({
         rodzaj: 'zdanie',
         tytul: 'Biuro jeszcze nie wysłało kwot za listopad 2026',
-        opis: 'Z ostatnich wysłanych kwot nie zostało nic do zapłaty.',
+        opis: 'Z ostatnich wysłanych składek nie zostało nic do zapłaty.',
       });
     }
+  });
+
+  it('po odejściu biura mówi, że kwoty nie obejmują podatków, także gdy składki są zapłacone', () => {
+    const uwaga = 'To same składki, bez podatku dochodowego i VAT.';
+    expect(kwoty(DAWNE).uwaga).toBe(uwaga);
+    expect(pulpit(DAWNE)).toMatchObject({ rodzaj: 'terminy', zdanie: uwaga });
+    const zaplacone: FirmaBezBiura = { biuro: null, wyslane: { ...DAWNE.wyslane!, pozycje: [zus({ zaplaconoO: '2026-12-14T10:00:00Z' })] } };
+    expect(pulpit(zaplacone)).toEqual({ rodzaj: 'zdanie', tytul: 'Składki zapłacone', opis: uwaga });
+  });
+
+  it('kwota zmieniona po zapłacie: Pulpit mówi o zmianie, żeby nikt nie zapłacił drugi raz całości', () => {
+    const zmieniona = zus({ kwotaGr: 120_050, poprzednia: { kwotaGr: 150_000, zaplaconoO: '2026-12-12T10:00:00Z' } });
+    expect(pulpit(wyslane([zmieniona]))).toMatchObject({ rodzaj: 'terminy', zdanie: expect.stringContaining('Biuro zmieniło kwotę, którą oznaczono jako zapłaconą') });
+    expect(pulpit(wyslane())).toMatchObject({ zdanie: 'Podatek dochodowy i VAT policzy biuro.' });
   });
 });
 
