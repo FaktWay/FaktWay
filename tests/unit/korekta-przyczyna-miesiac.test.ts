@@ -261,7 +261,7 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     expect(pytania).toEqual([]);
   });
 
-  it('usługa za okres z otwartym pytaniem: spór nie zasłania pytania, a pytanie nie zasłania sporu', async () => {
+  it('usługa za okres z otwartym pytaniem: brak z korekty nie zasłania pytania, a pytanie braku', async () => {
     const b = dane('nowa_okolicznosc', 'blad_rachunkowy');
     b.faktury[0] = { ...b.faktury[0], recurring_period: '2027-01' };
     b.faktury[2] = { ...b.faktury[2], issue_date: '2027-04-10' };
@@ -326,7 +326,7 @@ describe('droga odpowiedzi: pytanie, zapis, księgi i VAT', () => {
     expect([await zKsiegi(b, '2027-01'), await zKsiegi(b, '2027-02')]).toEqual([9_000, 0]);
   });
 
-  it('księgi i VAT liczą według tej samej odpowiedzi, każdy podatek w swoim miesiącu', async () => {
+  it('zmniejszenie: księgi i VAT liczą według tej samej odpowiedzi, każdy podatek w swoim miesiącu', async () => {
     // Zmniejszenie o 1 000 zł do sprzedaży ze stycznia, wystawione w lutym. VAT: zawsze miesiąc wystawienia (art. 29a ust. 13 ustawy o VAT).
     // Podatek dochodowy: błąd rachunkowy wraca do stycznia, reszta zostaje w lutym (art. 14 ust. 1m ustawy o PIT).
     for (const zapisana of [null, 'blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc']) {
@@ -341,13 +341,50 @@ describe('droga odpowiedzi: pytanie, zapis, księgi i VAT', () => {
     }
   });
 
-  it('odpowiedź, przy której VAT miesiąca nie rozstrzyga: odmawia tam, gdzie księgi mają brak, a poza tymi miesiącami oba działają', async () => {
+  it('odpowiedź sprzeczna z danymi (błędny NIP bez wyzerowania, cofnięcie bez wcześniejszej korekty): brak w księgach i odmowa VAT w tych samych miesiącach', async () => {
     for (const przyczyna of ['bledny_nip', 'cofniecie_korekty']) {
       const b = baza('nowa_okolicznosc');
       expect(await zapisz(b, przyczyna)).toEqual({ success: true });
       for (const miesiac of ['2027-01', '2027-02', '2027-03']) {
         const odmowa = (await zVat(b, miesiac)) === 'odmowa';
         expect([await zEwidencji(b, miesiac) === 'brak', await zKpir(b, miesiac) === 'brak', odmowa], `${przyczyna}, ${miesiac}`).toEqual(Array(3).fill(miesiac !== '2027-03'));
+      }
+    }
+  });
+
+  it('odpowiedź, której księgi nie przyjęły: VAT też jej nie liczy, tylko odmawia w tych samych miesiącach i odsyła do braku', async () => {
+    const odpowiedz = (b: Baza, z: Record<string, string>): Baza => ({ ...b, odpowiedzi: [...(b.odpowiedzi ?? []), { ...odp('kor-1'), odpowiedz: { okolicznosci: 'nie', ...z } }] });
+    const wGore = (zapisana: string) => ({ ...baza(zapisana), faktury: [faktura('fv-1', '2027-01-15', 10_000), korekta('kor-1', '2027-02-10', 1_000, 'fv-1', zapisana)] });
+    const zerowanie = [faktura('fv-1', '2027-01-15', 10_000), korekta('kor-1', '2027-02-10', -10_000, 'fv-1', 'nowa_okolicznosc'), nowa('fv-2', '2027-02-10', 10_000, '2027-01-15')];
+    const przywraca = [faktura('fv-1', '2027-01-15', 10_000), korekta('kor-0', '2027-02-05', -1_000, 'fv-1', 'nowa_okolicznosc'), korekta('kor-1', '2027-02-20', 1_000, 'fv-1', 'blad_rachunkowy')];
+    const przypadki: [string, Baza][] = [
+      ['nowa faktura to ta sama sprzedaż', odpowiedz({ faktury: zerowanie }, { przyczyna: 'blad_w_dniu_sprzedazy', nowa: 'tak' })],
+      ['nie wiadomo, czy to ta sama sprzedaż', odpowiedz({ faktury: zerowanie }, { przyczyna: 'blad_w_dniu_sprzedazy', nowa: 'nie_wiem' })],
+      ['zaszła szczególna okoliczność', odpowiedz(wGore('blad_w_dniu_sprzedazy'), { przyczyna: 'nowa_okolicznosc', okolicznosci: 'tak' })],
+      ['przyczyna niezgodna z kwotami', odpowiedz({ faktury: przywraca, odpowiedzi: [odp('kor-0')] }, { przyczyna: 'nowa_okolicznosc' })],
+    ];
+    for (const [opis, b] of przypadki) {
+      for (const miesiac of ['2027-01', '2027-02']) {
+        expect([await zEwidencji(b, miesiac), await zKpir(b, miesiac), await zVat(b, miesiac)], `${opis}, ${miesiac}`).toEqual(['brak', 'brak', 'odmowa']);
+      }
+      expect(await zVat(b, '2027-03'), opis).toEqual([]);
+      await expect(fetchInvoicesForExport({ tenantId: FIRMA, periodStart: '2027-02-01', periodEnd: '2027-02-28', direction: 'issued', okresVat: true } as never, klient(b) as never)).rejects.toThrow(/KOR-1.*ma brak.*w Księgowości/);
+    }
+    // Ta sama korekta w górę bez szczególnych okoliczności: księgi i VAT liczą ją w lutym.
+    const przyjeta = odpowiedz(wGore('blad_w_dniu_sprzedazy'), { przyczyna: 'nowa_okolicznosc' });
+    expect([await zEwidencji(przyjeta, '2027-02'), await zKpir(przyjeta, '2027-02'), await zVat(przyjeta, '2027-02')]).toEqual([1_000, 1_000, [['KOR-1', 'nowa_okolicznosc']]]);
+  });
+
+  it('nieznana faktura i błąd rachunkowy w firmie z zaliczkami: brak w każdym możliwym miesiącu obu ksiąg, bez kwoty korekty', async () => {
+    const inna = korekta('kor-2', '2027-03-20', -100, 'fv-1', 'nowa_okolicznosc');
+    for (const dodatkowe of [[], [inna]]) {
+      const b: Baza = {
+        faktury: [faktura('fv-1', '2027-01-15', 10_000), faktura('zal', '2027-01-20', 500, { invoice_kind: 'advance', invoice_type: 'ZAL' }), korekta('kor-1', '2027-03-10', -1_000, 'nieznana', 'blad_rachunkowy'), ...dodatkowe],
+        odpowiedzi: [odp('kor-1'), odp('kor-2')],
+      };
+      for (const k of [(await ewidencja(b)).ewidencja, (await kpir(b)).kpir]) {
+        expect(k.braki.filter((x) => x.dokument === 'KOR-1').map((x) => x.dzien.slice(0, 7)).sort()).toEqual(['2027-01', '2027-02', '2027-03']);
+        expect(k.wiersze.map((w) => w.dowod)).not.toContain('KOR-1');
       }
     }
   });

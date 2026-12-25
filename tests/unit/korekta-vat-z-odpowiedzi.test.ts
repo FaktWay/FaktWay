@@ -11,10 +11,13 @@ const m = vi.hoisted(() => ({ wylacznik: vi.fn() }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: m.wylacznik }));
 beforeEach(() => void m.wylacznik.mockResolvedValue({ wlaczony: true }));
 
+/** Poprawiana faktura: bez niej księgi mają brak, a VAT odmawia. */
+const STYCZEN = { issue_date: '2027-01-15', sale_date: '2027-01-15', net_total: 1000, vat_total: 230, gross_total: 1230 };
+
 /** Z-076: miesiąc VAT i miesiąc przychodu korekty wynikają z jednej przyczyny (D35). */
 describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
   /** Prawdziwy odczyt eksportu i podsumowanie VAT za luty, w którym wystawiono korektę: przyczyna i to, czy plik powstaje. */
-  const luty = async (zapisana: string | null, odpowiedz: string | null, netto = 100, z: Record<string, unknown> = {}, { vat: doVat = true, awaria = false, rodzaj = 'correction', miesiac = '2027-02', pierwotna = null as Record<string, unknown> | null } = {}) => {
+  const luty = async (zapisana: string | null, odpowiedz: string | null, netto = 100, z: Record<string, unknown> = {}, { vat: doVat = true, awaria = false, rodzaj = 'correction', miesiac = '2027-02', pierwotna = STYCZEN as Record<string, unknown> | null } = {}) => {
     const vat = netto * 0.23;
     const korekta = {
       id: 'k1', tenant_id: 'f', direction: 'outgoing', ksef_status: 'accepted', ksef_environment: process.env.KSEF_ENV, internal_number: 'KOR/1', ksef_number: 'N-2', issue_date: '2027-02-10', sale_date: rodzaj === 'correction' ? '2027-01-15' : '2027-02-10',

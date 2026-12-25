@@ -1,7 +1,7 @@
 /**
  * Miesiąc przychodu z korekty sprzedaży (Z-076, reguły R-0031-v5, R-0075-v7 i R-0039-v4, decyzja D35).
- * Funkcje czyste; dane zbiera `korekty-dane.ts`, a wynik podłącza do `ewidencja.ts` i `kpir.ts` następna część Z-076.
- * Do tego czasu kolumna `invoices.correction_cause` przyjmuje tylko trzy dawne przyczyny (CHECK z 00222 i `CORRECTION_CAUSES`).
+ * Funkcje czyste; dane zbiera `korekty-dane.ts`, a wynik czytają `ewidencja.ts` i `kpir.ts` (przez `ewidencja-dane.ts`) oraz VAT (`korekty-vat.ts`).
+ * Do zmiany formularza korekty kolumna `invoices.correction_cause` przyjmuje tylko trzy dawne przyczyny (CHECK z 00222 i `CORRECTION_CAUSES`).
  *
  * Art. 14 ust. 1m ustawy o PIT (ryczałt przez art. 6 ust. 1 ustawy o ryczałcie): korekta, której nie spowodował
  * „błąd rachunkowy” ani „inna oczywista omyłka”, zmienia przychód okresu, w którym wystawiono fakturę korygującą,
@@ -263,7 +263,7 @@ export function ocenKorekte(k: DaneKorekty): OcenaKorekty {
 
   if (k.niepewna) {
     const wyjscie = `Co dalej, mówi brak przy tej korekcie w miesiącu jej wystawienia (${monthLabel(miesiac(k.dataWystawienia))}).`;
-    return { wynik: brak('nie ma pewnych danych z importu, więc nie wiadomo, czy zmienia przychód tego miesiąca', wyjscie, true), pytanie: null };
+    return { wynik: brak('nie ma pewnych danych, więc nie wiadomo, czy zmienia przychód tego miesiąca', wyjscie, true), pytanie: null };
   }
   const zDanych = przeszkoda(k);
   // Korekta na 0 zł (np. nazwy nabywcy) nie zmienia przychodu; w miesiącu zostaje ślad tylko po dacie i pozycjach.
