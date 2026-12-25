@@ -1,4 +1,4 @@
-import { ODMOWA_DUBLA_KOSZTU } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { jestOdmowaDubla } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { ODMOWA_POJAZDU_Z_UE } from '@/lib/expenses/pojazd-z-ue';
 import { ODMOWA_ZAKUPU_Z_ZAGRANICY } from '@/lib/expenses/zakup-z-zagranicy';
 import { ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
@@ -106,7 +106,7 @@ export function exportFixFor(job: FixableJob): ExportFix | null {
   }
   // FZ-022: ten sam dokument kosztu dwa razy; wyjście w Kosztach („Uwzględnij w KPiR”), od miesiąca okresu.
   // Z-093: samochód z innego kraju UE; sprawę oznacza się przy tym koszcie.
-  if (message.startsWith(ODMOWA_DUBLA_KOSZTU) || message.startsWith(ODMOWA_POJAZDU_Z_UE)) {
+  if (jestOdmowaDubla(message) || message.startsWith(ODMOWA_POJAZDU_Z_UE)) {
     return { kind: 'link', label: 'Koszty', href: `/expenses?miesiac=${job.period_start.slice(0, 7)}` };
   }
   // Z-101: zakup od firmy z zagranicy; miesiąc z daty pierwszego dokumentu, bo grudzień może zatrzymać faktura ze stycznia.

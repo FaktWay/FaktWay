@@ -39,6 +39,7 @@ import { brakiKpirOkresu, KOLUMNY_KPIR, NAZWY_KOLUMN, sumyKpir, wierszeKpirOkres
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { odeslanieDoKsiegi } from '@/lib/ksiegowosc/odeslanie';
 import { czytajWersjeProfilu, PROFIL_OD_MIN, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
+import { pytaniaDubla } from '@/lib/ksiegowosc/pytanie-dubla';
 import { pytaniaMiesiaca, pytaniaOdczytu, pytanieDlaTelefonu } from '@/lib/ksiegowosc/pytania';
 import { SPIS_OD, spisyPliku, type Spis } from '@/lib/ksiegowosc/spis-z-natury';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
@@ -334,6 +335,8 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
       return mobileJson({ ...pusta, rodzaj: 'kpir', komunikat: 'KPiR w module księgowości jest chwilowo wyłączona. Faktury i koszty są dalej w raporcie w zakładce „KPiR”.' }, 200, headers);
     }
     const wynik = await czytajKpir(db, org.tenantId, rok, { wersje: wersje ?? undefined });
+    // Z-077: przy `komunikat` aplikacja nie rysuje pytań, więc podejrzenie dubla idzie jako brak.
+    if (!wynik.ok && wynik.paryKosztow) return mobileJson({ ...pusta, rodzaj: 'kpir', braki: [wynik.komunikat], pytania: pytaniaDubla(wynik.paryKosztow, miesiac) }, 200, headers);
     if (!wynik.ok) return mobileJson({ ...pusta, rodzaj: 'kpir', komunikat: wynik.komunikat }, 200, headers);
     const { kpir } = wynik;
     const wiersze = wierszeKpirOkresu(kpir, od, doDnia);
@@ -345,7 +348,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
       ...pusta,
       rodzaj: 'kpir',
       braki: braki.map((b) => b.komunikat),
-      pytania: pytaniaMiesiaca(pytaniaOdczytu(wynik), miesiac).map(pytanieDlaTelefonu),
+      pytania: [...pytaniaMiesiaca(pytaniaOdczytu(wynik), miesiac).map(pytanieDlaTelefonu), ...pytaniaDubla(wynik.paryKosztow, miesiac)],
       pominiete: zdaniePominietych('Poza księgą', kpir.pominiete.filter((p) => wOkresie(p.dzien, od, doDnia))),
       wiersze: wiersze.map(
         (w): WierszKsiegiTelefonu => ({
