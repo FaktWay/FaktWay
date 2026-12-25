@@ -17,7 +17,7 @@ vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { createMobileDbClient } from '@/lib/api/mobile/db';
 import type { PytaniaOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
-import { officeQuestionsForMobile } from '@/lib/api/mobile/pytania';
+import { czytajPytania, officeQuestionsForMobile } from '@/lib/api/mobile/pytania';
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/functions/expense-review';
 import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
@@ -187,11 +187,29 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     expect(o.pytania).toHaveLength(await licznikBiura(FIRMA));
   });
 
+  it('firma, której biuro nie prowadzi (Z-134): lista wyłączona i pusta, choć karty są', async () => {
+    await karta(FIRMA, przeglad(FIRMA, await koszt(FIRMA)));
+    await karta(DRUGA, przelew);
+    const { error } = await admin.from('biuro_klienci').delete().eq('tenant_id', FIRMA);
+    if (error) throw error;
+    try {
+      expect(await lista('klient', FIRMA)).toEqual({ wlaczone: false, mozeOdpowiadac: false, pytania: [] });
+      expect(await lista('klient', DRUGA)).toMatchObject({ wlaczone: true, pytania: [{ rodzaj: 'payment.unknown' }] });
+    } finally {
+      await zapisz('biuro_klienci', [{ biuro_id: BIURO, tenant_id: FIRMA, rodzaj: 'dzialalnosc' }]);
+    }
+    expect((await lista('klient', FIRMA)).pytania).toHaveLength(1);
+  });
+
   it('lista jest tylko o firmie z nagłówka, a konto spoza firmy nie dostaje niczego', async () => {
     const wPierwszej = await karta(FIRMA, przelew);
     const wDrugiej = await karta(DRUGA, przelew);
     expect((await lista('klient', FIRMA)).pytania.map((p) => p.id)).toEqual([wPierwszej]);
     expect((await lista('klient', DRUGA)).pytania.map((p) => p.id)).toEqual([wDrugiej]);
     expect((await lista('obcy', FIRMA)).pytania).toEqual([]);
+    // Trasa odmawia obcemu już przy odczycie biura, więc RLS samych kart sprawdza odczyt wprost.
+    const wprost = async (osoba: Osoba) => czytajPytania({ db: await baza(osoba, FIRMA) } as unknown as MobileCaller, FIRMA, new Date());
+    expect(await wprost('obcy')).toEqual([]);
+    expect(await wprost('klient')).toHaveLength(1);
   });
 });

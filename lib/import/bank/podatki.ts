@@ -283,9 +283,9 @@ const DOPELNIACZ: Readonly<Record<PodatekZSymbolu, string>> = { ryczalt: 'rycza�
 
 const PO_ZATWIERDZENIU = 'Miesiąc zatwierdza się w Księgowości, w „Ten miesiąc”; do tego czasu przelew czeka tutaj.';
 /**
- * Czy aplikacja ma już przycisk zapłaty składek od biura. Serwer go przyjmuje (Z-046), a ekran dochodzi w Z-036,
- * które zmienia to na `true`. Do tego czasu „Bank” nie zachęca do pominięcia przelewu do ZUS, bo pominięcia nie da
- * się cofnąć. Pilnuje `tests/unit/wyciag-podatki-dane.test.ts`: `true` bez ekranu w `mobile/` psuje test.
+ * Czy klient może oznaczyć zapłatę składek od biura w aplikacji. Ekran jest od Z-036, ale `true` dopiero, gdy
+ * aplikacja będzie w sklepach (warunki w `docs/budowa/postep/Z-036.md`). Do tego czasu „Bank” nie zachęca do
+ * pominięcia przelewu do ZUS, bo pominięcia nie da się cofnąć. Pilnuje `tests/unit/wyciag-podatki-dane.test.ts`: `true` bez ekranu w `mobile/` psuje test.
  */
 export const ZAPLATA_SKLADEK_W_APLIKACJI: boolean = false;
 /** Gdzie klient biura oznacza zapłatę. Podatku nie ma gdzie: jego kwotę zna tylko biuro. */

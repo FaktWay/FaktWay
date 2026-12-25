@@ -15,6 +15,7 @@
 import * as Sentry from '@sentry/nextjs';
 
 import { logAuditSystem } from '@/lib/audit/log-system';
+import { powiadomRanoOPytaniach, type WynikPytanRano } from '@/lib/biuro/pytania-rano';
 import {
   createDailyCap,
   readTodayCardCounts,
@@ -85,6 +86,8 @@ const CLEANUP_FAILED: Record<FloCleanupStep, string> = {
   release: 'podnoszenie padło',
 };
 
+const PYTANIA_PADLY = 'powiadomienia o pytaniach od biura padły';
+
 export interface FloTickResult {
   /** Sprzątanie — nie należy do żadnej reguły z osobna. */
   expired: number;
@@ -115,6 +118,8 @@ export interface FloTickResult {
    * szedł dalej.
    */
   failedTenants: number;
+  /** Wpisy w dzwonku o pytaniach od biura (Z-134). `null`: krok padł, błąd jest w Sentry. */
+  pytania: WynikPytanRano | null;
 }
 
 /**
@@ -130,6 +135,8 @@ export interface FloTickSources {
   expenseMissing: ExpenseMissingSources;
   invoiceMissing: InvoiceMissingSources;
   onboarding: OnboardingSources;
+  /** Wpis w dzwonku o pytaniach od biura, po wszystkich regułach (Z-134). */
+  powiadomOPytaniach: (tenantIds: readonly string[], now: Date) => Promise<WynikPytanRano>;
   /**
    * Globalny wyłącznik dla reguł, które nie mają własnych źródeł (X-05).
    * Wstrzykiwany tylko w testach.
@@ -267,6 +274,16 @@ export async function runFloTick(
     rules.push({ kind: rule.kind, ...run });
   }
 
+  // Po regułach, bo brakujący dokument (`expense.missing`) powstaje w tym samym przebiegu.
+  let pytania: WynikPytanRano | null = null;
+  try {
+    pytania = await sources.powiadomOPytaniach(tenantIds, now);
+  } catch (e) {
+    Sentry.captureException(e, { tags: { job: 'flo-tick', step: 'pytania-biura' } });
+    const message = e instanceof Error ? e.message : 'nieznany błąd';
+    (ctx?.logger ?? console).error(`[flo.tick] ${PYTANIA_PADLY}: ${message}`);
+  }
+
   const result: FloTickResult = {
     expired,
     released,
@@ -274,6 +291,7 @@ export async function runFloTick(
     rules,
     withheld: cap.withheld,
     failedTenants: rules.reduce((sum, rule) => sum + rule.failed, 0),
+    pytania,
   };
 
   // Do tej pory te liczby nie trafiały NIGDZIE: worker ignoruje zwrotkę
@@ -323,6 +341,12 @@ export function summarizeTick(result: FloTickResult): string {
 
   if (result.withheld > 0) parts.push(`limit zatrzymał ${result.withheld}`);
 
+  if (result.pytania === null) parts.push(PYTANIA_PADLY);
+  else if (result.pytania.firmy > 0 || result.pytania.nieudane > 0) {
+    const awarie = result.pytania.nieudane > 0 ? ` (awarie ${result.pytania.nieudane})` : '';
+    parts.push(`pytania od biura: wpis w ${result.pytania.firmy} firmach${awarie}`);
+  }
+
   return parts.join(' · ');
 }
 
@@ -333,6 +357,7 @@ export function productionTickSources(): FloTickSources {
     expenseMissing: productionExpenseMissingSources(),
     invoiceMissing: productionInvoiceMissingSources(),
     onboarding: productionOnboardingSources(),
+    powiadomOPytaniach: powiadomRanoOPytaniach,
   };
 }
 

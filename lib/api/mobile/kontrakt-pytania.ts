@@ -76,7 +76,7 @@ export interface PytanieOdBiura {
 
 /** `GET /api/mobile/v1/biuro/pytania`. */
 export interface PytaniaOdpowiedz {
-  /** `false`: funkcja wyłączona. Lista jest wtedy pusta, a aplikacja nie pokazuje nic. */
+  /** `false`: funkcja wyłączona albo firma bez biura. Lista jest wtedy pusta, a aplikacja nie pokazuje nic. */
   wlaczone: boolean;
   /** Odpowiada właściciel albo administrator firmy; pozostali tylko widzą pytania. */
   mozeOdpowiadac: boolean;
