@@ -76,7 +76,7 @@ vi.mock('@/lib/supabase/server', () => ({
     },
     from: query,
     rpc: async (name: string) => {
-      // Pytanie bramki panelu (00276), nie skutek akcji; osoba bez biura dostaje „nie”.
+      // Pytanie bramki panelu (00277), nie skutek akcji; osoba bez biura dostaje „nie”.
       if (name === 'biuro_czeka_na_kod') return { data: false, error: null };
       s.ops.push(`rpc:${name}`); return { data: null, error: null };
     },

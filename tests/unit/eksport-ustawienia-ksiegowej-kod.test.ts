@@ -85,7 +85,7 @@ vi.mock('@/lib/supabase/server', () => ({
       getClaims: s.getClaims,
     },
     from: query,
-    // Osoba bez biura: biuro_czeka_na_kod (00276) mówi „nie”.
+    // Osoba bez biura: biuro_czeka_na_kod (00277) mówi „nie”.
     rpc: async () => ({ data: false, error: null }),
   }),
   createAdminClient: () => ({ from: query }),

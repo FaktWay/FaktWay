@@ -86,7 +86,7 @@ beforeEach(() => {
   h.createClient.mockImplementation(async () => ({
     ...fakeSupabase(db),
     auth: { getSession: h.getSession, getUser: h.getUser, getClaims: h.getClaims, signOut: h.signOut },
-    // Osoba bez biura: biuro_czeka_na_kod (00276) mówi „nie”.
+    // Osoba bez biura: biuro_czeka_na_kod (00277) mówi „nie”.
     rpc: async () => ({ data: false, error: null }),
   }));
 });

@@ -1,11 +1,14 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00276: drugi krok logowania pracownika biura sprawdza też baza (Z-130).
+-- 00277: drugi krok logowania pracownika biura sprawdza też baza (Z-130).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Jedna nowa funkcja, jedna nowa polityka i nowe
 -- wersje istniejących funkcji z tymi samymi nazwami, parametrami i uprawnieniami.
 -- Bez zmiany danych i tabel. Nowy kod pyta o biuro_czeka_na_kod(), a poprzednie
 -- wydanie działa dalej: osoba bez wiersza w biuro_pracownicy, konto bez
--- potwierdzonego drugiego kroku i klucz serwisowy nie widzą różnicy.
+-- potwierdzonego drugiego kroku i klucz serwisowy nie widzą różnicy. Wyjątek do
+-- wdrożenia: pracownik biura z drugim krokiem po logowaniu biometrią trafi na ekran
+-- zakładania firmy zamiast na prośbę o kod. Panel biura jest wyłączony (biuroEnabled),
+-- więc dziś nie ma takich osób.
 --
 -- Jedno konto biura otwiera wszystkich jego klientów. Do tej pory drugi krok
 -- sprawdzał przy nim tylko kod aplikacji. Od teraz konto z biuro_pracownicy,
@@ -19,6 +22,10 @@
 -- biuro_zmien_dane, my_organizations_summary, shares_active_org_with i odczyt
 -- własnych wierszy memberships. Resztę wymienia, z powodem, spis
 -- w tests/rls-biuro-drugi-krok.test.ts: porównuje go z katalogiem bazy.
+--
+-- Pusta lista moi_klienci_biura() niczego nie otwiera: jedyne miejsce, które odmawia
+-- klientom biura z tej listy, to klient_oznacz_zaplacone (00245), a tam wcześniej
+-- odmawia has_org_role z tym samym warunkiem.
 --
 -- Ciała funkcji są przepisane z 00037, 00058, 00185, 00243, 00244 i 00257;
 -- doszedł w nich tylko warunek z biuro_czeka_na_kod().
@@ -46,7 +53,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.biuro_czeka_na_kod() IS
-  '00276: zalogowany pracuje w biurze i ma drugi krok logowania, a ta sesja go nie podała. Wtedy baza nie oddaje mu danych firm.';
+  '00277: zalogowany pracuje w biurze i ma drugi krok logowania, a ta sesja go nie podała. Wtedy baza nie oddaje mu danych firm.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.biuro_czeka_na_kod() FROM PUBLIC, anon, authenticated, service_role;
@@ -156,7 +163,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'insufficient_role' USING ERRCODE = '42501';
   END IF;
-  -- 00276: ten sam kod odmowy co w 00163.
+  -- 00277: ten sam kod odmowy co w 00163.
   IF public.biuro_czeka_na_kod() THEN
     RAISE EXCEPTION 'code_step_required' USING ERRCODE = '42501';
   END IF;
@@ -248,7 +255,7 @@ BEGIN
       FROM public.memberships AS m
      WHERE m.user_id = auth.uid()
        AND m.status = 'active'
-       -- 00276: konto biura przed drugim krokiem logowania nie widzi żadnej firmy.
+       -- 00277: konto biura przed drugim krokiem logowania nie widzi żadnej firmy.
        AND NOT public.biuro_czeka_na_kod()
   ),
   dzieci AS (

@@ -11,6 +11,9 @@ import { totpCode } from './helpers/totp';
  *
  * Sesja AAL1 po haśle jest dla bazy tym samym co sesja po biometrii. Osoby spoza biura,
  * konto biura bez drugiego kroku i klucz serwisowy działają bez zmian.
+ *
+ * Chodzi o dane firm klientów i biura. Własne konto (profil, zaproszenie z e-maila, założenie nowej
+ * firmy, odejście z firmy) działa w bazie jak dotąd; powody są na spisie niżej.
  */
 
 const hasDatabase = Boolean(
@@ -114,7 +117,7 @@ const ODCZYTY: [string, Record<string, unknown>, unknown][] = [
   ['my_organizations_summary', { p_ksef_environment: 'test' }, []],
   ['get_current_tenant_id', {}, null],
   ['is_member_of', { p_org: FIRMA }, false],
-  ['has_org_role', { p_org: FIRMA, p_role: 'accountant' }, false],
+  ['has_org_role', { p_org: FIRMA, p_role: 'owner' }, false],
 ];
 
 /** Zapisy biura w kolejności, w której z drugim krokiem wszystkie się udają. */
@@ -137,7 +140,8 @@ async function slad() {
   const { data: miesiace } = await admin.from('biuro_miesiace').select('*').eq('tenant_id', FIRMA);
   const { data: faktury } = await admin.from('invoices').select('internal_number, gross_total').eq('tenant_id', FIRMA).order('internal_number');
   const { data: koszty } = await admin.from('expenses').select('seller_name, gross_amount').eq('tenant_id', FIRMA).order('seller_name');
-  return { dziennik: dziennik!.length, biuro, miesiace, faktury, koszty };
+  const { data: kwoty } = await admin.from('biuro_kwoty').select('id, zaplacono_o').eq('tenant_id', FIRMA);
+  return { dziennik: dziennik!.length, biuro, miesiace, faktury, koszty, kwoty };
 }
 
 describe.skipIf(!hasDatabase)('Z-130: konto biura z drugim krokiem w sesji bez niego', () => {
@@ -153,13 +157,16 @@ describe.skipIf(!hasDatabase)('Z-130: konto biura z drugim krokiem w sesji bez n
     }
     const osoby = await admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' });
     if (osoby.error) throw osoby.error;
-    await zapisz('tenants', [
+    // Firma z wpisem w dzienniku zostaje w bazie na zawsze (audit_logs tylko dopisuje), stąd upsert.
+    const firmy = await admin.from('tenants').upsert([
       { id: FIRMA, nip: '9480000050', name: 'Klient z dostępem' },
       { id: FIRMA_BEZ_DOSTEPU, nip: '9480000067', name: 'Klient bez dostępu' },
-    ]);
+    ], { onConflict: 'id' });
+    if (firmy.error) throw firmy.error;
     await zapisz('memberships', [
       { organization_id: FIRMA, user_id: id.klient, role: 'owner', status: 'active' },
-      { organization_id: FIRMA, user_id: id.pracownik, role: 'accountant', status: 'active' },
+      // Właściciel w firmie klienta: tak zostaje, gdy biuro samo zakłada klientowi firmę.
+      { organization_id: FIRMA, user_id: id.pracownik, role: 'owner', status: 'active' },
       { organization_id: FIRMA, user_id: id['pracownik-bez-kroku'], role: 'accountant', status: 'active' },
     ]);
     await zapisz('biura', [{ id: BIURO, nazwa: 'Biuro testowe' }]);
@@ -209,6 +216,11 @@ describe.skipIf(!hasDatabase)('Z-130: konto biura z drugim krokiem w sesji bez n
     }
     const wyslane = await bezKroku.rpc('biuro_wyslij_kwoty', { p_tenants: [FIRMA], p_miesiac: MIESIAC });
     expect(wyslane.data).toEqual([{ tenant_id: FIRMA, wynik: 'brak_dostepu' }]);
+    // Ta funkcja odmawia, gdy firma JEST na liście klientów biura, więc sama pusta lista by ją otworzyła.
+    // Zamyka ją has_org_role, które bez podanego kroku też mówi „nie”.
+    const zaplata = { p_id: przed.kwoty![0]!.id, p_zaplacone: true };
+    expect((await bezKroku.rpc('klient_oznacz_zaplacone', zaplata)).error?.code).toBe('42501');
+    expect((await poKroku.rpc('klient_oznacz_zaplacone', zaplata)).error?.code).toBe('42501');
     expect(await slad()).toEqual(przed);
   });
 
@@ -289,8 +301,23 @@ const SPIS_FUNKCJI: Record<string, string> = {
   guard_api_key: 'wyzwalacz: pilnuje pól wiersza, dostęp sprawdziła polityka tabeli',
   guard_webhook_endpoint: 'wyzwalacz: pilnuje pól wiersza, dostęp sprawdziła polityka tabeli',
   guard_invoice_share_link: 'wyzwalacz: pilnuje pól wiersza, dostęp sprawdziła polityka tabeli',
-  odpowiedzi_ksiegowe_z_szablonu: 'wyzwalacz: osobę wpisuje tylko jako autora, dostęp sprawdziła polityka tabeli',
+  odpowiedzi_ksiegowe_z_szablonu: 'wyzwalacz: osobę wpisuje tylko do dziennika, dostęp sprawdziła polityka tabeli',
 };
+
+/**
+ * Funkcje, które wołają warunek (same albo przez wspólną funkcję), ale czytają też wprost członkostwa
+ * albo pracowników biura, więc samo wywołanie jeszcze niczego nie dowodzi. Przeczytane ręcznie: odmowa
+ * wspólnej funkcji zatrzymuje w nich dostęp do danych firmy. Nową funkcję dopisz po takim samym sprawdzeniu.
+ */
+const PRZECZYTANE_RECZNIE = [
+  'approve_join_request', 'biuro_klienci_bez_dostepu', 'biuro_pojazd_z_ue_zapisz_fakty', 'biuro_zmien_dane',
+  'change_membership_role', 'expense_acceptance_decide', 'expense_comment_add', 'expense_create_manual',
+  'expense_document_request_resolve', 'has_org_role', 'is_member_of', 'moi_klienci_biura', 'moje_biura',
+  'my_organizations_summary', 'odpowiedz_ksiegowa_zapisz', 'pojazd_z_ue_stan', 'pojazd_z_ue_zamyka_biuro',
+  // Własne odejście z firmy działa w niej bez kodu, jak każde cofnięcie dostępu (00163); cudze idzie przez has_org_role.
+  'revoke_membership',
+  'shares_active_org_with', 'sprzedaz_majatku_oznacz',
+];
 
 const SPIS_POLITYK: Record<string, string> = {
   'memberships.memberships_select_self_or_org': 'przy własnych wierszach warunek stawia memberships_select_biuro_po_kodzie (RESTRICTIVE)',
@@ -366,6 +393,15 @@ describe.skipIf(!hasSql)('Z-130: spis miejsc, które pytają o osobę z pominię
 
   it('funkcje spoza warunku to dokładnie te ze spisu', () => {
     expect(funkcjePozaWarunkiem(funkcje)).toEqual(Object.keys(SPIS_FUNKCJI).sort());
+  });
+
+  it('funkcje z warunkiem, które czytają też wprost członkostwa albo pracowników biura, są przeczytane ręcznie', () => {
+    const maja = zWarunkiem(funkcje);
+    const wprost = funkcje.filter((f) => {
+      const sql = bezKomentarzy(f.tresc);
+      return f.nazwa !== WARUNEK && maja.has(f.nazwa) && OSOBA_Z_SESJI.test(sql) && /\b(memberships|biuro_pracownicy)\b/.test(sql);
+    });
+    expect([...new Set(wprost.map((f) => f.nazwa))].sort()).toEqual(PRZECZYTANE_RECZNIE);
   });
 
   it('polityki spoza warunku to dokładnie te ze spisu', () => {

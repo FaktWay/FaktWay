@@ -169,7 +169,7 @@ function markedRequest(path: string, marker: string) {
     headers: { cookie: `${ACTIVE_ORG_COOKIE}=${org}; ksef.passkey_session=${marker}` },
   });
 }
-/** `biuro`: co baza odpowiada na `biuro_czeka_na_kod` (00276). */
+/** `biuro`: co baza odpowiada na `biuro_czeka_na_kod` (00277). */
 function withSessionClaims(biuro = false) {
   vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', SERVICE_ROLE);
   mocks.create.mockImplementation(() => {

@@ -11,7 +11,7 @@ type KlientWarunku = { rpc: (funkcja: string, parametry: Record<string, never>) 
 
 /**
  * Konto pracownika biura otwiera wszystkich jego klientów, więc znacznik biometrii mu nie
- * wystarcza: baza (`biuro_czeka_na_kod`, 00276) nie oddaje takiej sesji danych firm, a panel
+ * wystarcza: baza (`biuro_czeka_na_kod`, 00277) nie oddaje takiej sesji danych firm, a panel
  * byłby pusty. Pytamy tę samą funkcję, której używają polityki. Błąd to też prośba o kod:
  * ekran kodu działa bez bazy, więc klient ma jak wejść.
  */

@@ -20,7 +20,7 @@ const SESSION = 'session-a';
 const getSession = vi.fn();
 const getUser = vi.fn();
 const getClaims = vi.fn();
-/** Odpowiedź bazy na `biuro_czeka_na_kod` (00276). */
+/** Odpowiedź bazy na `biuro_czeka_na_kod` (00277). */
 const rpc = vi.fn();
 const client = { auth: { getSession, getUser, getClaims }, rpc } as never;
 
