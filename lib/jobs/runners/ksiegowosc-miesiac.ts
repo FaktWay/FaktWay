@@ -20,10 +20,11 @@ import { shiftMonth } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import type { JobContext } from '@/lib/jobs/registry';
 import { firmyWPilotazu, zajmij, zamknij } from '@/lib/ksiegowosc/powiadomienia';
-import { ODBIORCY_KSIEGOWOSCI, tagKsiegowosci, trescWyliczenia } from '@/lib/ksiegowosc/przypomnienia';
+import { trescWyliczenia } from '@/lib/ksiegowosc/przypomnienia';
 import { BLAD_ODCZYTU_ROZLICZEN, czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
+import { ODBIORCY_KSIEGOWOSCI, tagKsiegowosci } from '@/lib/push/odbiorcy';
 import { sendPushToTenant } from '@/lib/push/sender';
 import { createAdminClient } from '@/lib/supabase/admin';
 

@@ -11,7 +11,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isMissingColumnError } from '@/lib/invoices/business-start';
-import { nazwaDlaOsobZWielomaFirmami } from '@/lib/push/nazwa-firmy';
+import { nazwaDlaOsobZWielomaFirmami } from '@/lib/push/odbiorcy';
 
 /** Limit odczytu PostgREST; pilotaż to kilka firm, więcej to sygnał, że pora na fan-out. */
 const LIMIT_FIRM = 1000;

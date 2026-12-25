@@ -35,13 +35,6 @@ import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { skladkiBezKwoty } from '@/lib/ksiegowosc/skladki-pytania';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import { aktualne, zaplacono, type PozycjaZeSkrotem, type Rozliczenie } from '@/lib/ksiegowosc/ten-miesiac-dane';
-import type { OpcjePushaFirmy } from '@/lib/push/sender';
-
-/** Kto dostaje push o wyliczonym miesiącu i o terminie (Z-129), z nazwą firmy, gdy ma ich więcej niż jedną. */
-export const ODBIORCY_KSIEGOWOSCI = { role: ['owner', 'admin'], nazwaPrzyWieluFirmach: true } as const satisfies OpcjePushaFirmy;
-
-/** Ten sam tag zastępuje poprzednie powiadomienie na urządzeniu, więc ma firmę: inaczej druga firma zabrałaby pierwszą (Z-129). */
-export const tagKsiegowosci = (tenantId: string, miesiac: string, etap: string) => `ksiegowosc-${tenantId}-${miesiac}-${etap}`;
 
 export const DNI_PRZED_TERMINEM = [5, 1] as const;
 export type DniPrzed = (typeof DNI_PRZED_TERMINEM)[number];

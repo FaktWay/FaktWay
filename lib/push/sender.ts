@@ -7,7 +7,7 @@ import { pracownicyBiuraFirmy } from '@/lib/biuro/widok-kwot';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 import { isAllowedPushEndpoint } from './endpoint';
-import { nazwaDlaOsobZWielomaFirmami, tytulZFirma } from './nazwa-firmy';
+import { nazwaDlaOsobZWielomaFirmami, tytulZFirma } from './odbiorcy';
 
 /** RFC 8292: subject musi być URI typu mailto: lub https: */
 function normalizeVapidSubject(raw: string): string {
