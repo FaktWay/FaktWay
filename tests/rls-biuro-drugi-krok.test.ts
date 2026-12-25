@@ -128,6 +128,7 @@ const KWOTY = [
 const ZAPISY: [string, Record<string, unknown>][] = [
   ['biuro_oznacz_dokumenty', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_komplet: true }],
   ['biuro_sprawdz_wyjatek', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_klucz: 'test' }],
+  ['biuro_zapisz_auta', { p_tenant: FIRMA, p_auta: ['Bus', 'Auto osobowe'] }],
   ['biuro_wpisz_kwote', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_rodzaj: 'zdrowotna', p_kwota_gr: 0 }],
   ['biuro_wycofaj_kwote', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_rodzaj: 'zdrowotna' }],
   ['biuro_zatwierdz_miesiac', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_kwoty: KWOTY }],

@@ -73,7 +73,7 @@ vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>
 
 const { BEZ_KONTA } = await import('@/app/(dashboard)/biuro/_components/co-ma-klient');
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
-const { sprawdzWyjatekAction, wpiszKwoteBiuraAction, wycofajKwoteBiuraAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
+const { sprawdzWyjatekAction, wpiszKwoteBiuraAction, wycofajKwoteBiuraAction, zapiszAutaAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
 const { czytajMiesiacKlienta } = await import('@/lib/biuro/miesiac-klienta-dane');
 const { kwotyDoZapisu, przeszkody, skrotMiesiaca } = await import('@/lib/biuro/zatwierdzenie');
 const { odpowiedziKlientaAction } = await import('@/app/actions/biuro-odpowiedzi');
@@ -537,7 +537,7 @@ describe('spółka', () => {
   // Koszt jest opisany; stronę spółki z nieopisanym sprawdza następny test.
   it('ma pytania i listę z kontrolą JPK, bez sekcji kwot i bez żadnej kwoty na stronie', async () => {
     await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10, { is_reviewed: true })] } });
-    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Odpowiedzi klienta', 'Lista kontrolna']);
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Odpowiedzi klienta', 'Auta klienta', 'Lista kontrolna']);
     expect([...sekcja('Lista kontrolna')!.querySelectorAll('li')].map((w) => w.getAttribute('data-wiersz'))).toEqual(['dokumenty', 'pytania', 'kontrola_jpk']);
     expect(sekcja('Kwoty')).toBeNull();
     expect(tekst()).not.toMatch(/\d\s?zł|ZUS|zatwierdz/);
@@ -548,7 +548,7 @@ describe('spółka', () => {
   it('nieopisany koszt stoi w „Do obejrzenia” z przyciskiem „Sprawdzone”', async () => {
     await otworz({ rodzaj: 'spolka', tabele: { expenses: [koszt(10)] } });
     expect(wyjatkiNaEkranie()).toHaveLength(1);
-    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Do obejrzenia (1)', 'Odpowiedzi klienta', 'Lista kontrolna']);
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['Do obejrzenia (1)', 'Odpowiedzi klienta', 'Auta klienta', 'Lista kontrolna']);
     // Jedyna kwota na stronie to brutto tego kosztu: składek i podatku spółki dalej nie ma.
     expect(tekst().match(/[\d\s]+,\d\d\s?zł/g)?.map((k) => k.trim())).toEqual(['123,00 zł']);
     expect(tekst()).not.toMatch(/ZUS|składk|podat|zatwierdz/i);
@@ -1391,6 +1391,85 @@ describe('samochód z innego kraju UE (Z-095)', () => {
     await otworz({ tabele: auto, pada: ['pojazdy_z_ue'] });
     expect(tekst()).toMatch(/Nie udało się sprawdzić, czy w tym miesiącu jest samochód z innego kraju UE\. Część terminów .* 14 dni/);
     expect(sekcja('Lista kontrolna')).not.toBeNull();
+  });
+});
+
+describe('„Auta klienta” (Z-137)', () => {
+  const zAutami = (auta: unknown) => ({ tabele: { biuro_klienci: [{ ...powiazanie(id(3)), auta }] } });
+  const pola = () => [...sekcja('Auta klienta')!.querySelectorAll('input')];
+  const wpisz = (nr: number, tekst: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pola()[nr], tekst);
+    pola()[nr]!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const wyslij = () => act(async () => sekcja('Auta klienta')!.querySelector('form')!.requestSubmit());
+  const zapisane = () => m.zapisz.mock.calls.filter(([f]) => f === 'biuro_zapisz_auta').map(([, a]) => a);
+
+  it('pięć pól z etykietami i przycisk formularza, więc działają z klawiatury; są też u spółki', async () => {
+    for (const rodzaj of ['dzialalnosc', 'spolka'] as const) {
+      await otworz({ ...zAutami(['Bus dostawczy', 'Auto osobowe']), rodzaj });
+      expect(pola().map((p) => [p.labels![0]!.textContent, p.value, p.tabIndex])).toEqual([
+        ['Auto 1', 'Bus dostawczy', 0], ['Auto 2', 'Auto osobowe', 0], ['Auto 3', '', 0], ['Auto 4', '', 0], ['Auto 5', '', 0],
+      ]);
+      expect(przycisk('Zapisz auta')!.getAttribute('type')).toBe('submit');
+    }
+  });
+
+  it('zapis: do bazy idą same nazwy, bez pustych pól i zbędnych odstępów', async () => {
+    await otworz(zAutami([]));
+    await wpisz(0, '  Bus   dostawczy ');
+    await wpisz(2, 'Auto osobowe');
+    expect(sekcja('Auta klienta')!.textContent).toContain('Zmiany nie są zapisane.');
+    await wyslij();
+    expect(zapisane()).toEqual([{ p_tenant: T, p_auta: ['Bus dostawczy', 'Auto osobowe'] }]);
+    expect(sekcja('Auta klienta')!.querySelector('[role=status]')!.textContent).toBe('Zapisane.');
+    // Na ekranie to, co w bazie, a nie to, co wpisano.
+    expect(pola().map((p) => p.value)).toEqual(['Bus dostawczy', 'Auto osobowe', '', '', '']);
+    expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
+  });
+
+  it.each<[string, () => void, string]>([
+    ['awaria bazy', () => m.zapisz.mockResolvedValue({ data: null, error: { message: 'awaria' } }), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
+    ['odebrany dostęp', () => m.zapisz.mockResolvedValue({ data: null, error: { code: '42501', message: 'insufficient_role' } }), 'Nie masz już dostępu do tej firmy. Odśwież stronę.'],
+    ['brak sieci', () => m.sesja.mockRejectedValue(new Error('sieć')), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
+  ])('nieudany zapis (%s) zostawia nazwy w polach i mówi dlaczego', async (_opis, zepsuj, error) => {
+    await otworz(zAutami(['Bus dostawczy']));
+    zepsuj();
+    await wpisz(1, 'Auto osobowe');
+    await wyslij();
+    expect(pola().slice(0, 2).map((p) => p.value)).toEqual(['Bus dostawczy', 'Auto osobowe']);
+    expect(sekcja('Auta klienta')!.querySelector('[role=alert]')!.textContent).toBe(error);
+    expect(sekcja('Auta klienta')!.textContent).toContain('Zmiany nie są zapisane.');
+  });
+
+  it.each<[string, string[], string]>([
+    ['sześć nazw', ['a', 'b', 'c', 'd', 'e', 'f'], 'najwyżej 5 aut'],
+    ['61 znaków', ['x'.repeat(61)], 'najwyżej 60 znaków'],
+    ['powtórzona, inną wielkością liter', ['Bus', ' bus '], 'jest wpisana dwa razy'],
+  ])('%s: odmowa przed zapisem', async (_opis, auta, zdanie) => {
+    ustawBaze();
+    const wynik = await zapiszAutaAction({ tenantId: T, auta });
+    expect(wynik).toMatchObject({ success: false, error: expect.stringContaining(zdanie) });
+    expect(zapisane()).toEqual([]);
+  });
+
+  it('60 znaków przechodzi, a same puste pola usuwają nazwy', async () => {
+    ustawBaze();
+    expect(await zapiszAutaAction({ tenantId: T, auta: ['x'.repeat(60)] })).toEqual({ success: true });
+    expect(await zapiszAutaAction({ tenantId: T, auta: ['', ' '] })).toEqual({ success: true });
+    expect(zapisane().map((a) => a.p_auta)).toEqual([['x'.repeat(60)], []]);
+  });
+
+  it('nieudany odczyt mówi to zamiast pustych pól, a przy odświeżeniu nie zabiera wpisanych nazw', async () => {
+    await otworz(zAutami(null));
+    expect(sekcja('Auta klienta')!.textContent).toContain('Nie udało się odczytać aut klienta');
+    expect(pola()).toEqual([]);
+    expect(sekcja('Lista kontrolna')).not.toBeNull();
+
+    await otworz(zAutami([]));
+    await wpisz(0, 'Bus dostawczy');
+    await otworz(zAutami(null));
+    expect(sekcja('Auta klienta')!.textContent).toContain('Nie udało się odczytać aut klienta');
+    expect(pola()[0]!.value).toBe('Bus dostawczy');
   });
 });
 
