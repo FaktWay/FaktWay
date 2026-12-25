@@ -197,15 +197,16 @@ function wyjatekZaliczki(z: ZaliczkaDoSprawdzenia, koniec: string): Wyjatek {
     tytul: `Zaliczka bez dnia wykonania: ${z.numer}`,
     powod:
       `Nie wiemy, kiedy wykonano zamówienie z zaliczki ${opisZaliczki(z)}, więc nie ma jej w przychodzie, a od przychodu od początku roku zależy składka zdrowotna. ${skadDzien(z)} ` +
-      `Oznacz jako sprawdzone tylko wtedy, gdy do ${koniec} zamówienia nie wykonano albo zaliczkę zwrócono. ${z.trwa ? 'Miesiąc jeszcze trwa, więc po jego zakończeniu zapytamy jeszcze raz. ' : ''}` +
-      'Jeśli zamówienie wykonano, a dnia nie da się wpisać, wpisz przy składce zdrowotnej kwotę ze swojego programu.',
+      'Jeśli zamówienie wykonano, a dnia nie da się wpisać, wpisz przy składce zdrowotnej kwotę ze swojego programu. ' +
+      `Oznacz jako sprawdzone tylko wtedy, gdy do ${koniec} zamówienia nie wykonano albo zaliczkę zwrócono.${z.trwa ? ' Miesiąc jeszcze trwa, więc po jego zakończeniu zapytamy jeszcze raz.' : ''}`,
     link: `/invoices/${z.id}`,
   };
 }
 
 /** Te same przypadki co pole na stronie faktury (`stanWykonania`): dzień wpisuje się tylko przy całej cenie w złotych. */
-function skadDzien({ waluta, calaCena, zamowienieGr }: ZaliczkaDoSprawdzenia): string {
-  if (waluta !== 'PLN') return 'Zaliczki w walucie obcej FaktWay nie policzy.';
+function skadDzien({ waluta, calaCena, zamowienieGr, zImportu }: ZaliczkaDoSprawdzenia): string {
+  if (zImportu) return 'Zaliczka jest z importu, więc dnia wykonania nie da się wpisać.';
+  if (waluta !== 'PLN') return 'Zaliczka jest w walucie obcej, więc dnia wykonania nie da się wpisać.';
   if (calaCena) return 'Jeśli je wykonano, wpisz ten dzień na stronie faktury.';
   const zamowienie = zamowienieGr === null ? 'Faktura nie podaje wartości zamówienia' : `To część ceny, całe zamówienie to ${formatPlnPlain(zamowienieGr / 100)} brutto`;
   return `${zamowienie}, więc dzień wykonania poda faktura rozliczająca przyjęta w KSeF.${zamowienieGr === null ? '' : ' Gdy zaliczki razem obejmują całą cenę, wpisz go na stronie faktury.'}`;

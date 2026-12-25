@@ -215,6 +215,8 @@ export interface ZaliczkaBezDnia {
   waluta: string;
   /** Wartość całego zamówienia brutto z faktury; `null`: faktura jej nie podaje. */
   zamowienieGr: number | null;
+  /** Z importu: bez powiązania z rozliczeniem, a dnia wykonania nie ma gdzie wpisać. */
+  zImportu: boolean;
   /** Zaliczka obejmuje całą cenę, więc dzień wykonania wpisuje się na jej stronie (Z-107). */
   calaCena: boolean;
   /** Najwięcej, ile to zamówienie doda do przychodu w dniu wykonania, w groszach; `null`: nie wiadomo (waluta obca). */
@@ -476,7 +478,9 @@ interface WierszCzekajacej {
   net_total: number | string | null;
   gross_total: number | string | null;
   currency: string | null;
+  invoice_kind: string | null;
   zamowienie_brutto: unknown;
+  bez_kwot: string | boolean | null;
   fp: string | boolean | null;
   fp_paragon: unknown;
 }
@@ -500,19 +504,22 @@ function nettoZamowienia(nettoGr: number, bruttoGr: number | null, zamowienieGr:
  * Zaliczki otrzymane do `doDnia` (także w poprzednich latach), o których program nie wie, kiedy wykonano zamówienie (Z-125).
  * O tym, czy zaliczka czeka, rozstrzyga ta sama `zaliczkaCzeka` co w ewidencji. Faktura rozliczająca i wpisany dzień
  * wystarczają także wtedy, gdy są późniejsze niż `doDnia`: wtedy wiadomo, że to przychód późniejszego miesiąca. Błąd odczytu rzuca.
+ *
+ * Zaliczka z importu ma `invoice_kind` zwykłej faktury i sam typ ZAL. W roku otrzymania brak daje przy niej ewidencja
+ * (`bezPowiazania`), ale ewidencja następnego roku już jej nie widzi, więc tu jest na liście razem z pozostałymi.
  */
 export async function czytajZaliczkiBezDnia(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, doDnia: string): Promise<ZaliczkaBezDnia[]> {
   const przeczytane = await readCompletePagesByKey<WierszCzekajacej>('zaliczki bez dnia wykonania', async ({ afterId, limit, count, head }) => {
     let q = client
       .from('invoices')
       .select(
-        'id, internal_number, ksef_number, issue_date, sale_date, net_total, gross_total, currency, zamowienie_brutto:fa3_data->advanceEnvelope->totalContractAmount, ' +
+        'id, internal_number, ksef_number, issue_date, sale_date, net_total, gross_total, currency, invoice_kind, bez_kwot:fa3_data->>lineAmountTotalsUnknown, zamowienie_brutto:fa3_data->advanceEnvelope->totalContractAmount, ' +
           'fp:fa3_data->ksefMarkers->>fp, fp_paragon:fa3_data->receipt',
         count ? { count: 'exact', head } : undefined,
       )
       .eq('tenant_id', tenantId)
       .eq('direction', 'outgoing')
-      .eq('invoice_kind', 'advance')
+      .or('invoice_kind.eq.advance,invoice_type.eq.ZAL')
       .eq('ksef_status', 'accepted')
       .eq('ksef_environment', srodowisko)
       .or(`issue_date.lte.${doDnia},sale_date.lte.${doDnia}`);
@@ -542,7 +549,7 @@ export async function czytajZaliczkiBezDnia(client: SupabaseClient, tenantId: st
       }),
     )
     .map((w): ZaliczkaBezDnia => {
-      const [nettoGr, bruttoGr, zamowienieGr] = [groszeAlboBrak(w.net_total), groszeAlboBrak(w.gross_total), wartoscZamowieniaGr(w.zamowienie_brutto)];
+      const [nettoGr, bruttoGr, zamowienieGr] = [String(w.bez_kwot) === 'true' ? null : groszeAlboBrak(w.net_total), groszeAlboBrak(w.gross_total), wartoscZamowieniaGr(w.zamowienie_brutto)];
       return {
         id: w.id,
         numer: numerDokumentu(w, 'bez numeru'),
@@ -550,6 +557,7 @@ export async function czytajZaliczkiBezDnia(client: SupabaseClient, tenantId: st
         nettoGr,
         waluta: waluta(w.currency),
         zamowienieGr,
+        zImportu: w.invoice_kind !== 'advance',
         calaCena: zamowienieGr !== null && bruttoGr !== null && bruttoGr >= zamowienieGr,
         przychodDoGr: nettoGr === null || waluta(w.currency) !== 'PLN' ? null : nettoZamowienia(nettoGr, bruttoGr, zamowienieGr),
       };
