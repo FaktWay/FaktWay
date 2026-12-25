@@ -3,6 +3,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { Ewidencja } from '@/lib/ksiegowosc/ewidencja';
+import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
+
 /**
  * Z-018: kwoty modułu działalności widzi tylko pracownik biura, a w firmie
  * z biurem klient nie widzi też VAT. Cała droga od danych do wyjścia: push,
@@ -353,7 +356,7 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
   const PO_LIPCU = '2026-08-15'; // 5 dni przed terminem 20.08.2026
   const PO_CZERWCU = '2026-07-15'; // 5 dni przed terminem 20.07.2026
   const OBIE = 'składki społeczne, składka zdrowotna';
-  const ulga = (zusOd: string | null = '2026-01-01') => ({ zusEtap: 'ulga_na_start', zusOd, chorobowe: false });
+  const ulga = (zusOd: string | null = '2026-01-01'): Partial<WersjaProfilu> => ({ zusEtap: 'ulga_na_start', zusOd, chorobowe: false });
   const bezPodpisow = () => void (m.bezPodpisu = new Set(['ryczalt', 'skala', 'liniowy', 'zus', 'zdrowotna']));
   beforeEach(() => {
     firmaBezBiura();
@@ -438,8 +441,8 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
   });
 
   // Zmiana ustawień ZUS 10.07.2026: liczy się każda wersja z lipca, za swoje dni (Z-113).
-  const ETAT = { zusEtap: 'etat_obok', zusOd: null };
-  const PELNE = { zusEtap: 'pelny', zusOd: null };
+  const ETAT: Partial<WersjaProfilu> = { zusEtap: 'etat_obok', zusOd: null };
+  const PELNE: Partial<WersjaProfilu> = { zusEtap: 'pelny', zusOd: null };
   it.each([
     ['etat obok, potem ulga', ETAT, ulga('2026-07-10'), false],
     ['ulga trwająca do 14.07, potem etat obok', ulga('2026-01-15'), ETAT, false],
@@ -447,8 +450,8 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     ['pełny ZUS do 9.07, potem etat obok (Z-113)', { zusEtap: 'pelny', zusOd: null }, ETAT, true],
     ['składki preferencyjne do 9.07, potem etat obok', { zusEtap: 'preferencyjny', zusOd: '2026-01-01' }, ETAT, true],
     ['ulga od 1.01 skończona 30.06, od 10.07 etat obok', ulga('2026-01-01'), ETAT, true],
-    // Start w trakcie miesiąca: czy ulga obejmuje cały lipiec, jest pytaniem otwartym w rejestrze (RP-ZUS-ULGA-01), więc bez zmian.
-    ['ulga od 5.01, od 10.07 etat obok: jak przed Z-113', ulga('2026-01-05'), ETAT, false],
+    // Czy ulga zaczęta w trakcie miesiąca obejmuje cały lipiec, jest pytaniem otwartym (RP-ZUS-ULGA-01): składek za 5-9.07 nie da się wykluczyć.
+    ['ulga od 5.01, od 10.07 etat obok: tak jak przy jednej wersji ustawień', ulga('2026-01-05'), ETAT, true],
     ['data ulgi poprawiona z 1.01 na 1.02: ulga trwa', ulga('2026-01-01'), ulga('2026-02-01'), false],
     ['po uldze od 1.01 nowa ulga od 10.07: 1-9.07 są po pierwszej', ulga('2026-01-01'), ulga('2026-07-10'), true],
     ['ulga bez odpowiedzi, potem etat z odpowiedzią: pytanie o wyłączenie ulgi zostaje otwarte', { ...ulga('2026-06-01'), inneOsoby: null, wylaczenieUlg: null }, { ...ETAT, inneOsoby: 'nie', wylaczenieUlg: null }, true],
@@ -465,6 +468,9 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
   it.each([
     ['po uldze, etat obok od 1.08.2026: nie zmienia lipca', ulga(), ETAT, '2026-08-01', true],
     ['po uldze, etat obok od 31.07.2026: składki za 1-30.07 zostają (Z-113)', ulga(), ETAT, '2026-07-31', true],
+    ['ulga od 15.01.2026, etat obok od 15.07.2026: wszystkie dni przed etatem są w uldze', ulga('2026-01-15'), ETAT, '2026-07-15', false],
+    ['ulga od 15.01.2026, etat obok od 16.07.2026: 15.07 nie da się wykluczyć', ulga('2026-01-15'), ETAT, '2026-07-16', true],
+    ['ulga od 15.01.2026, etat obok od 31.07.2026: 15-30.07 nie da się wykluczyć', ulga('2026-01-15'), ETAT, '2026-07-31', true],
     ['w trakcie ulgi, pełne składki od 1.08.2026: nie zmieniają lipca', ulga('2026-06-01'), PELNE, '2026-08-01', false],
     ['w trakcie ulgi, pełne składki od 31.07.2026, ostatniego dnia miesiąca', ulga('2026-06-01'), PELNE, '2026-07-31', true],
     ['pełne składki do 30.06.2026: w lipcu już ich nie ma', PELNE, ETAT, '2026-07-01', false],
@@ -528,7 +534,7 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
   it.each([
     ['ulga, potem etat obok: żadna wersja ich nie ma', ulga('2026-06-01'), ETAT, false],
     ['pełne składki do 9.07, potem etat obok', PELNE, ETAT, true],
-    ['ulga od 5.01, potem etat obok', ulga('2026-01-05'), ETAT, false],
+    ['ulga od 5.01, potem etat obok', ulga('2026-01-05'), ETAT, true],
     ['po uldze od 1.01 nowa ulga od 10.07', ulga('2026-01-01'), ulga('2026-07-10'), true],
   ])('Z-113: firma z VAT, zmiana w trakcie miesiąca: %s', async (_n, przed, po, sa) => {
     m.vat = vatZKwota();
@@ -537,7 +543,9 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
     for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
     // Bez kwoty: miesiąc ze zmianą etapu silnik zawsze oddaje jako brak, nigdy jako kwotę pełnego miesiąca albo 0 zł.
-    const silnik = tenMiesiac({ miesiac: '2026-07', wersje: [przed, po].map((w, i) => ({ ...PROFIL_PODSTAWA, ...w, validFrom: i ? '2026-07-10' : '2026-01-01' }) as never), platnosci: [], parametry: (await import('@/lib/ksiegowosc/parametry')).parametryRoku, ewidencja: { rok: 2026, braki: [], pominiete: [], ryczaltWRoku: true, wiersze: [] } as never });
+    const wersje: WersjaProfilu[] = [{ ...PROFIL_PODSTAWA, ...przed }, { ...PROFIL_PODSTAWA, id: 'p2', ...po, validFrom: '2026-07-10' }];
+    const ewidencja: Ewidencja = { rok: 2026, braki: [], pominiete: [], ryczaltWRoku: true, wiersze: [] };
+    const silnik = tenMiesiac({ miesiac: '2026-07', wersje, platnosci: [], parametry: (await import('@/lib/ksiegowosc/parametry')).parametryRoku, ewidencja });
     expect(silnik.ok && silnik.wynik.pozycje.find((p) => p.rodzaj === 'zus_spoleczne')?.ok).toBe(false);
   });
 

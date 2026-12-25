@@ -179,6 +179,41 @@ describe('Z-113: składki społeczne należne, gdy choć jeden dzień miesiąca 
   const ULGA_MIESIECY = 6;
   const pierwszyPoUldze = (start: Date) => new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + ULGA_MIESIECY, 1)).toISOString().slice(0, 10);
   const dwie = (n: number) => String(n).padStart(2, '0');
+  /** Odpowiedzi na pytania przy składkach (Z-099): „nie” częściej, żeby układy bez składek też się trafiały. */
+  const odpowiedz = fc.constantFrom('nie', 'nie', 'nie', 'nie', 'tak', 'nie_wiem', null);
+  const odpowiedzi = fc.record({ inneOsoby: odpowiedz, wylaczenieUlg: odpowiedz });
+
+  it('odpowiedzi i data ulgi uzupełnione w trakcie miesiąca działają też na wcześniejsze dni, a odpowiedź „tak” zostaje przy swoich', () => {
+    const widziane = new Set<boolean>();
+    const wersjaLos = fc.record({ zusEtap: fc.constantFrom('ulga_na_start', 'etat_obok'), startUlgi: fc.integer({ min: 1, max: 7 }), odp: odpowiedzi });
+    fc.assert(
+      fc.property(wersjaLos, fc.array(fc.tuple(fc.integer({ min: 2, max: 31 }), wersjaLos), { maxLength: 2 }), (pierwsza, zmiany) => {
+        // Lipiec 2026: ulga od 1.01 minęła 30.06, a od 1.02 i później trwa do końca miesiąca.
+        const wedlugDni = [[1, pierwsza] as const, ...[...new Map(zmiany)].sort(([a], [b]) => a - b)];
+        const wersje = wedlugDni.map(([d, z], i) =>
+          profil({ id: `p${i}`, validFrom: i === 0 ? '2026-01-01' : `2026-07-${dwie(d)}`, zusEtap: z.zusEtap, zusOd: z.zusEtap === 'ulga_na_start' ? `2026-0${z.startUlgi}-01` : null, ...z.odp }),
+        );
+        // Wersja obejmuje choć jeden dzień lipca, więc jeden powód do składek wystarczy.
+        const nalezne = wedlugDni.some(([, z], i) => {
+          const dalsze = wedlugDni.slice(i).map(([, x]) => x);
+          // Pierwsza znana odpowiedź od tej wersji w przód; „nie wiem” i pusta to nadal brak odpowiedzi.
+          const znana = (pole: 'inneOsoby' | 'wylaczenieUlg') => dalsze.map((x) => x.odp[pole]).find((o) => o === 'tak' || o === 'nie');
+          if (znana('inneOsoby') !== 'nie') return true;
+          if (z.zusEtap === 'etat_obok') return false;
+          // Kolejne wersje z ulgą bez przerwy to ta sama ulga z poprawianą datą: liczy się ostatnia.
+          const przerwa = dalsze.findIndex((x) => x.zusEtap === 'etat_obok');
+          const taSama = przerwa === -1 ? dalsze : dalsze.slice(0, przerwa);
+          return znana('wylaczenieUlg') !== 'nie' || taSama[taSama.length - 1].startUlgi === 1;
+        });
+        widziane.add(nalezne);
+        // Ulga od 1.07 w późniejszej wersji zaczyna się przed jej pierwszym dniem, więc też jest poprawką daty.
+        const wynik = tenMiesiac({ miesiac: '2026-07', wersje, platnosci: [], parametry: parametryRoku });
+        expect(wynik.brakSpolecznych).toBe(nalezne);
+      }),
+      opcje(),
+    );
+    expect(widziane).toEqual(new Set([true, false]));
+  });
 
   it('każdy układ do trzech wersji ustawień w miesiącu zgadza się z oceną dzień po dniu', () => {
     const widziane = new Set<boolean>();
