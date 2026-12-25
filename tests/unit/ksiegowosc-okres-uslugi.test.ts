@@ -12,6 +12,7 @@ import { pytaniaMiesiaca, pytanieDlaTelefonu } from '@/lib/ksiegowosc/pytania';
 import { ryczaltMiesiaca } from '@/lib/ksiegowosc/ryczalt';
 import { czytajTenMiesiac, doZatwierdzenia } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { fakePostgrest } from '../helpers/fake-postgrest';
+import { odpowiedziKorekt } from '../helpers/odpowiedzi-korekt';
 
 /**
  * Z-074 (reguła R-0039-v4, art. 14 ust. 1e ustawy o PIT): przychód z usługi
@@ -46,7 +47,7 @@ const faktura = (id: string, dzien: string, netto: number, z: Record<string, unk
   currency: 'PLN', buyer_data: { nip: '1234567890', name: 'Najemca' }, origin: null, fa3_data: {}, recurring_invoice_id: null, recurring_period: null, ...z,
 });
 const korekta = (id: string, dzien: string, netto: number, pierwotna: string, z: Record<string, unknown> = {}) =>
-  faktura(id, dzien, netto, { invoice_kind: 'correction', invoice_type: 'KOR', sale_date: null, parent_invoice_id: pierwotna, ...z });
+  faktura(id, dzien, netto, { invoice_kind: 'correction', invoice_type: 'KOR', sale_date: null, parent_invoice_id: pierwotna, correction_cause: 'nowa_okolicznosc', ...z });
 const cykliczna = (id: string, dzien: string, netto: number, z: Record<string, unknown> = {}) =>
   faktura(id, dzien, netto, { recurring_invoice_id: 'szablon-1', recurring_period: dzien.slice(0, 7), ...z });
 const odp = (dotyczyId: string, odpowiedz: Record<string, string>, dotyczy = 'faktura'): Wiersz =>
@@ -62,7 +63,7 @@ function klient(b: Baza): SupabaseClient {
   const baza = fakePostgrest({
     invoices: b.faktury,
     invoice_line_items: b.pozycje ?? [],
-    odpowiedzi_ksiegowe: b.odpowiedzi ?? [],
+    odpowiedzi_ksiegowe: [...(b.odpowiedzi ?? []), ...odpowiedziKorekt(b.faktury)],
     recurring_invoices: b.szablony ?? [],
     tax_settlements: b.rozliczenia ?? [],
     tax_profiles: wersje.map(([od, profil]) => ({
@@ -560,6 +561,12 @@ describe('Z-132: jedno pytanie o noclegi', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('dwie faktury za noclegi, każda z jedną korektą: po „tak” obie korekty wchodzą według swojej przyczyny', async () => {
+    const faktury = [faktura('nocleg', '2027-01-10', 200), faktura('nocleg-2', '2027-01-12', 100), korekta('kor', '2027-04-02', -50, 'nocleg', { correction_cause: 'blad_rachunkowy' }), korekta('kor-2', '2027-03-02', -30, 'nocleg-2')];
+    const b = { faktury, odpowiedzi: [doby('tak')] };
+    expect([await przychod(b, '2027-01'), await przychod(b, '2027-03'), await przychod(b, '2027-04')]).toEqual([250, -30, 0]);
   });
 
   it('firma z biurem i firma bez najmu pytania nie dostają, a zapis spoza listy albo dla innej firmy to brak odpowiedzi', async () => {
