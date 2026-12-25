@@ -200,13 +200,12 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
       return proposal_id;
     };
     const zTelefonu = await przerwana('zawsze_tak');
-    // Ta sama reguła co u biura i w powiadomieniu (`czyPytanieDoKlienta`). Licznika `pytania_otwarte` z 00254 nie czyta od Z-117 żaden ekran.
-    const idKart = (lista: readonly { id: string }[]) => lista.map((k) => k.id);
-    expect(idKart((await lista('klient', FIRMA)).pytania)).toEqual(idKart(await otwartePytania(FIRMA, new Date())));
     // Dawna zgoda ze strony, bez wartości: telefon jej nie domyka, więc wiersz zgody naprawdę został odczytany.
     await przerwana(null);
     const { pytania } = await lista('klient', FIRMA);
     expect(pytania.map((p) => [p.id, p.odpowiedzi.map((o) => o.id)])).toEqual([[zTelefonu, ['zawsze_tak']]]);
+    // Ta sama reguła u biura i w powiadomieniu, przy obu kartach. Licznika `pytania_otwarte` z 00254 nie czyta od Z-117 żaden ekran.
+    expect((await otwartePytania(FIRMA, new Date())).map((k) => k.id)).toEqual([zTelefonu]);
   });
 
   it('firma, której biuro nie prowadzi (Z-134): lista wyłączona i pusta, choć karty są', async () => {

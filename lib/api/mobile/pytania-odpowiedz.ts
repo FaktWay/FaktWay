@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
-import { czyPytaniaWlaczone, czytajPytania, daneZgody, domykaZgode, zgodaZChwili, type ZgodaKarty } from '@/lib/api/mobile/pytania';
+import { czyPytaniaWlaczone, czytajPytania } from '@/lib/api/mobile/pytania';
 import { mobileError, mobileJson, MobileUpstreamError } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
@@ -14,7 +14,7 @@ import { approveFloProposal, IN_PROGRESS_REFUSAL, mayApproveProposal, type Appro
 import { floDb, type FloCardDecision, type FloProposalRow } from '@/lib/flo/db-types';
 import { dismissFloProposal } from '@/lib/flo/dismiss-proposal';
 import { KIND_DISABLED_MESSAGE } from '@/lib/flo/execute';
-import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
+import { daneZgody, domykaZgode, RODZAJE_PYTAN_DO_KLIENTA, zgodaZChwili, type ZgodaKarty } from '@/lib/flo/functions/pytanie-klienta';
 import { isKindEnabledForTenant } from '@/lib/flo/kind-switch';
 import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
 import { isUuid } from '@/lib/supabase/active-org';

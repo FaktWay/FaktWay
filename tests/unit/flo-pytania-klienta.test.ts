@@ -510,7 +510,6 @@ describe('czyPytanieDoKlienta', () => {
     ['kopia niepołączona', przeglad, koszt({ source: 'import', polaczonaKopia: false }), true],
     ['kopia rozłączona', przeglad, koszt({ source: 'ocr_photo', polaczonaKopia: false }), true],
     // Wykonanie się udało, a nie zamknęła się karta: `flo.tick` oddaje ją jako "approved" (Z-124).
-    ['koszt opisany, karta podniesiona po nieudanym zamknięciu', { ...przeglad, status: 'approved' }, koszt({ is_reviewed: true }), false],
     ['koszt opisany, karta jeszcze otwarta', przeglad, koszt({ is_reviewed: true }), true],
     ['expense.rule', karta('expense.rule'), null, true],
     ['expense.missing', karta('expense.missing'), null, true],
@@ -526,9 +525,16 @@ describe('czyPytanieDoKlienta', () => {
     const pytanie = (pola: Record<string, unknown>) =>
       czyPytanieDoKlienta(karta(kind, { expenseId: 'exp-1' }, pola), koszt(), NOW);
     expect(pytanie({})).toBe(true);
-    // Zgoda bez skutku wraca do `approved` i czeka na ponowną (Z-124).
-    expect(pytanie({ status: 'approved' })).toBe(true);
-    expect(pytanie({ status: 'approved', expires_at: NOW.toISOString() })).toBe(false);
+    // Zgoda bez skutku wraca do `approved` (Z-124): to pytanie tylko wtedy, gdy klient ma odpowiedź, która ją domknie.
+    const chwila = '2026-11-20T09:00:00.000Z';
+    const przerwana = (value: string | null, pola: Record<string, unknown> = {}, opisany = false) =>
+      czyPytanieDoKlienta(karta(kind, { expenseId: 'exp-1' }, { status: 'approved', approved_at: chwila, ...pola }), koszt({ is_reviewed: opisany }), NOW,
+        value === null ? [] : [{ created_at: chwila, consumed_at: chwila, snapshot: { input: { value } } }]);
+    const odpowiedz = { 'expense.review': 'zgadza_sie', 'expense.rule': 'zawsze_tak' }[kind as string];
+    expect(przerwana(odpowiedz ?? 'inne')).toBe(odpowiedz !== undefined);
+    expect(przerwana(null)).toBe(false);
+    expect(przerwana(odpowiedz ?? 'inne', { expires_at: NOW.toISOString() })).toBe(false);
+    if (kind === 'expense.review') expect(przerwana('zgadza_sie', {}, true)).toBe(false);
     for (const status of ['executing', 'done', 'dismissed', 'expired', 'blocked']) {
       expect(pytanie({ status }), status).toBe(false);
     }

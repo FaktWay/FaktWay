@@ -12,7 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { czytajNazwy, czytajPolaczoneKopie, miesiacPytania, otworzKlienta, zKosztami } from '@/lib/biuro/miesiac-klienta-dane';
 import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
 import type { FloDismissedReason, FloProposalRow } from '@/lib/flo/db-types';
-import { czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
+import { czyPytanieDoKlienta, czytajZgodyPrzerwanych, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi, toProposalView } from '@/lib/flo/proposals';
 import { warsawMidnightIso } from '@/lib/format/warsaw-date';
 import { readAllById } from '@/lib/pagination/keyset';
@@ -82,10 +82,11 @@ function czytajKarty(
 
 async function czytajCzekajace(client: SupabaseClient, tenantId: string, teraz: Date): Promise<CzekajacePytanie[]> {
   const karty = await zKosztami(client, tenantId, await czytajKarty(client, tenantId, 'open'));
+  const zgody = await czytajZgodyPrzerwanych(client, tenantId, karty.map(({ karta }) => karta));
   // Połączona kopia rozstrzyga tylko przy `expense.review`.
   const kopie = karty.some(({ karta }) => karta.kind === 'expense.review') ? await czytajPolaczoneKopie(client, tenantId) : new Map<string, string>();
   return karty
-    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz))
+    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id)))
     .map(({ karta, koszt }) => ({ id: karta.id, pytanie: karta.title, miesiac: miesiacPytania(karta, koszt), od: karta.created_at }))
     .sort((a, b) => Date.parse(a.od) - Date.parse(b.od));
 }

@@ -398,11 +398,12 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
 
 describe('zgoda klienta, której wykonanie się nie udało (Z-124)', () => {
   /** Zdjęcie paragonu na 123,00 zł i karta „Zgadza się”, którą `executeProposal` oddał do ponownej zgody. */
-  const u = (o: Row = {}): Ustawienia => ({
+  const u = (o: Row = {}, input: Row | null = { value: 'zgadza_sie' }): Ustawienia => ({
     tabele: {
       invoices: [faktura()],
       expenses: [koszt({ source: 'ocr_photo', ksef_invoice_id: null, faktura: null })],
-      flo_proposals: [karta('expense.review', { expenseId: id(10) }, { status: 'approved', topic_key: `expense.review:${id(10)}`, ...o })],
+      flo_proposals: [karta('expense.review', { expenseId: id(10) }, { status: 'approved', approved_at: CZAS, topic_key: `expense.review:${id(10)}`, ...o })],
+      flo_approvals: [{ id: id(30), tenant_id: T, proposal_id: id(20), user_id: id(6), created_at: CZAS, consumed_at: CZAS, snapshot: { input } }],
     },
   });
 
@@ -411,6 +412,12 @@ describe('zgoda klienta, której wykonanie się nie udało (Z-124)', () => {
     expect(strona).toMatchObject({ przeszkody: ['1 pytanie do klienta czeka na odpowiedź.'], doObejrzenia: [] });
     expect(dzis).toMatchObject({ grupa: 'Czeka na klienta', zdanie: '1 pytanie do klienta, czeka 9 dni.' });
     expect(tablica).toBe('Brakuje: odpowiedzi na 1 pytanie.');
+  });
+
+  it('zgoda, której klient nie ma jak domknąć: miesiąc na niego nie czeka, koszt opisuje biuro', async () => {
+    const { strona, dzis } = await ekrany(u({}, { value: 'col_10' }));
+    expect(strona.przeszkody).toEqual(['1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.']);
+    expect(dzis.grupa).toBe('Do decyzji');
   });
 
   it('koszt już opisany, a nie zamknęła się tylko karta: miesiąc nie czeka na klienta', async () => {

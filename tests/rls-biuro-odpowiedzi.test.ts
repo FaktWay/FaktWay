@@ -161,8 +161,14 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
     const poTerminie = await zapytaj(A1, '2026-11-14');
     await zmien(poTerminie, { expires_at: wczoraj });
     await zmien(await zapytaj(A1, '2026-11-15'), { status: 'expired', dismissed_reason: 'stale' });
-    const zatwierdzone = await zapytaj(A1, '2026-11-16');
-    await zmien(zatwierdzone, { status: 'approved' });
+    // Stały opis, po którym wykonanie się nie udało: karta i zużyta zgoda mają tę samą chwilę.
+    const zatwierdzone = {
+      id: await zapisz('flo_proposals', {
+        tenant_id: A1, kind: 'expense.rule', topic_key: 'expense.rule:z-124', title: 'Stały opis?', body: 'Treść', fingerprint: 'x', payload: { month: '2026-11' },
+        status: 'approved', approved_at: wczoraj, expires_at: '2099-01-01T00:00:00Z',
+      }),
+    };
+    await zapisz('flo_approvals', { proposal_id: zatwierdzone.id, tenant_id: A1, user_id: id.wlasciciel, snapshot: { input: { value: 'zawsze_tak' } }, consumed_at: wczoraj, expires_at: wczoraj });
 
     const miesiac = await czytajMiesiacKlienta(A1, '2026-11');
     if (!miesiac.ok || !miesiac.dane.nieWiem.ok || !miesiac.dane.pytania.ok) throw new Error('odczyt miesiąca');

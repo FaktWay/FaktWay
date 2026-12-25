@@ -251,10 +251,17 @@ describe('miesiąc pytania', () => {
   });
 
   it('zgoda, której wykonanie się nie udało, czeka na klienta do terminu (Z-124)', async () => {
-    db.tables.flo_proposals.push(
-      przegladKosztu(20, KOSZT_LISTOPADA, { status: 'approved' }),
-      przegladKosztu(21, KOSZT_PAZDZIERNIKA, { status: 'approved', expires_at: '2026-12-10T12:00:00Z' }),
-    );
+    const chwila = '2026-12-05T10:00:00Z';
+    const przerwana = (n: number, expenseId: string, value: string, o: Row = {}) => {
+      db.tables.flo_proposals.push(przegladKosztu(n, expenseId, { status: 'approved', approved_at: chwila, ...o }));
+      db.tables.flo_approvals.push({
+        id: id(n + 50), proposal_id: id(n), tenant_id: T, user_id: 'klient', created_at: chwila, consumed_at: chwila, expires_at: chwila, snapshot: { input: { value } },
+      });
+    };
+    przerwana(20, KOSZT_LISTOPADA, 'zgadza_sie');
+    przerwana(21, KOSZT_PAZDZIERNIKA, 'zgadza_sie', { expires_at: '2026-12-10T12:00:00Z' });
+    // Tej zgody klient nie ma jak domknąć, więc nikt na niego nie czeka.
+    przerwana(22, KOSZT_PAZDZIERNIKA, 'col_10');
     expect(await biuro('2026-11')).toMatchObject({ czekaja: [{ id: id(20), miesiac: '2026-11' }], odpowiedzi: [] });
   });
 

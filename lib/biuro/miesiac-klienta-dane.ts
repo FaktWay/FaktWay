@@ -28,7 +28,9 @@ import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
 import type { FloProposalRow } from '@/lib/flo/db-types';
-import { brakOdpowiedzi, czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type BrakOdpowiedzi, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
+import {
+  brakOdpowiedzi, czyPytanieDoKlienta, czytajZgodyPrzerwanych, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type BrakOdpowiedzi, type KosztPytania,
+} from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { groszeZBazy, parseBankOperationsRpc } from '@/lib/import/bank/ekran';
@@ -606,7 +608,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
   }
 }
 
-type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'topic_key' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'executed_at' | 'dismissed_reason'>;
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'topic_key' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'approved_at' | 'executed_at' | 'dismissed_reason'>;
 type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
@@ -630,7 +632,7 @@ async function czytajKarty(client: SupabaseClient, tenantId: string, rodzaje: re
   const karty = await readAllById<Karta>('karty pytań', (afterId, limit) => {
     let q = client
       .from('flo_proposals')
-      .select('id, kind, status, topic_key, expires_at, payload, title, created_at, executed_at, dismissed_reason')
+      .select('id, kind, status, topic_key, expires_at, payload, title, created_at, approved_at, executed_at, dismissed_reason')
       .eq('tenant_id', tenantId)
       .in('kind', [...rodzaje]);
     if (stany) q = q.in('status', [...stany]);
@@ -660,8 +662,9 @@ const dokument = (koszt: KosztKarty | null, kopie: Kopie) => koszt && (kopie.get
 
 async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<PytanieKlienta[]> {
   const karty = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE);
+  const zgody = await czytajZgodyPrzerwanych(client, tenantId, karty.map(({ karta }) => karta));
   return karty
-    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz))
+    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id)))
     .filter(({ karta, koszt }) => miesiacPytania(karta, koszt) === miesiac)
     .map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at }));
 }
