@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -22,6 +22,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
   getGlobalFlagForExecution: m.globalStop,
 }));
 
+const { kwotyOdBiura, zaplataPoPominieciu, ZAPLATA_SKLADEK_W_APLIKACJI } = await import('@/lib/import/bank/podatki');
 const { czytajPrzelewyPodatkowe } = await import('@/lib/import/bank/podatki-dane');
 
 const TENANT = '22222222-2222-4222-8222-222222222222';
@@ -121,7 +122,7 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
     { ...RPC.pending[0], id: OP_US, tax_kind: 'us', amount: -1200, title: '/TI/N1234567890/OKR/26M09/SFP/PPE/' },
   ];
   const JAK_DOTAD = 'Miesiąc zatwierdza się w Księgowości, w „Ten miesiąc”; do tego czasu przelew czeka tutaj.';
-  const BIURO_ZUS = 'Kwoty podaje biuro rachunkowe. Zapłatę składek oznacza się w aplikacji FaktWay na telefonie, w zakładce „Księgowość”. Ten przelew można tu pominąć.';
+  const BIURO_ZUS = 'Kwoty podaje biuro rachunkowe. Zapłaty składek nie da się jeszcze oznaczyć w FaktWay. Ten przelew może tu zostać.';
   const BIURO_US = 'Kwoty podaje biuro rachunkowe. Zapłaty podatku nie oznacza się w FaktWay. Ten przelew można tu pominąć.';
   /** Tylko `biuroEnabled`; globalny stop księgowości zostaje wyłączony. */
   const flagaBiura = (wlaczona: boolean) => m.globalStop.mockImplementation(async (flaga: string) => flaga === 'biuroEnabled' && wlaczona);
@@ -183,8 +184,16 @@ describe('przelew bez zatwierdzonego rozliczenia (Z-114)', () => {
     expect(m.sentry).toHaveBeenCalledTimes(1);
   });
 
-  it('zakładka „Księgowość”, na którą wskazuje zdanie o składkach, jest w aplikacji', () => {
-    expect(readFileSync('mobile/src/app/(zakladki)/_layout.tsx', 'utf8')).toContain('Księgowość');
+  it('do aplikacji i do pominięcia przelewu ZUS odsyła dopiero z ekranem zapłaty składek (Z-036)', () => {
+    const zrodla = readdirSync('mobile/src', { recursive: true, encoding: 'utf8' }).filter((p) => /\.tsx?$/.test(p));
+    const maEkran = zrodla.some((p) => /['`]biuro\/kwoty/.test(readFileSync(`mobile/src/${p}`, 'utf8')));
+    expect(ZAPLATA_SKLADEK_W_APLIKACJI && !maEkran).toBe(false);
+
+    const zAplikacja = 'Zapłatę składek oznacza się w aplikacji FaktWay na telefonie, w zakładce „Księgowość”.';
+    expect(kwotyOdBiura('zus', true)).toBe(`Kwoty podaje biuro rachunkowe. ${zAplikacja} Ten przelew można tu pominąć.`);
+    expect(zaplataPoPominieciu('zus', true, true)).toBe(zAplikacja);
+    for (const zdanie of [kwotyOdBiura('zus', false), zaplataPoPominieciu('zus', true, false)]) expect(zdanie).not.toMatch(/w aplikacji|pominąć/);
+    for (const wAplikacji of [true, false]) expect(kwotyOdBiura('us', wAplikacji)).toBe(BIURO_US);
   });
 
   it('bez przelewów do sprawdzenia o biuro nie pyta', async () => {

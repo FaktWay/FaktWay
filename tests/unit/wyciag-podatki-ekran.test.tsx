@@ -165,7 +165,7 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
   it.each([
     ['ZUS, firma bez biura', 0, false, W_TEN_MIESIAC],
     ['urząd, firma bez biura', 1, false, W_TEN_MIESIAC],
-    ['ZUS, firma z biurem', 0, true, 'Zapłatę składek oznacza się w aplikacji FaktWay na telefonie, w zakładce „Księgowość”.'],
+    ['ZUS, firma z biurem', 0, true, 'Zapłaty składek nie da się jeszcze oznaczyć w FaktWay.'],
     ['urząd, firma z biurem', 1, true, 'Zapłaty podatku nie oznacza się w FaktWay.'],
     ['ZUS, nie udało się sprawdzić biura', 0, null, NIE_WIADOMO],
     ['urząd, nie udało się sprawdzić biura', 1, null, NIE_WIADOMO],

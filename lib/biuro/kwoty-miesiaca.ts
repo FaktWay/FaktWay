@@ -81,8 +81,8 @@ interface StawkiBezPodpisu {
 export type PozycjaSkladki =
   /** `termin`: RRRR-MM-DD. */
   | { rodzaj: RodzajKwoty; stan: 'kwota'; kwotaGr: number; termin: string; uwaga?: string }
-  /** `stawki`: powodem jest brak podpisu tej sekcji roku. */
-  | { rodzaj: RodzajKwoty; stan: 'brak'; powod: string; stawki?: StawkiBezPodpisu };
+  /** `stawki`: powodem jest brak podpisu tych sekcji roku. */
+  | { rodzaj: RodzajKwoty; stan: 'brak'; powod: string; stawki?: readonly StawkiBezPodpisu[] };
 
 export type PozycjaKlienta =
   | PozycjaSkladki
@@ -107,8 +107,9 @@ function stawkiBezPodpisu(komunikat: string): StawkiBezPodpisu | null {
   return null;
 }
 
-/** Jedno zdanie dla biura, także przy kilku sekcjach i latach (w styczniu zdrowotna przy skali jest z poprzedniego roku). */
-function zdanieStawek(stawki: readonly StawkiBezPodpisu[]): string {
+/** Jedno zdanie dla biura, każda sekcja raz, także przy kilku latach (w styczniu zdrowotna przy skali jest z poprzedniego roku). */
+function zdanieStawek(wszystkie: readonly StawkiBezPodpisu[]): string {
+  const stawki = wszystkie.filter((s, i) => wszystkie.findIndex((t) => t.rok === s.rok && t.sekcja === s.sekcja) === i);
   const lata = [...new Set(stawki.map((s) => s.rok))].map(
     (rok) => `na ${rok} r. (${stawki.filter((s) => s.rok === rok).map((s) => NAZWY_SEKCJI[s.sekcja]).join(' i ')})`,
   );
@@ -123,18 +124,20 @@ export function powodyBrakow(pozycje: readonly PozycjaKlienta[]): string[] {
 }
 
 function skladka(dane: DaneMiesiaca, rodzaj: RodzajKwoty): PozycjaSkladki {
+  const brakStawek = (stawki: readonly StawkiBezPodpisu[]): PozycjaSkladki => ({ rodzaj, stan: 'brak', powod: zdanieStawek(stawki), stawki });
   const brak = (powod: string): PozycjaSkladki => {
     const stawki = stawkiBezPodpisu(powod);
-    return stawki === null ? { rodzaj, stan: 'brak', powod } : { rodzaj, stan: 'brak', powod: zdanieStawek([stawki]), stawki };
+    return stawki === null ? { rodzaj, stan: 'brak', powod } : brakStawek([stawki]);
   };
   if (!dane.ok) {
-    // Miesiąc bez żadnej kwoty: każda składka bierze brak własnej sekcji, a zdania o cudzych stawkach bez podpisu pomija.
+    // Miesiąc bez żadnej kwoty: braki są tu wszystkich sekcji naraz. Składka bierze tylko swój, bo np. brak roku
+    // zdrowotnej nie dotyczy ZUS, a zdania o cudzych stawkach bez podpisu pomija.
     const wlasny = dane.braki.find((b) => stawkiBezPodpisu(b)?.sekcja === SEKCJA[rodzaj]);
     if (wlasny !== undefined) return brak(wlasny);
     const inne = dane.braki.filter((b) => stawkiBezPodpisu(b) === null).join(' ');
     if (inne) return brak(inne);
     const cudze = dane.braki.flatMap((b) => stawkiBezPodpisu(b) ?? []);
-    return brak(cudze.length > 0 ? zdanieStawek(cudze) : BEZ_POZYCJI);
+    return cudze.length > 0 ? brakStawek(cudze) : brak(BEZ_POZYCJI);
   }
   const poz = dane.pozycje.find((p) => p.rodzaj === rodzaj);
   if (!poz) return brak(BEZ_POZYCJI);

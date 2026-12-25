@@ -282,13 +282,24 @@ const NAZWA: Readonly<Record<RodzajRozliczenia, string>> = {
 const DOPELNIACZ: Readonly<Record<PodatekZSymbolu, string>> = { ryczalt: 'ryczałtu', pit: 'zaliczki PIT', vat: 'VAT' };
 
 const PO_ZATWIERDZENIU = 'Miesiąc zatwierdza się w Księgowości, w „Ten miesiąc”; do tego czasu przelew czeka tutaj.';
+/**
+ * Czy aplikacja ma już przycisk zapłaty składek od biura. Serwer go przyjmuje (Z-046), a ekran dochodzi w Z-036,
+ * które zmienia to na `true`. Do tego czasu „Bank” nie zachęca do pominięcia przelewu do ZUS, bo pominięcia nie da
+ * się cofnąć. Pilnuje `tests/unit/wyciag-podatki-dane.test.ts`: `true` bez ekranu w `mobile/` psuje test.
+ */
+export const ZAPLATA_SKLADEK_W_APLIKACJI: boolean = false;
+/** Gdzie klient biura oznacza zapłatę. Podatku nie ma gdzie: jego kwotę zna tylko biuro. */
+function zaplataPrzyBiurze(rodzaj: RodzajPrzelewu, wAplikacji: boolean): string {
+  if (rodzaj === 'us') return 'Zapłaty podatku nie oznacza się w FaktWay.';
+  return wAplikacji
+    ? 'Zapłatę składek oznacza się w aplikacji FaktWay na telefonie, w zakładce „Księgowość”.'
+    : 'Zapłaty składek nie da się jeszcze oznaczyć w FaktWay.';
+}
 /** Firma z biurem (Z-114): miesiąc zatwierdza biuro, więc klient czekałby tu bez końca. */
-const ZAPLATA_PRZY_BIURZE: Readonly<Record<RodzajPrzelewu, string>> = {
-  // Kwoty składek od biura mają oznaczenie zapłaty w aplikacji (`lib/api/mobile/kwoty-biura.ts`), a podatku nie ma nigdzie: kwotę zna tylko biuro.
-  zus: 'Zapłatę składek oznacza się w aplikacji FaktWay na telefonie, w zakładce „Księgowość”.',
-  us: 'Zapłaty podatku nie oznacza się w FaktWay.',
-};
-const kwotyOdBiura = (rodzaj: RodzajPrzelewu) => `Kwoty podaje biuro rachunkowe. ${ZAPLATA_PRZY_BIURZE[rodzaj]} Ten przelew można tu pominąć.`;
+export function kwotyOdBiura(rodzaj: RodzajPrzelewu, wAplikacji = ZAPLATA_SKLADEK_W_APLIKACJI): string {
+  const dalej = rodzaj === 'us' || wAplikacji ? 'Ten przelew można tu pominąć.' : 'Ten przelew może tu zostać.';
+  return `Kwoty podaje biuro rachunkowe. ${zaplataPrzyBiurze(rodzaj, wAplikacji)} ${dalej}`;
+}
 const NIE_WIADOMO_CZY_BIURO = 'Nie udało się sprawdzić, czy kwoty tej firmy podaje biuro rachunkowe. Sprawdzimy to jeszcze raz po odświeżeniu strony, a przelew czeka tutaj.';
 const RECZNIE = 'więc rozliczenie wybiera się ręcznie.';
 
@@ -437,9 +448,9 @@ export function propozycjaZaplaty(
 const zl = (grosze: number) => formatPaymentMoney(grosze / 100);
 
 /** Pytanie po „Pomiń”: gdzie oznaczyć zapłatę, gdy przelewu już tu nie będzie. `maBiuro` jak w `propozycjaZaplaty`. */
-export function zaplataPoPominieciu(rodzaj: RodzajPrzelewu, maBiuro: boolean | null): string {
+export function zaplataPoPominieciu(rodzaj: RodzajPrzelewu, maBiuro: boolean | null, wAplikacji = ZAPLATA_SKLADEK_W_APLIKACJI): string {
   if (maBiuro === null) return 'Nie udało się sprawdzić, gdzie oznacza się tę zapłatę. Sprawdzimy to jeszcze raz po odświeżeniu strony.';
-  return maBiuro ? ZAPLATA_PRZY_BIURZE[rodzaj] : 'Zapłatę rozliczenia oznacza się wtedy w „Ten miesiąc” przyciskiem „Zapłacone”.';
+  return maBiuro ? zaplataPrzyBiurze(rodzaj, wAplikacji) : 'Zapłatę rozliczenia oznacza się wtedy w „Ten miesiąc” przyciskiem „Zapłacone”.';
 }
 
 /** Przy składkach: odliczenie w „Ten miesiąc” bierze kwotę zapłaconej wersji rozliczenia (`ten-miesiac-dane.ts`), nie kwotę z banku. */
