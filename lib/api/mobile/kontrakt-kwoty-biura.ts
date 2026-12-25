@@ -72,9 +72,20 @@ export interface KwotyBiuraSpolki {
   zdanie: string;
 }
 
-/** Firma bez biura (albo wyłączony panel biura): nic poza tym. */
+/** Kwoty, które biuro wysłało, zanim przestało prowadzić firmę (Z-119): tylko do odczytu, oznaczenia zapłaty nie da się już zmienić. */
+export interface KwotyPoBiurze {
+  /** RRRR-MM. */
+  miesiac: string;
+  zatwierdzonoO: string;
+  /** Same składki, społeczne przed zdrowotną. */
+  pozycje: KwotaOdBiura[];
+}
+
+/** Firma bez biura (albo wyłączony panel biura). */
 export interface FirmaBezBiura {
   biuro: null;
+  /** Jest tylko w firmie, której biuro wysłało kwoty za ten miesiąc; bez `miesiac` w adresie to najnowszy wysłany. */
+  wyslane?: KwotyPoBiurze;
 }
 
 export type KwotyBiuraOdpowiedz = FirmaBezBiura | KwotyBiuraSpolki | KwotyBiuraCzekaja | KwotyBiuraWyslane;

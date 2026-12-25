@@ -3,6 +3,7 @@ import { prerenderToNodeStream } from 'react-dom/static';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FirmaKarty, useFirmaKarty } from '@/components/dashboard/firma-karty';
+import { createPasskeySessionMarker } from '@/lib/auth/passkey/session-marker';
 
 /**
  * Sesja 9 planu skalowania (REQ-04, CAC-09): jedno sprawdzenie sesji i jedno
@@ -56,6 +57,10 @@ const h = vi.hoisted(() => ({
   tabele: {} as Record<string, Wiersz[]>,
   /** Tabela, której odczyt kończy się błędem 500. */
   awaria: null as string | null,
+  /** Nagłówki żądania od proxy. */
+  naglowki: {} as Record<string, string>,
+  /** Status odpowiedzi GoTrue na `getUser` od podanego wywołania; `null` = działa. */
+  awariaGoTrueOd: null as number | null,
   /** Wynik `moje_biura()`: biura zalogowanego. */
   biura: [] as string[],
 }));
@@ -100,7 +105,7 @@ vi.mock('next/headers', () => ({
       throw new Error('Server Component nie zapisuje ciasteczek');
     },
   }),
-  headers: async () => new Headers(),
+  headers: async () => new Headers(h.naglowki),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -232,6 +237,7 @@ async function atrapaFetch(input: RequestInfo | URL, init?: RequestInit): Promis
 
   if (url.pathname === '/auth/v1/user') {
     const token = req.headers.get('authorization')?.replace(/^Bearer /u, '');
+    if (h.awariaGoTrueOd !== null && h.wywolania.filter(czyGetUser).length >= h.awariaGoTrueOd) return json({ code: 503, msg: 'awaria' }, 503);
     if (!h.uzytkownik || !token) return json({ code: 401, msg: 'brak sesji' }, 401);
     return json(h.uzytkownik);
   }
@@ -242,6 +248,8 @@ async function atrapaFetch(input: RequestInfo | URL, init?: RequestInit): Promis
   // stron nie woła RPC; licznik `rpc` pilnuje, że tak zostaje.
   const rpc = url.pathname.match(/^\/rest\/v1\/rpc\//u);
   if (url.pathname === '/rest/v1/rpc/moje_biura') return json(h.biura);
+  // Kontrola drugiego kroku po biometrii pyta, czy osoba pracuje w biurze (Z-130); tu nie pracuje.
+  if (url.pathname === '/rest/v1/rpc/biuro_czeka_na_kod') return json(false);
   if (rpc) return json(null);
 
   const tabela = url.pathname.match(/^\/rest\/v1\/([^/]+)$/u)?.[1];
@@ -264,11 +272,11 @@ function base64url(o: unknown): string {
 }
 
 /** Ciasteczko sesji `@supabase/ssr` (nazwa z hosta adresu Supabase). */
-function zalogujCiasteczkiem(userId: string): void {
+function zalogujCiasteczkiem(userId: string, aal: 'aal1' | 'aal2' = 'aal2'): void {
   const exp = Math.floor(Date.now() / 1000) + 3600;
   const accessToken = [
     base64url({ alg: 'HS256', typ: 'JWT' }),
-    base64url({ sub: userId, exp, aud: 'authenticated', role: 'authenticated' }),
+    base64url({ sub: userId, exp, aud: 'authenticated', role: 'authenticated', aal, session_id: 'sesja-atrapa' }),
     'podpis',
   ].join('.');
   const session = {
@@ -377,6 +385,8 @@ beforeEach(() => {
   h.ciasteczka.clear();
   h.wywolania = [];
   h.awaria = null;
+  h.naglowki = {};
+  h.awariaGoTrueOd = null;
   h.biura = [];
   h.uzytkownik = uzytkownik(USER_ID);
   h.tabele = {
@@ -453,7 +463,56 @@ describe('jedno sprawdzenie sesji i jedno zapytanie o członkostwo na render', (
     expect(out).toContain(`data-2fa="${wlaczone}"`);
     // Krok 8.5 (00174): zalogowane urządzenia i historia logowań to dwa RPC strony,
     // bez dodatkowego sprawdzenia sesji w GoTrue (sesję i 2FA sprawdza sama baza).
-    expect(liczniki()).toEqual({ ...RAZ_Z_MFA, rpc: 2 });
+    // Konto z drugim krokiem: ramka też sprawdza jego poziom, tym samym tokenem (w sieci dalej raz).
+    expect(liczniki()).toEqual({ ...RAZ_Z_MFA, getUser: wlaczone === 'true' ? 5 : 3, rpc: 2 });
+  });
+
+  describe('drugi krok logowania sprawdza ramka i kontekst strony, zanim przeczytają firmy', () => {
+    const TOTP = { factors: [{ id: 'f1', factor_type: 'totp', status: 'verified' }] };
+    const KOD = 'redirect:/login/two-factor?redirect=%2Fdashboard';
+
+    it('sesja bez kodu na koncie z drugim krokiem: ekran kodu, bez odczytu członkostw', async () => {
+      h.uzytkownik = uzytkownik(USER_ID, TOTP);
+      zalogujCiasteczkiem(USER_ID, 'aal1');
+      await expect(wZadaniu(() => DashboardLayout({ children: null }))).rejects.toThrow(KOD);
+      await expect(wZadaniu(getPageContext)).rejects.toThrow(KOD);
+      expect(liczniki().memberships).toBe(0);
+    });
+
+    it('ekran kodu wraca na stronę, na którą klient szedł', async () => {
+      h.uzytkownik = uzytkownik(USER_ID, TOTP);
+      h.naglowki = { 'x-faktway-sciezka': '/invoices?status=draft' };
+      zalogujCiasteczkiem(USER_ID, 'aal1');
+      await expect(wZadaniu(getPageContext)).rejects.toThrow('redirect:/login/two-factor?redirect=%2Finvoices%3Fstatus%3Ddraft');
+    });
+
+    it('sesja po biometrii wchodzi bez kodu, jak w proxy', async () => {
+      h.uzytkownik = uzytkownik(USER_ID, TOTP);
+      zalogujCiasteczkiem(USER_ID, 'aal1');
+      h.ciasteczka.set('ksef.passkey_session', await createPasskeySessionMarker({ sub: USER_ID, sessionId: 'sesja-atrapa' }));
+      await expect(wZadaniu(getPageContext)).resolves.toMatchObject({ tenantId: ORG });
+    });
+
+    it('awaria GoTrue w samej kontroli: błąd z ponowieniem, bez odczytu członkostw', async () => {
+      h.uzytkownik = uzytkownik(USER_ID, TOTP);
+      h.awariaGoTrueOd = 2;
+      const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await expect(wZadaniu(getPageContext)).rejects.toMatchObject({ name: 'AuthServiceUnavailableError' });
+      expect(liczniki().memberships).toBe(0);
+      log.mockRestore();
+    });
+
+    it('po podaniu kodu ramka działa jak dotąd', async () => {
+      h.uzytkownik = uzytkownik(USER_ID, TOTP);
+      expect(await wyrenderuj(<DashboardLayout>{null}</DashboardLayout>)).toContain('data-firma="Firma Atrapa"');
+      expect(liczniki()).toEqual({ ...RAZ, getUser: 3 });
+    });
+
+    it('konto bez drugiego kroku wchodzi bez dodatkowych pytań do GoTrue', async () => {
+      zalogujCiasteczkiem(USER_ID, 'aal1');
+      expect(await wyrenderuj(<DashboardLayout>{null}</DashboardLayout>)).toContain('data-firma="Firma Atrapa"');
+      expect(liczniki()).toEqual(RAZ);
+    });
   });
 
   // Zgody e-mail czyta `getEmailConsents` przez `auth.admin.getUserById`

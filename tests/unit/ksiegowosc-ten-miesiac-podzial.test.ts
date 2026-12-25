@@ -132,7 +132,7 @@ type Opcje = NonNullable<Parameters<typeof czytajTenMiesiac>[3]>;
 
 const profil = (forma: string, zmiany: Wiersz = {}): Wiersz => ({
   id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma, stawka_domyslna: forma === 'ryczalt' ? 1200 : null, zus_etap: 'preferencyjny',
-  zus_od: '2026-01-01', chorobowe: true, nrs_zus: null, najem: false, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', ...zmiany,
+  zus_od: '2026-01-01', chorobowe: true, nrs_zus: null, najem: false, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie', ...zmiany,
 });
 const ewidencja = () => ({
   ok: true,
@@ -210,11 +210,11 @@ afterEach(() => {
 /** Cała odpowiedź z kolejnością pól i pełny ślad. `undefined` zostaje widoczne, bo zwykły JSON je gubi. */
 async function pelny(miesiac: string, opcje: Opcje = {}) {
   const dane = await czytajTenMiesiac(baza('klient'), FIRMA, miesiac, opcje);
-  // Odpowiedzi z Z-099 są nowsze niż migawka. Wycięte tylko przy „nie”, więc reszta zgadza się z nią co do znaku.
-  const slad = m.slad.join('\n').replaceAll(', zus_inne_osoby, zus_wylaczenie_ulg', '');
+  // Odpowiedzi z Z-099 i Z-111 są nowsze niż migawka. Wycięte tylko przy „nie”, więc reszta zgadza się z nią co do znaku.
+  const slad = m.slad.join('\n').replaceAll(/, zus_inne_osoby, zus_wylaczenie_ulg(, zus_wyzsza_podstawa, zus_najnizsza_pensja)?/g, '');
   const json = JSON.stringify(dane, (_k, v) => (v === undefined ? '(undefined)' : v));
-  if (dane.ok) expect(dane.wynik.profil).toMatchObject({ inneOsoby: 'nie', wylaczenieUlg: 'nie' });
-  return { dane, slad, json: json.replaceAll('"inneOsoby":"nie","wylaczenieUlg":"nie",', '') };
+  if (dane.ok) expect(dane.wynik.profil).toMatchObject({ inneOsoby: 'nie', wylaczenieUlg: 'nie', wyzszaPodstawa: 'nie', najnizszaPensja: null });
+  return { dane, slad, json: json.replaceAll('"inneOsoby":"nie","wylaczenieUlg":"nie","wyzszaPodstawa":"nie","najnizszaPensja":null,', '') };
 }
 
 /**
@@ -288,10 +288,13 @@ describe('migawka', () => {
     m.tabele.tax_profiles = [profil('ryczalt', { zus_etap, zus_od: '2026-08-01', chorobowe: false })];
     zBiurem();
     const { dane } = await pelny('2026-10', { dlaPrzypomnienia: true });
-    expect('bezSkladekSpolecznych' in dane).toBe(bez.length === 0);
+    // Z-113: podpis sekcji nie zmienia odpowiedzi silnika, że składek społecznych nie ma.
+    expect(dane).not.toHaveProperty('brakSkladekSpolecznych');
     m.slad = [];
     expect(await zapis('2026-10', { dlaPrzypomnienia: true })).toMatchSnapshot();
-    expect((await pelny('2026-10', { ...BIURO, dlaPrzypomnienia: true })).dane).not.toHaveProperty('bezSkladekSpolecznych');
+    // Ulga od 1.02.2026 skończyła się przed październikiem: ta sama ścieżka mówi wtedy „tak”.
+    m.tabele.tax_profiles = [profil('ryczalt', { zus_etap: 'ulga_na_start', zus_od: '2026-02-01', chorobowe: false })];
+    expect((await pelny('2026-10', { dlaPrzypomnienia: true })).dane).toHaveProperty('brakSkladekSpolecznych', true);
   });
 
   describe('zapisane rozliczenia i zapłaty spoza wyliczenia', () => {
