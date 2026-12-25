@@ -18,6 +18,8 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => 
 
 import { approveProposal, dismissProposal } from '@/app/actions/flo';
 import { czytajOdpowiedziKlienta, type OdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
+import { renderCopy } from '@/lib/flo/copy';
+import { formatMoneyPlain } from '@/lib/flo/money';
 import { NIE_WIEM, zapytajKlienta } from '@/lib/flo/functions/pytanie-klienta';
 import { listOpen } from '@/lib/flo/proposals';
 
@@ -152,17 +154,17 @@ describe('odpowiedź zapisana przez klienta', () => {
     expect(wBiurze((await biuro('2026-11')).odpowiedzi)).toEqual([...opisy].sort());
   });
 
-  it('koszt poprawiony po zgodzie: biuro widzi kwotę, na którą klient się zgodził, a nie nową (Z-136)', async () => {
-    db.tables.expenses.find((k) => k.id === KOSZT_LISTOPADA)!.gross_amount = 999;
+  it('koszt poprawiony po zgodzie: biuro widzi kwotę i sprzedawcę, na których klient się zgodził, a nie nowe (Z-136)', async () => {
+    Object.assign(db.tables.expenses.find((k) => k.id === KOSZT_LISTOPADA)!, { gross_amount: 999, seller_name: 'Inna Firma', issue_date: '2026-11-20' });
     const facts = { grossTotal: 284.6 };
     db.tables.flo_proposals.push(
-      przegladKosztu(20, KOSZT_LISTOPADA, { status: 'done', approved_by: 'klient', executed_at: '2026-12-04T10:00:00Z', payload: { expenseId: KOSZT_LISTOPADA, facts } }),
+      przegladKosztu(20, KOSZT_LISTOPADA, { status: 'done', approved_by: 'klient', executed_at: '2026-12-04T10:00:00Z', title: renderCopy('expense.review', { sprzedawca: 'Stacja, Testowa', kwota: formatMoneyPlain(284.6, 'PLN'), kategoria: 'Paliwo' }).title, payload: { expenseId: KOSZT_LISTOPADA, facts } }),
       przegladKosztu(21, KOSZT_LISTOPADA, { payload: { expenseId: KOSZT_LISTOPADA, facts } }),
     );
     const { odpowiedzi, czekaja } = await biuro('2026-11');
-    expect(odpowiedzi).toMatchObject([{ odpowiedz: 'Zgadza się', szczegoly: '284,60 zł, Stacja Testowa, 12.11.2026' }]);
+    expect(odpowiedzi).toMatchObject([{ odpowiedz: 'Zgadza się', szczegoly: '284,60 zł, Stacja, Testowa' }]);
     // Otwarte pytanie pokazuje w aplikacji obecną kwotę kosztu.
-    expect(czekaja).toMatchObject([{ szczegoly: '999,00 zł, Stacja Testowa, 12.11.2026' }]);
+    expect(czekaja).toMatchObject([{ szczegoly: '999,00 zł, Inna Firma, 20.11.2026' }]);
   });
 
   it('karta bez czytelnego ładunku nie znika biuru: zostaje jej tytuł', async () => {

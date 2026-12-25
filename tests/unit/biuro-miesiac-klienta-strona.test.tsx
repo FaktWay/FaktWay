@@ -1497,14 +1497,14 @@ describe('„Auta klienta” (Z-137)', () => {
 
 describe('„Odpowiedzi klienta” (Z-034)', () => {
   const pytanie = (o: Row = {}): Row => ({
-    id: id(60), tenant_id: T, kind: 'payment.unknown', status: 'open', title: 'Co to było?', body: '', payload: { month: '2026-10' },
+    id: id(60), tenant_id: T, kind: 'payment.unknown', status: 'open', title: 'Co to było?', body: '', payload: { month: '2026-10', kwotaGr: 230_000, waluta: 'PLN', kontrahent: 'Jan Testowy', data: '2026-10-12' },
     created_at: '2026-11-05T10:00:00Z', expires_at: '2027-01-05T10:00:00Z', ...o,
   });
 
   it.each<Rodzaj>(['dzialalnosc', 'spolka'])('%s: pytanie z października czeka na ekranie listopada', async (rodzaj) => {
     await otworz({ rodzaj, tabele: { flo_proposals: [pytanie()] } });
     const s = sekcja('Odpowiedzi klienta')!;
-    expect(s.textContent).toContain('Co to było?');
+    expect(s.textContent).toContain('Za co był ten przelew?2 300,00 zł, odbiorca: Jan Testowy, 12.10.2026');
     expect(s.textContent).toContain('październik 2026');
     // Biuro nie odpowiada za klienta.
     expect(s.querySelectorAll('button, a, input')).toHaveLength(0);
@@ -1523,7 +1523,7 @@ describe('„Odpowiedzi klienta” (Z-034)', () => {
       ustawBaze({ tabele: { flo_proposals: [pytanie()] } });
       expect(await zapytaj()).toEqual({
         success: true,
-        dane: { czekaja: [{ id: id(60), pytanie: 'Co to było?', miesiac: '2026-10', od: '2026-11-05T10:00:00Z' }], odpowiedzi: [] },
+        dane: { czekaja: [{ id: id(60), pytanie: 'Za co był ten przelew?', szczegoly: '2 300,00 zł, odbiorca: Jan Testowy, 12.10.2026', miesiac: '2026-10', od: '2026-11-05T10:00:00Z' }], odpowiedzi: [] },
       });
     });
 

@@ -15,7 +15,7 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { documentCurrency, HOME_CURRENCY, storedGrossPln } from '@/lib/ocr/currency';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 
-type Karta = Pick<FloProposalRow, 'kind' | 'status' | 'payload' | 'created_at'>;
+type Karta = Pick<FloProposalRow, 'kind' | 'status' | 'title' | 'payload' | 'created_at'>;
 
 /** Koszt z kolumnami `STORED_GROSS_COLUMNS`. */
 export interface KosztTresci {
@@ -42,6 +42,8 @@ const ZGADZA_SIE: OdpowiedzDoWyboru = { id: ID_ODPOWIEDZI.zgadzaSie, etykieta: '
 const ZAWSZE_TAK: OdpowiedzDoWyboru = { id: ID_ODPOWIEDZI.zawszeTak, etykieta: 'Zawsze tak' };
 const PYTAJ: OdpowiedzDoWyboru = { id: ID_ODPOWIEDZI.pytajZaKazdymRazem, etykieta: 'Pytaj za każdym razem' };
 
+const kwotaSlownie = (k: { kwotaGr: number; waluta: string }) => formatMoneyPlain(k.kwotaGr / 100, k.waluta);
+
 const tekst = (wartosc: unknown): string | null => (typeof wartosc === 'string' && wartosc.trim() ? wartosc.trim() : null);
 
 /** Kwota zawsze z walutą: jedno bez drugiego to brak kwoty. */
@@ -62,26 +64,31 @@ function kwotaKosztu(koszt: KosztTresci) {
 }
 
 /**
- * Kwota, na którą klient się zgodził (karta `done`): wykonawca przyjmuje zgodę tylko wtedy, gdy koszt ma jeszcze kwotę z karty
- * (`fingerprint`). Koszt ktoś mógł potem poprawić, a biuro nie może czytać, że klient potwierdził tę nową.
+ * Na co klient się zgodził (karta `done`). Koszt ktoś mógł potem poprawić, a biuro nie może czytać, że klient potwierdził nowe dane.
+ * Kwota jest z karty: wykonawca przyjmuje zgodę tylko wtedy, gdy koszt ma jeszcze tę samą (`fingerprint`). Sprzedawca stoi
+ * w tytule karty przed kwotą (`expense.review` w `lib/flo/copy.ts`). Dnia karta nie zapisuje, więc go nie podajemy.
  */
-function kwotaPotwierdzona({ status, payload }: Karta) {
+function potwierdzone({ status, title, payload }: Karta) {
   const zlote = (payload?.facts as { grossTotal?: unknown } | undefined)?.grossTotal;
-  return status === 'done' && payload?.primaryIntent !== 'open' && typeof zlote === 'number' ? kwota(toGrosze(zlote), HOME_CURRENCY) : null;
+  const zgoda = status === 'done' && payload?.primaryIntent !== 'open' && typeof zlote === 'number' ? kwota(toGrosze(zlote), HOME_CURRENCY) : null;
+  if (zgoda === null) return null;
+  const przedKwota = title.lastIndexOf(`, ${kwotaSlownie(zgoda)}`);
+  return { ...zgoda, kontrahent: przedKwota > 0 ? tekst(title.slice(0, przedKwota)) : null, data: null };
 }
 
 function pytanieOKoszt(karta: Karta, koszt: KosztTresci): Pola {
   // Bez złotych „Zgadza się” potwierdziłoby kwotę, której nikt nie zna. Rozstrzyga też obecny
   // koszt, nie sama karta: po jej utworzeniu ktoś mógł zmienić walutę albo kwotę.
-  const kwotaPytania = kwotaPotwierdzona(karta) ?? kwotaKosztu(koszt);
+  const zgoda = potwierdzone(karta);
+  const kwotaPytania = zgoda ?? kwotaKosztu(koszt);
   const bezZlotych = karta.payload?.primaryIntent === 'open' || kwotaPytania?.waluta !== HOME_CURRENCY;
   return {
     pytanie: bezZlotych
       ? 'Ile ten wydatek kosztował w złotych?'
       : 'Czy to wydatek Twojej firmy, a sprzedawca, kwota i data się zgadzają?',
-    ...kwotaPytania,
     kontrahent: tekst(koszt.seller_name),
     data: koszt.issue_date,
+    ...kwotaPytania,
     kosztId: koszt.id,
     odpowiedzi: bezZlotych ? [] : [ZGADZA_SIE],
   };
@@ -165,9 +172,7 @@ export interface OpisPytania {
   szczegoly: string | null;
 }
 
-const kwotaSlownie = (k: { kwotaGr: number; waluta: string }) => formatMoneyPlain(k.kwotaGr / 100, k.waluta);
-
-export function opisPytania(karta: Karta & Pick<FloProposalRow, 'title'>, koszt: KosztTresci | null): OpisPytania {
+export function opisPytania(karta: Karta, koszt: KosztTresci | null): OpisPytania {
   const tresc = trescPytania(karta, koszt);
   // Bez czytelnego ładunku zostaje tytuł karty: biuro ma wiedzieć, że sprawa jest.
   if (tresc === null) return { pytanie: karta.title, szczegoly: null };

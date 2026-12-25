@@ -357,7 +357,9 @@ describe('biuro czyta to samo, co klient dostał z trasy (Z-136)', () => {
       baza.flo_proposals = [];
       baza.flo_approvals = [];
       odpowiedz(dodaj(), wybor.id);
-      expect((await wBiurze()).odpowiedzi.map((o) => [o.pytanie, o.odpowiedz])).toEqual([[klient!.pytanie, wybor.etykieta]]);
+      // Dnia zakupu karta nie zapisuje, więc po zgodzie na koszt go nie ma.
+      const poOdpowiedzi = klient!.rodzaj === 'expense.review' ? '312,40 zł, Stacja Testowa' : szczegoly;
+      expect((await wBiurze()).odpowiedzi.map((o) => [o.pytanie, o.szczegoly?.replace(/\u00a0/g, ' '), o.odpowiedz])).toEqual([[klient!.pytanie, poOdpowiedzi, wybor.etykieta]]);
     }
   });
 
