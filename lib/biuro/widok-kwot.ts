@@ -16,7 +16,7 @@ import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
-import { pierwszyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
+import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import type { BrakEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { NAZWY_SEKCJI, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
@@ -123,7 +123,7 @@ export async function pracownicyBiuraFirmy(tenantId: string, osoby: readonly str
 
 /**
  * Czy miesiąc (`RRRR-MM`) prowadzi biuro (Z-065): od pierwszego miesiąca, który biuro rozlicza w dniu powiązania
- * (`pierwszyMiesiacBiura`), a wcześniejszy tylko wtedy, gdy biuro go zatwierdziło albo oznaczyło komplet dokumentów.
+ * (`domyslnyMiesiacBiura`), a wcześniejszy tylko wtedy, gdy biuro go zatwierdziło albo oznaczyło komplet dokumentów.
  * Sam wiersz w `biuro_miesiace` nie wystarcza (Z-119): zakłada go też „Sprawdzone” przy jednym wyjątku (00244).
  * Błąd odczytu i zła data rzucają.
  * Flagę i obie tabele czyta klient serwisowy (`createAdminClient`), nie sesja, więc działa też w zadaniu w tle (Z-112).
@@ -131,7 +131,7 @@ export async function pracownicyBiuraFirmy(tenantId: string, osoby: readonly str
 export async function miesiacProwadziBiuro(tenantId: string, miesiac: string): Promise<boolean> {
   const biuro = await powiazanie(tenantId, 'created_at');
   if (biuro === null) return false;
-  if (miesiac >= pierwszyMiesiacBiura(biuro.created_at)) return true;
+  if (miesiac >= domyslnyMiesiacBiura(new Date(biuro.created_at))) return true;
   const admin = createAdminClient() as unknown as SupabaseClient;
   const { data, error } = await admin.from('biuro_miesiace').select('zatwierdzono_o, dokumenty_komplet_o').eq('tenant_id', tenantId).eq('miesiac', `${miesiac}-01`).maybeSingle();
   if (error) throw new Error(`Nie udało się sprawdzić miesiąca biura: ${error.message}`);

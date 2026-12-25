@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS, type PozycjaKlienta, type WyliczenieKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import { kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS, type PozycjaKlienta, type WyliczenieKlienta as DaneMiesiaca } from '@/lib/biuro/kwoty-miesiaca';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { przeszkody } from '@/lib/biuro/zatwierdzenie';
 import { brakujace } from '@/lib/ksiegowosc/parametry';
@@ -28,7 +28,7 @@ const TERMIN = { rodzaj: 'zus' as const, nominalny: '2026-12-20', faktyczny: '20
 const pozycja = (rodzaj: RodzajRozliczenia, kwotaGr: number, z: Partial<PozycjaPoliczona> = {}): PozycjaZeSkrotem => ({
   ok: true, rodzaj, kwotaGr, termin: TERMIN, wejscia: {}, wejsciaHash: 'a'.repeat(64), ...(rodzaj === 'zus_spoleczne' ? { spoleczneBezFpGr: kwotaGr } : {}), ...z,
 });
-const dane = (...pozycje: PozycjaZeSkrotem[]) => ({ ok: true, wynik: WYNIK_RYCZALTU, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [], przychodOdStycznia: { stan: 'znany' } }) as unknown as WyliczenieKlienta;
+const dane = (...pozycje: PozycjaZeSkrotem[]) => ({ ok: true, wynik: WYNIK_RYCZALTU, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [], przychodOdStycznia: { stan: 'znany' } }) as unknown as DaneMiesiaca;
 const znajdz = (lista: PozycjaKlienta[], rodzaj: PozycjaKlienta['rodzaj']) => lista.find((p) => p.rodzaj === rodzaj);
 
 const SKLADKI = [pozycja('zus_spoleczne', 42_086), pozycja('zdrowotna', 49_835)];
@@ -66,7 +66,7 @@ describe('kwotyKlienta', () => {
   });
 
   it('brak pozycji w wyniku albo pusta lista powodów też ma powód', () => {
-    const puste: WyliczenieKlienta = { ok: false, braki: [], rozliczenia: [], zaplatyReczne: [] };
+    const puste: DaneMiesiaca = { ok: false, braki: [], rozliczenia: [], zaplatyReczne: [] };
     for (const wejscie of [dane(), puste]) {
       for (const p of kwotyKlienta(wejscie).slice(0, 2)) expect(p).toMatchObject({ stan: 'brak', powod: expect.stringMatching(/\S/) });
     }
@@ -74,7 +74,7 @@ describe('kwotyKlienta', () => {
 
   it('kwota zdrowotnej bez przychodu od stycznia albo bez parametrów roku w wyniku: „brak”, nie kwota (Z-102)', () => {
     for (const wynik of [{ ...WYNIK_RYCZALTU, zdrowotna: null }, { ...WYNIK_RYCZALTU, miesiac: '2031-11' }]) {
-      const lista = kwotyKlienta({ ...dane(...SKLADKI), wynik } as unknown as WyliczenieKlienta);
+      const lista = kwotyKlienta({ ...dane(...SKLADKI), wynik } as unknown as DaneMiesiaca);
       expect(znajdz(lista, 'zdrowotna')).toEqual({ rodzaj: 'zdrowotna', stan: 'brak', powod: expect.stringMatching(/\S/) });
       expect(znajdz(lista, 'zus_spoleczne')).toMatchObject({ stan: 'kwota' });
     }
@@ -108,13 +108,13 @@ describe('stawki roku, których FaktWay jeszcze nie sprawdził (Z-114)', () => {
   const zModulu = (rok: number, sekcja: 'ryczalt' | 'skala' | 'zus' | 'zdrowotna') =>
     brakujace(rok, [sekcja]).find((b) => b.powod === 'niesprawdzone')!.komunikat;
   const bezPodpisu = (rodzaj: RodzajRozliczenia, brak: string): PozycjaZeSkrotem => ({ ok: false, rodzaj, termin: TERMIN, brak });
-  const bezKwot = (...braki: string[]): WyliczenieKlienta => ({ ok: false, braki, rozliczenia: [], zaplatyReczne: [] });
-  const wyliczenie = (d: WyliczenieKlienta) => listaKontrolna(daneKlienta({ wyliczenie: ok(d) })).find((w) => w.id === 'wyliczenie')!.zdanie;
+  const bezKwot = (...braki: string[]): DaneMiesiaca => ({ ok: false, braki, rozliczenia: [], zaplatyReczne: [] });
+  const wyliczenie = (d: DaneMiesiaca) => listaKontrolna(daneKlienta({ wyliczenie: ok(d) })).find((w) => w.id === 'wyliczenie')!.zdanie;
 
   const ZUS = 'Stawki na 2026 r. (składki ZUS) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
   const ZDROWOTNA = 'Stawki na 2026 r. (składka zdrowotna) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
   const OBIE = 'Stawki na 2026 r. (składki ZUS i składka zdrowotna) sprawdza jeszcze FaktWay, więc tych kwot na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
-  const powody = (d: WyliczenieKlienta) => kwotyKlienta(d).flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
+  const powody = (d: DaneMiesiaca) => kwotyKlienta(d).flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
 
   it.each([
     ['obie składki bez podpisu', dane(bezPodpisu('zus_spoleczne', zModulu(2026, 'zus')), bezPodpisu('zdrowotna', zModulu(2026, 'zdrowotna')))],

@@ -24,11 +24,6 @@ export function domyslnyMiesiacBiura(teraz: Date = new Date()): string {
   return shiftMonth(biezacyMiesiac(teraz), -1);
 }
 
-/** Pierwszy miesiąc, który biuro rozlicza: poprzedni względem dnia powiązania firmy (`biuro_klienci.created_at`). Zła data rzuca. */
-export function pierwszyMiesiacBiura(powiazanoO: string): string {
-  return domyslnyMiesiacBiura(new Date(powiazanoO));
-}
-
 /** Miesiąc z adresu; zła, powtórzona albo przyszła wartość to domyślny. */
 export function miesiacBiura(raw: string | string[] | undefined, teraz: Date = new Date()): string {
   const poprawny = typeof raw === 'string' && raw.length === 7 && MIESIAC.test(raw) && raw <= biezacyMiesiac(teraz);

@@ -5,7 +5,7 @@
  * a o kwocie rozstrzyga `kwotyKlienta`.
  */
 
-import { pierwszyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
+import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
 
 export interface PrzychodNiepewny {
   stan: 'niepewny';
@@ -31,7 +31,7 @@ export type PrzychodOdStycznia =
  */
 export function poczatekPrzychodu(o: { miesiac: string; biuroId: string; powiazanoO: string; startDzialalnosci: string | null }): Exclude<PrzychodOdStycznia, { stan: 'nieodczytany' }> {
   const rok = o.miesiac.slice(0, 4);
-  const odMiesiaca = pierwszyMiesiacBiura(o.powiazanoO);
+  const odMiesiaca = domyslnyMiesiacBiura(new Date(o.powiazanoO));
   const dzialalaWczesniej = o.startDzialalnosci === null || o.startDzialalnosci < `${odMiesiaca}-01`;
   if (odMiesiaca <= `${rok}-01` || !dzialalaWczesniej) return { stan: 'znany' };
   return { stan: 'niepewny', rok, odMiesiaca, klucz: `przychod-od-stycznia:${rok}:${odMiesiaca}:${o.biuroId}` };
