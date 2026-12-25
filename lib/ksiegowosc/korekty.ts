@@ -225,7 +225,7 @@ const ZMIANA = 'Odpowiedź można zmienić na stronie tej korekty.';
 
 /**
  * Odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta): nie wiadomo, która obowiązuje. Dopóki VAT nie
- * liczy według odpowiedzi, księgi dają wtedy brak, a VAT odmawia.
+ * liczy według odpowiedzi, księgi dają wtedy brak, a VAT odmawia za te same miesiące (`korekta-przyczyna-miesiac`, `korekta-vat-z-odpowiedzi`).
  */
 export const sporPrzyczyn = (naKorekcie: string | null | undefined, odpowiedz: OdpowiedzKorekta | undefined): boolean =>
   odpowiedz !== undefined && odpowiedz.przyczyna !== przyczynaKorekty(naKorekcie);

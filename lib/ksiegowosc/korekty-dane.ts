@@ -64,7 +64,7 @@ export interface KorektaFirmy {
   numer: string;
   dataWystawienia: string;
   dataSprzedazy: string | null;
-  /** Chwila przyjęcia w KSeF: kolejność korekt z jednego dnia. */
+  /** Chwila przyjęcia w KSeF: kolejność korekt z jednego dnia. Bez niej kolejność jest umowna, a zła daje brak (przyczyna nie zgadza się z kwotami). */
   przyjeta: string;
   kwoty: Kwoty;
   waluta: string;

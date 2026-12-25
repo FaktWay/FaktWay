@@ -334,6 +334,14 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
       expect(wywolania.filter((w) => w.tabela === 'invoices' && w.metoda === 'in').map((w) => w.args)).toEqual([['id', [pierwotna().id]]]);
     }
   });
+
+  it('korekta bez przyczyny: brak w miesiącu sprzedaży i korekty, z miejscem pytania (Z-076)', async () => {
+    const { client } = atrapa({ faktury: [korekta({ correction_cause: null })], rodzice: [pierwotna()], wersje: [PROFIL] });
+    const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
+    if (!wynik.ok) throw new Error(wynik.komunikat);
+    expect([wynik.ewidencja.wiersze, wynik.ewidencja.braki.map((b) => b.dzien)]).toEqual([[], ['2026-03-10', '2026-05-04']]);
+    expect(wynik.ewidencja.braki[0].komunikat).toMatch(/nie ma podanej przyczyny.*Pytanie o tę korektę jest na jej stronie/);
+  });
 });
 
 describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {

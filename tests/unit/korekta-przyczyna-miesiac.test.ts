@@ -1,8 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
+import { SpornaKorektaVatError } from '@/lib/exports/okres-vat';
 import { sumyOkresu, wierszeOkresu } from '@/lib/ksiegowosc/ewidencja';
 import { czytajEwidencje, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
+import { zapiszOdpowiedz } from '@/lib/ksiegowosc/ewidencja-zapis';
 import { sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/kpir';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { PARAMETRY, parametryRoku } from '@/lib/ksiegowosc/parametry';
@@ -19,6 +22,8 @@ import { fakePostgrest } from '../helpers/fake-postgrest';
 
 const m = vi.hoisted(() => ({ biuro: false }));
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<object>()), firmaMaBiuro: async () => m.biuro, widziKwotyBiura: async () => true }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: true }) }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 const FIRMA = 'firma-1';
 const ENV = process.env.KSEF_ENV as string;
@@ -73,8 +78,17 @@ function klient(b: Baza): SupabaseClient {
       zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null, najem: profil === 'najem', zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null,
     })),
   } as never) as unknown as { from(t: string): Zapytanie };
+  const firma = { select: () => firma, eq: () => firma, single: async () => ({ data: { nip: NIP, name: 'Firma', address_json: null }, error: null }) };
   return {
+    // Funkcja 00285: jedna odpowiedź na pytanie; role i firmę sprawdza na bazie `rls-odpowiedzi-ksiegowe`.
+    async rpc(nazwa: string, p: Record<string, string>) {
+      if (nazwa !== 'odpowiedz_ksiegowa_zapisz') throw new Error(`nieoczekiwana funkcja ${nazwa}`);
+      const wiersz = { id: `o-${p.p_dotyczy_id}`, tenant_id: p.p_firma, rodzaj: p.p_rodzaj, dotyczy: p.p_dotyczy, dotyczy_id: p.p_dotyczy_id, odpowiedz: p.p_odpowiedz };
+      b.odpowiedzi = [...(b.odpowiedzi ?? []).filter((o) => o.id !== wiersz.id), wiersz];
+      return { data: { status: 'saved' }, error: null };
+    },
     from(tabela: string) {
+      if (tabela === 'tenants') return firma;
       const q = baza.from(tabela);
       q.lte = (k: string, v: string) => q.or(`${k}.lte.${v}`);
       return q;
@@ -225,7 +239,9 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     // Sporna korekta bez rodzaju z pliku, z innego roku niż czytany: brak jest w obu latach.
     for (const [rok, miesiac] of [[2027, '2027-01'], [2028, '2028-04']] as const) {
       for (const k of [(await ewidencja(dwaImporty('2028'), rok)).ewidencja, (await kpir(dwaImporty('2028'), rok)).kpir]) {
-        expect(k.braki.filter((x) => x.dokument === 'KOR-2').map((x) => x.dzien.slice(0, 7))).toEqual([miesiac]);
+        // KOR-1 czeka na własną odpowiedź: w miesiącu sprzedaży i w swoim.
+        const kor1 = rok === 2027 ? [['KOR-1', '2027-01'], ['KOR-1', '2027-03']] : [];
+        expect(k.braki.map((x) => [x.dokument, x.dzien.slice(0, 7)]).sort()).toEqual([...kor1, ['KOR-2', miesiac]]);
       }
     }
     // Numeru nie ma w FaktWay: data z pliku może być datą innej korekty, więc brak stoi w każdym miesiącu do wystawienia.
@@ -282,6 +298,58 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     expect(await strona(zWaluta, '2027-02-10', 'inna')).toBeNull();
     const zepsuta = dane('blad_rachunkowy', null, { parent_invoice_id: 'nieznana' });
     expect(await strona(zepsuta, '2027-02-10', 'inna')).toEqual({ komunikat: 'Powód widać w Księgowości, w roku 2027.' });
+  });
+});
+
+describe('droga odpowiedzi: pytanie, zapis, księgi i VAT', () => {
+  const baza = (zapisana: string | null): Baza => ({
+    faktury: [faktura('fv-1', '2027-01-15', 10_000), faktura('fv-2', '2027-03-05', 3_000), korekta('kor-1', '2027-02-10', -1_000, 'fv-1', zapisana)], odpowiedzi: [],
+  });
+  const zapisz = (b: Baza, przyczyna: string) =>
+    zapiszOdpowiedz({ client: klient(b), tenantId: FIRMA, userId: 'osoba' } as never, { miesiac: '2027-02', rodzaj: 'korekta', dotyczy: 'faktura', dotyczyId: 'kor-1', odpowiedz: { przyczyna, okolicznosci: 'nie' } });
+  /** Prawdziwy odczyt sprzedaży do JPK_V7M: czy odmawia z powodu przyczyny korekty. */
+  const vatOdmawia = async (b: Baza, miesiac: string) => {
+    try {
+      await fetchInvoicesForExport({ tenantId: FIRMA, periodStart: `${miesiac}-01`, periodEnd: `${miesiac}-28`, direction: 'issued', okresVat: true } as never, klient(b) as never);
+      return false;
+    } catch (e) {
+      if (e instanceof SpornaKorektaVatError) return true;
+      throw e;
+    }
+  };
+
+  it.each([['ryczalt', false], ['skala', false], ['ryczalt', true]] as const)('%s, firma z biurem: %s: brak znika po zapisaniu odpowiedzi zgodnej z korektą, a kwota wchodzi do księgi', async (profil, biuro) => {
+    m.biuro = biuro;
+    const b: Baza = { ...baza('blad_rachunkowy'), profil };
+    const zKsiegi = profil === 'skala' ? zKpir : zEwidencji;
+    expect([await zKsiegi(b, '2027-01'), await zKsiegi(b, '2027-02')]).toEqual(['brak', 'brak']);
+    expect(await zapisz(b, 'blad_rachunkowy')).toEqual({ success: true });
+    expect([await zKsiegi(b, '2027-01'), await zKsiegi(b, '2027-02')]).toEqual([9_000, 0]);
+  });
+
+  it('odpowiedź inna niż przyczyna na korekcie: brak w księgach i odmowa VAT w tych samych miesiącach, a po zmianie na zgodną kwota i VAT wracają', async () => {
+    for (const zapisana of [null, 'blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc']) {
+      for (const przyczyna of ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc', 'bledny_nip', 'cofniecie_korekty'].filter((p) => p !== zapisana)) {
+        const b = baza(zapisana);
+        expect(await zapisz(b, przyczyna)).toEqual({ success: true });
+        for (const miesiac of ['2027-01', '2027-02', '2027-03']) {
+          const odmowa = await vatOdmawia(b, miesiac);
+          expect([await zEwidencji(b, miesiac) === 'brak', await zKpir(b, miesiac) === 'brak'], `${zapisana} -> ${przyczyna}, ${miesiac}`).toEqual([odmowa, odmowa]);
+          expect(odmowa).toBe(miesiac !== '2027-03');
+        }
+        if (!zapisana) continue;
+        expect(await zapisz(b, zapisana)).toEqual({ success: true });
+        for (const miesiac of ['2027-01', '2027-02']) expect([await zEwidencji(b, miesiac) === 'brak', await vatOdmawia(b, miesiac)]).toEqual([false, false]);
+      }
+    }
+  });
+
+  it('dwie korekty z jednego dnia bez chwili przyjęcia w KSeF: zła kolejność daje brak, nigdy kwotę w złym miesiącu', async () => {
+    const b: Baza = {
+      faktury: [faktura('fv-1', '2027-01-15', 10_000), korekta('b-zmiana', '2027-02-10', -1_000, 'fv-1', 'nowa_okolicznosc'), korekta('a-cofniecie', '2027-02-10', 1_000, 'fv-1', 'cofniecie_korekty')],
+      odpowiedzi: [odp('b-zmiana'), odp('a-cofniecie')],
+    };
+    expect([await zEwidencji(b, '2027-02'), await zKpir(b, '2027-02')]).toEqual(['brak', 'brak']);
   });
 });
 
