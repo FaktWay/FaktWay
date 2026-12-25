@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
+import { etykietaPaczki } from '@/lib/exports/co-pilot-formats';
 import { exportScopeFor, UnknownExportFormatError } from '@/lib/exports/export-scope';
 import { isExportFormatSuspended } from '@/lib/exports/suspended-formats';
 import { plural } from '@/lib/i18n/plural';
@@ -44,7 +45,11 @@ export type ExportJobPreviewRow = Pick<
   | 'created_at'
   | 'invoices_count'
   | 'emailed_at'
->;
+  | 'error_message'
+> & {
+  /** Pusta lista przy gotowym eksporcie: w okresie nie było dokumentów do tego pliku. */
+  export_files: { id: string }[];
+};
 
 export type CoPilotSettingsFormProps = {
   initialSettings: SettingsRow | null;
@@ -627,19 +632,12 @@ function showsInvoiceCount(format: ExportJobPreviewRow['format']): boolean {
 }
 
 function RecentJobRow({ job }: { job: ExportJobPreviewRow }) {
-  const statusDefaults = {
-    completed: { label: 'Wysłane', className: BADGE_OK },
-    failed: { label: 'Błąd', className: BADGE_ERROR },
-    generating: { label: 'Generowanie...', className: BADGE_WARN },
-    pending: { label: 'Oczekuje', className: undefined },
-    expired: { label: 'Wygasłe', className: undefined },
-  } as const;
-
-  const cfg: { label: string; className: string | undefined } =
-    statusDefaults[job.status as keyof typeof statusDefaults] ?? {
-      label: job.status,
-      className: undefined,
-    };
+  const label = etykietaPaczki(job);
+  const badgeClass =
+    job.status === 'failed' ? BADGE_ERROR
+      : job.status === 'generating' ? BADGE_WARN
+        : label === 'Wysłane' ? BADGE_OK
+          : undefined;
 
   const formatLabel =
     FORMAT_OPTIONS.find((o) => o.value === job.format)?.label ??
@@ -666,12 +664,19 @@ function RecentJobRow({ job }: { job: ExportJobPreviewRow }) {
                 ? `${job.invoices_count} ${plural(job.invoices_count ?? 0, ['faktura', 'faktury', 'faktur'])}`
                 : null,
               emailed ? `wysłano ${emailed}` : null,
+              label === 'Gotowe' ? 'brak potwierdzenia wysyłki' : null,
+              label === 'Pusty' ? 'w tym okresie nie ma dokumentów do tego pliku' : null,
             ].filter(Boolean).join(' • ')}
           </p>
+          {job.status === 'failed' ? (
+            <p className="text-destructive text-xs break-words">
+              {job.error_message ?? 'Program nie zapisał powodu.'}
+            </p>
+          ) : null}
         </div>
       </div>
-      <Badge variant={cfg.className ? 'default' : 'secondary'} className={cfg.className}>
-        {cfg.label}
+      <Badge variant={badgeClass ? 'default' : 'secondary'} className={badgeClass}>
+        {label}
       </Badge>
     </div>
   );

@@ -275,12 +275,28 @@ describe('GET /api/mobile/v1/ksiegowa', () => {
     expect(body.urzad).toMatchObject({ kod: '1471' });
     expect(body.coPilot).toMatchObject({ wlaczony: true, ksiegowa: 'Anna Księgowa', formaty: ['JPK_FA(4)', 'KPiR Excel'], dzienWysylki: 5, zakres: { wystawione: true, otrzymane: true, korekty: false } });
     expect(body.paczki).toEqual([expect.objectContaining({ format: 'JPK_FA(4)', statusEtykieta: 'Wysłane' })]);
+    expect(reads.find((r) => r.path === '/rest/v1/export_jobs')?.select).toContain('export_files(id)');
     expect(body.dostepy).toEqual([
       expect.objectContaining({ id: 'a1', poziom: 'Pobieranie', stan: 'aktywny', uzycia: 3 }),
       expect.objectContaining({ id: 'a2', poziom: 'Podgląd', stan: 'wygasl' }),
     ]);
     expect(JSON.stringify(body)).not.toContain('NIE-WOLNO');
     expect(reads.find((r) => r.path === '/rest/v1/accountant_access')?.select).not.toContain('token');
+  });
+
+  it('paczka bez daty wysyłki nie ma „Wysłane”: gotowa, pusta i nieudana mają własne napisy (Z-140)', async () => {
+    const wzor = { ...tables.export_jobs![0], emailed_at: null };
+    tables.export_jobs = [
+      { ...wzor, id: 'gotowa', export_files: [{ id: 'plik-1' }] },
+      { ...wzor, id: 'pusta', export_files: [] },
+      { ...wzor, id: 'nieudana', status: 'failed', export_files: [] },
+    ];
+    const body = await (await ksiegowaRoute(req('ksiegowa'))).json();
+    expect(body.paczki.map((p: { id: string; statusEtykieta: string }) => [p.id, p.statusEtykieta])).toEqual([
+      ['gotowa', 'Gotowe'],
+      ['pusta', 'Pusty'],
+      ['nieudana', 'Błąd'],
+    ]);
   });
 
   it('formaty: to, co wyjdzie w paczce (wstrzymane zamienione jak w wysyłce, bez urzędu JPK_FA jako CSV), nie surowy zapis', async () => {
