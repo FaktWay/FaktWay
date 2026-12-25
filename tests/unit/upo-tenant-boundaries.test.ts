@@ -38,7 +38,7 @@ import { UPO_IDENTITY_MISMATCH, UPO_RETRYABLE_RECEIPT } from '@/lib/jobs/runners
 import { RetryAfterError } from '@/lib/jobs/errors';
 import { decideRetry } from '@/lib/jobs/retry';
 import { recordKsefRateLimit } from '@/lib/ksef/rate-limit-pause';
-import { UPO_MAX_DOWNLOAD_ATTEMPTS, UPO_PERMANENT_ERROR, UPO_PERMANENT_ERROR_CODES, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
+import { exhaustedUpoDueFilter, UPO_EXHAUSTED_RETRY_MS, UPO_MAX_DOWNLOAD_ATTEMPTS, UPO_PERMANENT_ERROR, UPO_PERMANENT_ERROR_CODES, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -55,7 +55,7 @@ const oldInvoice = (patch: Row = {}): Row => invoice({
   ksef_accepted_at: '2000-01-01', submitted_to_ksef_at: '2000-01-01', ...patch,
 });
 const receipt = (patch: Row = {}): Row => ({ id: RECEIPT, tenant_id: A, invoice_id: ID, ksef_number: REF, ksef_environment: 'test',
-  status: 'pending', download_attempts: 0, last_error: null, created_at: '2000-01-01', ...patch });
+  status: 'pending', download_attempts: 0, last_attempt_at: null, last_error: null, created_at: '2000-01-01', ...patch });
 let tables: Record<string, Row[]>;
 /**
  * Lustro `public.ksef_upo_expected(invoices)` z 00155 (decyzja Bartosza
@@ -146,6 +146,11 @@ function client() {
         if (filter === UPO_RETRYABLE_RECEIPT) {
           predicates.push((r) => r.last_error == null ||
             (r.last_error !== UPO_IDENTITY_MISMATCH && !String(r.last_error).startsWith(UPO_PERMANENT_ERROR)));
+        } else if (filter.startsWith('last_attempt_at.')) {
+          // Z-011: raz na dobę po limicie. Napis musi być dokładnie z `exhaustedUpoDueFilter`.
+          const cutoff = filter.slice(filter.lastIndexOf('.lt.') + 4);
+          expect(filter).toBe(exhaustedUpoDueFilter(Date.parse(cutoff) + UPO_EXHAUSTED_RETRY_MS));
+          predicates.push((r) => r.last_attempt_at == null || String(r.last_attempt_at) < cutoff);
         } else if (filter.startsWith('submitted_to_ksef_at.lt.') && filter.includes(',and(submitted_to_ksef_at.is.null,or(updated_at.lt.')) {
           const [submittedCutoff, remainder] = filter.slice('submitted_to_ksef_at.lt.'.length).split(',and(submitted_to_ksef_at.is.null,or(updated_at.lt.');
           const updatedCutoff = remainder.slice(0, -',updated_at.is.null))'.length);
@@ -653,6 +658,12 @@ describe('UPO w pauzie firmy po 429 (L1a)', () => {
  * i decyzja o ponowieniu są prawdziwe, atrapy tylko dla bazy i klienta UPO.
  */
 describe('UPO: limit prób na wpis (Z-010)', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const NOW = new Date('2026-12-20T10:00:00.000Z');
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * HOUR_MS).toISOString();
+  const nextDay = () => vi.setSystemTime(Date.now() + 24 * HOUR_MS + 1000);
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); });
+  afterEach(() => { vi.useRealTimers(); });
   const policy = { maxRetries: 5, getDelayMs: () => 30_000 };
   const uuid = (n: number) => '77777777-7777-4777-8777-' + String(n).padStart(12, '0');
   const failure = (errorCode: string | undefined, retryable: boolean) =>
@@ -727,6 +738,7 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     mocks.download.mockResolvedValue(failure('UPO_NOT_READY', true));
     const tried = new Set<string>();
     for (let run = 1; run <= 20; run++) {
+      nextDay(); // Z-011: po limicie najwyżej raz na dobę.
       // Co drugi przebieg 80 faktur bez wpisu zostawia wpisom po limicie 20 miejsc zamiast 50.
       const missing = run % 2 ? [] : Array.from({ length: 80 }, (_, i) => oldInvoice({ id: uuid(9000 + i), ksef_number: `${REF}-m${i}`,
         ksef_accepted_at: i % 2 ? null : '2000-01-01' }));
@@ -818,6 +830,7 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
 
     // Dłużej niż limit: awaria trwa 12 przebiegów, każdy z 6 wykonaniami zadania.
     for (let run = 1; run <= 12; run++) {
+      nextDay(); // Z-011: po limicie najwyżej raz na dobę.
       const jobs = await cronRun();
       expect(jobs, `przebieg ${run}`).toHaveLength(1);
       expect(await runJob(jobs[0])).toBe(6);
@@ -826,6 +839,7 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     }
 
     mocks.download.mockResolvedValue({ success: true, upoXml: '<test/>', upoXmlHash: 'hash', acceptanceTimestamp: '2026-01-01' });
+    nextDay();
     const [recovered] = await cronRun();
     expect(await runJob(recovered)).toBe(1);
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', last_error: null });
@@ -839,7 +853,9 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     expect(await runJob(data)).toBe(6);
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'pending', download_attempts: 1 });
     expect(await cronRun()).toEqual([{ ...event, attemptsBefore: 1 }]);
-    // Po limicie operator widzi kod także przy takim błędzie.
+    // Po limicie operator widzi kod także przy takim błędzie. Licznik wpisu jak w zleceniu:
+    // niższy znaczyłby, że operator go wyzerował (Z-011).
+    tables.upo_receipts[0].download_attempts = UPO_MAX_DOWNLOAD_ATTEMPTS - 1;
     await runJob({ ...event, attemptsBefore: UPO_MAX_DOWNLOAD_ATTEMPTS - 1 } as typeof event);
     expect(tables.upo_receipts[0]).toMatchObject({ download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS,
       last_error: expect.stringContaining(UPO_RETRY_EXHAUSTED) });
@@ -886,5 +902,102 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     await runJob(first);
     await runJob(second);
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', download_attempts: 3 });
+  });
+
+  describe('Z-011: po limicie prób najwyżej raz na dobę', () => {
+    const exhausted = { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error: `${UPO_RETRY_EXHAUSTED}: KSeF zwrócił HTTP 503 kody:-` };
+    const dispatched = async () => (await cronRun()).map((data) => data.invoiceId);
+
+    it('próba sprzed godziny: automat nie bierze; sprzed doby albo bez zapisanego czasu: bierze', async () => {
+      tables.invoices = [];
+      addReceipt(1, { ...exhausted, last_attempt_at: hoursAgo(1) });
+      addReceipt(2, { ...exhausted, last_attempt_at: hoursAgo(23.9) });
+      const dayOld = addReceipt(3, { ...exhausted, last_attempt_at: hoursAgo(24.1) });
+      const unknown = addReceipt(4, { ...exhausted, last_attempt_at: null });
+      expect((await dispatched()).sort()).toEqual([dayOld, unknown]);
+    });
+
+    it('przed limitem jak dotąd: próba sprzed godziny nie wstrzymuje', async () => {
+      tables.invoices = [];
+      const before = addReceipt(1, { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS - 1, last_attempt_at: hoursAgo(1) });
+      expect(await dispatched()).toEqual([before]);
+    });
+
+    it('wpisy wstrzymane na dobę nie zajmują strony skanu wpisowi, którego kolej przyszła', async () => {
+      tables.invoices = [];
+      for (let n = 1; n <= 210; n++) addReceipt(n, { ...exhausted, last_attempt_at: hoursAgo(1) });
+      const due = addReceipt(211, { ...exhausted, download_attempts: 40, last_attempt_at: hoursAgo(30) });
+      expect(await dispatched()).toEqual([due]);
+    });
+
+    it('zlecenie czeka w kolejce, a cron rusza co godzinę: drugie wychodzi dopiero po dobie', async () => {
+      tables.invoices = [];
+      const id = addReceipt(1, { ...exhausted, last_attempt_at: null });
+      expect(await dispatched()).toEqual([id]);
+      vi.setSystemTime(Date.now() + HOUR_MS);
+      expect(await dispatched()).toEqual([]);
+      nextDay();
+      expect(await dispatched()).toEqual([id]);
+    });
+
+    it('próba zapisana między skanem a ponownym odczytem: wpis nie dostaje zlecenia', async () => {
+      tables.invoices = [];
+      addReceipt(1, { ...exhausted, last_attempt_at: null });
+      beforeQuery = (q) => {
+        if (q.table === 'upo_receipts' && q.filters.some(([key]) => key === 'id')) tables.upo_receipts[0].last_attempt_at = hoursAgo(0);
+      };
+      expect(await dispatched()).toEqual([]);
+    });
+
+    it('nieudany zapis czasu po zleceniu nie wywraca przebiegu, bo ponowiony cron zleciłby wszystko drugi raz', async () => {
+      tables.invoices = [];
+      const id = addReceipt(1, { ...exhausted, last_attempt_at: null });
+      beforeQuery = (q) => { if (q.table === 'upo_receipts' && q.operation === 'update') errors.add('upo_receipts'); };
+      expect(await dispatched()).toEqual([id]);
+      expect(mocks.sentry).toHaveBeenCalledWith(expect.stringContaining('czasu próby'), expect.objectContaining({ level: 'warning' }));
+    });
+
+    it('każda próba zapisuje swój czas: nieudane pobranie i nieudany zapis pliku', async () => {
+      tables.invoices = [oldInvoice()];
+      tables.upo_receipts = [receipt()];
+      mocks.download.mockResolvedValue(failure('HTTP_503', true));
+      await runDownloadUpo(event, context).catch(() => undefined);
+      expect(tables.upo_receipts[0]).toMatchObject({ status: 'failed', last_attempt_at: NOW.toISOString() });
+
+      vi.setSystemTime(NOW.getTime() + HOUR_MS);
+      mocks.download.mockResolvedValue({ success: true, upoXml: '<test/>', upoXmlHash: 'hash', acceptanceTimestamp: '2026-01-01' });
+      mocks.render.mockRejectedValue(new Error('test-pdf'));
+      await runDownloadUpo(event, context).catch(() => undefined);
+      expect(tables.upo_receipts[0]).toMatchObject({ status: 'pending', last_attempt_at: hoursAgo(0) });
+    });
+
+    it.each([
+      { nazwa: 'KSeF nie oddaje UPO', arrange: () => mocks.download.mockResolvedValue(failure('HTTP_503', true)) },
+      { nazwa: 'KSeF oddaje UPO, a pada PDF', arrange: () => mocks.render.mockRejectedValue(new Error('test-pdf')) },
+    ])('stare zlecenie, które ponawia się po wyzerowaniu przez operatora, nie przywraca limitu: $nazwa', async ({ arrange }) => {
+      tables.invoices = [oldInvoice()];
+      tables.upo_receipts = [receipt({ status: 'failed', ...exhausted, last_attempt_at: null })];
+      arrange();
+      const [old] = await cronRun();
+      expect(old).toMatchObject({ attemptsBefore: UPO_MAX_DOWNLOAD_ATTEMPTS });
+      await runDownloadUpo(old, context).catch(() => undefined);
+      expect(tables.upo_receipts[0]).toMatchObject({ download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS + 1 });
+
+      Object.assign(tables.upo_receipts[0], { status: 'pending', download_attempts: 0, last_error: null });
+      await runDownloadUpo(old, { ...context, attempt: 1 }).catch(() => undefined);
+      await runDownloadUpo({ ...event, attemptsBefore: 0 } as typeof event, context).catch(() => undefined);
+
+      expect(tables.upo_receipts[0].download_attempts).toBe(1);
+      expect(String(tables.upo_receipts[0].last_error)).not.toContain(UPO_RETRY_EXHAUSTED);
+    });
+
+    it('zlecenie operatora idzie od razu, choć ostatnia próba była przed godziną', async () => {
+      tables.invoices = [oldInvoice()];
+      // Stan po „Pobierz UPO ponownie”: licznik wyzerowany, czas ostatniej próby zostaje.
+      tables.upo_receipts = [receipt({ status: 'pending', download_attempts: 0, last_attempt_at: hoursAgo(1) })];
+      await expect(runDownloadUpo({ ...event, attemptsBefore: 0 } as typeof event, context)).resolves.toMatchObject({ success: true });
+      expect(mocks.download).toHaveBeenCalledTimes(1);
+      expect(tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', last_error: null });
+    });
   });
 });

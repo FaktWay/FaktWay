@@ -60,14 +60,21 @@ function inboxContent(inv: ParsedInvoice): Record<string, unknown> {
       lines: inv.lines.map(({ position, vatRate }) => ({ position, vatRate })),
       seller: { countryCode: inv.seller.countryCode },
       buyer: { countryCode: inv.buyer.countryCode },
-      ...(inv.correctedInvoices ? { correctedInvoices: inv.correctedInvoices } : {}),
+      ...correctionFacts(inv),
     },
   };
 }
 
-/** Import zapisał już treść, a z niej powstaje JPK: dochodzi sama lista poprawianych faktur. */
+/** Poprawiane faktury (Z-090) i pozycje przed korektą i po niej (Z-092). */
+const correctionFacts = ({ correctedInvoices, correctionLines, correctedPeriod }: ParsedInvoice) => ({
+  ...(correctedInvoices ? { correctedInvoices } : {}),
+  ...(correctionLines ? { correctionLines } : {}),
+  ...(correctedPeriod ? { correctedPeriod } : {}),
+});
+
+/** Import zapisał już treść, a z niej powstaje JPK: dochodzą same pola korekty, których JPK nie czyta. */
 function importedCorrection(inv: ParsedInvoice, fa3: Record<string, unknown>): Record<string, unknown> {
-  return inv.correctedInvoices ? { parsed: { ...fa3Record(fa3.parsed), correctedInvoices: inv.correctedInvoices } } : {};
+  return inv.correctedInvoices ? { parsed: { ...fa3Record(fa3.parsed), ...correctionFacts(inv) } } : {};
 }
 
 function readOriginal(bytes: Buffer): ParsedInvoice | null {

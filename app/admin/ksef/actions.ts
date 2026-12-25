@@ -7,6 +7,7 @@ import { revalidatePath } from 'next/cache';
 
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { requireAdmin } from '@/lib/auth/admin-guard';
+import { OPERATOR_UPO_MESSAGES, operatorUpoRefusal } from '@/lib/admin/upo-operator';
 import { sendInvoiceDuplicateDecisionEmail } from '@/lib/email/send';
 import { formatWarsawDateTime } from '@/lib/format/warsaw-date';
 import { describeKsefSendError, ksefSendTransactionStep, type KsefSendMode } from '@/lib/invoices/ksef-send-step';
@@ -25,6 +26,7 @@ import {
 import { buildKsefRequeueEvent, KSEF_RESEND_SOURCE_COLUMNS, ksefResendFacts } from '@/lib/invoices/ksef-requeue-event';
 import { describeResetError } from '@/lib/invoices/ksef-send-policy';
 import { sendJobEvent } from '@/lib/jobs/enqueue';
+import { invoiceUpoRequested } from '@/lib/jobs/events';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { KSEF_ORIGINAL_ALARM_KINDS, parseDuplicateCheck, type OriginalRecheckKind } from '@/lib/ksef/duplicate-check';
 import {
@@ -68,6 +70,7 @@ import {
 import type { KsefOriginalImportProjection } from '@/lib/ksef/duplicate-original-projection';
 import { recordSendRefusal, type SendRefusalCode } from '@/lib/ksef/send-attempt-ledger';
 import { isKsefSubmissionPaused } from '@/lib/ksef/submission-holds';
+import { UPO_IDENTITY_MISMATCH } from '@/lib/ksef/upo-limits';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { readTenantOwnerContact } from '@/lib/supabase/admin-queries';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -260,6 +263,68 @@ export async function operatorResetAction(invoiceId: string): Promise<OperatorAc
   });
   revalidateViews(row.id);
   return { success: true, message: OPERATOR_MESSAGES.reset };
+}
+
+/**
+ * Z-011: „Pobierz UPO ponownie”, wyjście dla wpisu po limicie prób albo zamkniętego błędem trwałym (I3X).
+ * Zeruje licznik i kod błędu tego jednego wpisu, a potem zleca pobranie. Ponowienie od zera: zerowanie
+ * i zlecenie można powtórzyć, bo runner sam sprawdza „już pobrane”, a `attemptsBefore: 0` liczy oba
+ * zlecenia jako jedną próbę. Gdy zlecenie nie wyjdzie, wpis jest już otwarty i weźmie go też cron.
+ */
+export async function operatorRetryUpoAction(invoiceId: string): Promise<OperatorActionResult> {
+  const admin = await requireAdmin();
+  const environment = configuredKsefEnvironment();
+  if (!environment) return { success: false, error: OPERATOR_MESSAGES.envUnknown };
+  const supabase = createAdminClient();
+  const { data: invoice, error: invoiceError } = await supabase.from('invoices')
+    .select('id, tenant_id, direction, ksef_status, ksef_number, ksef_environment, seller_nip, tenants(nip)')
+    .eq('id', invoiceId).maybeSingle();
+  if (invoiceError) throw new Error(`invoice lookup: ${invoiceError.message}`);
+  if (!invoice) return { success: false, error: OPERATOR_MESSAGES.notFound };
+  const ksefNumber = invoice.ksef_number;
+  if (invoice.direction !== 'outgoing' || invoice.ksef_status !== 'accepted' || !ksefNumber || invoice.ksef_environment !== environment) {
+    return { success: false, error: OPERATOR_UPO_MESSAGES.notAccepted };
+  }
+  const tenant = Array.isArray(invoice.tenants) ? invoice.tenants[0] : invoice.tenants;
+  const nip = tenant?.nip ?? invoice.seller_nip;
+  if (!nip) return { success: false, error: OPERATOR_MESSAGES.noNip };
+
+  const { data: receipt, error: receiptError } = await supabase.from('upo_receipts')
+    .select('id, status, download_attempts, last_error')
+    .eq('invoice_id', invoice.id).eq('tenant_id', invoice.tenant_id).eq('ksef_number', ksefNumber).maybeSingle();
+  if (receiptError) throw new Error(`upo_receipts: ${receiptError.message}`);
+  const refusal = operatorUpoRefusal(receipt ? { status: receipt.status, lastError: receipt.last_error } : null);
+  if (refusal !== null || !receipt) return { success: false, error: refusal ?? OPERATOR_UPO_MESSAGES.noReceipt };
+
+  // Warunki powtórzone w zapisie: zadanie mogło w tej chwili pobrać UPO, a cron oznaczyć wpis jako niezgodny.
+  const { data: reset, error: resetError } = await supabase.from('upo_receipts')
+    .update({ status: 'pending', download_attempts: 0, last_error: null })
+    .eq('id', receipt.id).eq('tenant_id', invoice.tenant_id).eq('invoice_id', invoice.id)
+    .in('status', ['pending', 'failed']).or(`last_error.is.null,last_error.neq.${UPO_IDENTITY_MISMATCH}`).select('id');
+  if (resetError) throw new Error(`upo_receipts: ${resetError.message}`);
+  if (!reset?.length) return { success: false, error: OPERATOR_UPO_MESSAGES.changed };
+
+  let queued = true;
+  try {
+    // groupId = NIP: limit „3 naraz per NIP” w pg-boss działa tylko z grupą (AUD-92).
+    await sendJobEvent({ ...invoiceUpoRequested.create({ invoiceId: invoice.id, tenantId: invoice.tenant_id, ksefNumber, nip, environment, attemptsBefore: 0 }), groupId: nip });
+  } catch (e) {
+    queued = false;
+    Sentry.captureException(e, { tags: { action: 'operator-retry-upo' }, extra: { tenantId: invoice.tenant_id, invoiceId: invoice.id } });
+  }
+  // Audyt także bez zlecenia: licznik jest już wyzerowany.
+  await logAuditSystem({
+    action: 'invoice.operator_retry_upo',
+    tenantId: invoice.tenant_id,
+    userId: admin.userId,
+    entityType: 'invoice',
+    entityId: invoice.id,
+    metadata: { operator: admin.email, previousStatus: receipt.status, previousAttempts: receipt.download_attempts, previousError: receipt.last_error, queued },
+  });
+  revalidateViews(invoice.id);
+  return queued
+    ? { success: true, message: OPERATOR_UPO_MESSAGES.queued }
+    : { success: false, error: OPERATOR_UPO_MESSAGES.notQueued };
 }
 
 /** Wejście „Zapisz decyzję klienta” (decyzja przekazana przez klienta). */
