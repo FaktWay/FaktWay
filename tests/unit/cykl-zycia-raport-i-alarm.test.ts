@@ -451,3 +451,59 @@ describe('D-A4-1b-3 PR C: I5R i I3K w raporcie dziennym', () => {
     expect(text).toContain('ksef_original_recheck_flagged 1');
   });
 });
+
+/** Z-011 (00286): I3W to ostrzeżenie (brak UPO przed upływem 24 h), I3X to wpis UPO po limicie prób. */
+describe('Z-011: I3W i I3X w raporcie i w alarmie', () => {
+  const upo = (invariant: 'I3' | 'I3W' | 'I3X') => ({ invariant, detail: {} });
+  afterEach(() => vi.unstubAllEnvs());
+  const reportText = () => String((m.slack.mock.calls[0]?.[0] as { text?: string } | undefined)?.text);
+
+  it('raport: I3X jest naruszeniem, I3W osobnym wierszem poza liczbą naruszeń', async () => {
+    m.violations = [upo('I3X'), upo('I3X'), upo('I3W')];
+    const result = await runKsefLifecycleReport(ctx);
+    expect(result).toMatchObject({ violations: { I3X: 2 }, awaitingUpo: 1 });
+    expect(result.violations).not.toHaveProperty('I3W');
+    expect(reportText()).toContain('Naruszenia strażnika: I3X 2\n');
+    expect(reportText()).toContain('Przyjęte bez UPO krócej niż 24 h (I3W): 1');
+    expect(m.slack).toHaveBeenCalledWith(expect.objectContaining({ context: expect.objectContaining({ naruszenia: 2 }) }));
+  });
+
+  it('raport bez I3W nie ma wiersza o nich', async () => {
+    m.violations = [upo('I3X')];
+    await runKsefLifecycleReport(ctx);
+    expect(reportText()).not.toContain('I3W');
+  });
+
+  it('alarm: I3X alarmuje i mówi, co ma zrobić operator', async () => {
+    m.violations = [upo('I3X')];
+    await expect(checkKsefLifecycleViolations()).resolves.toEqual({ type: 'ksef_lifecycle_violations', fired: true });
+    expect(m.alertCritical).toHaveBeenCalledWith(
+      expect.stringContaining('Strażnik cyklu życia'),
+      expect.stringContaining('„Pobierz UPO ponownie”'),
+      expect.objectContaining({ fields: [{ label: 'I3X', value: '1' }] }),
+    );
+  });
+
+  it('alarm: samo I3W nie alarmuje, a I3 (po 24 h) tak', async () => {
+    m.violations = [upo('I3W')];
+    await expect(checkKsefLifecycleViolations()).resolves.toEqual({ type: 'ksef_lifecycle_violations', fired: false });
+    expect(m.alertCritical).not.toHaveBeenCalled();
+    m.violations = [upo('I3W'), upo('I3')];
+    await expect(checkKsefLifecycleViolations()).resolves.toMatchObject({ fired: true });
+    expect(m.alertCritical).toHaveBeenCalledWith(expect.anything(), expect.anything(),
+      expect.objectContaining({ fields: [{ label: 'I3', value: '1' }] }));
+  });
+
+  it.each([
+    ['bez sesji KSeF nie odda UPO', { no_session: true, ksef_environment: 'test' }, 'test', false],
+    ['faktura z innego środowiska: automat i przycisk jej nie biorą', { no_session: false, ksef_environment: 'test' }, 'production', false],
+    ['sesja jest, środowisko bieżące', { no_session: false, ksef_environment: 'production' }, 'production', true],
+    ['środowisko aplikacji nieznane: alarm zostaje', { no_session: false, ksef_environment: 'test' }, '', true],
+  ])('alarm I3X, %s', async (_name, detail, environment, fired) => {
+    vi.stubEnv('KSEF_ENV', environment);
+    m.violations = [{ invariant: 'I3X', detail }];
+    await expect(checkKsefLifecycleViolations()).resolves.toMatchObject({ fired });
+    // W raporcie taki wiersz jest zawsze.
+    await expect(runKsefLifecycleReport(ctx)).resolves.toMatchObject({ violations: { I3X: 1 } });
+  });
+});

@@ -1182,6 +1182,7 @@
       "poziom": "R1",
       "opis": "SQL: cykl wysyłki do KSeF i decyzje o duplikatach.",
       "sciezki": [
+        "supabase/migrations/00286_upo_po_limicie.sql",
         "supabase/migrations/{00124,00131,00141,00142,00143,00147,00148,00151,00156}_*.sql"
       ]
     },
