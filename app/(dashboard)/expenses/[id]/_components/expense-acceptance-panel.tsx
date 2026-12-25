@@ -38,19 +38,24 @@ import { formatWarsawDateTime } from '@/lib/format/warsaw-date';
  */
 
 const TITLE = 'Akceptacja księgowej';
+/** Zapis poza KPiR przy walucie bez kursu zostawia koszt do opisania (`lib/expenses/review.ts`), więc zdanie mówi o stanie kosztu, a nie o samym zapisie. */
+export const NAJPIERW_OPIS = 'Najpierw zapisz opis kosztu w formularzu wyżej. „Zaakceptuj koszt” pojawi się tutaj, gdy koszt nie będzie już do opisania.';
 const DESCRIPTION = 'Informacja od księgowej, czy koszt jest gotowy do ksiąg. Akceptacja nie zmienia KPiR ani VAT.';
 
 export function ExpenseAcceptancePanel({
   expenseId,
   load,
   canDecide,
+  najpierwOpis = false,
 }: {
   expenseId: string;
   load: ExpenseAcceptanceLoad;
   canDecide: boolean;
+  /** Pracownik biura przy nieopisanym koszcie (Z-148): zdanie zamiast „Zaakceptuj koszt”. */
+  najpierwOpis?: boolean;
 }) {
   if (!load.ok) return <AcceptanceLoadError error={load.error} />;
-  return <AcceptanceView expenseId={expenseId} state={load.state} decidedByLabel={load.decidedByLabel} canDecide={canDecide} />;
+  return <AcceptanceView expenseId={expenseId} state={load.state} decidedByLabel={load.decidedByLabel} canDecide={canDecide} najpierwOpis={najpierwOpis} />;
 }
 
 /** Błąd odczytu: komunikat z wyjściem, nigdy stan udający brak decyzji. */
@@ -81,11 +86,13 @@ function AcceptanceView({
   state,
   decidedByLabel,
   canDecide,
+  najpierwOpis,
 }: {
   expenseId: string;
   state: ExpenseAcceptanceState;
   decidedByLabel: string | null;
   canDecide: boolean;
+  najpierwOpis: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -136,12 +143,16 @@ function AcceptanceView({
           </p>
         ) : null}
 
+        {canDecide && najpierwOpis ? <p className="text-sm">{NAJPIERW_OPIS}</p> : null}
+
         {canDecide && !asking ? (
           <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={pending || status === 'accepted'} onClick={() => decide('accepted')}>
-              {pending ? <RiLoader4Line className="animate-spin" /> : <RiCheckLine />}
-              Zaakceptuj koszt
-            </Button>
+            {najpierwOpis ? null : (
+              <Button type="button" disabled={pending || status === 'accepted'} onClick={() => decide('accepted')}>
+                {pending ? <RiLoader4Line className="animate-spin" /> : <RiCheckLine />}
+                Zaakceptuj koszt
+              </Button>
+            )}
             <Button type="button" variant="outline" disabled={pending} onClick={() => setAsking(true)}>
               <RiFileEditLine />
               Oznacz do poprawy

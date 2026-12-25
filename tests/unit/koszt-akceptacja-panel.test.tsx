@@ -52,7 +52,7 @@ afterEach(() => {
   host.remove();
 });
 
-function render(props: { load: Load; canDecide: boolean }) {
+function render(props: { load: Load; canDecide: boolean; najpierwOpis?: boolean }) {
   act(() => root.render(<ExpenseAcceptancePanel expenseId={EXPENSE} {...props} />));
 }
 const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(name));
@@ -118,5 +118,14 @@ describe('sekcja „Akceptacja księgowej”', () => {
     expect(host.textContent).toContain(A.ACCEPTANCE_LOAD_ERROR);
     await click(button('Spróbuj ponownie'));
     expect(m.refresh).toHaveBeenCalled();
+  });
+
+  it('Z-148: nieopisany koszt u pracownika biura: zdanie zamiast „Zaakceptuj koszt”, a „Oznacz do poprawy” działa', async () => {
+    render({ load: load(), canDecide: true, najpierwOpis: true });
+    // Zapis poza KPiR przy walucie bez kursu zostawia koszt do opisania, więc zdanie nie obiecuje przycisku od razu po zapisie.
+    expect(host.textContent).toContain('„Zaakceptuj koszt” pojawi się tutaj, gdy koszt nie będzie już do opisania.');
+    expect(button('Zaakceptuj koszt')).toBeUndefined();
+    await click(button('Oznacz do poprawy'));
+    expect(host.querySelector('textarea')).toBeTruthy();
   });
 });
