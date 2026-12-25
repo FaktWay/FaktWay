@@ -6,7 +6,9 @@
  * `biuro_sprawdz_wyjatek` i do dziennika, więc nie ma w nim NIP-u ani nazw.
  */
 
+import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
 import { formatMoneyPlain } from '@/lib/flo/money';
+import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 import { kwotaSlownie } from './dokumenty-po-zatwierdzeniu';
@@ -113,7 +115,7 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
     });
   }
 
-  lista.push(...wyjatkiSprzedazy(dane));
+  lista.push(...wyjatkiSprzedazy(dane), ...wyjatekPrzychodu(dane));
   return { otwarte: bezSprawdzonych(lista, dane.zapis), bledy };
 }
 
@@ -152,6 +154,27 @@ function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
       'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, a kwotę składki zdrowotnej weź ze swojego programu.',
     link: `/invoices/${k.id}`,
   };
+}
+
+/**
+ * Tylko wtedy, gdy potwierdzenie odda kwotę składki zdrowotnej (Z-121). Kwota wpisana przez biuro z jego programu
+ * (Z-103) zastępuje kwotę FaktWay, więc nie ma wtedy czego potwierdzać.
+ */
+function wyjatekPrzychodu({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
+  if (!wyliczenie.ok || wyliczenie.dane === null) return [];
+  if (kwotyBiura.ok && kwotyBiura.dane.some((k) => k.rodzaj === 'zdrowotna')) return [];
+  return kwotyKlienta(wyliczenie.dane).flatMap((p) =>
+    p.stan === 'brak' && p.doPotwierdzenia
+      ? [{
+          klucz: p.doPotwierdzenia.klucz,
+          tytul: 'Przychód od stycznia',
+          powod:
+            `Biuro prowadzi firmę w FaktWay od rozliczenia za ${monthLabel(p.doPotwierdzenia.odMiesiaca)}, a próg składki zdrowotnej zależy od przychodu od 1 stycznia ${p.doPotwierdzenia.rok}. Sprawdź przychód sprzed współpracy, z kasy, z innego programu i z drugiej działalności na ryczałcie. ` +
+            `Oznacz jako sprawdzone tylko wtedy, gdy to wszystko jest w FaktWay: potwierdzenie działa w każdym miesiącu ${p.doPotwierdzenia.rok} roku. W innym razie wpisz przy składce zdrowotnej kwotę ze swojego programu.`,
+          link: `/reports/ewidencja?year=${miesiac.slice(0, 4)}&month=${Number(miesiac.slice(5, 7))}`,
+        }]
+      : [],
+  );
 }
 
 const OPIS_BEZ_PRZYJECIA = {

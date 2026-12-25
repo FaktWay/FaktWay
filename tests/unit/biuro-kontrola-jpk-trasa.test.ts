@@ -250,7 +250,7 @@ describe('treść pliku zostaje w pamięci', () => {
 });
 
 describe('zapis wyniku (Z-037)', () => {
-  const PELNE = { spolka: true, sprzedaz: true, zakupy: true, wyjatki: [] as string[] };
+  const PELNE = { spolka: true, sprzedaz: true, zakupy: true, korekty: true, wyjatki: [] as string[] };
   // Faktura z treścią: polskie firmy, stawka 23 % i dzień dostawy, więc po potwierdzeniach dostaje ocenę.
   const pelna: Row = {
     ...faktura, seller_data: { address: { countryCode: 'PL' } }, buyer_data: { name: 'Klient Testowy', address: { countryCode: 'PL' } },
@@ -284,6 +284,21 @@ describe('zapis wyniku (Z-037)', () => {
       ustawBaze({ faktury: [brakujaca] });
       expect((await zapiszWynik(odpowiedzi)).status).toBe(200);
       expect(zapisy.mock.calls[0]![1]).toMatchObject({ p_faktur: 1, p_bledow: 0, p_do_sprawdzenia: 1 });
+    }
+  });
+
+  it('potwierdzenie o korektach dochodzi do zapisu: korekta, której nie ma w pliku, to błąd dopiero po nim (Z-092)', async () => {
+    const poprawiana: Row = { ...pelna, ksef_number: '1234567890-20261010-0100001AF605-B5', issue_date: '2026-10-10', sale_date: '2026-10-10', net_total: '1000.00', vat_total: '230.00', buyer_nip: '9480000096' };
+    const korekta: Row = {
+      ...pelna, id: '00000000-0000-4000-8000-000000000014', ksef_number: '1234567890-20261120-0100001AF606-B6', internal_number: 'KOR/001/11/2026', issue_date: '2026-11-20', sale_date: null,
+      net_total: '-500.00', vat_total: '-115.00', buyer_nip: '9480000096', invoice_kind: 'correction', invoice_type: 'KOR', correction_type: 'amount_change', parent_invoice_id: poprawiana.id,
+      fa3_data: { lines: [{ name: 'Opust', vatRate: '23', netAmount: -500, vatAmount: -115 }] },
+    };
+    for (const [korekty, liczby] of [[false, { p_bledow: 0, p_do_sprawdzenia: 1 }], [true, { p_bledow: 1, p_do_sprawdzenia: 0 }]] as const) {
+      zapisy.mockReset();
+      ustawBaze({ faktury: [poprawiana, korekta] });
+      expect((await zapiszWynik({ ...PELNE, korekty })).status).toBe(200);
+      expect(zapisy.mock.calls[0]![1]).toMatchObject({ p_faktur: 1, p_faktur_miesiaca: 1, ...liczby });
     }
   });
 
@@ -336,7 +351,7 @@ describe('zapis wyniku (Z-037)', () => {
       ...pelna, id: '00000000-0000-4000-8000-000000000013', direction: 'incoming', ksef_number: '9480000096-20261105-0100001AF604-B4', seller_nip: '9480000096', buyer_nip: '1234567890',
     };
     it.each<[string, typeof PELNE]>([
-      ['bez potwierdzeń', { ...PELNE, spolka: false, sprzedaz: false, zakupy: false }], ['z potwierdzeniami', PELNE], ['z wyjątkiem', { ...PELNE, wyjatki: [NUMER] }],
+      ['bez potwierdzeń', { ...PELNE, spolka: false, sprzedaz: false, zakupy: false, korekty: false }], ['z potwierdzeniami', PELNE], ['z wyjątkiem', { ...PELNE, wyjatki: [NUMER] }],
     ])('%s', async (_opis, odpowiedzi) => {
       for (const pierwsza of [pelna, inna]) {
         zapisy.mockReset();
@@ -347,7 +362,7 @@ describe('zapis wyniku (Z-037)', () => {
     });
   });
 
-  it.each<[string, string]>([['nie JSON', 'x'], ['brak odpowiedzi', '{}'], ['zły typ', zapisz({ ...PELNE, spolka: 'tak' })], ['puste pole', ''], ['brak odcisku', JSON.stringify(PELNE)]])('%s w polu odpowiedzi: odmowa bez zapisu i bez odczytu faktur', async (_opis, pole) => {
+  it.each<[string, string]>([['nie JSON', 'x'], ['brak odpowiedzi', '{}'], ['zły typ', zapisz({ ...PELNE, spolka: 'tak' })], ['brak odpowiedzi o korektach', zapisz({ ...PELNE, korekty: undefined })], ['puste pole', ''], ['brak odcisku', JSON.stringify(PELNE)]])('%s w polu odpowiedzi: odmowa bez zapisu i bez odczytu faktur', async (_opis, pole) => {
     expect(await wyslij(PLIK, { zapisz: pole })).toMatchObject({ status: 400, body: { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' } });
     expect(zapisy).not.toHaveBeenCalled();
     expect(odczyty).not.toContain('invoices');

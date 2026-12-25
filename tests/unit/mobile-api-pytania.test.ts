@@ -60,6 +60,8 @@ const uuid = (n: number) => `11111111-0000-4000-8000-${String(n).padStart(12, '0
 type Wiersz = Record<string, unknown> & { id: string; tenant_id: string };
 let baza: Record<'flo_proposals' | 'expenses' | 'expense_ksef_copies', Wiersz[]>;
 let awaria: string | null;
+/** Firmy prowadzone przez biuro (`biuro_klienta`, 00246). */
+let zBiurem: string[];
 let zapytania: string[];
 let licznik: number;
 
@@ -94,6 +96,10 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return Response.json(nalezy ? [{ role: rola }] : []);
   }
   zapytania.push(tabela);
+  if (tabela === 'rpc/biuro_klienta' && awaria !== tabela) {
+    const { p_tenant } = (await request.json()) as { p_tenant: string };
+    return Response.json(zBiurem.includes(p_tenant) ? [{ biuro_id: uuid(990), nazwa: 'Wzorcowe', logo_storage_key: null }] : []);
+  }
   if (awaria === tabela) return Response.json({ code: 'XX000', message: 'awaria' }, { status: 500 });
   const wiersze = baza[tabela as keyof typeof baza];
   if (!wiersze) return Response.json({ message: tabela }, { status: 404 });
@@ -166,6 +172,7 @@ const kodBledu = async (r: Response) => [r.status, ((await r.json()) as { error:
 beforeEach(() => {
   baza = { flo_proposals: [], expenses: [], expense_ksef_copies: [] };
   awaria = null;
+  zBiurem = [ORG_A, ORG_B];
   zapytania = [];
   licznik = 0;
   fake.flaga.mockReset().mockResolvedValue(true);
@@ -375,6 +382,35 @@ describe('GET /api/mobile/v1/biuro/pytania: dostęp i flaga', () => {
     expect(await lista()).toEqual({ wlaczone: false, mozeOdpowiadac: false, pytania: [] });
     expect(fake.flaga).toHaveBeenCalledWith('pytaniaKlientaEnabled');
     expect(zapytania).toEqual([]);
+  });
+
+  it('firma bez biura: karta o koszcie nie jest pytaniem od biura, więc lista jest pusta i wyłączona', async () => {
+    dodajKarte(przeglad(dodajKoszt()));
+    dodajKarte(przelew(), { tenant_id: ORG_B });
+    zBiurem = [ORG_B];
+    expect(await lista()).toEqual({ wlaczone: false, mozeOdpowiadac: false, pytania: [] });
+    // Decyduje firma z nagłówka: druga firma tego samego konta ma biuro i swoją listę.
+    expect(await lista('owner', ORG_B)).toMatchObject({ wlaczone: true, mozeOdpowiadac: true, pytania: [{ rodzaj: 'payment.unknown' }] });
+  });
+
+  it('wyłączona flaga biuroEnabled: jak w firmie bez biura', async () => {
+    dodajKarte(przelew());
+    fake.flaga.mockImplementation(async (nazwa) => nazwa !== 'biuroEnabled');
+    expect(await lista()).toEqual({ wlaczone: false, mozeOdpowiadac: false, pytania: [] });
+    expect(zapytania).toEqual([]);
+  });
+
+  it.each([
+    ['biura firmy', () => { awaria = 'rpc/biuro_klienta'; }],
+    ['flagi biur', () => fake.flaga.mockImplementation(async (nazwa) => {
+      if (nazwa === 'biuroEnabled') throw new Error('baza nie odpowiada');
+      return true;
+    })],
+  ])('nieudany odczyt %s to 503, a nie „firma bez biura”', async (_opis, zepsuj) => {
+    dodajKarte(przelew());
+    zepsuj();
+    expect(await kodBledu(await zapytaj())).toEqual([503, 'service_unavailable']);
+    expect(zapytania).not.toContain('flo_proposals');
   });
 
   it.each(['flo_proposals', 'expenses', 'expense_ksef_copies'])('awaria odczytu %s to 503, a nie krótsza lista', async (tabela) => {

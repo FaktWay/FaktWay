@@ -43,7 +43,8 @@ const normalized = (s: string) => s.replace(/\s+/g, ' ').trim();
 function parts(definition: string) {
   const open = definition.indexOf('$$');
   const header = normalized(definition.slice(0, open));
-  const body = definition.slice(open + 2, definition.lastIndexOf('$$'));
+  // Bez końcowego END;: pełna funkcja kończy się od 00286 innym blokiem (I3W) niż lekka.
+  const body = definition.slice(open + 2, definition.lastIndexOf('$$')).replace(/END;\s*$/, '');
   const blocks = body.split(/RETURN\s+QUERY/i).map(normalized);
   return { header, blocks };
 }
@@ -61,7 +62,9 @@ describe('ksef_lifecycle_violations_without_i3 = pełna funkcja bez I3', () => {
   });
 
   it('bloki znak w znak jak w pełnej, w tej samej kolejności, bez I3 (I3K zostaje)', () => {
-    expect(light.blocks).toEqual(full.blocks.filter((b) => !b.startsWith("SELECT 'I3'::text")));
+    // 00286 (Z-011): I3W i I3X też są o UPO. Cron uzgadniania ich nie czyta, więc lekka funkcja ich nie ma.
+    const upoBlocks = ['I3', 'I3W', 'I3X'].map((invariant) => `SELECT '${invariant}'::text`);
+    expect(light.blocks).toEqual(full.blocks.filter((b) => !upoBlocks.some((start) => b.startsWith(start))));
     expect(light.blocks.some((b) => b.startsWith("SELECT 'I3K'::text"))).toBe(true);
   });
 

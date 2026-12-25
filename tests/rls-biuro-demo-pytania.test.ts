@@ -141,7 +141,7 @@ async function ocena(firma: string, plik: string) {
   if (!jpk.ok) throw new Error(jpk.komunikat);
   const porownanie = porownajZJpk(await czytajFakturyFirmy(await biuro(firma), firma, MIESIAC, jpk.plik), jpk.plik);
   if (!porownanie.ok) throw new Error(porownanie.komunikat);
-  return ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, wyjatki: [] });
+  return ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, korekty: true, wyjatki: [] });
 }
 
 describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', { timeout: 60_000 }, () => {

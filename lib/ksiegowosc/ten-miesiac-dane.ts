@@ -23,7 +23,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { sprawdzTenMiesiac } from '@/lib/bezpieczniki/ten-miesiac';
-import { brakDlaKlienta, brakVatOdBiura, VAT_BEZ_DOSTEPU, vatOdBiura, widziKwotyBiura, type OdbiorcaKwot } from '@/lib/biuro/widok-kwot';
+import { brakDlaKlienta, brakVatOdBiura, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, vatOdBiura, widziKwotyBiura, type OdbiorcaKwot } from '@/lib/biuro/widok-kwot';
 import { monthRange } from '@/lib/expenses/month';
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
@@ -362,8 +362,12 @@ async function ktoCoWidzi(d: { tenantId: string; miesiac: string; forma: WersjaP
   // Z-018: sekcję z podpisem widzi tylko sprawdzony pracownik biura; dla każdego innego to brak jak przed podpisem.
   const pytanieOVat = vatMiesiaca(d.daneVat);
   const dlaBiura = odbiorca !== 'klient' && (podpisane.length > 0 || pytanieOVat !== null) && (await widziKwotyBiura(tenantId, odbiorca.biuro));
-  if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja));
-  const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : await vatBezBiura(pytanieOVat, odbiorca, tenantId, miesiac);
+  // Z-131: jedno pytanie o biuro dla zdania przy sekcjach i dla VAT, tylko gdy coś od niego zależy.
+  // Odbiorca `biuro` bez dostępu czyta w panelu biura, więc jego zdanie zostaje.
+  const vatZaleznyOdBiura = pytanieOVat !== null && (pytanieOVat.ok || pytanieOVat.brak !== BLAD_ODCZYTU_VAT);
+  const brakOdBiura = odbiorca === 'klient' && (podpisane.length > 0 || vatZaleznyOdBiura) ? await brakVatKlienta(tenantId, miesiac) : null;
+  if (!dlaBiura) for (const [rodzaj, sekcja] of podpisane) d7.set(rodzaj, brakDlaKlienta(sekcja, odbiorca !== 'klient' || brakOdBiura === VAT_POLICZY_BIURO));
+  const vat = dlaBiura || pytanieOVat === null ? pytanieOVat : vatBezBiura(pytanieOVat, odbiorca, brakOdBiura);
   // Powód braku VAT stoi obok zasady biura: bez niego klient nie wiedziałby, że ma coś uzupełnić.
   const brakVat = podpisane.length > 0 && vat && !vat.ok ? [vat.brak] : [];
   const bezKsiag = d7.size === sekcje.length && !vatNaEkranie(vat) ? [...new Set([...d7.values(), ...brakVat])] : null;
@@ -466,8 +470,8 @@ function vatNaEkranie(vat: VatWejscie | null): boolean {
 }
 
 /** VAT, gdy odczyt nie jest dla potwierdzonego pracownika biura: klient według swoich zasad, a odmowa odbiorcy `biuro` bez kwoty. */
-async function vatBezBiura(vat: VatWejscie, odbiorca: OdbiorcaKwot, tenantId: string, miesiac: string): Promise<VatWejscie> {
-  if (odbiorca === 'klient') return vatKlienta(vat, tenantId, miesiac);
+function vatBezBiura(vat: VatWejscie, odbiorca: OdbiorcaKwot, brakOdBiura: string | null): VatWejscie {
+  if (odbiorca === 'klient') return vatKlienta(vat, brakOdBiura);
   // Odmowa odbiorcy `biuro` to brak wszystkich kwot, także VAT: nie wiadomo, kim jest, więc nie wraca do zasad klienta.
   return { ok: false, brak: VAT_BEZ_DOSTEPU, nadwyzkaNieznana: false };
 }
@@ -478,14 +482,18 @@ async function vatBezBiura(vat: VatWejscie, odbiorca: OdbiorcaKwot, tenantId: st
  * rozliczyło biuro, zanim odeszło (Z-132). Nieudane sprawdzenie biura to
  * błąd odczytu VAT (zadanie w tle ponawia próbę), a nie „firma bez biura”.
  */
-async function vatKlienta(vat: VatWejscie, tenantId: string, miesiac: string): Promise<VatWejscie> {
-  if (!vat.ok && vat.brak === BLAD_ODCZYTU_VAT) return vat;
+function vatKlienta(vat: VatWejscie, brakOdBiura: string | null): VatWejscie {
+  if (brakOdBiura === null || (!vat.ok && vat.brak === BLAD_ODCZYTU_VAT)) return vat;
+  return { ok: false, brak: brakOdBiura, nadwyzkaNieznana: false };
+}
+
+/** Zdanie w miejsce kwoty VAT klienta (`brakVatOdBiura`), a po nieudanym sprawdzeniu błąd odczytu (wpis w Sentry). `null`: VAT liczy klient. */
+async function brakVatKlienta(tenantId: string, miesiac: string): Promise<string | null> {
   try {
-    const brak = await brakVatOdBiura(tenantId, miesiac);
-    return brak === null ? vat : { ok: false, brak, nadwyzkaNieznana: false };
+    return await brakVatOdBiura(tenantId, miesiac);
   } catch (e) {
     Sentry.captureException(e, { tags: { area: 'biuro.widok-kwot' }, extra: { tenantId, miesiac, krok: 'vat-firma-z-biurem' } });
-    return { ok: false, brak: BLAD_ODCZYTU_VAT, nadwyzkaNieznana: false };
+    return BLAD_ODCZYTU_VAT;
   }
 }
 

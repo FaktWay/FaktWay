@@ -16,7 +16,7 @@ import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-envi
 import { dokumentyEkranu, klientFirmyZSesji } from './helpers/stany-biura';
 
 /**
- * Z-117 na prawdziwej bazie: dla każdego stanu tablica, jej filtr i strona klienta mówią to samo.
+ * Z-117 na prawdziwej bazie: dla każdego stanu „Dziś”, tablica, jej filtr i strona klienta mówią to samo.
  * Baza, RLS, strony i odczyty są prawdziwe; atrapą jest flaga panelu, nawigacja i ciasteczka.
  */
 
@@ -62,6 +62,7 @@ const [NIEWYSLANA, WYSLANA, ZMIENIONA, AWARIA, GOTOWA] = GOTOWE as [(typeof GOTO
 /** Pierwsza firma demo, która ma w miesiącu ten stan. */
 const demo = (stan: StanKlienta, rodzaj: 'dzialalnosc' | 'spolka' = 'dzialalnosc') => FIRMY_DEMO.find((f, nr) => f.rodzaj === rodzaj && stanDocelowy(nr) === stan)!;
 
+let Dzis: typeof import('@/app/(dashboard)/biuro/page').default;
 let Klienci: typeof import('@/app/(dashboard)/biuro/klienci/page').default;
 let Klient: typeof import('@/app/(dashboard)/biuro/klient/[tenantId]/page').default;
 let host: HTMLDivElement;
@@ -80,6 +81,17 @@ async function pokaz(element: ReactElement) {
 }
 const adres = (miesiac: string) => ({ searchParams: Promise.resolve({ miesiac }) });
 const zmienAdres = (a: string) => act(async () => { m.adres = a; m.sluchacze.forEach((s) => s()); });
+
+/** Grupa każdej firmy na „Dziś”; bez grupy firma jest tylko w liczbach. */
+async function grupyDzis(miesiac: string): Promise<{ grupy: Map<string, string>; tekst: string }> {
+  await pokaz((await Dzis(adres(miesiac))) as ReactElement);
+  for (const b of host.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]')) await act(async () => b.click());
+  const grupy = new Map([...host.querySelectorAll('section[aria-labelledby^="dzis-"] li')].flatMap((li) => {
+    const naglowek = li.closest('section')!.querySelector('h2')!.textContent!.replace(/ \(\d+\)$/, '');
+    return li.querySelector('a') ? [[li.querySelector('a')!.textContent!, naglowek] as const] : [];
+  }));
+  return { grupy, tekst: host.textContent! };
+}
 
 /** Zdanie każdej firmy na tablicy i firmy, które zostawia każdy filtr. */
 async function tablica(miesiac: string, stany: readonly StanKlienta[]) {
@@ -101,7 +113,7 @@ async function strona(firma: string, miesiac: string) {
   return { powody: lista('zatwierdzenie'), doObejrzenia: lista('wyjatki'), tekst: host.textContent! };
 }
 
-describe.skipIf(!hasDatabase)('stan klienta na ekranach biura, prawdziwa baza', { timeout: 120_000 }, () => {
+describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza', { timeout: 120_000 }, () => {
   beforeAll(async () => {
     for (const [k, v] of Object.entries({
       NEXT_PUBLIC_SUPABASE_URL: environment!.url, SUPABASE_SERVICE_ROLE_KEY: environment!.serviceRoleKey, DATABASE_URL: getRlsTestDatabaseUrl(),
@@ -114,6 +126,7 @@ describe.skipIf(!hasDatabase)('stan klienta na ekranach biura, prawdziwa baza', 
     if (error) throw error;
     m.sesja = sesja;
     m.klient = await klientFirmyZSesji(sesja, environment!);
+    ({ default: Dzis } = await import('@/app/(dashboard)/biuro/page'));
     ({ default: Klienci } = await import('@/app/(dashboard)/biuro/klienci/page'));
     ({ default: Klient } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page'));
 
@@ -143,15 +156,18 @@ describe.skipIf(!hasDatabase)('stan klienta na ekranach biura, prawdziwa baza', 
   }, 60_000);
 
   it('zakończony miesiąc: każdy stan i nieudany odczyt jednej firmy', async () => {
-    const PRZYPADKI: [StanKlienta, { id: string; nazwa: string }][] = [
-      ['gotowy', GOTOWA], ['gotowy', demo('gotowy', 'spolka')], ['zatwierdzony', WYSLANA], ['do_wyslania', NIEWYSLANA],
-      ['do_ponownego', ZMIENIONA], ['do_decyzji', demo('do_decyzji')], ['czeka', demo('czeka')],
-      ['brak_dokumentow', demo('brak_dokumentow', 'spolka')], ['nieznany', AWARIA],
+    const PRZYPADKI: [StanKlienta, { id: string; nazwa: string }, grupa: string | null][] = [
+      ['gotowy', GOTOWA, null], ['gotowy', demo('gotowy', 'spolka'), null], ['zatwierdzony', WYSLANA, null], ['do_wyslania', NIEWYSLANA, 'Do wysłania'],
+      ['do_ponownego', ZMIENIONA, 'Do ponownego zatwierdzenia'], ['do_decyzji', demo('do_decyzji'), 'Do decyzji'], ['czeka', demo('czeka'), 'Czeka na klienta'],
+      ['brak_dokumentow', demo('brak_dokumentow', 'spolka'), 'Brak dokumentów'], ['nieznany', AWARIA, 'Nie udało się sprawdzić'],
     ];
     m.pada = AWARIA.id;
+    const dzis = await grupyDzis(MIESIAC);
+    expect(dzis.tekst).toContain('45 działalności: 27 gotowych, 1 zatwierdzona, 1 do wysłania, 9 czeka na odpowiedź, 1 do ponownego zatwierdzenia, 5 do Twojej decyzji, 1 bez sprawdzonego stanu');
     const { zdania, filtry } = await tablica(MIESIAC, PRZYPADKI.map(([stan]) => stan));
     m.pada = '';
-    for (const [stan, firma] of PRZYPADKI) {
+    for (const [stan, firma, grupa] of PRZYPADKI) {
+      expect(dzis.grupy.get(firma.nazwa) ?? null, firma.nazwa).toBe(grupa);
       for (const [filtr, firmy] of filtry) expect(firmy.includes(firma.nazwa), `${firma.nazwa}, filtr ${filtr}`).toBe(filtr === stan);
       const zdanie = zdania.get(firma.nazwa)!;
       const naStronie = await strona(firma.id, MIESIAC);
@@ -167,6 +183,9 @@ describe.skipIf(!hasDatabase)('stan klienta na ekranach biura, prawdziwa baza', 
 
   it('miesiąc, który trwa: gotowe firmy mają „trwa”, a sprawy zostają', async () => {
     vi.setSystemTime(new Date('2026-11-29T12:00:00Z'));
+    const dzis = await grupyDzis(MIESIAC);
+    expect(dzis.tekst).not.toMatch(/gotow|na zatwierdzenie/);
+    expect(dzis.grupy.get(demo('do_decyzji').nazwa)).toBe('Do decyzji');
     const { zdania, filtry } = await tablica(MIESIAC, ['trwa', 'gotowy']);
     expect(filtry.get('gotowy')).toEqual([]);
     for (const f of [GOTOWA, demo('gotowy', 'spolka')]) {

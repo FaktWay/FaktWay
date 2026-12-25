@@ -9,7 +9,7 @@ import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klie
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanyKlientow } from '@/lib/biuro/stany-klientow';
 import { wyjatki } from '@/lib/biuro/wyjatki';
-import { powodPonowienia, przeszkody, skladkiZBiurem, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
+import { powodPonowienia, przeszkody, skladkiMiesiaca, skladkiZBiurem, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 import { stanyBiura } from './helpers/stany-biura';
@@ -56,6 +56,8 @@ const OSOBY = ['pracownik', 'wlasciciel', 'pracownik-b'] as const;
 const id = {} as Record<(typeof OSOBY)[number], string>;
 const email = (o: string) => `rls-biuro-klient-${o}@ksef-saas.test`;
 const TERAZ = new Date();
+/** Przed rokiem miesięcy z testu, więc przychód od stycznia jest znany (Z-121). */
+const POWIAZANA_O = '2025-06-01T10:00:00Z';
 
 m.klient = async (org) => {
   const c = createClient(environment!.url, environment!.anonKey, { ...opcje, global: { headers: { 'x-active-org': org } } });
@@ -160,7 +162,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     await zapisz('biura', { id: BIURO_B, nazwa: 'Biuro testowe B' });
     await zapisz('biuro_pracownicy', { biuro_id: BIURO_A, user_id: id.pracownik, rola: 'pracownik' });
     await zapisz('biuro_pracownicy', { biuro_id: BIURO_B, user_id: id['pracownik-b'], rola: 'pracownik' });
-    await zapisz('biuro_klienci', { biuro_id: BIURO_A, tenant_id: A1, rodzaj: 'dzialalnosc' });
+    await zapisz('biuro_klienci', { biuro_id: BIURO_A, tenant_id: A1, rodzaj: 'dzialalnosc', created_at: POWIAZANA_O });
     await zapisz('biuro_klienci', { biuro_id: BIURO_A, tenant_id: A2, rodzaj: 'dzialalnosc' });
     await zapisz('biuro_klienci', { biuro_id: BIURO_B, tenant_id: B1, rodzaj: 'spolka' });
   }, 60_000);
@@ -331,6 +333,39 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     expect(przyjeta.error).toBeNull();
     expect(await naLiscie('2026-10')).toEqual([]);
     expect((await admin.from('invoices').select('ksef_status').eq('id', nigdyNiewyslany).single()).data).toEqual({ ksef_status: 'draft' });
+  });
+
+  it('przychód od stycznia: „brak” zdrowotnej do potwierdzenia, które działa w całym roku, ale nie u następnego biura (Z-121)', async () => {
+    m.wyliczenie = wyliczenie();
+    const powiaz = async (pola: Record<string, unknown>) => {
+      const { error } = await admin.from('biuro_klienci').update(pola).eq('tenant_id', A1);
+      if (error) throw new Error(error.message);
+    };
+    const zdrowotna = async (miesiac: string) => skladkiMiesiaca(await czytaj(miesiac)).find((p) => p.rodzaj === 'zdrowotna');
+    const wyjatek = async (miesiac: string) => wyjatki(await czytaj(miesiac)).otwarte.find((w) => w.tytul === 'Przychód od stycznia');
+    await powiaz({ created_at: '2027-01-04T10:00:00Z' });
+    try {
+      expect(await zdrowotna('2026-12')).toMatchObject({ stan: 'brak' });
+      const { klucz } = (await wyjatek('2026-12'))!;
+      const sesja = (await m.klient(A1)) as SupabaseClient;
+      expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-12-01', p_klucz: klucz })).error).toBeNull();
+      for (const miesiac of ['2026-12', '2026-11']) {
+        expect(await zdrowotna(miesiac)).toMatchObject({ stan: 'kwota', kwotaGr: 49_835 });
+        expect(await wyjatek(miesiac)).toBeUndefined();
+      }
+
+      await powiaz({ biuro_id: BIURO_B });
+      m.osoba = 'pracownik-b';
+      expect(await zdrowotna('2026-12')).toMatchObject({ stan: 'brak' });
+      // Nowe biuro zapisuje w tym samym wierszu, więc od teraz stoi w nim jego identyfikator.
+      const sesjaB = (await m.klient(A1)) as SupabaseClient;
+      expect((await sesjaB.rpc('biuro_oznacz_dokumenty', { p_tenant: A1, p_miesiac: '2026-12-01', p_komplet: true })).error).toBeNull();
+      const { data: wiersz } = await admin.from('biuro_miesiace').select('biuro_id, sprawdzone_wyjatki').eq('tenant_id', A1).eq('miesiac', '2026-12-01').single();
+      expect(wiersz).toEqual({ biuro_id: BIURO_B, sprawdzone_wyjatki: [klucz] });
+      expect(await zdrowotna('2026-12')).toMatchObject({ stan: 'brak' });
+    } finally {
+      await powiaz({ biuro_id: BIURO_A, created_at: POWIAZANA_O });
+    }
   });
 
   it('bez danych dostępowych do KSeF: u klienta biura pokazowego dokumenty są w porządku, u zwykłego nie, na tablicy i na stronie tak samo', async () => {
@@ -617,7 +652,12 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
 
       it('zła lista cofa całe zatwierdzenie', async () => {
         const pracownik = await jako('pracownik');
-        for (const lista of [null, {}, [], { koszty: [] }, { koszty: {}, sprzedaz: [] }, { koszty: [{ id: 1, kwota_gr: 1 }], sprzedaz: [] }, { koszty: [], sprzedaz: [{ id: 'x' }] }, { koszty: [], sprzedaz: [{ id: 'x', kwota_gr: '1' }] }]) {
+        const zKosztem = (o: Record<string, unknown>) => ({ koszty: [{ id: randomUUID(), kwota_gr: 1, waluta: 'PLN', ...o }], sprzedaz: [] });
+        const zle = [
+          null, {}, [], { koszty: [] }, { koszty: {}, sprzedaz: [] }, { koszty: ['x'], sprzedaz: [] }, { koszty: [], sprzedaz: [{ id: randomUUID() }] },
+          ...[{ id: 'x' }, { id: null }, { kwota_gr: '1' }, { kwota_gr: 12.5 }, { waluta: undefined }, { waluta: 1 }].map(zKosztem),
+        ];
+        for (const lista of zle) {
           expect((await pracownik.rpc('biuro_zatwierdz_miesiac_z_dokumentami', wejscie(lista))).error?.code, JSON.stringify(lista)).toBe('22023');
         }
         expect(await miesiacWBazie()).toEqual({ zatwierdzono_o: null, zatwierdzone_dokumenty: null });

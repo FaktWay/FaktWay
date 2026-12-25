@@ -235,6 +235,12 @@ describe('wysyłka JPK_V7M do MF', () => {
     expect(mocks.wyslij).not.toHaveBeenCalled();
   });
 
+  it('Z-131: kwota jest, ale plik odmawia faktury z kilkoma dniami dostaw: bez wiersza wysyłki i bez MF', async () => {
+    mocks.dane = { ...(mocks.dane as object), odmowaPliku: 'JPK wstrzymany: faktura FS/1/10.' };
+    expect(await wyslijJpkV7mAction(WEJSCIE)).toEqual({ success: false, error: 'JPK wstrzymany: faktura FS/1/10.' });
+    expect([mocks.kolejnosc, mocks.wyslij.mock.calls]).toEqual([[], []]);
+  });
+
   it('wysyłka za ten miesiąc już trwa (indeks z 00170): komunikat, bez drugiej wysyłki', async () => {
     mocks.bladWstawienia = { code: '23505', message: 'duplicate key value violates unique constraint "jpk_submissions_jedna_w_toku"' };
     expect(await wyslijJpkV7mAction(WEJSCIE)).toEqual({ success: false, error: expect.stringContaining('już trwa') });

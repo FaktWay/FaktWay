@@ -139,8 +139,9 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
       { biuro_id: BIURO_A, user_id: id.pracownik, rola: 'pracownik' }, { biuro_id: BIURO_B, user_id: id['pracownik-b'], rola: 'pracownik' },
     ]));
     await ok(admin.from('biuro_klienci').insert([
-      ...[A1, A2, A3].map((tenant_id) => ({ id: randomUUID(), biuro_id: BIURO_A, tenant_id, rodzaj: 'dzialalnosc' })),
-      { id: randomUUID(), biuro_id: BIURO_B, tenant_id: B1, rodzaj: 'dzialalnosc' },
+      // Powiązane przed rokiem miesiąca, więc przychód od stycznia jest znany (Z-121).
+      ...[A1, A2, A3].map((tenant_id) => ({ id: randomUUID(), biuro_id: BIURO_A, tenant_id, rodzaj: 'dzialalnosc', created_at: '2025-06-01T10:00:00Z' })),
+      { id: randomUUID(), biuro_id: BIURO_B, tenant_id: B1, rodzaj: 'dzialalnosc', created_at: '2025-06-01T10:00:00Z' },
     ]));
   }, 60_000);
 
