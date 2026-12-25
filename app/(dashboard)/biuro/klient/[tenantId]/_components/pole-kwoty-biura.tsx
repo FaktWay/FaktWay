@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 
+import { stanPola, useZglosNiezapisana } from './niezapisane-kwoty';
+
 const TEKSTY: Readonly<Record<RodzajKwoty, { czego: string; opis: string }>> = {
   zus_spoleczne: { czego: 'składek społecznych', opis: 'Cała część przelewu do ZUS poza składką zdrowotną: za wszystkie osoby i razem z funduszami.' },
   zdrowotna: { czego: 'składki zdrowotnej', opis: 'Cała składka zdrowotna z przelewu do ZUS, za wszystkie osoby.' },
@@ -21,12 +23,19 @@ export function PoleKwotyBiura({ tenantId, miesiac, rodzaj, wpisana }: {
   wpisana: string | null;
 }) {
   const [kwota, setKwota] = useState(wpisana ?? '');
-  /** Tekst ostatnio zapisany: ta sama kwota wpisana inaczej („858.94”) też jest zapisana. */
+  /** Tekst ostatnio zapisany. */
   const [zapisana, setZapisana] = useState(wpisana ?? '');
   const [blad, setBlad] = useState<string | null>(null);
   const [zapisuje, setZapisuje] = useState(false);
   const id = useId();
   const { czego, opis } = TEKSTY[rodzaj];
+  const stan = stanPola(kwota, zapisana);
+  useZglosNiezapisana(
+    rodzaj,
+    stan === 'inna' ? `Zapisz wpisaną kwotę ${czego}.`
+    : stan === 'puste' ? `Pole ${czego} jest puste, ale kwota jest dalej zapisana. Kliknij „Wycofaj” albo wpisz kwotę.`
+    : null,
+  );
 
   const wykonaj = async (akcja: () => Promise<WynikSprawdzenia>, poZapisie: string) => {
     setZapisuje(true);
@@ -75,7 +84,10 @@ export function PoleKwotyBiura({ tenantId, miesiac, rodzaj, wpisana }: {
           </Button>
         ) : null}
       </div>
-      <p role="status">{kwota !== zapisana ? 'Ta kwota nie jest zapisana. Zatwierdzenie jej nie obejmie.' : null}</p>
+      <p role="status">
+        {stan === 'inna' ? 'Ta kwota nie jest zapisana. Zapisz ją, zanim zatwierdzisz miesiąc.' : null}
+        {stan === 'puste' ? 'Poprzednia kwota jest dalej zapisana. Kliknij „Wycofaj”, żeby ją usunąć.' : null}
+      </p>
       {blad ? <p id={`${id}-blad`} role="alert" className="text-destructive">{blad}</p> : null}
       <p id={`${id}-opis`} className="text-muted-foreground">{opis}</p>
     </form>

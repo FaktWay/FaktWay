@@ -11,6 +11,8 @@ import type { ZmianaDokumentu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca';
 import type { OdpowiedziBiura, Ponowienie, PytanieDoBiura } from '@/lib/biuro/zatwierdzenie';
 
+import { useNiezapisaneKwoty } from './niezapisane-kwoty';
+
 /** Tyle dokumentów zmienionych po zatwierdzeniu stoi na liście; dalej jest sama liczba. */
 const NA_LISCIE = 10;
 
@@ -18,7 +20,7 @@ const NA_LISCIE = 10;
  * „Zatwierdź miesiąc” z powodami, dla których jeszcze nie można. Przycisk oddaje tylko skrót
  * danych z ekranu i odpowiedzi biura: kwoty i wszystkie warunki serwer liczy jeszcze raz.
  */
-export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pytania, zatwierdzony }: {
+export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pytania, bezOdpowiedzi, zatwierdzony }: {
   tenantId: string;
   miesiac: string;
   nazwa: string;
@@ -26,13 +28,24 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
   skrot: string | null;
   przeszkody: readonly string[];
   pytania: readonly PytanieDoBiura[];
+  /** To samo zdanie, którym odmawia serwer (`BEZ_ODPOWIEDZI`). */
+  bezOdpowiedzi: string;
   zatwierdzony: { kto: string; kiedy: string; ponowienie: Ponowienie | null; granica: string | null; wyslany: boolean } | null;
 }) {
   const [odpowiedzi, setOdpowiedzi] = useState<OdpowiedziBiura>({});
   const [zapisuje, setZapisuje] = useState(false);
   const id = useId();
   const doZatwierdzenia = zatwierdzony === null || zatwierdzony.ponowienie !== null;
-  const gotowe = skrot !== null && przeszkody.length === 0 && pytania.every((p) => odpowiedzi[p.id] === 'nie');
+  const niezapisane = useNiezapisaneKwoty();
+  // Co biuro ma jeszcze zrobić na tej stronie (Z-144). Osobno od przeszkód: listy firm mówią wtedy „gotowy”, bo miesiącowi nic nie brakuje.
+  const doZrobienia = [...niezapisane, ...(pytania.some((p) => odpowiedzi[p.id] === undefined) ? [bezOdpowiedzi] : [])];
+  const naTak = pytania.filter((p) => odpowiedzi[p.id] === 'tak');
+  const gotowe = skrot !== null && przeszkody.length === 0 && doZrobienia.length === 0 && naTak.length === 0;
+  const opis = [
+    ...naTak.map((p) => `${id}-${p.id}-tak`),
+    ...(przeszkody.length > 0 ? [`${id}-powody`] : []),
+    ...(doZrobienia.length > 0 ? [`${id}-do-zrobienia`] : []),
+  ].join(' ');
 
   const zatwierdz = async () => {
     if (skrot === null) return;
@@ -80,16 +93,21 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
                     </label>
                   ))}
                 </RadioGroup>
-                {odpowiedzi[p.id] === 'tak' ? <p role="status">{p.gdyTak}</p> : null}
+                {odpowiedzi[p.id] === 'tak' ? <p id={`${id}-${p.id}-tak`} role="status">{p.gdyTak}</p> : null}
               </div>
             ))}
             <Powody id={`${id}-powody`} naglowek="Nie można jeszcze zatwierdzić:" powody={przeszkody} />
+            {doZrobienia.length > 0 ? (
+              <div id={`${id}-do-zrobienia`} className="flex flex-col gap-1">
+                {doZrobienia.map((zdanie) => <p key={zdanie}>{zdanie}</p>)}
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 type="button"
                 className="[@media(pointer:coarse)]:h-11"
                 disabled={!gotowe || zapisuje}
-                aria-describedby={przeszkody.length > 0 ? `${id}-powody` : undefined}
+                aria-describedby={opis || undefined}
                 onClick={() => void zatwierdz()}
               >
                 {zapisuje ? 'Zatwierdzam…' : zatwierdzony ? 'Zatwierdź ponownie' : 'Zatwierdź miesiąc'}

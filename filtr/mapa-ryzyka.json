@@ -194,6 +194,7 @@
         "lib/biuro/kwota-biura.ts",
         "lib/biuro/przychod-od-stycznia.ts",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/pole-kwoty-biura.tsx",
+        "app/(dashboard)/biuro/klient/[tenantId]/_components/niezapisane-kwoty.tsx",
         "lib/biuro/wysylka.ts",
         "app/actions/biuro-wysylka.ts",
         "app/(dashboard)/biuro/klienci/_components/wyslij-klientom.tsx",

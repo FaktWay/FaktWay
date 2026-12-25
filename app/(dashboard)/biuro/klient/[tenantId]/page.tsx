@@ -13,7 +13,7 @@ import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { adresWydatkow } from '@/lib/biuro/powrot';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
-import { ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
+import { BEZ_ODPOWIEDZI, ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
 import { monthLabel } from '@/lib/expenses/month';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 
@@ -23,6 +23,7 @@ import { AutaForm } from './_components/auta';
 import { Certyfikat } from './_components/certyfikat';
 import { Kwoty } from './_components/kwoty';
 import { ListaKontrolna } from './_components/lista-kontrolna';
+import { NiezapisaneKwoty } from './_components/niezapisane-kwoty';
 import { Odpowiedzi } from './_components/odpowiedzi';
 import { PojazdyZUe } from './_components/pojazdy-z-ue';
 import { Wyjatki } from './_components/wyjatki';
@@ -38,6 +39,8 @@ const WIERSZE_SPOLKI: readonly string[] = ['dokumenty', 'pytania', 'kontrola_jpk
 function rodzajFirmy({ rodzaj, forma }: DaneKlienta): string {
   if (rodzaj === 'spolka') return 'Spółka';
   if (!forma.ok) return forma.komunikat;
+  // Bez modułu jest większość klientów, więc zdanie o module stałoby pod prawie każdą nazwą (Z-144).
+  if (forma.dane === 'bez_modulu') return 'Działalność';
   return forma.dane === null ? 'Forma opodatkowania nieustawiona' : NAZWY_FORM[forma.dane];
 }
 
@@ -143,7 +146,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       </section>
       <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} linki={linki} />
       {spolka ? null : (
-        <>
+        <NiezapisaneKwoty>
           <Kwoty tenantId={tenantId} nazwa={nazwa} dane={dane} />
           {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie
@@ -154,6 +157,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
             skrot={skrot}
             przeszkody={przeszkody(dane)}
             pytania={pytaniaDoBiura(dane)}
+            bezOdpowiedzi={BEZ_ODPOWIEDZI}
             zatwierdzony={zatwierdzone && {
               kto: zatwierdzone.kto,
               kiedy: dzienSlownie(zatwierdzone.kiedy),
@@ -162,7 +166,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
               wyslany: zatwierdzone.kwoty.some((k) => k.wyslano_o !== null),
             }}
           />
-        </>
+        </NiezapisaneKwoty>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 import type { PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
-import type { BiuroKwotaRow, WyslanaKwota } from '@/lib/biuro/kwoty-zapis';
+import type { BiuroKwotaRow, PoprzedniaZaplataRow, WyslanaKwota } from '@/lib/biuro/kwoty-zapis';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
@@ -22,6 +22,10 @@ export function zdanieOKwocieKlienta(k: BiuroKwotaRow | undefined, teraz: Pozycj
   const przez = k.biuro_id === biuroId ? '' : ' przez poprzednie biuro';
   return `U klienta jest ${ktora}: ${formatPlnPlain(k.kwota_gr / 100)}${termin}, wysłana ${dzienSlownie(k.wyslano_o)}${przez}, ${zaplata(k, dzis)}.`;
 }
+
+/** Zapłata sprzed poprawki (Z-144). Różnicy nie liczymy, tak jak w aplikacji: o dopłacie albo zwrocie mówi biuro. */
+export const zdanieOWczesniejszejZaplacie = (z: PoprzedniaZaplataRow | undefined): string | null =>
+  z ? `Wcześniej klient zapłacił ${formatPlnPlain(z.kwota_gr / 100)}, zapłata oznaczona ${dzienSlownie(z.zaplacono_o)}.` : null;
 
 function zaplata({ kwota_gr, zaplacono_o, termin }: BiuroKwotaRow, dzis: string): string {
   if (kwota_gr === 0) return 'nic do zapłaty';
