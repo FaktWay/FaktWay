@@ -31,6 +31,7 @@ const potwierdzeniaSchema = z.object({
   spolka: z.boolean(),
   sprzedaz: z.boolean(),
   zakupy: z.boolean(),
+  korekty: z.boolean(),
   wyjatki: z.array(z.string().max(64)).max(20_000),
   /** Odcisk dopasowania, które biuro widziało, gdy potwierdzało. */
   odcisk: z.string().regex(/^[0-9a-f]{64}$/),

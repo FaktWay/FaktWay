@@ -19,7 +19,7 @@ import { correctionLinePairs, renamedAfter } from '@/lib/ksef/fa3-correction-gen
 import type { GtuCode } from '@/types/invoice';
 
 import type { ExportExpense } from './data-fetcher';
-import { JpkV7mOkresVatError, okresVatSprzedazy } from './okres-vat';
+import { JpkV7mOkresVatError, kilkaDniWMiesiacu, okresVatSprzedazy } from './okres-vat';
 import {
   amountsOf,
   isPlainReceiptInvoice,
@@ -387,7 +387,7 @@ export function wholeZloty(n: number): number {
  * same odmowy co jej wiersz w ewidencji, więc rozliczenie w module i plik mówią
  * to samo.
  */
-function aggregateSales(invoices: readonly JpkInvoice[]): RateBucket {
+function aggregateSales(invoices: readonly JpkInvoice[], naEkran: boolean): RateBucket {
   assertOutgoingInvoicesConvertibleToPln(invoices);
   const b = emptyBucket();
   for (const inv of invoices) {
@@ -402,7 +402,8 @@ function aggregateSales(invoices: readonly JpkInvoice[]): RateBucket {
       addRowAmounts(emptyBucket(), inv);
     } else {
       // Ta sama kolejność dodawania co przed krokiem 1.2 (kwoty float, potem zaokrąglenie).
-      addRowAmounts(b, inv);
+      // Z-131: kwota na ekranie bierze też fakturę z kilkoma dniami sprzedaży w jednym miesiącu; plik (`naEkran` = false) dalej jej odmawia.
+      addRowAmounts(b, inv, naEkran && kilkaDniWMiesiacu(inv));
     }
     // Krok 2.6, części 2b-2 i 2b-3: oznaczenia GTU nie zmieniają kwot, ale
     // odmowa przy korekcie (`gtuOfCorrection`) obowiązuje też rozliczenie w module VAT.
@@ -424,8 +425,8 @@ function rowAmounts(inv: JpkInvoice): RateBucket {
  * są już w ewidencji z własnych faktur, a do 01.10.2026 ROZ dokładała je drugi
  * raz. VAT pozycji jest ten z faktury, a nie przeliczany od nowa z netto.
  */
-function addRowAmounts(b: RateBucket, inv: JpkInvoice): void {
-  const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true, foreignToPln: true });
+function addRowAmounts(b: RateBucket, inv: JpkInvoice, saleDaysInOneMonth = false): void {
+  const { rates } = amountsOf(inv, { receiptInvoiceAsFp: true, gtuInRow: true, foreignToPln: true, saleDaysInOneMonth });
   if (inv.invoiceType === 'correction' && (inv.correctionCause === 'bledny_nip' || inv.correctionCause === 'cofniecie_korekty')) throw new JpkV7mCorrectionCauseError(inv);
   if (
     inv.invoiceType === 'correction' &&
@@ -534,8 +535,8 @@ interface Declaration {
   P_62: number;
 }
 
-function declaration(data: DeclarationInput): Declaration {
-  const s = aggregateSales(data.issuedInvoices);
+function declaration(data: DeclarationInput, naEkran = false): Declaration {
+  const s = aggregateSales(data.issuedInvoices, naEkran);
   const purchases = vatPurchases(data.expenses ?? []);
   const P_10 = wholeZloty(s.netZw);
   const P_11 = wholeZloty(s.netNp);
@@ -563,8 +564,9 @@ function declaration(data: DeclarationInput): Declaration {
   return { P_10, P_11, P_12, P_13, P_15, P_16, P_17, P_18, P_19, P_20, P_37, P_38, P_39, P_42, P_43, P_48, P_51, P_53, P_62 };
 }
 
+/** Kwoty na ekran. Jedyna różnica wobec pliku: faktura z kilkoma dniami sprzedaży w jednym miesiącu (`kilkaDniWMiesiacu`). */
 export function summarizeJpkV7m(data: DeclarationInput): JpkV7mSummary {
-  const d = declaration(data);
+  const d = declaration(data, true);
   return {
     vatDue: d.P_38,
     vatDeductible: d.P_48,
@@ -576,6 +578,17 @@ export function summarizeJpkV7m(data: DeclarationInput): JpkV7mSummary {
     salesCount: data.issuedInvoices.length,
     purchaseCount: vatPurchases(data.expenses ?? []).length,
   };
+}
+
+/** Z-131: odmowa pliku z numerem faktury, gdy `summarizeJpkV7m` ma kwotę, a plik nie powstanie; `null`: nic go nie zatrzymuje. */
+export function odmowaPlikuJpkV7m(data: DeclarationInput): string | null {
+  try {
+    declaration(data);
+    return null;
+  } catch (e) {
+    if (e instanceof JpkDocumentNotSupportedError) return e.message;
+    throw e;
+  }
 }
 
 /** Numer KSeF albo oznaczenie dokumentu spoza KSeF (JPK_V7(3)). */

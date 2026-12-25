@@ -202,7 +202,7 @@ describe('droga klienta (Z-018): te same scenariusze bez odbiorcy `biuro`', () =
   it('sekcje z podpisem to trzy braki z zasady biura, bez żadnej kwoty', async () => {
     expect(await czytaj(client, 't1', '2027-01')).toMatchObject({
       ok: false,
-      braki: [expect.stringContaining('(ryczałt) pokazujemy tylko biuru'), expect.stringContaining('pokazujemy tylko biuru'), expect.stringContaining('pokazujemy tylko biuru')],
+      braki: ['ryczałt', 'składki ZUS', 'składka zdrowotna'].map((sekcja) => `Kwot z tej części (${sekcja}) tutaj nie pokazujemy.`),
     });
   });
 

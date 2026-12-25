@@ -11,6 +11,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import type { DokumentyDoZapisu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { POSTGREST_MAX_ROWS, readAllById } from '@/lib/pagination/keyset';
 
 /** Rodzaje z CHECK w 00245. Podatek dochodowy i VAT liczy biuro w swoim programie. */
@@ -99,18 +100,21 @@ export function wyjatek(gdzie: string, e: unknown): Odmowa {
  * Zapisuje nową wersję obu składek zakończonego miesiąca `RRRR-MM` i zatwierdza go.
  * Zmienione kwoty to kolejna wersja, która czeka na wysłanie. Te same kwoty
  * (drugie kliknięcie, ponowienie) oddają numer dotychczasowej i nie cofają wysłania.
+ * Dokumenty z ekranu zapisują się w tej samej transakcji (00287).
  */
 export async function zatwierdzMiesiacKlienta(
   client: SupabaseClient,
   tenantId: string,
   miesiac: string,
   kwoty: readonly KwotaDoZatwierdzenia[],
+  dokumenty: DokumentyDoZapisu,
 ): Promise<{ ok: true; wersja: number } | Odmowa | KwotyZmienione> {
   try {
-    const { data, error } = await client.rpc('biuro_zatwierdz_miesiac', {
+    const { data, error } = await client.rpc('biuro_zatwierdz_miesiac_z_dokumentami', {
       p_tenant: tenantId,
       p_miesiac: `${miesiac}-01`,
       p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin, zrodlo }) => ({ rodzaj, kwota_gr, termin, ...(zrodlo && { zrodlo }) })),
+      p_dokumenty: dokumenty,
     });
     if (error?.message === 'amounts_changed') return { ok: false, powod: 'zmienione' };
     if (error) return odmowa('zatwierdzenie miesiąca', error);

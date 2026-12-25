@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -92,6 +94,71 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('najwyżej 5 otwartych pytań o przelew i auto w firmie (Z-135)', () => {
+  const przelewy = (ile: number) => Array.from({ length: ile }, (_, i): Pytanie => ({ ...PRZELEW, operacjaId: `op-${i + 1}` }) as Pytanie);
+
+  it('szóste nie powstaje; otwarte odświeża się dalej, a odpowiedź zwalnia miejsce', async () => {
+    expect((await zapytajKlienta(TENANT, [AUTO, ...przelewy(6)])).map((w) => w.status)).toEqual([...Array(5).fill('created'), 'limit', 'limit']);
+    expect(karty()).toHaveLength(5);
+    expect((await zapytajKlienta(TENANT, przelewy(6))).map((w) => w.status)).toEqual([...Array(4).fill('updated'), 'limit', 'limit']);
+
+    const [karta] = await listOpen(TENANT);
+    expect(await odpowiedz(karta!, { value: NIE_WIEM.id })).toEqual({ ok: true });
+    expect((await zapytajKlienta(TENANT, [przelewy(6)[5]!]))[0]!.status).toBe('created');
+  });
+
+  it('odpowiedź w trakcie zapisu dalej zajmuje miejsce, bo przerwany zapis otworzy pytanie ponownie', async () => {
+    await zapytajKlienta(TENANT, przelewy(5));
+    for (const status of ['approved', 'executing']) {
+      karty()[0]!.status = status;
+      expect((await zapytajKlienta(TENANT, [przelewy(6)[5]!]))[0]!.status).toBe('limit');
+    }
+  });
+
+  it('każdy, kto pyta o przelew albo auto, jest na tej liście, bo musi powiedzieć o wyniku `limit`', () => {
+    const pliki = ['app', 'lib', 'scripts', 'components'].flatMap((katalog) =>
+      readdirSync(katalog, { recursive: true, encoding: 'utf8' }).map((plik) => `${katalog}/${plik}`),
+    );
+    const wolajacy = pliki.filter((p) => /\.(ts|tsx|mjs)$/.test(p) && readFileSync(p, 'utf8').includes('zapytajKlienta('));
+    expect(wolajacy.sort()).toEqual([
+      'lib/flo/functions/pytanie-klienta.ts',
+      // Każdy wynik inny niż `created` i `updated` kończy skrypt błędem.
+      'scripts/demo/biuro-demo-pytania.ts',
+    ]);
+  });
+
+  it('pytania po terminie, innego rodzaju i innej firmy nie zajmują miejsca', async () => {
+    const obce = { status: 'open', payload: {}, expires_at: '2026-12-20T10:00:00.000Z', tenant_id: TENANT, kind: 'payment.unknown' };
+    for (let i = 0; i < 5; i++) {
+      karty().push(
+        { ...obce, id: `t-${i}`, topic_key: `t-${i}`, expires_at: NOW.toISOString() },
+        { ...obce, id: `r-${i}`, topic_key: `r-${i}`, kind: 'expense.rule' },
+        { ...obce, id: `f-${i}`, topic_key: `f-${i}`, tenant_id: 'ten-2' },
+      );
+    }
+    expect((await zapytajKlienta(TENANT, [PRZELEW]))[0]!.status).toBe('created');
+  });
+
+  it('błąd bazy w środku: wyjątek mówi, co już powstało, a ponowienie dokłada resztę bez drugiej karty', async () => {
+    const { client } = db;
+    m.client = { ...(client as object), from: (nazwa: 'flo_proposals') => {
+      if (nazwa === 'flo_proposals' && karty().length === 2) throw new Error('zerwane połączenie');
+      return client.from(nazwa);
+    } };
+    // Druga karta już jest w bazie, ale jej wyniku nie potwierdziliśmy.
+    await expect(zapytajKlienta(TENANT, przelewy(3))).rejects.toMatchObject({ name: 'PytaniaPrzerwane', message: 'zerwane połączenie', wyniki: [{ status: 'created' }] });
+    m.client = client;
+    expect((await zapytajKlienta(TENANT, przelewy(3))).map((w) => w.status)).toEqual(['updated', 'updated', 'created']);
+    expect(karty()).toHaveLength(3);
+  });
+
+  it('adres doklejony przez bank nie trafia do karty', async () => {
+    await zapytajKlienta(TENANT, [{ ...PRZELEW, odbiorca: 'JAN TESTOWY UL. POLNA 3 00-950 WARSZAWA' } as Pytanie]);
+    expect(karty()[0]!.payload).toMatchObject({ kontrahent: 'JAN TESTOWY' });
+    expect(JSON.stringify(karty())).not.toMatch(/POLNA|00-950|WARSZAWA/);
+  });
 });
 
 describe('pytanie od utworzenia do odpowiedzi', () => {

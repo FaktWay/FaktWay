@@ -127,8 +127,8 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
     id, numer: id.toUpperCase(), dataWystawienia, dataSprzedazy: dataWystawienia, rodzaj: 'faktura', najem: false, szablon: null, okresCykliczny: null, okresZPliku: null, ...z,
   });
   const cykliczna = (id: string, dzien: string, okres = dzien.slice(0, 7), szablon: string | null = 's1') => dok(id, dzien, { szablon, okresCykliczny: okres });
-  const licz = (dokumenty: DokumentOkresu[], z: { korekty?: KorektaOkresu[]; odpowiedzi?: Record<string, OdpowiedzOkres>; wzory?: Wzory; uslugi?: boolean } = {}) =>
-    okresyFaktur('t1', { rok: 2027, przeczytane: zakresFaktur(2027), uslugiZaOkres: z.uslugi ?? false }, dokumenty, z.korekty ?? [], new Map(Object.entries(z.odpowiedzi ?? {})), z.wzory ?? new Set());
+  const licz = (dokumenty: DokumentOkresu[], z: { korekty?: KorektaOkresu[]; odpowiedzi?: Record<string, OdpowiedzOkres>; wzory?: Wzory; uslugi?: boolean; doby?: 'tak' | 'nie' } = {}) =>
+    okresyFaktur('t1', { rok: 2027, przeczytane: zakresFaktur(2027), uslugiZaOkres: z.uslugi ?? false, noclegi: z.doby ? { doby: z.doby } : null }, dokumenty, z.korekty ?? [], new Map(Object.entries(z.odpowiedzi ?? {})), z.wzory ?? new Set());
   const cele = (w: Awaited<ReturnType<typeof licz>>) => w.pytania.map((p) => `${p.dotyczy}:${p.dotyczyId}`);
   const WZOR: Wzory = new Set(['wzor']);
 
@@ -136,7 +136,7 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
     const zPowodem = [
       dok('najem', '2027-05-10', { najem: true }), cykliczna('cykl', '2027-05-10'), dok('plik', '2027-05-10', { okresZPliku: { od: '2027-05-01', do: '2027-05-31' } }), dok('pozniej', '2027-05-10', { dataSprzedazy: '2027-06-01' }),
     ];
-    expect(cele(await licz([...zPowodem, dok('zwykla', '2027-05-10'), dok('paragon', '2027-05-10', { rodzaj: null, najem: true })]))).toEqual(['faktura:najem', 'szablon:s1', 'faktura:plik', 'faktura:pozniej']);
+    expect(cele(await licz([...zPowodem, dok('zwykla', '2027-05-10'), dok('paragon', '2027-05-10', { rodzaj: null, najem: true })], { doby: 'nie' }))).toEqual(['faktura:najem', 'szablon:s1', 'faktura:plik', 'faktura:pozniej', 'firma:t1']);
     m.pytanOBiuro = 0;
     expect(await licz([dok('zwykla', '2027-05-10'), dok('wczesniej', '2027-05-10', { dataSprzedazy: '2027-04-30' })])).toEqual({ okresy: new Map(), pytania: [] });
     expect(m.pytanOBiuro).toBe(0);
@@ -161,9 +161,9 @@ describe('okresyFaktur: czyje jest pytanie i co idzie za odpowiedzią', () => {
   });
 
   it('odpowiedź szablonu obowiązuje każdą jego fakturę, a miesiąc ma jedno pytanie, najpierw te bez odpowiedzi', async () => {
-    const w = await licz([cykliczna('a', '2027-05-10'), cykliczna('b', '2027-06-10'), dok('c', '2027-06-20', { najem: true })], { odpowiedzi: { 'szablon:s1': { okres: 'nastepny' } } });
+    const w = await licz([cykliczna('a', '2027-05-10'), cykliczna('b', '2027-06-10'), dok('c', '2027-06-20', { najem: true })], { odpowiedzi: { 'szablon:s1': { okres: 'nastepny' } }, doby: 'nie' });
     expect([w.okresy.get('a'), w.okresy.get('b')]).toEqual([{ stan: 'dzien', dzien: '2027-06-30' }, { stan: 'dzien', dzien: '2027-07-31' }]);
-    expect(pytaniaMiesiaca(w.pytania, '2027-06').map((p) => p.dotyczyId)).toEqual(['c', 's1']);
+    expect(pytaniaMiesiaca(w.pytania, '2027-06').map((p) => p.dotyczyId)).toEqual(['c', 's1', 't1']);
   });
 
   it('odpowiedź obowiązuje, gdy powód zniknął, a poza oknem jest jak jej brak', async () => {

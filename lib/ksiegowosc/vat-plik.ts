@@ -114,6 +114,7 @@ export async function plikJpkV7m(ctx: KontekstVat, w: z.infer<typeof plikVatSche
   const kodUrzedu = urzad.kod;
   if (!dane.nadwyzka || !dane.wynik) return { ok: false, error: brakNadwyzki(w.miesiac) };
   if (!dane.wynik.ok) return { ok: false, error: dane.wynik.brak };
+  if (dane.odmowaPliku) return { ok: false, error: dane.odmowaPliku };
 
   const nip = String((firma as { nip?: unknown } | null)?.nip ?? '').replace(/\D/g, '');
   if (!/^[1-9]((\d[1-9])|([1-9]\d))\d{7}$/.test(nip)) {

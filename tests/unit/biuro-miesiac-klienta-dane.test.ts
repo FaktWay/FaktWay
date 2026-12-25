@@ -7,7 +7,7 @@ import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, wyliczenie } from './helpers/miesiac-klienta';
+import { id, powiazanie, wyliczenie } from './helpers/miesiac-klienta';
 
 /**
  * Z-029: odczyt miesiąca jednej firmy na bazie w pamięci. Zapytania i RLS
@@ -49,7 +49,7 @@ const zgoda = (n: number, kartaNr: number, value: string, consumed_at: string | 
 });
 
 function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
-  const pamiec = memoryClient(tabele, { maxRows: 1000 });
+  const pamiec = memoryClient({ biuro_klienci: [powiazanie(id(3))], ...tabele }, { maxRows: 1000 });
   const uzyte: string[] = [];
   const padnij = () => {
     const q: Record<string, unknown> = new Proxy({}, { get: (_c, k) => (k === 'then' ? (tak: (w: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak) : () => q) });
@@ -67,9 +67,13 @@ function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRp
     from: (tabela: string) => {
       uzyte.push(tabela);
       if (tabela === o.padaTabela) return padnij();
-      const q = pamiec.from(tabela) as unknown as Record<string, unknown>;
-      q.returns = () => q;
-      return q;
+      const q = pamiec.from(tabela);
+      const { select } = q;
+      return Object.assign(q, {
+        returns: () => q,
+        // Kolumny tabeli firm: są w niej też dane dostępowe do KSeF.
+        select: (kolumny?: string) => { if (tabela === 'tenants') uzyte.push(`tenants:${kolumny}`); return select(kolumny); },
+      });
     },
   };
   m.client = client;
@@ -151,8 +155,8 @@ it.each([
   const wynik = await czytajMiesiacKlienta(T, '2026-11', TERAZ);
   if (!wynik.ok) throw new Error(wynik.powod);
   expect(wiersz(wynik.dane, 'dokumenty')).toMatchObject({ stan, zdanie });
-  // Danych dostępowych do KSeF strona nie czyta wcale.
-  expect(uzyte).not.toContain('tenants');
+  // Danych dostępowych do KSeF strona nie czyta wcale: z tabeli firm bierze tylko dzień startu działalności (Z-121).
+  expect(uzyte.filter((u) => u.startsWith('tenants:'))).toEqual(['tenants:business_started_on']);
 });
 
 describe('koszty i pytania', () => {
@@ -262,7 +266,9 @@ describe('sprzedaż, bank, wyliczenie', () => {
         faktura(68, { fa3_data: { lineAmountTotalsUnknown: 'true' }, net_total: 0 }),
       ],
     });
-    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 }, korektyBezPrzyczyny: [expect.objectContaining({ id: id(61) })], bezPrzyjeciaWRoku: [] } });
+    expect(d.sprzedaz).toEqual({ ok: true, dane: { miesiac: { liczba: 4, nettoGr: 5_005, bezKwoty: 2, nieprzyjete: 0 }, poprzedni: { liczba: 1, nettoGr: 10_010, bezKwoty: 0, nieprzyjete: 0 }, faktury: expect.any(Array), korektyBezPrzyczyny: [expect.objectContaining({ id: id(61) })], bezPrzyjeciaWRoku: [] } });
+    // Te same faktury, które są w sumie, każda ze swoją kwotą (Z-149).
+    expect(d.sprzedaz.ok && d.sprzedaz.dane.faktury.map((f) => [f.id, f.nettoGr])).toEqual([[id(60), 10_010], [id(61), -5_005], [id(67), null], [id(68), null]]);
   });
 
   it('korekta bez przyczyny: z tego miesiąca i środowiska, przyjęta, także z importu; numer z oryginału', async () => {
