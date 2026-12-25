@@ -12,11 +12,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { czyKorekta, type RodzajDokumentu } from '@/lib/biuro/korygowane-faktury';
 import { czyReprezentacja, kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { isAutoCategorized } from '@/lib/categorization/methods';
+import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
 import { DECYZJE, powodSrodkaTrwalego, SRODKI_TRWALE_WLACZONE, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
 import { grosze } from '@/lib/import/fa3-line-amounts';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { przeliczNaPln } from '@/lib/ksiegowosc/ewidencja';
 import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
@@ -98,25 +100,40 @@ async function pozycjeKsef(client: SupabaseClient, tenantId: string, ids: readon
 }
 
 /**
+ * Czy koszt to dalej cały dokument. Kwoty kosztu można poprawić, np. gdy z dwóch maszyn na fakturze firmowa jest jedna:
+ * udział pozycji w całej fakturze nic wtedy nie mówi. Przy walucie sumę dokumentu przeliczamy zapisanym kursem; złote
+ * wpisane przez klienta bez kursu nie mają z czym się zgadzać.
+ */
+function calyDokument(k: KosztDoProgu, { sumaGr, cena }: Pozycje): boolean {
+  const slad = (k.ocr_extracted_data ?? {}) as { currency?: unknown; fx?: { mid?: unknown } | null };
+  const mid = slad.fx?.mid;
+  const wWalucie = typeof slad.currency === 'string' && slad.currency.trim().toUpperCase() !== 'PLN';
+  const kosztGr = groszeZBazy(cena === 'netto' ? k.net_amount : k.gross_amount);
+  if (sumaGr === null || kosztGr === null || (wWalucie && typeof mid !== 'number')) return false;
+  return Math.abs(kosztGr - (wWalucie ? przeliczNaPln(sumaGr, mid as number) : sumaGr)) <= 1;
+}
+
+/**
  * Czy cena najdroższej rzeczy przekracza próg. Kwota to ta, która weszłaby do KPiR (`kpirCostAmount`): netto u czynnego
  * podatnika VAT, brutto u zwolnionego, a VAT nieodliczony (np. połowa przy samochodzie) dolicza się do ceny. Liczy się
- * jedna rzecz, nie suma faktury: udział pozycji w sumie razy kwota kosztu w złotych. Udział netto i brutto to ten sam
- * ułamek tylko przy jednej stawce VAT, więc przy różnych stawkach cena pozycji musi być ta sama co w KPiR. Cały dokument
- * liczy się, gdy pozycje nie składają się na jego sumę (do grosza na pozycję), jest wśród nich rabat albo pozycji nie ma:
- * koszt wpisany ręcznie, zaliczka i faktura z KSeF, której pliku program jeszcze nie odczytał (potem liczą się pozycje).
- * Kilku tańszych pozycji, które razem są jedną rzeczą (części jednego serwera), program nie rozpozna: dwie rzeczy po
- * 7 500 zł w osobnych pozycjach według Z-106 nie czekają.
+ * jedna rzecz, nie suma faktury: udział pozycji w sumie razy kwota kosztu w złotych, do grosza. Udział netto i brutto to
+ * ten sam ułamek tylko przy jednej stawce VAT, więc przy różnych stawkach cena pozycji musi być ta sama co w KPiR. Cały
+ * dokument liczy się, gdy kwotę kosztu zmieniono, pozycje nie składają się na sumę (do grosza na pozycję), jest wśród
+ * nich rabat albo pozycji nie ma: koszt wpisany ręcznie, zaliczka i faktura z KSeF bez zapisanych kwot pozycji.
+ * Pozycja „5 laptopów” to jedna kwota, więc też liczy się cała. Kilku tańszych pozycji, które razem są jedną rzeczą
+ * (części jednego serwera), program nie rozpozna: dwie rzeczy po 7 500 zł w osobnych pozycjach według Z-106 nie czekają.
  */
 function ponadProg(k: KosztDoProgu, pozycje: Pozycje | null): boolean {
   const caloscGr = groszeZBazy(kpirCostAmount(k));
   if (caloscGr === null) return true;
   if (caloscGr <= PROG_GR) return false;
-  if (!pozycje || (!pozycje.jednaStawka && caloscGr !== groszeZBazy(pozycje.cena === 'netto' ? k.net_amount : k.gross_amount))) return true;
+  if (!pozycje || !calyDokument(k, pozycje) || (!pozycje.jednaStawka && caloscGr !== groszeZBazy(pozycje.cena === 'netto' ? k.net_amount : k.gross_amount))) return true;
   const { kwotyGr, sumaGr } = pozycje;
   const razem = kwotyGr.reduce<number>((s, gr) => s + (gr ?? 0), 0);
   if (kwotyGr.length === 0 || sumaGr === null || kwotyGr.some((gr) => gr === null || gr <= 0) || Math.abs(razem - sumaGr) > kwotyGr.length) return true;
-  // BigInt, bo iloczyn dwóch kwot w groszach przekracza 2^53 już przy fakturze na ok. 1 mln zł.
-  return kwotyGr.some((gr) => BigInt(caloscGr) * BigInt(gr!) > BigInt(PROG_GR) * BigInt(razem));
+  // BigInt, bo iloczyn dwóch kwot w groszach przekracza 2^53 już przy fakturze na ok. 1 mln zł. Zaokrąglenie do grosza, połówka w górę.
+  const mianownik = BigInt(razem) * BigInt(2);
+  return kwotyGr.some((gr) => (BigInt(caloscGr) * BigInt(gr!) * BigInt(2) + BigInt(razem)) / mianownik > BigInt(PROG_GR));
 }
 
 /**
@@ -319,8 +336,9 @@ export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string
 
 /**
  * Zmiana kategorii czekającego kosztu na taką, która go zwalnia (np. „Usługi obce”), to ta sama decyzja co „zwykły koszt”,
- * więc zapisze ją tylko osoba, która decyduje. Oddaje zdanie odmowy albo `null`. Koszt wyłączony z KPiR sprawdzamy tak,
- * jakby w niej był: inaczej wystarczyłoby go wyłączyć, zmienić kategorię i włączyć. Nieudany odczyt też odmawia.
+ * więc zapisze ją tylko osoba, która decyduje. Oddaje zdanie odmowy albo `null`. `koszt`: kwoty i data po zapisie, a
+ * kategoria sprzed niego. Koszt wyłączony z KPiR sprawdzamy tak, jakby w niej był: inaczej wystarczyłoby go wyłączyć,
+ * zmienić kategorię i włączyć. Fałszywej kwoty wpisanej po to, żeby ominąć próg, program nie rozpozna.
  */
 export async function zmianaKategoriiOmijaDecyzje(
   client: unknown,
@@ -330,7 +348,10 @@ export async function zmianaKategoriiOmijaDecyzje(
 ): Promise<string | null> {
   if (czyRzecz({ ...koszt, ...nowa, categorization_method: 'manual' })) return null;
   const d = await czytajDecyzjePrzyKoszcie(client, tenantId, { ...koszt, is_deductible: true });
-  if (d === 'blad') return 'Nie udało się sprawdzić, czy ten koszt czeka na decyzję o środku trwałym. Spróbuj ponownie za chwilę.';
+  // Bez odczytu nie wiadomo, kto decyduje. Koszt do progu mógłby czekać tylko jako korekta, więc awaria go nie blokuje.
+  if (d === 'blad') return (groszeZBazy(koszt.gross_amount) ?? Infinity) > PROG_GR ? 'Nie udało się sprawdzić, czy ten koszt czeka na decyzję o środku trwałym. Spróbuj ponownie za chwilę.' : null;
   if (d?.stan !== 'czeka' || d.moze) return null;
-  return `Ten koszt powyżej 10 000 zł czeka na decyzję, czy to środek trwały. Do tego czasu jego kategorię zmienia ${d.maBiuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}.`;
+  // Samochód z innego kraju UE ma swoją sprawę (Z-093), a jego ceny nie ma w KPiR przy żadnej kategorii.
+  if ((await stanyPojazdow(client, tenantId)).has(koszt.id)) return null;
+  return `Ten koszt ${d.korekta ? 'to korekta zakupu powyżej 10 000 zł i' : 'powyżej 10 000 zł'} czeka na decyzję, czy to środek trwały. Do tego czasu jego kategorię zmienia ${d.maBiuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}.`;
 }

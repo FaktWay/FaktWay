@@ -151,7 +151,10 @@ describe('próg 10 000 zł', () => {
     ['rabat jako ujemna pozycja', zPozycjami(15_000, [22_140, -3_690]), true],
     ['różne stawki VAT: ceny netto pozycji nie znamy', zPozycjami(15_000, [9_225, 9_225], { vat_rate: 'mixed' }), true],
     ['stawka nieodczytana: tak samo', zPozycjami(15_000, [9_225, 9_225], { vat_rate: null }), true],
-    ['faktura w euro: udział pozycji w kwocie złotowej', zPozycjami(15_000, [2_170, 2_170], { gross_amount: 4_340 }), false],
+    ['faktura w euro: udział pozycji w kwocie złotowej', zPozycjami(15_000, [2_250, 2_250], { gross_amount: 4_500, currency: 'EUR', fx: { mid: 4.1 } }), false],
+    ['faktura w euro bez kursu: złote wpisał klient', zPozycjami(15_000, [2_250, 2_250], { gross_amount: 4_500, currency: 'EUR', pln_confirmation: {} }), true],
+    ['koszt poprawiony na połowę faktury: jedna maszyna za 12 000 zł', zPozycjami(12_000, [14_760, 14_760], { gross_amount: 29_520 }), true],
+    ['10 000,00 zł netto i drobna pozycja w cenach brutto', zPozycjami(10_001.63, [12_300, 2], { gross_amount: 12_302 }), false],
   ])('cena jednej rzeczy: %s', async (_opis, k, wynik) => {
     expect(await czeka(k)).toBe(wynik);
   });
@@ -173,6 +176,11 @@ describe('próg 10 000 zł', () => {
     ['faktura zapisana bez kwot pozycji', [{ vatRate: '23' }, { vatRate: '23' }], true],
   ])('faktura ze Skrzynki KSeF: %s', async (_opis, lines, wynik) => {
     expect(await czeka(zPliku(lines))).toBe(wynik);
+  });
+
+  it('koszt z KSeF poprawiony na jedną z dwóch maszyn po 12 000 zł dalej czeka', async () => {
+    fakturaKsef('f1', 'Vat', 'test', { net_total: 24_000, gross_total: 29_520, fa3_data: { invoiceType: 'Vat', inboxContent: { lines: [{ vatRate: '23', net: '12000.00' }, { vatRate: '23', net: '12000.00' }] } } });
+    expect(await czeka(zakup(12_000, { source: 'ksef_inbox', ksef_invoice_id: 'f1' }))).toBe(true);
   });
 
   it('zwolniony z VAT: pozycje w cenach netto i jedna stawka, 6 000 zł netto to 7 380 zł brutto', async () => {

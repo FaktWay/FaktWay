@@ -318,7 +318,7 @@ export async function reviewExpense(
 ): Promise<ExpenseReviewResult> {
   const { data: existing, error: readError } = await supabase
     .from('expenses')
-    .select('seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, gross_amount, vat_deductible_amount, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
+    .select('seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
     .eq('id', expenseId)
     .eq('tenant_id', tenantId)
     .maybeSingle();
@@ -429,15 +429,6 @@ export async function reviewExpense(
     updates.category_label !== existing.category_label;
   const categoryChanged = kpirChanged || labelChanged;
 
-  // Z-106: kategoria nie może zastąpić decyzji biura o zakupie powyżej 10 000 zł.
-  if (categoryChanged) {
-    const odmowa = await zmianaKategoriiOmijaDecyzje(supabase, tenantId, { id: expenseId, ...existing }, {
-      kpir_column: updates.kpir_column ?? existing.kpir_column,
-      category_label: updates.category_label ?? existing.category_label,
-    });
-    if (odmowa) return refuse('refused', odmowa);
-  }
-
   const patch = buildExpenseUpdatePatch(updates, categoryChanged);
   if (excludedWithoutCurrencyReview || missingKsefFxRate) patch.is_reviewed = false;
 
@@ -506,6 +497,20 @@ export async function reviewExpense(
         { vat: vatBefore, deductible: Number(existing.vat_deductible_amount ?? 0) },
         updates.vat_amount,
       );
+  }
+
+  // Z-106: kategoria nie może zastąpić decyzji o zakupie powyżej 10 000 zł. Kwoty liczą się te po zapisie, a kwot, które
+  // dalej są w walucie obcej, z progiem nie porównujemy: taki koszt nie wchodzi do KPiR.
+  const amountsInPln = !missingKsefFxRate && !excludedWithoutCurrencyReview && (awaitingPlnCurrency === null || plnConfirmed);
+  if (categoryChanged && amountsInPln) {
+    const { kpir_column, category_label, categorization_method } = existing;
+    const odmowa = await zmianaKategoriiOmijaDecyzje(
+      supabase,
+      tenantId,
+      { ...existing, ...patch, id: expenseId, kpir_column, category_label, categorization_method },
+      { kpir_column: updates.kpir_column ?? kpir_column, category_label: updates.category_label ?? category_label },
+    );
+    if (odmowa) return refuse('refused', odmowa);
   }
 
   if (isKsefExpense) {

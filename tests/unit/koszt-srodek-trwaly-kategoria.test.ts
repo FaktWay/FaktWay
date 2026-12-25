@@ -24,7 +24,28 @@ import { reviewExpense, type ExpenseReviewContext } from '@/lib/expenses/review'
 const FIRMA = 'firma-a';
 const [KLIENT, BIURO, WLASCICIEL, PRACOWNIK] = [{ ma_biuro: true, moze: false }, { ma_biuro: true, moze: true }, { ma_biuro: false, moze: true }, { ma_biuro: false, moze: false }];
 let tabele: MemoryTables;
-const sesja = () => ({ ...memoryClient(tabele), rpc: async () => ({ data: m.prawo ? [m.prawo] : null, error: m.prawo ? null : { message: 'awaria' } }) }) as unknown as ExpenseReviewContext['supabase'];
+/** Baza w pamięci oddaje cały wiersz, a prawdziwa tylko kolumny z `select`, więc wiersz kosztu przycinamy do nich. */
+const klient = () => {
+  const baza = memoryClient(tabele) as unknown as { from(t: string): { select(k?: string): { maybeSingle(): PromiseLike<{ data: Row | null }> } } };
+  return {
+    from: (t: string) => {
+      const q = baza.from(t);
+      const select = q.select.bind(q);
+      q.select = (k = '*') => {
+        const w = select(k);
+        if (t !== 'expenses' || !k.includes('categorization_confidence')) return w;
+        const jeden = w.maybeSingle.bind(w);
+        w.maybeSingle = async () => {
+          const { data, ...reszta } = await jeden();
+          return { ...reszta, data: data && Object.fromEntries(k.split(',').map((n) => [n.trim(), data[n.trim()]])) };
+        };
+        return w;
+      };
+      return q;
+    },
+  };
+};
+const sesja = () => ({ ...klient(), rpc: async () => ({ data: m.prawo ? [m.prawo] : null, error: m.prawo ? null : { message: 'awaria' } }) }) as unknown as ExpenseReviewContext['supabase'];
 const opisz = (zmiany: Row) => reviewExpense({ supabase: sesja(), userId: 'u1', tenantId: FIRMA }, 'k1', zmiany);
 const USLUGI = { category_label: 'Usługi obce', kpir_column: 'col_13' };
 
@@ -76,10 +97,37 @@ it.each<[string, Row, Row]>([
   expect(await opisz(zmiany)).toEqual({ success: true });
 });
 
+/** Paragon: VAT z niego nie odlicza się, więc do KPiR idzie 12 300 zł, a nie 10 000 zł. */
+const PARAGON = { source: 'ocr_photo', ksef_invoice_id: null, document_type: 'receipt', net_amount: 10_000, vat_amount: 2_300, gross_amount: 12_300, vat_deductible_amount: 2_300 };
+const kwota = (netto: number) => ({ net_amount: netto, vat_amount: 0, gross_amount: netto });
+const W_WALUCIE = { ...PARAGON, document_type: 'invoice', is_deductible: false, ocr_extracted_data: { currency: 'AED' } };
+
+it.each<[string, Row, Row, boolean]>([
+  ['paragon, od którego VAT się nie odlicza', PARAGON, USLUGI, false],
+  ['kwota poprawiona w tym samym zapisie na niższą', {}, { ...USLUGI, ...kwota(1_476) }, true],
+  ['kwota poprawiona w tym samym zapisie na wyższą', { ...PARAGON, ...kwota(1_476) }, { ...USLUGI, ...kwota(14_760) }, false],
+  ['30 000 w walucie bez kursu, a w złotych 1 100', { ...W_WALUCIE, ...kwota(30_000) }, { ...USLUGI, ...kwota(1_100), confirmPlnAmounts: true, is_deductible: true }, true],
+  ['3 000 w walucie bez kursu, a w złotych 13 000', { ...W_WALUCIE, ...kwota(3_000) }, { ...USLUGI, ...kwota(13_000), confirmPlnAmounts: true, is_deductible: true }, false],
+  ['30 000 w walucie, dalej bez złotych i poza KPiR', { ...W_WALUCIE, ...kwota(30_000) }, { ...USLUGI, is_deductible: false }, true],
+])('liczy się kwota po zapisie: %s', async (_opis, pola, zmiany, zapisane) => {
+  Object.assign(tabele.expenses![0]!, pola);
+  expect((await opisz(zmiany)).success).toBe(zapisane);
+});
+
+it('samochód z innego kraju UE ma swoją sprawę, więc o środku trwałym nie mówimy', async () => {
+  tabele.pojazdy_z_ue = [{ id: 's1', tenant_id: FIRMA, expense_id: 'k1', stan: 'czeka', srodek_trwaly: null }];
+  expect(await opisz(USLUGI)).toEqual({ success: true });
+});
+
 it('po decyzji biura klient zmienia kategorię, a nieudany odczyt prawa odmawia', async () => {
   tabele.pojazdy_z_ue = [{ id: 's1', tenant_id: FIRMA, expense_id: 'k1', stan: 'zwykly', srodek_trwaly: 'zwykly_koszt', srodek_trwaly_brutto: 14_760 }];
   expect(await opisz(USLUGI)).toEqual({ success: true });
   tabele.pojazdy_z_ue = [];
   m.prawo = null;
   expect(await opisz(USLUGI)).toMatchObject({ success: false, reason: 'refused', error: expect.stringContaining('Spróbuj ponownie') });
+  // Awaria odczytu nie blokuje opisania kosztu do progu.
+  tabele.invoices!.push({ id: 'f2', tenant_id: FIRMA, currency: 'PLN', ksef_status: 'accepted', ksef_environment: null, direction: 'incoming' });
+  tabele.expenses!.push({ ...tabele.expenses![0]!, id: 'k2', ksef_invoice_id: 'f2', issue_date: '2027-01-05' });
+  Object.assign(tabele.expenses![0]!, { net_amount: 100, vat_amount: 23, gross_amount: 123, vat_deductible_amount: 23 });
+  expect(await opisz(USLUGI)).toEqual({ success: true });
 });
