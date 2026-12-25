@@ -455,6 +455,7 @@ describe('Z-142: faktura do paragonu (RP-FP-02, art. 109 ust. 3d ustawy o VAT)',
 
   it.each<[string, Row]>([
     ['korekta z importu', { origin: 'ksef_import', invoice_type: 'KOR', net_total: -1000, vat_total: -230, fa3_data: { annotations: {}, ksefMarkers: { fp: true } } }],
+    ['korekta z oznaczeniem `receipt` z FaktWay', { invoice_kind: 'correction', net_total: -1000, vat_total: -230, fa3_data: { receipt: { number: '7' } } }],
     ['zaliczka', { invoice_kind: 'advance', ...FP }],
   ])('%s do paragonu obok faktury do paragonu: luty bez kwoty jak na stronie VAT, a nie sama różnica', async (_nazwa, pola) => {
     faktura('FV/1/02', WYSTAWIONA, '2027-01-30', FP);

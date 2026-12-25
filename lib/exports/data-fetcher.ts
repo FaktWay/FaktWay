@@ -396,7 +396,8 @@ export function wierszWOkresieVat(row: WierszOkresuVat, periodStart: string, per
 /**
  * Dokument do paragonu na Pulpicie (Z-142): `bez_podatku` albo `bez_kwoty`, gdy miesiąc nie ma kwoty; `null`: bez oznaczenia FP.
  * Brak kwoty dają też niejasne dni sprzedaży z importu oraz korekta, zaliczka i rozliczenie z oznaczeniem FP: strona VAT odmawia ich
- * w `amountsOf`, a sama korekta bez kwoty faktury do paragonu dałaby na Pulpicie VAT ujemny.
+ * w `amountsOf`, a sama korekta bez kwoty faktury do paragonu dałaby na Pulpicie VAT ujemny. FaktWay sam takiej korekty nie wystawia:
+ * odmawia jej przed zapisem (`receiptCorrectionRefusal` w `lib/invoices/issue-correction.ts`), więc przychodzi tylko z importu.
  */
 export function fakturaDoParagonuWiersza(row: WierszOkresuVat): 'bez_podatku' | 'bez_kwoty' | null {
   const wejscie = okresVatWejscieZWiersza(row);
