@@ -164,6 +164,7 @@
         "supabase/migrations/00262_zakupy_z_zagranicy.sql",
         "lib/biuro/ocena-jpk.ts",
         "lib/biuro/kontrola-jpk-plik.ts",
+        "lib/biuro/kontrola-jpk-zapis.ts",
         "app/api/uploads/jpk-v7m/route.ts"
       ]
     },
@@ -177,6 +178,7 @@
         "lib/biuro/kwoty-miesiaca.ts",
         "lib/biuro/{miesiac-klienta-dane,lista-kontrolna,wyjatki}.ts",
         "lib/biuro/zatwierdzenie.ts",
+        "lib/biuro/{stan-klienta,stany-klientow,partiami}.ts",
         "lib/biuro/kwota-biura.ts",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/pole-kwoty-biura.tsx",
         "lib/biuro/wysylka.ts",
@@ -844,7 +846,8 @@
         "app/actions/flo.ts",
         "app/(dashboard)/flo/**",
         "app/(dashboard)/settings/flo/**",
-        "supabase/migrations/00247_*.sql"
+        "supabase/migrations/00247_*.sql",
+        "supabase/migrations/00280_*.sql"
       ]
     },
     {
@@ -852,8 +855,6 @@
       "poziom": "R2",
       "opis": "Agent FLO, funkcje aktywne: ponaglenia i przegląd kosztów (proponuje, klient decyduje).",
       "sciezki": [
-        "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
-        "lib/api/mobile/pytania-odpowiedz.ts",
         "lib/flo/functions/{expense-review,expense-inbox}.ts",
         "lib/flo/copy.ts"
       ]
@@ -1223,9 +1224,12 @@
         "app/actions/pojazd-z-ue.ts",
         "supabase/migrations/00261_biuro_pojazdy_z_ue.sql",
         "supabase/migrations/00271_biuro_kwota_z_programu.sql",
+        "supabase/migrations/00274_biuro_kontrole_jpk.sql",
         "supabase/migrations/00277_biuro_drugi_krok.sql",
+        "supabase/migrations/00281_widoki_zbiorcze_uprawnienia.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
         "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
+        "lib/api/mobile/pytania-odpowiedz.ts",
         "app/api/mobile/v1/biuro/**",
         "app/api/biuro/dane-demo/logo/route.ts",
         "lib/biuro/kwoty-zapis.ts",

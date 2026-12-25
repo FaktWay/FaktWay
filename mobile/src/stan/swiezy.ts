@@ -6,10 +6,8 @@ import { AppState } from 'react-native';
 const SWIEZE_MS = 2 * 60 * 1000;
 
 /**
- * Ekran, który zostaje otwarty (Pulpit jest pierwszą zakładką i nie zamyka się), pokazywałby po
- * wystawieniu faktury, zapłacie albo nocy w tle stare dane, bo same odczyty pytają tylko przy otwarciu.
- * Pytamy od nowa po powrocie na zakładkę, do aplikacji i do sieci. `swiezeMs`: 0 pyta przy
- * każdym powrocie do aplikacji.
+ * Ekran, który zostaje otwarty (Pulpit), pokazywałby po zapłacie albo nocy w tle stare dane, bo odczyty pytają
+ * tylko przy otwarciu. Pytamy od nowa po powrocie na zakładkę, do aplikacji (`swiezeMs`: 0 zawsze) i do sieci.
  */
 export function useSwiezyPoPowrocie(odswiez: () => void, bezSieci: boolean, swiezeMs = SWIEZE_MS) {
   const naWierzchu = useIsFocused();

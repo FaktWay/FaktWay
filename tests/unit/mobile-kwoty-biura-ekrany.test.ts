@@ -8,6 +8,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { kluczOdczytu, numerOdpowiedzi, pobierzOdczyt, wpisOdczytu, zmienOdczyt } from '../../mobile/src/lib/odczyty';
+
 const plik = (sciezka: string) => readFileSync(join(__dirname, '../../mobile/src', sciezka), 'utf8');
 const INDEX = plik('app/(zakladki)/ksiegowosc/index.tsx');
 const PRZELEW_EKRAN = plik('app/(zakladki)/ksiegowosc/przelew.tsx');
@@ -97,5 +99,22 @@ describe('odświeżanie', () => {
 
   it('arkusz z linku przy zimnym starcie zapamiętuje firmę, gdy ją pozna', () => {
     expect(KOMPONENT).toContain('if (firmaEkranu === null && konto.firma) setFirmaEkranu(konto.firma.id);');
+  });
+});
+
+describe('świeża odpowiedź (`swiezy` w useOdczyt)', () => {
+  it('liczy się odpowiedź i odmowa serwera po otwarciu ekranu, a nie zapis w telefonie ani żądanie, które nie wyszło', async () => {
+    const co = { konto: 'k', firma: 'f', sciezka: 'biuro/kwoty' };
+    const numer = () => wpisOdczytu(kluczOdczytu(co.konto, co.firma, co.sciezka)).odebrano ?? 0;
+    await pobierzOdczyt(co, async () => ({ ok: true, dane: { biuro: null } }));
+    const otwarto = numerOdpowiedzi();
+    expect(numer()).toBe(otwarto);
+
+    await pobierzOdczyt(co, async () => ({ ok: false, blad: { rodzaj: 'odmowa', status: 0, komunikat: 'Inna firma.' } }));
+    zmienOdczyt(co.konto, co.firma, co.sciezka, (d) => d);
+    expect(numer()).toBe(otwarto);
+
+    await pobierzOdczyt(co, async () => ({ ok: false, blad: { rodzaj: 'odmowa', status: 403, komunikat: 'Brak prawa.' } }));
+    expect(numer()).toBeGreaterThan(otwarto);
   });
 });

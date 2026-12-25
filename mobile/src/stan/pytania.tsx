@@ -1,16 +1,15 @@
 /**
- * Pytania od biura (Z-030): lista z `GET /biuro/pytania` (magazyn `stan/odczyt.tsx`, wspólny dla
- * Pulpitu i ekranu pytań) i odpowiedź przez `POST /biuro/pytania/{id}/odpowiedz`. Na danych
- * przykładowych lista i odpowiedzi żyją w pamięci.
+ * Pytania od biura (Z-030): lista z `GET /biuro/pytania` i odpowiedź przez
+ * `POST /biuro/pytania/{id}/odpowiedz`. Na danych przykładowych lista i odpowiedzi żyją w pamięci.
  */
 import { useSyncExternalStore } from 'react';
 
 import { PYTANIA_PRZYKLADOWE } from '@/dane-przykladowe/pulpit';
 import type { PytaniaOdpowiedz } from '@/lib/api/kontrakt-pytania';
-import { bezPytania, SCIEZKA_PYTAN, type Wysylka } from '@/lib/pytania';
+import { bezPytania, listaFirmy, SCIEZKA_PYTAN, type Wysylka } from '@/lib/pytania';
 import { czyscPrzyKoncuSesji } from '@/stan/czyszczenie';
 import { useKontoFirmy } from '@/stan/dane';
-import { oznaczNieaktualne, useOdczyt, zmienOdczyt, type StanOdczytu } from '@/stan/odczyt';
+import { useOdczyt, type StanOdczytu } from '@/stan/odczyt';
 
 export type Pytania = StanOdczytu<PytaniaOdpowiedz> & Wysylka & {
   /** Firma, o którą są te pytania; `null` na danych przykładowych i zanim wczyta się konto. */
@@ -49,18 +48,10 @@ export function usePytania(): Pytania {
       odNowa: () => undefined,
     };
   }
-  const uzytkownik = konto.konto?.konto.id;
-  const firma = konto.firma?.id;
   return {
     ...odczyt,
+    ...listaFirmy(konto.konto?.konto.id, konto.firma?.id),
     firma: konto.firma?.id ?? null,
     zapytaj: konto.zapytaj,
-    // Firma z chwili dotknięcia: odpowiedź, która wróci po zmianie firmy, nie rusza listy nowej.
-    usun: (id) => {
-      if (uzytkownik && firma) zmienOdczyt<PytaniaOdpowiedz>(uzytkownik, firma, SCIEZKA_PYTAN, (d) => bezPytania(d, id));
-    },
-    odNowa: () => {
-      if (uzytkownik && firma) oznaczNieaktualne(uzytkownik, firma, (sciezka) => sciezka === SCIEZKA_PYTAN);
-    },
   };
 }

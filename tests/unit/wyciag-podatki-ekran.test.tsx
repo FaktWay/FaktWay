@@ -89,7 +89,7 @@ const przelewy: PrzelewCzekajacy[] = [
   { id: OP_US, rodzaj: 'us', account: RACHUNEK, bookingDate: '2026-10-16', amountGrosze: -120000, title: 'RYCZALT ZA WRZESIEN', counterpartyName: null, counterpartyAccount: null },
 ];
 
-function tax(): PrzelewyPodatkoweEkranu {
+function tax(maBiuro: boolean | null = false): PrzelewyPodatkoweEkranu {
   const poId = new Map(rozliczenia.map((r) => [r.id, r]));
   const done = { id: OP_DONE, rodzaj: 'us' as const, bookingDate: '2026-09-18', amountGrosze: -110000, state: 'confirmed' as const, decidedAt: '2026-09-19T08:00:00Z', settlementIds: [RY_08], markedIds: [RY_08], title: null };
   return {
@@ -101,6 +101,7 @@ function tax(): PrzelewyPodatkoweEkranu {
     pendingTotal: 2,
     decided: [{ ...done, ...opisRozstrzygniecia(done, poId) }],
     bladRozliczen: false,
+    maBiuro,
   };
 }
 
@@ -157,6 +158,23 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
     expect(dialog.textContent).not.toContain('sierpień 2026');
     await klik(buttons('Wybierz', dialog).find((b) => b.closest('li')?.textContent?.includes('Ryczałt za wrzesień 2026')));
     expect(actions.confirmTax).toHaveBeenCalledWith({ operationId: OP_US, settlementIds: [RY], matchKind: 'manual' }, 'firma-karty');
+  });
+
+  const W_TEN_MIESIAC = 'Zapłatę rozliczenia oznacza się wtedy w „Ten miesiąc” przyciskiem „Zapłacone”.';
+  const NIE_WIADOMO = 'Nie udało się sprawdzić, gdzie oznacza się tę zapłatę. Sprawdzimy to jeszcze raz po odświeżeniu strony.';
+  it.each([
+    ['ZUS, firma bez biura', 0, false, W_TEN_MIESIAC],
+    ['urząd, firma bez biura', 1, false, W_TEN_MIESIAC],
+    ['ZUS, firma z biurem', 0, true, 'Zapłatę składek oznacza się w aplikacji FaktWay na telefonie, w zakładce „Księgowość”.'],
+    ['urząd, firma z biurem', 1, true, 'Zapłaty podatku nie oznacza się w FaktWay.'],
+    ['ZUS, nie udało się sprawdzić biura', 0, null, NIE_WIADOMO],
+    ['urząd, nie udało się sprawdzić biura', 1, null, NIE_WIADOMO],
+  ])('„Pomiń”, %s: gdzie potem oznaczyć zapłatę (Z-114)', async (_opis, ktory, maBiuro, zdanie) => {
+    await renderuj(<BankView data={empty} invoices={[]} proposals={{}} canWrite tax={tax(maBiuro)} canWriteTax />);
+    await klik(buttons('Pomiń')[ktory]);
+    const pytanie = container.querySelector('[role="alertdialog"]')!.textContent!;
+    expect(pytanie).toContain(`a przelewu nie da się potem potwierdzić. ${zdanie}`);
+    expect(pytanie.includes('Ten miesiąc')).toBe(maBiuro === false);
   });
 
   it('„Cofnij” przy potwierdzonej zapłacie pyta o zgodę i woła cofnięcie', async () => {

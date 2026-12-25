@@ -24,6 +24,11 @@ vi.mock('@/lib/supabase/admin', () => ({
       return { data: args.p_expense_id, error: null };
     },
     from: (tabela: string) => ({
+      // Z-114: zapis po nazwie szuka najpierw reguł tego sprzedawcy; ta firma nie ma żadnej.
+      select: () => {
+        const q = { eq: () => q, gt: () => q, order: () => q, limit: async () => ({ data: [], error: null }) };
+        return q;
+      },
       upsert: async (wiersz: Record<string, unknown>) => {
         if (tabela !== 'categorization_rules') throw new Error(`nieoczekiwany zapis: ${tabela}`);
         db.reguly.push(wiersz);

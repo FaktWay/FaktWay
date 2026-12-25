@@ -6,9 +6,10 @@
  */
 import type { KwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
 import { drogaVat, miesiacDoDopytania, sciezkaKwot, widokKwot, zeZmienionaZaplata, type WidokKwot } from '@/lib/kwoty-biura';
+import { oznaczNieaktualne, zmienOdczyt } from '@/lib/odczyty';
 import { useStanFaktur } from '@/stan/faktury';
 import { useTenMiesiac } from '@/stan/ksiegowosc';
-import { oznaczNieaktualne, useOdczyt, zmienOdczyt } from '@/stan/odczyt';
+import { useOdczyt } from '@/stan/odczyt';
 
 /** `miesiac`: RRRR-MM z menu albo z linku; bez niego ostatni miesiąc z wysłanymi kwotami. */
 export function useKwotyBiura(miesiac?: string): { widok: WidokKwot; odswiez: () => Promise<void> } {

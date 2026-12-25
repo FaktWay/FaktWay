@@ -1,29 +1,30 @@
-/**
- * Pytania od biura w aplikacji (Z-030): wiersz na Pulpicie, kolejność i licznik, przyciski,
- * wysłanie odpowiedzi. Ekran jest w osobnym workspace, więc to, czego używa z React
- * Native, sprawdza odczyt źródła; decyzje i wysyłka idą przez prawdziwe funkcje.
- */
+/** Pytania od biura w aplikacji (Z-030). Decyzje, wysyłka i magazyn to prawdziwe funkcje; części z React Native (osobny workspace) sprawdza odczyt źródła. */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PYTANIA_PRZYKLADOWE } from '../../mobile/src/dane-przykladowe/pulpit';
 import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz, type PytaniaOdpowiedz, type PytanieOdBiura } from '../../mobile/src/lib/api/kontrakt-pytania';
 import { utworzKlienta, type Wynik } from '../../mobile/src/lib/api/rdzen';
+import { kluczOdczytu, pobierzOdczyt, wpisOdczytu, wpiszOdczyt } from '../../mobile/src/lib/odczyty';
 import {
   bezPytania,
   licznik,
+  listaFirmy,
   nastepne,
   poOdpowiedzi,
   POCZATEK,
+  ponowienie,
   przyciskiPytania,
+  SCIEZKA_PYTAN,
   utworzWysylanie,
   wierszeSprzedawcow,
   wierszPytan,
   zdanieKlopotu,
   zgraj,
 } from '../../mobile/src/lib/pytania';
+import { wyczyscMagazyny } from '../../mobile/src/stan/czyszczenie';
 
 const plik = (sciezka: string) => readFileSync(join(__dirname, '../../mobile/src', sciezka), 'utf8');
 
@@ -226,8 +227,8 @@ describe('wysłanie odpowiedzi', () => {
   });
 
   it('drugie dotknięcie w trakcie pierwszego nie startuje, także z inną odpowiedzią; po wyniku znów można', async () => {
-    let odpowiedz: (w: typeof zapisana) => void = () => undefined;
-    const zapytaj = vi.fn(() => new Promise<typeof zapisana>((gotowe) => (odpowiedz = gotowe)));
+    let odpowiedz: (w: Wynik<OdpowiedzNaPytanieOdpowiedz>) => void = () => undefined;
+    const zapytaj = vi.fn(() => new Promise<Wynik<OdpowiedzNaPytanieOdpowiedz>>((gotowe) => (odpowiedz = gotowe)));
     const z = zestaw(zapytaj);
     const pierwsze = z.wyslij();
     expect(await z.wyslij()).toBeNull();
@@ -311,31 +312,136 @@ describe('wysłanie odpowiedzi', () => {
 
 describe('zdanie o nieudanej wysyłce', () => {
   it('po zerwanym połączeniu nie twierdzi, że odpowiedź się nie zapisała', () => {
-    const k = { pytanieId: 'p1', rodzaj: 'nieudana', zdanie: 'Sprawdź internet.', odpowiedz: 'prywatne' } as const;
-    expect(zdanieKlopotu(k, 'p1')).toEqual({ tytul: 'Nie wiemy, czy odpowiedź się zapisała', opis: 'Sprawdź internet.' });
-    expect(zdanieKlopotu({ ...k, odpowiedz: undefined }, 'p1').tytul).toBe('Odpowiedź nie została przyjęta');
+    const k = { p: P1, rodzaj: 'nieudana', zdanie: 'Sprawdź internet.', odpowiedz: 'prywatne' } as const;
+    expect(zdanieKlopotu(k, P1)).toEqual({ tytul: 'Nie wiemy, czy odpowiedź się zapisała', opis: 'Sprawdź internet.' });
+    expect(zdanieKlopotu({ ...k, odpowiedz: undefined }, P1).tytul).toBe('Odpowiedź nie została przyjęta');
   });
 
   it('nad innym pytaniem mówi o poprzednim, więc klient nie pominie tego na ekranie', () => {
-    expect(zdanieKlopotu({ pytanieId: 'p1', rodzaj: 'nieaktualne' }, 'p2').tytul).toBe('Poprzednie pytanie zeszło z listy');
-    expect(zdanieKlopotu({ pytanieId: 'p1', rodzaj: 'nieaktualne' }, 'p1').tytul).toBe('To pytanie zmieniło się w międzyczasie');
-    expect(zdanieKlopotu({ pytanieId: 'p1', rodzaj: 'nieudana', zdanie: 'x' }, null).tytul).toContain('poprzedniej odpowiedzi');
+    expect(zdanieKlopotu({ p: P1, rodzaj: 'nieaktualne' }, P2).tytul).toBe('Poprzednie pytanie zeszło z listy');
+    expect(zdanieKlopotu({ p: P1, rodzaj: 'nieaktualne' }, P1).tytul).toBe('To pytanie zmieniło się w międzyczasie');
+    expect(zdanieKlopotu({ p: P1, rodzaj: 'nieudana', zdanie: 'x' }, null).tytul).toContain('poprzedniej odpowiedzi');
+  });
+});
+
+describe('„Wyślij jeszcze raz”', () => {
+  const k = { p: P1, rodzaj: 'nieudana', zdanie: 'x', odpowiedz: 'zgadza_sie' } as const;
+
+  it('ponawia to samo pytanie, także po odświeżeniu listy bez zmian', () => {
+    expect(ponowienie(k, pytanie('p1'))).toBe('zgadza_sie');
+    expect(ponowienie(k, P2)).toBeUndefined();
+    expect(ponowienie({ ...k, odpowiedz: undefined }, P1)).toBeUndefined();
+  });
+
+  // Poprawka samego kosztu nie zmienia `wersja` (kontrakt-pytania.ts), a na ekranie jest już inna kwota.
+  it.each([{ wersja: 'b'.repeat(64) }, { kwotaGr: 99_900 }])('po zmianie pytania (%o) nie ma ponowienia', (zmiana) => {
+    const p = pytanie('p1', zmiana);
+    expect(ponowienie(k, p)).toBeUndefined();
+    expect(zdanieKlopotu(k, p).tytul).toBe('To pytanie zmieniło się w międzyczasie');
   });
 });
 
 describe('zmiana firmy w trakcie odpowiadania', () => {
-  it('odpowiedź niesie firmę, w której otwarto pytanie, a nie wybraną teraz', async () => {
-    const zapytaj = vi.fn(async () => zapisana);
+  const KONTO = 'konto-1';
+  const wpis = (firma: string) => wpisOdczytu(kluczOdczytu(KONTO, firma, SCIEZKA_PYTAN));
+  const pobierz = (firma: string, k: ReturnType<typeof konto>) => pobierzOdczyt({ konto: KONTO, firma, sciezka: SCIEZKA_PYTAN }, k.zapytaj);
+
+  /** Atrapa konta: warunek firmy jak w `stan/dane.tsx` (pilnuje go test niżej). */
+  function konto(serwer: Record<string, unknown>) {
+    const k = { wybrana: FIRMA_A, zadania: [] as { firma: string; sciezka: string }[], odpowiedz: () => undefined as void };
+    const zapytaj = async <T,>(sciezka: string, { firmaEkranu }: { firmaEkranu?: string | null }): Promise<Wynik<T>> => {
+      const teraz = k.wybrana;
+      if (firmaEkranu !== undefined && firmaEkranu !== teraz) return { ok: false, blad: { rodzaj: 'odmowa', status: 0, komunikat: 'inna firma' } };
+      k.zadania.push({ firma: teraz, sciezka });
+      await new Promise<void>((gotowe) => (k.odpowiedz = gotowe));
+      return { ok: true, status: 200, dane: (sciezka === SCIEZKA_PYTAN ? serwer[teraz] : { zapisana: true, juzBylo: false }) as T };
+    };
+    return Object.assign(k, { zapytaj });
+  }
+
+  beforeEach(() => wyczyscMagazyny());
+
+  it('odpowiedź z firmy A wraca po wybraniu B: schodzi z listy A, a lista B zostaje', async () => {
+    // To samo id w obu firmach.
+    for (const firma of [FIRMA_A, FIRMA_B]) wpiszOdczyt(KONTO, firma, SCIEZKA_PYTAN, lista(P1, P2));
+    const k = konto({});
+    const wynik = utworzWysylanie()({ zapytaj: k.zapytaj, ...listaFirmy(KONTO, FIRMA_A), start: () => undefined }, P1, 'zgadza_sie', FIRMA_A);
+    k.wybrana = FIRMA_B;
+    k.odpowiedz();
+    expect(await wynik).toEqual({ rodzaj: 'zapisana' });
+    expect(k.zadania.map((z) => z.firma)).toEqual([FIRMA_A]);
+    expect(wpis(FIRMA_A).dane).toEqual(lista(P2));
+    expect(wpis(FIRMA_B).dane).toEqual(lista(P1, P2));
+  });
+
+  it('dotknięcie albo ponowienie na ekranie firmy A po wybraniu B nie wysyła niczego', async () => {
+    wpiszOdczyt(KONTO, FIRMA_B, SCIEZKA_PYTAN, lista(P1));
+    const przed = wpis(FIRMA_B);
+    const k = konto({});
+    k.wybrana = FIRMA_B;
     const wyslij = utworzWysylanie();
-    await wyslij({ zapytaj, usun: () => undefined, odNowa: () => undefined, start: () => undefined }, P1, 'zgadza_sie', FIRMA_A);
-    expect(zapytaj.mock.calls[0]).toEqual([expect.any(String), expect.objectContaining({ firmaEkranu: FIRMA_A })]);
-    expect(JSON.stringify(zapytaj.mock.calls)).not.toContain(FIRMA_B);
+    const ekranA = { zapytaj: k.zapytaj, ...listaFirmy(KONTO, FIRMA_A), start: () => undefined };
+    for (let i = 0; i < 2; i++) expect(await wyslij(ekranA, P1, 'zgadza_sie', FIRMA_A)).toMatchObject({ rodzaj: 'nieudana', ponow: false });
+    expect(k.zadania).toEqual([]);
+    expect(wpis(FIRMA_B)).toBe(przed);
+  });
+
+  it('zapis w trakcie odczytu: odpowiedź sprzed zapisu przepada, a magazyn pyta jeszcze raz', async () => {
+    const serwer = { [FIRMA_A]: lista(P1, P2) };
+    const k = konto(serwer);
+    wpiszOdczyt(KONTO, FIRMA_A, SCIEZKA_PYTAN, lista(P1));
+    const odczyt = pobierz(FIRMA_A, k);
+    listaFirmy(KONTO, FIRMA_A).odNowa();
+    k.odpowiedz();
+    await vi.waitFor(() => expect(k.zadania).toHaveLength(2));
+    expect(wpis(FIRMA_A).dane).toEqual(lista(P1));
+    serwer[FIRMA_A] = lista(P2);
+    k.odpowiedz();
+    await odczyt;
+    expect(wpis(FIRMA_A).dane).toEqual(lista(P2));
+  });
+
+  it('odczyt firmy A ponawiany po wybraniu B nie zapisuje danych B pod A, a po powrocie do A wczytuje się', async () => {
+    wpiszOdczyt(KONTO, FIRMA_A, SCIEZKA_PYTAN, lista(P1, P2));
+    const k = konto({ [FIRMA_A]: lista(P2), [FIRMA_B]: lista(P3) });
+    const odczyt = pobierz(FIRMA_A, k);
+    listaFirmy(KONTO, FIRMA_A).odNowa();
+    k.wybrana = FIRMA_B;
+    k.odpowiedz();
+    await odczyt;
+    expect(k.zadania.map((z) => z.firma)).toEqual([FIRMA_A]);
+    expect(wpis(FIRMA_A)).toMatchObject({ stan: 'gotowe', dane: lista(P1, P2) });
+    expect(wpis(FIRMA_A).blad).toBeUndefined();
+
+    k.wybrana = FIRMA_A;
+    const drugi = pobierz(FIRMA_A, k);
+    k.odpowiedz();
+    await drugi;
+    expect(wpis(FIRMA_A).dane).toEqual(lista(P2));
+  });
+
+  it('pierwszy odczyt odrzucony po zmianie firmy nie zostaje na zawsze w ładowaniu', async () => {
+    const k = konto({ [FIRMA_A]: lista(P1) });
+    k.wybrana = FIRMA_B;
+    await pobierz(FIRMA_A, k);
+    expect([k.zadania, wpis(FIRMA_A).stan]).toEqual([[], 'ladowanie']);
+    k.wybrana = FIRMA_A;
+    const drugi = pobierz(FIRMA_A, k);
+    k.odpowiedz();
+    await drugi;
+    expect(wpis(FIRMA_A)).toMatchObject({ stan: 'gotowe', dane: lista(P1) });
+  });
+
+  it('odmowa serwera (ze statusem HTTP) dalej pokazuje błąd, nie jest brana za zmianę firmy', async () => {
+    await pobierzOdczyt({ konto: KONTO, firma: FIRMA_A, sciezka: SCIEZKA_PYTAN }, async () => ({ ok: false, blad: { rodzaj: 'odmowa', status: 403, komunikat: 'Brak prawa.' } }));
+    expect(wpis(FIRMA_A)).toMatchObject({ stan: 'blad', blad: 'Brak prawa.' });
   });
 
   it('klient konta odmawia bez żądania, gdy firma ekranu nie jest wybraną', () => {
     const dane = plik('stan/dane.tsx');
     const odmowa = dane.indexOf('firmaEkranu !== undefined && firmaEkranu !== teraz');
     expect(odmowa).toBeGreaterThan(0);
+    expect(dane.slice(odmowa)).toMatch(/^[^\n]*blad: \{ rodzaj: 'odmowa', status: 0, /);
     expect(odmowa).toBeLessThan(dane.indexOf('zapytajApi<T>(sciezka, { ...reszta, firma: teraz })'));
   });
 
@@ -366,6 +472,7 @@ describe('ekrany', () => {
 
   it('ekran trzyma wysyłane pytanie, a po „Zgadza się” i przed „Popraw” odświeża listę kosztów', () => {
     const ekran = plik('app/(zakladki)/(pulpit)/pytania.tsx');
+    expect(ekran).toContain('const ponow = ponowienie(klopot, p);');
     expect(ekran).toContain('pytania.dane && !wysylana ? zgraj(zapamietany, lista) : zapamietany');
     expect(ekran).toContain("if (p.rodzaj === 'expense.review') void odswiezWydatki()");
     expect(ekran).toMatch(/if \(naLiscie\(akcja\.id\)\) return router\.push[^]*?await odswiezWydatki\(\);/);

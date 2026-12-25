@@ -1,11 +1,11 @@
 /**
  * Pytania od biura (Z-030): które pytanie jest na ekranie, licznik, przyciski i wysłanie
- * odpowiedzi. Bez React Native: czyta go test strony (`tests/unit/mobile-pytania.test.ts`),
- * stąd importy względne. Treść pytań i odpowiedzi układa serwer (Z-007, Z-052).
+ * odpowiedzi. Bez React Native, żeby miał test. Treść pytań i odpowiedzi układa serwer (Z-007, Z-052).
  */
 import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz, type OdpowiedzNaPytanieZadanie, type PytaniaOdpowiedz, type PytanieOdBiura } from './api/kontrakt-pytania';
 import type { Wynik } from './api/rdzen';
 import { kwota } from './format';
+import { oznaczNieaktualne, zmienOdczyt } from './odczyty';
 import { odmiana } from './wiecej';
 
 export const SCIEZKA_PYTAN = 'biuro/pytania';
@@ -133,6 +133,15 @@ export type Wysylka = {
   odNowa: () => void;
 };
 
+/** Lista pytań firmy z chwili dotknięcia: odpowiedź, która wróci po zmianie firmy, nie rusza listy nowej. */
+export function listaFirmy(konto: string | undefined, firma: string | undefined): Pick<Wysylka, 'usun' | 'odNowa'> {
+  if (!konto || !firma) return { usun: () => undefined, odNowa: () => undefined };
+  return {
+    usun: (id) => zmienOdczyt<PytaniaOdpowiedz>(konto, firma, SCIEZKA_PYTAN, (d) => bezPytania(d, id)),
+    odNowa: () => oznaczNieaktualne(konto, firma, (sciezka) => sciezka === SCIEZKA_PYTAN),
+  };
+}
+
 /** Tyle po zapisanej odpowiedzi nie przyjmujemy następnej: „Zgadza się” drugiego pytania stoi w tym samym miejscu. */
 const PRZERWA_MS = 600;
 
@@ -140,7 +149,7 @@ const PRZERWA_MS = 600;
  * Wysyłanie odpowiedzi jednego ekranu. Drugie dotknięcie w trakcie pierwszego nie wysyła nic i
  * oddaje `null`: blokada jest tutaj, bo stan przycisku zmienia się dopiero przy następnym rysowaniu.
  * To samo tuż po zapisie: podwójne stuknięcie nie odpowiada na pytanie, którego klient jeszcze nie przeczytał.
- * Ponowienie po zerwanym połączeniu jest bezpieczne, serwer nie zapisze odpowiedzi drugi raz.
+ * Ponowienie po zerwanym połączeniu jest bezpieczne: serwer nie zapisze odpowiedzi drugi raz (`tests/unit/mobile-api-pytania-odpowiedz.test.ts`).
  */
 export function utworzWysylanie(zegar: () => number = Date.now) {
   let trwa = false;
@@ -168,16 +177,24 @@ export function utworzWysylanie(zegar: () => number = Date.now) {
   };
 }
 
-/** Nieudana wysyłka: którego pytania dotyczy i co z nią. `odpowiedz`: do ponowienia. */
-export type Klopot = { pytanieId: string; rodzaj: 'nieaktualne' } | { pytanieId: string; rodzaj: 'nieudana'; zdanie: string; odpowiedz?: string };
+/** Nieudana wysyłka: pytanie w treści, którą klient widział, i co z nią. `odpowiedz`: do ponowienia. */
+export type Klopot = { p: PytanieOdBiura } & ({ rodzaj: 'nieaktualne' } | { rodzaj: 'nieudana'; zdanie: string; odpowiedz?: string });
+
+/** Cała treść, nie sama `wersja`: poprawka kosztu jej nie zmienia, a kwota na ekranie jest już inna. */
+const zmienione = (k: Klopot, p: PytanieOdBiura) => JSON.stringify(k.p) !== JSON.stringify(p);
+
+/** Odpowiedź dla „Wyślij jeszcze raz”; bez niej, gdy pytanie się zmieniło, bo klient potwierdziłby treść, której nie widział. */
+export function ponowienie(k: Klopot | undefined, p: PytanieOdBiura): string | undefined {
+  return k?.rodzaj === 'nieudana' && !zmienione(k, p) ? k.odpowiedz : undefined;
+}
 
 /**
  * Zdanie o nieudanej wysyłce. Gdy na ekranie jest już inne pytanie (`biezace`), mówi o poprzednim. Po zerwanym
  * połączeniu i po 503 odpowiedź mogła się zapisać, więc nie piszemy, że się nie udało.
  */
-export function zdanieKlopotu(k: Klopot, biezace: string | null): { tytul: string; opis: string } {
-  const poprzednie = k.pytanieId !== biezace;
-  if (k.rodzaj === 'nieaktualne') {
+export function zdanieKlopotu(k: Klopot, biezace: PytanieOdBiura | null): { tytul: string; opis: string } {
+  const poprzednie = k.p.id !== biezace?.id;
+  if (k.rodzaj === 'nieaktualne' || (biezace && !poprzednie && zmienione(k, biezace))) {
     return poprzednie
       ? { tytul: 'Poprzednie pytanie zeszło z listy', opis: 'Miało już odpowiedź albo było nieaktualne.' }
       : { tytul: 'To pytanie zmieniło się w międzyczasie', opis: 'Sprawdź je i odpowiedz jeszcze raz.' };

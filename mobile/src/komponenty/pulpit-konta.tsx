@@ -4,7 +4,6 @@
  * ma, tego ekran nie zastępuje przykładem (pilnuje `tests/unit/mobile-pulpit.test.ts`).
  */
 import { useRouter } from 'expo-router';
-import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { KartaWyniku } from '@/komponenty/karta-wyniku';
@@ -141,7 +140,7 @@ export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   );
 }
 
-function Ekran({ pasek, children }: { pasek: ReactNode; children: ReactNode }) {
+function Ekran({ pasek, children }: { pasek: React.ReactNode; children: React.ReactNode }) {
   const kolory = useKolory();
   return (
     <View style={[styles.ekran, { backgroundColor: kolory.tloGrupowane }]}>
@@ -212,7 +211,7 @@ function Wynik({ pulpit }: { pulpit: StanOdczytu<PulpitOdpowiedz> }) {
 }
 
 /** Pytania od biura (Z-030), a pod nimi koszty bez kategorii i kolumny KPiR z listy wydatków (200 najnowszych, jak w Kosztach). */
-function DoPrzejrzenia({ koszty, dane, wierszPytan }: Pick<Stan, 'koszty' | 'dane'> & { wierszPytan: ReactNode }) {
+function DoPrzejrzenia({ koszty, dane, wierszPytan }: Pick<Stan, 'koszty' | 'dane'> & { wierszPytan: React.ReactNode }) {
   const kolory = useKolory();
   const router = useRouter();
   const nieopisane = koszty.filter((k) => k.doOpisania);

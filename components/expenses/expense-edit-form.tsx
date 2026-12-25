@@ -379,10 +379,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
                   ?.label ?? '—'}
               </strong>
             </p>
-            <p>
-              Pewność: {Math.round(confidence * 100)}% (metoda:{' '}
-              {expense.categorization_method ?? '—'})
-            </p>
+            <p>Pewność: {Math.round(confidence * 100)}%</p>
             {confidence < 0.7 ? (
               <p className="text-foreground">
                 Uwaga: niska pewność — sprawdź szczególnie kategorię.
