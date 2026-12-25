@@ -11,7 +11,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { readAllById } from '@/lib/pagination/keyset';
+import { POSTGREST_MAX_ROWS, readAllById } from '@/lib/pagination/keyset';
 
 /** Rodzaje z CHECK w 00245. Podatek dochodowy i VAT liczy biuro w swoim programie. */
 export const RODZAJE_KWOT = ['zus_spoleczne', 'zdrowotna'] as const;
@@ -47,6 +47,14 @@ export interface PoprzedniaZaplataRow {
   rodzaj: RodzajKwoty;
   kwota_gr: number;
   zaplacono_o: string;
+}
+
+/** Wynik `moje_wczesniej_wyslane` (00288). */
+export interface WczesniejWyslanaRow {
+  rodzaj: RodzajKwoty;
+  kwota_gr: number;
+  wyslano_o: string;
+  zaplacono_o: string | null;
 }
 
 /**
@@ -208,6 +216,43 @@ export function czytajWyslaneKwoty(client: SupabaseClient, tenantId: string, mie
   return najnowszaWersja(client, tenantId, miesiac, true);
 }
 
+/**
+ * Ostatnia wysłana wersja każdego miesiąca od `od` (włącznie) do `przed` (bez niego), od najstarszego.
+ * Pracownik biura widzi w bazie wszystkie wersje, więc wybór ostatniej wysłanej jest tutaj, a nie tylko w RLS.
+ */
+export async function czytajWyslaneMiesiace(
+  client: SupabaseClient,
+  tenantId: string,
+  od: string,
+  przed: string,
+): Promise<{ ok: true; miesiace: BiuroKwotaRow[][] } | Odmowa> {
+  try {
+    // Jedno zapytanie, nie strony: poprawka wysłana między stronami dałaby połowę wersji, czyli za małą kwotę.
+    const { data, error } = await client
+      .from('biuro_kwoty')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .gte('miesiac', `${od}-01`)
+      .lt('miesiac', `${przed}-01`)
+      .not('wyslano_o', 'is', null)
+      .limit(POSTGREST_MAX_ROWS);
+    if (error) return odmowa('wcześniejsze miesiące', error);
+    if (!Array.isArray(data) || !data.every(poprawnaKwota)) throw new Error('wiersz poza kształtem z 00245');
+    // Rok jednej firmy to kilkadziesiąt wierszy; pełna odpowiedź mogłaby być ucięta.
+    if (data.length >= POSTGREST_MAX_ROWS) throw new Error('za dużo wersji kwot na jedno zapytanie');
+    const miesiace = new Map<string, BiuroKwotaRow[]>();
+    for (const w of data) {
+      const dotad = miesiace.get(w.miesiac) ?? [];
+      const wersja = dotad[0]?.wersja ?? 0;
+      if (w.wersja > wersja) miesiace.set(w.miesiac, [w]);
+      else if (w.wersja === wersja) dotad.push(w);
+    }
+    return { ok: true, miesiace: [...miesiace].sort(([a], [b]) => a.localeCompare(b)).map(([, kwoty]) => kwoty) };
+  } catch (e) {
+    return wyjatek('wcześniejsze miesiące', e);
+  }
+}
+
 /** Jedna kwota firmy, jeśli ta osoba ją widzi (RLS): klient nie dostaje cudzej, niewysłanej ani zastąpionej nowszą. */
 export async function czytajKwote(client: SupabaseClient, tenantId: string, kwotaId: string): Promise<{ ok: true; kwota: BiuroKwotaRow | null } | Odmowa> {
   try {
@@ -239,6 +284,28 @@ export async function czytajPoprzednioZaplacone(
     return { ok: true, zaplaty: data as PoprzedniaZaplataRow[] };
   } catch (e) {
     return wyjatek('poprzednie zapłaty', e);
+  }
+}
+
+/**
+ * Kwoty wysłane przed wersją `wersja` i od niej inne, także bez oznaczonej zapłaty (Z-139):
+ * najwyżej jedna, ostatnia, na rodzaj. Firma z nagłówka aktywnej firmy klienta bazy.
+ */
+export async function czytajWczesniejWyslane(
+  client: SupabaseClient,
+  miesiac: string,
+  wersja: number,
+): Promise<{ ok: true; kwoty: WczesniejWyslanaRow[] } | Odmowa> {
+  try {
+    const { data, error } = await client.rpc('moje_wczesniej_wyslane', { p_miesiac: `${miesiac}-01`, p_wersja: wersja });
+    if (error) return odmowa('wcześniej wysłane kwoty', error);
+    const poprawna = (w: Partial<WczesniejWyslanaRow> | null) =>
+      (RODZAJE_KWOT as readonly unknown[]).includes(w?.rodzaj) && Number.isSafeInteger(w?.kwota_gr) && typeof w?.wyslano_o === 'string' &&
+      (w.zaplacono_o === null || typeof w.zaplacono_o === 'string');
+    if (!Array.isArray(data) || !data.every(poprawna)) throw new Error('wiersz poza kształtem z 00288');
+    return { ok: true, kwoty: data as WczesniejWyslanaRow[] };
+  } catch (e) {
+    return wyjatek('wcześniej wysłane kwoty', e);
   }
 }
 

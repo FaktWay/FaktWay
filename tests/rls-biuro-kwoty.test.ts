@@ -8,8 +8,10 @@ import { officeAmountPaymentFromMobile, officeAmountsForMobile } from '@/lib/api
 import {
   czyMozeOznaczycZaplate,
   czytajPoprzednioZaplacone,
+  czytajWczesniejWyslane,
   czytajWyslaneKlientow,
   czytajWyslaneKwoty,
+  czytajWyslaneMiesiace,
   czytajZatwierdzoneKwoty,
   oznaczKwoteZaplacona,
   wyslijKwotyKlientom,
@@ -135,14 +137,14 @@ async function miesiacWBazie(tenant = A1) {
   return data;
 }
 
-async function zatwierdz(k: KwotaDoZatwierdzenia[], tenant = A1): Promise<number> {
-  const wynik = await zatwierdzMiesiacKlienta(await jako('pracownik-a'), tenant, MIESIAC, k);
+async function zatwierdz(k: KwotaDoZatwierdzenia[], tenant = A1, miesiac = MIESIAC): Promise<number> {
+  const wynik = await zatwierdzMiesiacKlienta(await jako('pracownik-a'), tenant, miesiac, k);
   if (!wynik.ok) throw new Error(wynik.powod);
   return wynik.wersja;
 }
 
-async function wyslij(tenants = [A1]) {
-  const wynik = await wyslijKwotyKlientom(await jako('pracownik-a'), tenants, MIESIAC);
+async function wyslij(tenants = [A1], miesiac = MIESIAC) {
+  const wynik = await wyslijKwotyKlientom(await jako('pracownik-a'), tenants, miesiac);
   if (!wynik.ok) throw new Error(wynik.powod);
   return Object.fromEntries(wynik.wyniki);
 }
@@ -682,6 +684,81 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     }
     const anon = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false } });
     expect(await czytajPoprzednioZaplacone(anon, MIESIAC, 2)).toEqual({ ok: false, powod: 'brak_dostepu' });
+  });
+
+  // ─── Wcześniej wysłana kwota i wcześniejsze miesiące (Z-139, 00288) ───
+
+  const wczesniejsze = async (wersja: number, osoba: Osoba = 'klient-a1', org = A1) =>
+    czytajWczesniejWyslane(await jako(osoba, org), MIESIAC, wersja);
+
+  it('poprawiona kwota bez oznaczonej zapłaty: klient dostaje wcześniej wysłaną z dniem wysłania, a niewysłanej nigdy', async () => {
+    await zatwierdz(kwoty(112_274, 50));
+    await wyslij();
+    // Pierwsza wysłana wersja niczego nie dodaje, a zatwierdzonej i niewysłanej nie widać z żadnej strony.
+    await zatwierdz(kwoty(777, 50));
+    for (const wersja of [1, 2, 3]) for (const osoba of ['klient-a1', 'pracownik-a'] as const) expect(await wczesniejsze(wersja, osoba)).toEqual({ ok: true, kwoty: [] });
+
+    await zatwierdz(kwoty(122_274, 50));
+    await wyslij();
+    const v1 = (await wBazie()).find((k) => k.wersja === 1 && k.rodzaj === 'zus_spoleczne')!;
+    // Wersja 2 (777) nie wyszła, więc jej tu nie ma; zdrowotna się nie zmieniła.
+    const oczekiwane = { ok: true, kwoty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 112_274, wyslano_o: v1.wyslano_o, zaplacono_o: null }] };
+    for (const osoba of ['klient-a1', 'admin-a1', 'czlonek-a1', 'pracownik-a'] as const) expect(await wczesniejsze(3, osoba), osoba).toEqual(oczekiwane);
+
+    // Ta sama społeczna wysłana drugi raz (zmienia się zdrowotna): dalej ostatnia inna kwota.
+    await zatwierdz(kwoty(122_274, 70));
+    await wyslij();
+    expect(await wczesniejsze(4)).toMatchObject({ ok: true, kwoty: expect.arrayContaining([{ ...oczekiwane.kwoty[0] }, expect.objectContaining({ rodzaj: 'zdrowotna', kwota_gr: 50 })]) });
+
+    // Całą drogą trasy.
+    const caller = { db: await jako('klient-a1', A1), headers: {}, requestId: 'r', org: { tenantId: A1, role: 'owner' } } as unknown as MobileCaller;
+    const r = await officeAmountsForMobile(caller, new Request(`https://app.example.test/api/mobile/v1/biuro/kwoty?miesiac=${MIESIAC}`));
+    expect(((await r.json()) as KwotyBiuraWyslane).pozycje[0]).toMatchObject({ kwotaGr: 122_274, poprzednia: null, wczesniejsza: { kwotaGr: 112_274, wyslanoO: v1.wyslano_o, zaplaconoO: null } });
+  });
+
+  it('wcześniejsza kwota oznaczona jako zapłacona ma dzień zapłaty', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    const zaplacono_o = await zaplacSpoleczne();
+    await zatwierdz(kwoty(300));
+    await wyslij();
+    expect(await wczesniejsze(2)).toMatchObject({ ok: true, kwoty: [{ rodzaj: 'zus_spoleczne', kwota_gr: 100, zaplacono_o }] });
+  });
+
+  it('wcześniejszych kwot innej firmy nie widzi nikt, bez sesji odmowa', async () => {
+    await zatwierdz(kwoty(100));
+    await wyslij();
+    await zatwierdz(kwoty(300));
+    await wyslij();
+    for (const [osoba, org] of [['klient-b1', B1], ['klient-b1', A1], ['pracownik-b', A1], ['wlasciciel-a2', A2]] as const) {
+      expect(await wczesniejsze(2, osoba, org), `${osoba} ${org}`).toEqual({ ok: true, kwoty: [] });
+    }
+    const anon = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false } });
+    expect(await czytajWczesniejWyslane(anon, MIESIAC, 2)).toEqual({ ok: false, powod: 'brak_dostepu' });
+  });
+
+  it('wcześniejsze miesiące: ostatnia wysłana wersja od najstarszego, bez niewysłanych także dla pracownika biura, bez cudzych', async () => {
+    const zTerminem = (zus: number, termin: string) => kwoty(zus).map((k) => ({ ...k, termin }));
+    const zatwierdzIWyslij = async (zus: number, miesiac: string, termin: string) => {
+      await zatwierdz(zTerminem(zus, termin), A1, miesiac);
+      await wyslij([A1], miesiac);
+    };
+    await zatwierdzIWyslij(1, MIESIAC, '2026-12-21');
+    await zatwierdzIWyslij(100, '2026-10', '2026-11-20');
+    await zatwierdzIWyslij(200, '2026-10', '2026-11-20');
+    await zatwierdz(zTerminem(777, '2026-11-20'), A1, '2026-10');
+    await zatwierdzIWyslij(300, '2026-09', '2026-10-20');
+    await zatwierdz(zTerminem(888, '2026-09-21'), A1, '2026-08');
+    await zatwierdzIWyslij(400, '2026-07', '2026-08-20');
+
+    const miesiace = async (osoba: Osoba, org: string) => {
+      const w = await czytajWyslaneMiesiace(await jako(osoba, org), A1, '2026-08', MIESIAC);
+      return w.ok && w.miesiace.map((m) => [m[0].miesiac, m[0].wersja, m.map((k) => k.kwota_gr).sort((a, b) => a - b)]);
+    };
+    const swoje = [['2026-09-01', 1, [300, 43_258]], ['2026-10-01', 2, [200, 43_258]]];
+    expect(await miesiace('klient-a1', A1)).toEqual(swoje);
+    expect(await miesiace('pracownik-a', A1)).toEqual(swoje);
+    for (const [osoba, org] of [['klient-b1', B1], ['klient-b1', A1], ['pracownik-b', B1]] as const) expect(await miesiace(osoba, org), osoba).toEqual([]);
   });
 
   it.each([
