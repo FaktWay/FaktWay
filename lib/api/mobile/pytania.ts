@@ -11,6 +11,7 @@ import {
   type SprzedawcaBezDokumentu,
 } from '@/lib/api/mobile/kontrakt-pytania';
 import { MobileUpstreamError, mobileJson } from '@/lib/api/mobile/responses';
+import { czytajBiuroKlienta } from '@/lib/biuro/biuro-klienta';
 import { czytajPolaczoneKopie, miesiacPytania } from '@/lib/biuro/miesiac-klienta-dane';
 import { monthLabel } from '@/lib/expenses/month';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
@@ -199,13 +200,26 @@ export async function czytajPytania({ db }: MobileCaller, tenantId: string, tera
     .flatMap(({ karta, koszt }) => doPytania(karta, koszt) ?? []);
 }
 
-/** Bez wiersza, przy `false` i przy błędzie odczytu funkcja jest wyłączona. */
-export async function czyPytaniaWlaczone(): Promise<boolean> {
+/**
+ * Czy firma dostaje w aplikacji pytania od biura (Z-134). Karty o kosztach powstają w każdej firmie,
+ * a „pytaniem od biura” są tylko u tej, którą biuro prowadzi.
+ *
+ * Flaga pytań bez wiersza, z `false` i z błędem odczytu wyłącza funkcję. Nieudany odczyt biura
+ * to 503: „nie wiadomo” nie może wyglądać jak „biuro o nic nie pyta”.
+ */
+export async function czyPytaniaWlaczone({ db }: MobileCaller, tenantId: string): Promise<boolean> {
   try {
-    return await getGlobalFlagForExecution('pytaniaKlientaEnabled');
+    if (!(await getGlobalFlagForExecution('pytaniaKlientaEnabled'))) return false;
   } catch (error) {
     console.error('[api.mobile.pytania] flaga:', error instanceof Error ? error.message : 'nieznany błąd');
     return false;
+  }
+  try {
+    // `null` także przy wyłączonej fladze `biuroEnabled`.
+    return (await czytajBiuroKlienta(db, tenantId)) !== null;
+  } catch (error) {
+    console.error('[api.mobile.pytania] biuro:', error instanceof Error ? error.message : 'nieznany błąd');
+    throw new MobileUpstreamError('biuro.pytania.biuro');
   }
 }
 
@@ -214,7 +228,7 @@ export async function officeQuestionsForMobile(caller: MobileCaller): Promise<Ne
   if (!caller.org) throw new Error('Trasa pytań od biura bez firmy (org: required)');
   const { tenantId, role } = caller.org;
   const odpowiedz = (body: PytaniaOdpowiedz) => mobileJson(body, 200, caller.headers);
-  if (!(await czyPytaniaWlaczone())) return odpowiedz({ wlaczone: false, mozeOdpowiadac: false, pytania: [] });
+  if (!(await czyPytaniaWlaczone(caller, tenantId))) return odpowiedz({ wlaczone: false, mozeOdpowiadac: false, pytania: [] });
 
   let pytania: PytanieOdBiura[];
   try {

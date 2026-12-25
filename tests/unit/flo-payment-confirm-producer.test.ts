@@ -586,6 +586,7 @@ describe('K-01 w pulsie — wszystkie konta', () => {
       expenseMissing: { readRecentExpenses: async () => [] },
     invoiceMissing: { readIssuedInvoices: async () => [] },
     onboarding: { readAccount: async () => null },
+    powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
     });
 
     expect(ruleRun(result, 'payment.confirm')).toEqual({

@@ -5,7 +5,8 @@ import { revalidatePath } from 'next/cache';
 
 import { toggleTenantFlagAction } from '@/app/admin/flags/actions';
 import { dodajPracownika, odmowa, zalozBiuro, zmienPracownika, type WynikZapisu } from '@/lib/admin/biura';
-import { odepnijFirme, podepnijFirme, przeszkodaModulu, szukajFirm, type FirmaDoWyboru } from '@/lib/admin/biuro-firmy';
+import { odepnijFirme, podepnijFirme, przeszkodaModulu, przeszkodaPytan, szukajFirm, type FirmaDoWyboru } from '@/lib/admin/biuro-firmy';
+import { przelaczPytania } from '@/lib/admin/biuro-pytania';
 import type { AuditAction } from '@/lib/audit/log';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { requireAdmin, type AdminContext } from '@/lib/auth/admin-guard';
@@ -123,4 +124,12 @@ export async function przelaczModulAction(
     console.error('[admin/biura] moduł składek:', e instanceof Error ? e.message : e);
   }
   return blad(powodBledu);
+}
+
+/** Przełącznik „Pytania do klienta” (Z-127): pięć rodzajów pytań razem, jednej firmie, z powodem. */
+export async function przelaczPytaniaAction(biuroId: string, tenantId: string, wlacz: boolean, powod: string): Promise<WynikAkcji> {
+  const operator = await requireAdmin();
+  const klient = createAdminClient();
+  const wynik = (await przeszkodaPytan(klient, biuroId, tenantId)) ?? (await przelaczPytania(klient, biuroId, tenantId, wlacz, powod));
+  return zakoncz(operator, 'admin.biuro.questions_changed', wynik, wlacz ? 'Pytania do klienta włączone' : 'Pytania do klienta wyłączone');
 }

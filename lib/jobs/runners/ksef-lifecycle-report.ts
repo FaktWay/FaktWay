@@ -14,6 +14,9 @@ import { createAdminClient } from '@/lib/supabase/admin';
  * klienta — osobnym wierszem, nigdy w „Naruszeniach strażnika”.
  */
 
+/** Wiersz strażnika „przyjęta bez wpisu UPO, jeszcze przed upływem 24 h” (00286): ostrzeżenie. */
+export const UPO_WARNING_INVARIANT = 'I3W';
+
 export const LIFECYCLE_REPORT_STATUSES = ['draft', 'queued', 'sending', 'offline_queued', 'failed', 'rejected'] as const;
 
 export const LIFECYCLE_REPORT_ACTIONS = [
@@ -55,6 +58,8 @@ export interface LifecycleReportInput {
   autoRequeues24h: number;
   /** I5D osobno od naruszeń; brak pola — bez wiersza. */
   clientDecisionPending?: ClientDecisionPendingSummary;
+  /** I3W (00286): przyjęte bez wpisu UPO krócej niż 24 h. Ostrzeżenie, poza naruszeniami; zero albo brak pola: bez wiersza. */
+  awaitingUpo?: number;
 }
 
 /** `Czekają na decyzję klienta (I5D): {n}` [` · w innym środowisku KSeF: {m}`] [` · najdłużej od {data}`] (2.11.D). */
@@ -83,6 +88,7 @@ export function formatLifecycleReport(input: LifecycleReportInput): string {
     `Przyjęte w 24 h: ${input.accepted24h}`,
     `Naruszenia strażnika: ${violationLine}`,
     ...(input.clientDecisionPending ? [clientPendingLine(input.clientDecisionPending)] : []),
+    ...(input.awaitingUpo ? [`Przyjęte bez UPO krócej niż 24 h (I3W): ${input.awaitingUpo}`] : []),
     `Akcje w 24 h: ${actionLine}`,
     `Ponowienia automatu w 24 h: ${input.autoRequeues24h}`,
   ].join('\n');
@@ -122,9 +128,10 @@ export async function runKsefLifecycleReport({ step, logger }: JobContext): Prom
     return count ?? 0;
   });
 
-  const { violations, clientDecisionPending } = await step.run('count-violations', async (): Promise<{
+  const { violations, clientDecisionPending, awaitingUpo } = await step.run('count-violations', async (): Promise<{
     violations: Record<string, number>;
     clientDecisionPending: ClientDecisionPendingSummary;
+    awaitingUpo: number;
   }> => {
     const { data, error } = await supabase.rpc('ksef_lifecycle_violations');
     if (error) throw new Error(`ksef_lifecycle_violations: ${error.message}`);
@@ -132,7 +139,12 @@ export async function runKsefLifecycleReport({ step, logger }: JobContext): Prom
     const out: Record<string, number> = {};
     const pending: ClientDecisionPendingSummary = { count: 0, otherEnv: 0, oldestAttemptAt: null };
     let oldestMs = Infinity;
+    let freshWithoutUpo = 0;
     for (const row of (data ?? []) as Array<{ invariant: string; detail?: unknown }>) {
+      if (row.invariant === UPO_WARNING_INVARIANT) {
+        freshWithoutUpo += 1;
+        continue;
+      }
       if (row.invariant !== 'I5D') {
         out[row.invariant] = (out[row.invariant] ?? 0) + 1;
         continue;
@@ -147,7 +159,7 @@ export async function runKsefLifecycleReport({ step, logger }: JobContext): Prom
         pending.oldestAttemptAt = at;
       }
     }
-    return { violations: out, clientDecisionPending: pending };
+    return { violations: out, clientDecisionPending: pending, awaitingUpo: freshWithoutUpo };
   });
 
   const { actions24h, autoRequeues24h } = await step.run('count-actions-24h', async () => {
@@ -167,7 +179,7 @@ export async function runKsefLifecycleReport({ step, logger }: JobContext): Prom
     return { actions24h: counts, autoRequeues24h: auto };
   });
 
-  const input: LifecycleReportInput = { statuses, accepted24h, violations, actions24h, autoRequeues24h, clientDecisionPending };
+  const input: LifecycleReportInput = { statuses, accepted24h, violations, actions24h, autoRequeues24h, clientDecisionPending, awaitingUpo };
   await step.run('send-report', () => sendSlackAlert({
     channel: 'metrics',
     text: formatLifecycleReport(input),

@@ -18,6 +18,8 @@ const m = vi.hoisted(() => ({
   client: null as unknown,
   pytania: true as boolean | Error,
   agentWylaczony: false,
+  biuro: true as boolean | Error,
+  biuraWlaczone: true as boolean | Error,
   dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
   przedZapisem: null as (() => void) | null,
   awariaOdczytu: '',
@@ -36,9 +38,10 @@ vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
   getGlobalFlag: async () => false,
   getGlobalFlagForExecution: async (nazwa: string) => {
     if (nazwa === 'killFloAgent') return m.agentWylaczony;
-    if (nazwa !== 'pytaniaKlientaEnabled') return false;
-    if (m.pytania instanceof Error) throw m.pytania;
-    return m.pytania;
+    if (nazwa !== 'pytaniaKlientaEnabled' && nazwa !== 'biuroEnabled') return false;
+    const stan = nazwa === 'biuroEnabled' ? m.biuraWlaczone : m.pytania;
+    if (stan instanceof Error) throw stan;
+    return stan;
   },
 }));
 vi.mock('@/lib/feature-flags/maintenance', () => ({ isMaintenanceMode: async () => false, MAINTENANCE_PATH: '/przerwa-techniczna' }));
@@ -108,6 +111,10 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (tabela === 'memberships') {
     const nalezy = [ORG_A, ORG_B].some((org) => url.searchParams.get('organization_id') === `eq.${org}`);
     return Response.json(nalezy ? [{ role: rola }] : []);
+  }
+  if (tabela === 'rpc/biuro_klienta') {
+    if (m.biuro instanceof Error) return Response.json({ code: 'XX000', message: m.biuro.message }, { status: 500 });
+    return Response.json(m.biuro ? [{ biuro_id: uuid(990), nazwa: 'Wzorcowe', logo_storage_key: null }] : []);
   }
   const wiersze = (db.tables as unknown as Record<string, Wiersz[]>)[tabela];
   if (request.method !== 'GET') throw new Error(`zapis tokenem telefonu: ${tabela}`);
@@ -204,6 +211,8 @@ beforeEach(() => {
   licznik = 0;
   m.pytania = true;
   m.agentWylaczony = false;
+  m.biuro = true;
+  m.biuraWlaczone = true;
   m.dziennik = [];
   m.przedZapisem = null;
   m.awariaOdczytu = '';
@@ -314,6 +323,25 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
       expect(await wynik(await odpowiedz(karta, 'prywatne'))).toEqual([422, 'question_refused']);
     }
     expect(stan()).toEqual(przed);
+  });
+
+  it.each(RODZAJE)('%s: firma bez biura i wyłączone biura dają odmowę, nieudany odczyt biura 503; karta zostaje bez zmian', async (_opis, utworz, id) => {
+    const karta = utworz();
+    const przed = stan();
+    const awaria = new Error('baza nie odpowiada');
+    for (const [biuro, biuraWlaczone, oczekiwane] of [
+      [false, true, [422, 'question_refused']],
+      [true, false, [422, 'question_refused']],
+      [awaria, true, [503, 'service_unavailable']],
+      [true, awaria, [503, 'service_unavailable']],
+    ] as const) {
+      Object.assign(m, { biuro, biuraWlaczone });
+      expect(await wynik(await odpowiedz(karta, id))).toEqual(oczekiwane);
+      expect(stan()).toEqual(przed);
+    }
+    // Kontrola: ta sama odpowiedź w firmie z biurem przechodzi.
+    Object.assign(m, { biuro: true, biuraWlaczone: true });
+    expect(await wynik(await odpowiedz(karta, id))).toEqual(ZAPISANA);
   });
 
   it('wyłączony agent albo rodzaj: odmowa przed zapisem zgody', async () => {

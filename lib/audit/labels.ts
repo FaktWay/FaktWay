@@ -117,6 +117,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'expense.document_requested': 'Prośba o dokument do kosztu',
   'expense.document_request_resolved': 'Prośba o dokument załatwiona',
   'expense.eu_vehicle_changed': 'Zmieniono oznaczenie samochodu z innego kraju UE przy koszcie',
+  'expense.fixed_asset_decided': 'Decyzja przy koszcie powyżej 10 000 zł: środek trwały albo zwykły koszt',
   'expense.eu_vehicle_facts_changed': 'Biuro zapisało fakty o samochodzie z innego kraju UE',
   'expense.eu_vehicle_deleted': 'Usunięto koszt za samochód z innego kraju UE',
   'expense.accepted': 'Koszt zaakceptowany przez księgową',
@@ -252,6 +253,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'admin.flag.toggled': 'Operator FaktWay zmienił dostępność funkcji w firmie',
   'admin.biuro.client_attached': 'Operator FaktWay połączył firmę z biurem rachunkowym',
   'admin.biuro.client_detached': 'Operator FaktWay odłączył firmę od biura rachunkowego',
+  'admin.biuro.questions_changed': 'Operator FaktWay włączył albo wyłączył pytania od biura w aplikacji',
   'admin.user.force_logout': 'Operator FaktWay wylogował użytkownika',
   'admin.user.password_reset_triggered': 'Operator FaktWay wysłał link do zmiany hasła',
   // FLO.

@@ -239,6 +239,21 @@ describe('Z-119: firma z biurem, VAT z faktur', () => {
     expect(dom.body.innerHTML).toBe(new DOMParser().parseFromString(bezBiura, 'text/html').body.innerHTML);
   });
 
+  it('Z-132: biuro odeszło, a miesiąc rozliczyło ono: zdanie w czasie przeszłym; inny miesiąc jest bez zdania', async () => {
+    const po = async (wiersz: object) => {
+      mocks.tabele = { ...zBiurem(true, 'inna-firma'), biuro_miesiace: [{ tenant_id: 'firma-1', miesiac: '2026-10-01', zatwierdzono_o: null, kwoty_wyslano_o: null, dokumenty_komplet_o: null, ...wiersz }] };
+      return strona();
+    };
+    const html = await po({ zatwierdzono_o: '2026-11-11T10:00:00Z' });
+    const PO_BIURZE = 'VAT za ten miesiąc policzyło biuro, które prowadziło wtedy firmę. Kwota z faktur może się od tamtej różnić, a plik JPK_V7M za ten miesiąc biuro mogło już złożyć.';
+    expect(html).toContain(PO_BIURZE);
+    expect(html).not.toContain(ZDANIE);
+    // Poza tym zdaniem strona jest taka sama jak przy obecnym biurze, z plikiem i wysyłką JPK włącznie: biuro nigdy ich nie blokowało (Z-119).
+    mocks.tabele = zBiurem();
+    expect(html.replace(PO_BIURZE, ZDANIE)).toBe(await strona());
+    for (const wiersz of [{ miesiac: '2026-09-01', zatwierdzono_o: '2026-10-11T10:00:00Z' }, { dokumenty_komplet_o: '2026-11-11T10:00:00Z' }]) expect(await po(wiersz)).not.toContain('biuro');
+  });
+
   it('firma zwolniona z VAT nie ma czego płacić, więc zdania o kwocie od biura nie ma', async () => {
     mocks.tabele = zBiurem();
     mocks.dane = { ok: false, komunikat: 'Firma korzysta ze zwolnienia z VAT (art. 113).', zwolniona: true };

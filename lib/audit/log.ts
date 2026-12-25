@@ -278,6 +278,7 @@ export type AuditAction =
   // Z-058: podpięcie firmy do biura i odpięcie, z tenantId firmy, więc klient widzi je w swoim dzienniku.
   | 'admin.biuro.client_attached'
   | 'admin.biuro.client_detached'
+  | 'admin.biuro.questions_changed' // Z-127: pytania do klienta, z tenantId i powodem
   | 'biuro.approval_questions_answered' // Z-035: odpowiedzi biura przed zatwierdzeniem miesiąca, bez kwot
   | 'biuro.deleted' // Z-059: biuro zniknęło z kontem ostatniej osoby; bez osoby i nazwy biura
   /** Odsłonięcie, rozwinięcie albo schowanie funkcji agenta w kanarku. */
