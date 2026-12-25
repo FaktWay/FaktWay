@@ -2444,7 +2444,7 @@
       "kryteria": [
         "Test (najpierw czerwony): serwer za 12 000 zł netto z 12.01.2027 u czynnego podatnika VAT nie wchodzi do KPiR, a styczeń ma „brak” z numerem dokumentu (dziś 12 000 zł w kosztach). Po „zwykły koszt” koszt jest w styczniu, po „środek trwały” go nie ma, a „brak” znika w obu przypadkach.",
         "Test graniczny: 10 000,00 zł nie czeka, 10 000,01 zł czeka; u zwolnionego z VAT liczy się brutto. Faktura na 15 000 zł z dwiema pozycjami po 7 500 zł nie czeka.",
-        "Test tabelaryczny: towary, usługi obce i paliwo z kategorią wybraną przez człowieka, ryczałt, spółka i koszt z grudnia 2026 r. działają jak dziś. Towar i usługa powyżej progu z kategorią od automatu czekają na decyzję. VAT do odliczenia jest taki sam przed decyzją i po niej.",
+        "Test tabelaryczny: towary, usługi obce i paliwo z kategorią wybraną przez człowieka, ryczałt, spółka i koszt z grudnia 2026 r. działają jak dziś. Towar i usługa powyżej progu z kategorią od automatu czekają na decyzję. VAT do odliczenia i cały plik JPK_V7M są takie same przed decyzją i po niej; podział zakupów na pola środków trwałych robi Z-171.",
         "Test: w „Miesiącu klienta” taki koszt to jeden otwarty wyjątek, a decyzja go zamyka. „Zgadza się” klienta i opisanie kosztu go nie zamykają.",
         "Test na bazie: decyduje pracownik biura, a w firmie bez biura właściciel i administrator; klient firmy z biurem i inna firma dostają odmowę. Zmiana decyzji zostawia ślad, a dwa kliknięcia naraz jeden stan. Koszt wpisany od razu ręcznie jako „Usługi obce” wchodzi do KPiR jak dziś, także w firmie z biurem.",
         "Treści spełniają NZ-TRESC-04. PR nie zmienia lib/ksiegowosc/parametry/**, filtr/przepisy/** ani istniejących linii w tests/filtr/**.",
@@ -2640,6 +2640,20 @@
         "Test: maszyna za 60 000 zł od hurtowni, której dostawy kosztują zwykle 12 000 zł, stoi w „Do obejrzenia” jako „Nietypowa kwota”.",
         "Test: przy koszcie zwolnionym wcześniejszą decyzją widać numer tamtej faktury. Treści spełniają NZ-TRESC-04.",
         "Sprawdzenie: pnpm vitest run na testach koszt-*, ksiegowosc-kpir* i biuro-*, pnpm vitest run -c vitest.filtr.config.ts, pnpm typecheck i pnpm build zielone."
+      ]
+    },
+    {
+      "id": "Z-171",
+      "tytul": "Zakup oznaczony jako środek trwały idzie w JPK_V7M do pól środków trwałych",
+      "status": "wstrzymane",
+      "zalezy_od": ["Z-106"],
+      "opis": "Wstrzymane: dotyczy firm, które wysyłają JPK_V7M z FaktWay, a klient biura w pierwszej wersji go stąd nie wysyła. Uwaga z recenzji Z-106. Generator (lib/exports/jpk-v7m-generator.ts) wpisuje każdy zakup do pozostałych nabyć: K_42 i K_43 w ewidencji oraz P_42 i P_43 w deklaracji. Zakup, który podatnik zalicza do środków trwałych, ma własne pola: K_40 i K_41 oraz P_40 i P_41. Suma podatku do odliczenia się zgadza, zły jest sam podział. Tak jest od początku, a od Z-106 program zna decyzję „środek trwały” przy koszcie powyżej 10 000 zł z datą od 1 stycznia 2027 r. Po zmianie zakup z tą decyzją idzie do pól środków trwałych, a reszta zostaje, gdzie jest. Potrzebna karta reguły: tak, bo zmienia się plik dla urzędu. Karta ma rozstrzygnąć: (a) zakup powyżej progu bez decyzji: czy plik wtedy odmawia, czy zostaje w pozostałych nabyciach; (b) ryczałt i spółki, w których program tej decyzji nie zbiera; (c) rzecz do 10 000 zł, którą firma sama wpisała do ewidencji środków trwałych; (d) samochód z VAT odliczanym w połowie i samochód z innego kraju UE; (e) korektę takiego zakupu i miesiąc, którego plik już wysłano. Bez karty zadanie nie rusza. Liczba: w danych pokazowych nie ma ani jednego kosztu powyżej 10 000 zł netto, więc dotyczy 0 z 45 działalności. Kliknięć nie przybywa, bo decyzja jest ta sama co w KPiR. Bez migracji. Pliki: lib/exports/{jpk-v7m-generator,data-fetcher,okres-vat}.ts, testy jpk-v7m*.",
+      "kryteria": [
+        "Test (najpierw czerwony): serwer za 12 000 zł netto i 2 760 zł VAT z decyzją „środek trwały” ma w ewidencji K_40 12000.00 i K_41 2760.00, w deklaracji P_40 12000 i P_41 2760, a w K_42, K_43, P_42 i P_43 go nie ma (dziś jest tam). Podatek do odliczenia razem jest ten sam co dziś.",
+        "Test: „zwykły koszt” i koszt do 10 000 zł zostają w pozostałych nabyciach, a zmiana decyzji przenosi zakup przy następnym pliku. Miesiąc bez środków trwałych daje plik co do bajtu taki jak dziś.",
+        "Test tabelaryczny według karty reguły: brak decyzji, ryczałt, spółka, samochód z VAT w połowie, samochód z UE i korekta zakupu.",
+        "Plik z polami środków trwałych przechodzi walidację schematu JPK_V7M, a sumy kontrolne ewidencji i deklaracji się zgadzają.",
+        "Sprawdzenie: pnpm vitest run na testach jpk-v7m* i ksiegowosc-vat*, pnpm vitest run -c vitest.filtr.config.ts, pnpm typecheck i pnpm build zielone."
       ]
     }
   ]
