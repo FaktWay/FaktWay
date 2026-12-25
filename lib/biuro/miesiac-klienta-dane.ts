@@ -121,7 +121,7 @@ export interface FakturaDoObejrzenia {
   waluta: string;
 }
 
-/** Przyjęta korekta sprzedaży bez `correction_cause` (00222): moduł liczy ją w miesiącu wystawienia (`dzienPrzychodu`). */
+/** Przyjęta korekta sprzedaży bez `correction_cause` (00222). Moduł daje przy niej brak z pytaniem (Z-076); tu zostaje w skrócie zatwierdzonego miesiąca. */
 export type KorektaBezPrzyczyny = FakturaDoObejrzenia;
 /**
  * Wystawiona, ale nieprzyjęta w KSeF (czeka, offline, odrzucona; `szkic: null`): moduł jej nie liczy. Szkic jest tu tylko wtedy,

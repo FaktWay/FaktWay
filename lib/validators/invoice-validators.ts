@@ -90,8 +90,8 @@ const dateSchema = z
 // Pozycja faktury
 // ============================================================================
 
-/** D35: przyczyny korekty (kolumna `invoices.correction_cause`). */
-export const CORRECTION_CAUSES = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc'] as const;
+/** D35: przyczyny korekty (kolumna `invoices.correction_cause`); dwie ostatnie z Z-076 (00293). */
+export const CORRECTION_CAUSES = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc', 'bledny_nip', 'cofniecie_korekty'] as const;
 export type CorrectionCause = (typeof CORRECTION_CAUSES)[number];
 
 export const invoiceLineSchema = z.object({
@@ -335,7 +335,7 @@ export const correctionInvoiceSchema = z
     /**
      * D35 (00222): przyczyna korekty ustala okres w VAT, PIT i ryczałcie.
      * Formularz wymaga wyboru; brak (starsi klienci, aplikacja mobilna) zapisuje null
-     * i okres liczy się od dnia wystawienia korekty.
+     * a moduł księgowości pyta o przyczynę po wystawieniu (`lib/ksiegowosc/korekty.ts`).
      */
     correctionCause: z.enum(CORRECTION_CAUSES).nullish(),
 

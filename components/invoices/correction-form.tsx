@@ -42,7 +42,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { NAZWY_PRZYCZYN, OPIS_OMYLKI } from '@/lib/ksiegowosc/korekty';
 import {
+  CORRECTION_CAUSES,
   correctionInvoiceSchema,
   correctionNpIiBuyerError,
   type CorrectionInvoiceSchemaIn,
@@ -210,11 +212,7 @@ export interface CorrectionInvoiceFormProps {
 }
 
 // D35: przyczyna korekty ustala okres w VAT, PIT i ryczałcie.
-const PRZYCZYNA_KOREKTY_ITEMS = [
-  { value: 'blad_rachunkowy', label: 'Błąd rachunkowy albo oczywista omyłka' },
-  { value: 'blad_w_dniu_sprzedazy', label: 'Inny błąd, który istniał w dniu sprzedaży' },
-  { value: 'nowa_okolicznosc', label: 'Nowa okoliczność po sprzedaży (rabat, zwrot, zmiana ceny)' },
-]
+const PRZYCZYNA_KOREKTY_ITEMS = CORRECTION_CAUSES.map((value) => ({ value, label: NAZWY_PRZYCZYN[value] }))
 
 // Daty w czasie polskim, nie UTC (F-013).
 const TYPOLOGY_KOREKTY_ITEMS = (
@@ -938,7 +936,7 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
             </SelectContent>
           </Select>
           <p id="kor-przyczyna-rodzaj-opis" className="mt-1 text-xs text-muted-foreground">
-            Od wyboru zależy okres, w którym korekta wchodzi do rozliczenia podatku. Gdy nie jesteś pewien, zapytaj księgowego.
+            Od wyboru zależy okres, w którym korekta wchodzi do rozliczenia podatku. {OPIS_OMYLKI} Gdy nie jesteś pewien, zapytaj księgowego.
           </p>
           {form.formState.errors.correctionCause ? (
             <p role="alert" className="mt-1 text-xs text-red-600">

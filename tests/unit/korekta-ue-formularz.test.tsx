@@ -153,19 +153,25 @@ async function chooseAmountChange(el: HTMLElement) {
   const trigger = [...el.querySelectorAll<HTMLElement>('[role="combobox"]')].find((t) =>
     /Korekta|Typ/.test(t.textContent ?? ''),
   );
+  await chooseOption(trigger, 'Korekta kwotowa');
+}
+
+/** Otwiera listę i klika opcję; zwraca wszystkie opcje z listy. */
+async function chooseOption(trigger: HTMLElement | null | undefined, label: string): Promise<(string | undefined)[]> {
   expect(trigger).toBeDefined();
   await act(async () => {
     for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
       trigger!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }))
     }
   });
-  const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
-    (o) => o.textContent?.trim().startsWith('Korekta kwotowa'),
-  );
+  const options = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')];
+  const labels = options.map((o) => o.textContent?.trim());
+  const option = options.find((o) => o.textContent?.trim().startsWith(label));
   expect(option).toBeDefined();
   await act(async () => {
     option!.click()
   });
+  return labels;
 }
 
 describe('lista faktur do korekty — identyfikator nabywcy', () => {
@@ -302,5 +308,32 @@ describe('korekta kwotowa — stawka bez VAT z faktury pierwotnej', () => {
     const payload = mocks.saveDraft.mock.calls[0]![0] as { amountChange: Record<string, unknown> };
     expect(payload.amountChange).toMatchObject({ netDelta: -100, vatDelta: -23, grossDelta: -123 });
     expect(payload.amountChange.vatRate).toBeUndefined();
+  });
+});
+
+describe('czego dotyczy korekta (Z-076)', () => {
+  it('pięć przyczyn do wyboru, zdanie o oczywistej omyłce, a wybrany „Błędny NIP” idzie do zapisu', async () => {
+    const el = await renderFillForm(euBuyer('DE123456789', 'DE'), [line('np_ii')]);
+    const przyczyna = el.querySelector<HTMLElement>('#kor-przyczyna-rodzaj');
+    expect(await chooseOption(przyczyna, 'Błędny NIP nabywcy')).toEqual([
+      'Błąd rachunkowy albo oczywista omyłka',
+      'Inny błąd, który istniał w dniu sprzedaży',
+      'Nowa okoliczność po sprzedaży (rabat, zwrot, zmiana ceny)',
+      'Błędny NIP nabywcy (korekta do zera i nowa faktura)',
+      'Cofnięcie wcześniejszej błędnej korekty',
+    ]);
+    expect(przyczyna?.textContent).toContain('Błędny NIP nabywcy');
+    expect(el.querySelector('#kor-przyczyna-rodzaj-opis')?.textContent).toContain('Oczywista omyłka to błąd widoczny od razu, np. zamienione cyfry. Cena źle przepisana z cennika to inny błąd.');
+
+    await chooseAmountChange(el);
+    await act(async () => {
+      setValue(el.querySelector<HTMLInputElement>('#amount-change-net')!, '-100');
+      setValue(el.querySelector<HTMLInputElement>('input[placeholder="KOR/2026/04/001"]')!, 'KOR/2026/10/003');
+      setValue(el.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Np. błąd"]')!, 'Błędny NIP');
+      setValue(el.querySelector<HTMLInputElement>('#amount-change-description')!, 'Błędny NIP');
+    });
+    await act(async () => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Zapisz szkic')!.click());
+    await act(async () => {});
+    expect(mocks.saveDraft.mock.calls[0]![0]).toMatchObject({ correctionCause: 'bledny_nip' });
   });
 });

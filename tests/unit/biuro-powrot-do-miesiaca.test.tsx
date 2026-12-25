@@ -302,7 +302,11 @@ describe('koszt otwarty z wyjątku za listopad 2026 r.', () => {
 
 describe('faktura i bank', () => {
   it.each([
-    ['faktura z wyjątku „korekta bez przyczyny”', () => otworzZWyjatku('Otwórz dokument: Korekta bez przyczyny: KOR/61'), 'treść faktury'],
+    // Do Z-076 stała tu korekta bez przyczyny; teraz ma pytanie w ewidencji, a wyjątkiem jest faktura bez przyjęcia w KSeF.
+    ['faktura z wyjątku „bez przyjęcia w KSeF”', () => {
+      Object.assign(tabele.invoices![0]!, { ksef_status: 'rejected', ksef_environment: null });
+      return otworzZWyjatku('Otwórz dokument: Faktura bez przyjęcia w KSeF: KOR/61');
+    }, 'treść faktury'],
     // Od Z-136 pozycja o przelewie nie otwiera banku, ale adres z miesiącem, np. z otwartej karty przeglądarki, dalej ma powrót.
     ['ekran „Bank” z miesiącem w adresie', () => otworz('/bank?miesiac=2026-11'), 'treść banku'],
   ])('%s: ten sam powrót w linii nad treścią', async (_opis, wejdz, tresc) => {

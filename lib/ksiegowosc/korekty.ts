@@ -1,7 +1,6 @@
 /**
  * Miesiąc przychodu z korekty sprzedaży (Z-076, reguły R-0031-v5, R-0075-v7 i R-0039-v4, decyzja D35).
  * Funkcje czyste; dane zbiera `korekty-dane.ts`, a wynik czytają `ewidencja.ts` i `kpir.ts` (przez `ewidencja-dane.ts`) oraz VAT (`korekty-vat.ts`).
- * Do zmiany formularza korekty kolumna `invoices.correction_cause` przyjmuje tylko trzy dawne przyczyny (CHECK z 00222 i `CORRECTION_CAUSES`).
  *
  * Art. 14 ust. 1m ustawy o PIT (ryczałt przez art. 6 ust. 1 ustawy o ryczałcie): korekta, której nie spowodował
  * „błąd rachunkowy” ani „inna oczywista omyłka”, zmienia przychód okresu, w którym wystawiono fakturę korygującą,
@@ -22,8 +21,8 @@ import { monthLabel, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { CORRECTION_CAUSES } from '@/lib/validators/invoice-validators';
 
-/** Trzy przyczyny, które zna korekta przy wystawieniu, i dwie znane na razie tylko odpowiedzi na pytanie o korektę (00285). */
-export const PRZYCZYNY_KOREKTY = [...CORRECTION_CAUSES, 'bledny_nip', 'cofniecie_korekty'] as const;
+/** Te same na korekcie i w odpowiedzi na pytanie o nią. */
+export const PRZYCZYNY_KOREKTY = CORRECTION_CAUSES;
 export type PrzyczynaKorekty = (typeof PRZYCZYNY_KOREKTY)[number];
 export const przyczynaKorekty = (v: unknown): PrzyczynaKorekty | null => PRZYCZYNY_KOREKTY.find((p) => p === v) ?? null;
 

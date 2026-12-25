@@ -71,7 +71,7 @@ beforeEach(() => {
 const zapisana = () => db.tables.invoices!.find((r) => r.invoice_kind === 'correction')!;
 
 describe('przyczyna korekty zapisana w kolumnie', () => {
-  it.each(['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc'])('zapisuje %s', async (przyczyna) => {
+  it.each(['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc', 'bledny_nip', 'cofniecie_korekty'])('zapisuje %s', async (przyczyna) => {
     faktura();
     const r = await saveCorrectionDraftAction(payload({ correctionType: 'cancellation', correctionCause: przyczyna }), TENANT);
     if (!r.success) throw new Error(r.error);

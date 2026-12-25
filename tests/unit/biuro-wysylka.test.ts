@@ -463,7 +463,6 @@ describe('kto nie dostanie kwot', () => {
 
   it.each([
     ['faktura odrzucona przez KSeF', { ksef_status: 'rejected', ksef_environment: null, invoice_kind: 'regular', invoice_type: 'VAT', net_total: '100.00' }, 'nieprzyjeta:f-1:10000'],
-    ['korekta bez przyczyny', { ksef_status: 'accepted', ksef_environment: 'test', invoice_kind: 'correction', invoice_type: 'KOR', net_total: '-50.05' }, 'korekta:f-1:-5005'],
   ])('%s po zatwierdzeniu wstrzymuje wysłanie, choć kwoty są te same, aż biuro ją sprawdzi', async (_opis, pola, klucz) => {
     zatwierdz(A);
     const { skrot } = await podsumuj();

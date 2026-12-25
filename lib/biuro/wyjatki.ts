@@ -1,5 +1,6 @@
 /**
- * Wyjątki miesiąca klienta (Z-029, korekty: Z-035): dokumenty, które biuro ma obejrzeć, z powodem.
+ * Wyjątki miesiąca klienta (Z-029, Z-035): dokumenty, które biuro ma obejrzeć, z powodem. Korekta bez przyczyny
+ * ma brak z pytaniem w ewidencji i KPiR (Z-076), więc drugiego sygnału tu nie ma.
  * Funkcja czysta. Wyjątek to prośba o obejrzenie, nie ocena podatkowa.
  *
  * Jeden koszt daje jeden wyjątek z połączonymi powodami. Klucz trafia do
@@ -12,7 +13,7 @@ import { monthLabel, monthRange } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 import { kwotaSlownie } from './dokumenty-po-zatwierdzeniu';
-import type { DaneKlienta, DaneStanu, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
+import type { DaneKlienta, DaneStanu, FakturaBezPrzyjecia, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
@@ -175,15 +176,14 @@ function zdrowotnaZProgramu({ rodzaj, wyliczenie, kwotyBiura }: Pick<DaneKlienta
   return forma === undefined || forma === 'ryczalt';
 }
 
-/** Korekty i faktury spółki nic nie zmieniają: jej miesiąca program nie rozlicza. */
+/** Faktury spółki nic nie zmieniają: jej miesiąca program nie rozlicza. */
 const sprzedazDoObejrzenia = ({ rodzaj, sprzedaz }: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>) => (rodzaj === 'spolka' ? null : sprzedaz);
 
 /** Dokument na 0 zł (np. korekta danych nabywcy) nie zmienia przychodu w żadnym miesiącu, tak jak w ewidencji. */
 function wyjatkiSprzedazy(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>): Wyjatek[] {
   const sprzedaz = sprzedazDoObejrzenia(dane);
   if (!sprzedaz?.ok) return [];
-  const { bezPrzyjeciaWRoku, korektyBezPrzyczyny } = sprzedaz.dane;
-  return [...bezPrzyjeciaWRoku.filter((f) => f.nettoGr !== 0).map(wyjatekBezPrzyjecia), ...korektyBezPrzyczyny.filter((k) => k.nettoGr !== 0).map(wyjatekKorekty)];
+  return sprzedaz.dane.bezPrzyjeciaWRoku.filter((f) => f.nettoGr !== 0).map(wyjatekBezPrzyjecia);
 }
 
 const kluczeSprawdzonych = (zapis: DaneKlienta['zapis']): string[] => (zapis.ok && zapis.dane?.sprawdzone_wyjatki) || [];
@@ -224,22 +224,6 @@ function potwierdzonaSprzedaz(dane: DaneStanu): (Wyjatek & Pick<SprawdzonyWyjate
 /** Niesprawdzone faktury, przez które policzona składka może być za niska albo za wysoka, choć kwota się nie zmieniła. Nieodczytaną część wykrywa wołający. */
 export function sprzedazDoSprawdzenia(dane: Pick<DaneKlienta, 'miesiac' | 'rodzaj' | 'sprzedaz' | 'zapis' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
   return zdrowotnaZProgramu(dane) ? bezSprawdzonych([...wyjatkiSprzedazy(dane), ...wyjatkiZaliczek(dane)], dane.zapis) : [];
-}
-
-/**
- * Bez przyczyny nie wiadomo, do którego miesiąca korekta należy: korekta błędu rachunkowego
- * albo oczywistej omyłki należy do miesiąca sprzedaży, inna do miesiąca wystawienia (D35),
- * a moduł bez przyczyny przyjmuje miesiąc wystawienia (`dzienPrzychodu`).
- */
-function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
-  return {
-    klucz: `korekta:${k.id}:${k.nettoGr ?? 'brak'}`,
-    tytul: `Korekta bez przyczyny: ${k.numer}`,
-    powod:
-      `Korekta sprzedaży ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ${kwotaNetto(k)} nie ma podanej przyczyny, więc program przypisuje ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ` +
-      'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, tylko wpisz przy składce zdrowotnej kwotę ze swojego programu. Ta pozycja wtedy zniknie.',
-    link: `/invoices/${k.id}`,
-  };
 }
 
 /** Tylko wtedy, gdy potwierdzenie odda kwotę składki zdrowotnej (Z-121). */
@@ -313,7 +297,7 @@ function wyjatekBezPrzyjecia(f: FakturaBezPrzyjecia): Wyjatek {
   };
 }
 
-const kwotaNetto = (f: KorektaBezPrzyczyny) => (f.nettoGr === null ? 'bez czytelnej kwoty' : `na ${formatMoneyPlain(f.nettoGr / 100, f.waluta)} netto`);
+const kwotaNetto = (f: FakturaBezPrzyjecia) => (f.nettoGr === null ? 'bez czytelnej kwoty' : `na ${formatMoneyPlain(f.nettoGr / 100, f.waluta)} netto`);
 
 /**
  * Druga mediana (Z-147) tylko zdejmuje pozycje: stały czynsz w firmie, która zwykle kupuje za kilkaset złotych, wracałby co miesiąc.
