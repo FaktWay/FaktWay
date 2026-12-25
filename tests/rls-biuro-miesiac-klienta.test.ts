@@ -597,7 +597,12 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
 
       it('zła lista cofa całe zatwierdzenie', async () => {
         const pracownik = await jako('pracownik');
-        for (const lista of [null, {}, [], { koszty: [] }, { koszty: {}, sprzedaz: [] }, { koszty: [{ id: 1, kwota_gr: 1 }], sprzedaz: [] }, { koszty: [], sprzedaz: [{ id: 'x' }] }, { koszty: [], sprzedaz: [{ id: 'x', kwota_gr: '1' }] }]) {
+        const zKosztem = (o: Record<string, unknown>) => ({ koszty: [{ id: randomUUID(), kwota_gr: 1, waluta: 'PLN', ...o }], sprzedaz: [] });
+        const zle = [
+          null, {}, [], { koszty: [] }, { koszty: {}, sprzedaz: [] }, { koszty: ['x'], sprzedaz: [] }, { koszty: [], sprzedaz: [{ id: randomUUID() }] },
+          ...[{ id: 'x' }, { id: null }, { kwota_gr: '1' }, { kwota_gr: 12.5 }, { waluta: undefined }, { waluta: 1 }].map(zKosztem),
+        ];
+        for (const lista of zle) {
           expect((await pracownik.rpc('biuro_zatwierdz_miesiac_z_dokumentami', wejscie(lista))).error?.code, JSON.stringify(lista)).toBe('22023');
         }
         expect(await miesiacWBazie()).toEqual({ zatwierdzono_o: null, zatwierdzone_dokumenty: null });

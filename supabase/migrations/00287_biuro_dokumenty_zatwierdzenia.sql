@@ -38,25 +38,30 @@ BEGIN
      OR jsonb_typeof(p_dokumenty -> 'sprzedaz') IS DISTINCT FROM 'array' THEN
     RAISE EXCEPTION 'invalid_documents' USING ERRCODE = '22023';
   END IF;
+  -- Id to UUID, kwota to całe grosze albo null (nieznana), a waluta stoi tylko przy koszcie: tekst albo null (nieznana).
   IF EXISTS (
     SELECT 1 FROM jsonb_array_elements((p_dokumenty -> 'koszty') || (p_dokumenty -> 'sprzedaz')) AS e
-     WHERE jsonb_typeof(e.value -> 'id') IS DISTINCT FROM 'string'
+     WHERE COALESCE(e.value ->> 'id', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
         OR COALESCE(jsonb_typeof(e.value -> 'kwota_gr'), '') NOT IN ('number', 'null')
-        OR COALESCE(jsonb_typeof(e.value -> 'waluta'), 'null') NOT IN ('string', 'null')
+        OR COALESCE(e.value ->> 'kwota_gr', '0') !~ '^-?\d{1,16}$'
+  ) OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(p_dokumenty -> 'koszty') AS e
+     WHERE COALESCE(jsonb_typeof(e.value -> 'waluta'), '') NOT IN ('string', 'null')
   ) THEN
     RAISE EXCEPTION 'invalid_documents' USING ERRCODE = '22023';
   END IF;
 
   -- Firma ma jeden wiersz na miesiąc (biuro_miesiace_tenant_miesiac_key, UNIQUE (tenant_id, miesiac) z 00244). Po zmianie
   -- biura funkcja wyżej wpisała w nim obecne biuro, a poprzednie przestało go widzieć (biuro_miesiace_select), więc
-  -- lista zawsze należy do biura, które właśnie zatwierdziło. Warunek na zatwierdzil pilnuje, że to ten sam zapis.
+  -- lista zawsze należy do biura, które właśnie zatwierdziło. Ten wiersz funkcja wyżej zapisuje przy każdym
+  -- zatwierdzeniu, także przy tych samych kwotach, i trzyma go do końca transakcji.
   UPDATE public.biuro_miesiace AS bm
      SET zatwierdzone_dokumenty = jsonb_build_object(
            'zatwierdzono_o', bm.zatwierdzono_o,
            'koszty', p_dokumenty -> 'koszty',
            'sprzedaz', p_dokumenty -> 'sprzedaz'
          )
-   WHERE bm.tenant_id = p_tenant AND bm.miesiac = p_miesiac AND bm.zatwierdzil = auth.uid();
+   WHERE bm.tenant_id = p_tenant AND bm.miesiac = p_miesiac;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'approval_not_saved' USING ERRCODE = 'P0001';
   END IF;
