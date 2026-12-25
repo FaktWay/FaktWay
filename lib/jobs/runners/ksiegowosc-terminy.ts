@@ -19,7 +19,8 @@
  * płatnikowi VAT, gdy obszar `vat` jest puszczony w kodzie.
  *
  * W miesiącu, który prowadzi biuro, o składkach rozstrzygają kwoty wysłane
- * przez biuro i zapłata oznaczona w aplikacji (Z-112).
+ * przez biuro i zapłata oznaczona w aplikacji (Z-112), także wtedy, gdy biuro
+ * już odeszło (Z-132).
  *
  * Rejestracja pg-boss: lib/jobs/handlers/package-b.ts
  */
@@ -80,23 +81,24 @@ async function kwotyOdBiura(
   grupy: readonly Grupa[],
   ostatniaProba: boolean,
 ): Promise<KwotyOdBiura | 'nieznane' | undefined> {
-  let prowadziBiuro = false;
+  let prowadziBiuro: Awaited<ReturnType<typeof miesiacProwadziBiuro>> = false;
+  const wynikKwot = (wyslane: KwotyOdBiura['wyslane']): KwotyOdBiura => (prowadziBiuro === 'dawne-biuro' ? { wyslane, dawne: true } : { wyslane });
   try {
     prowadziBiuro = await miesiacProwadziBiuro(tenantId, t.miesiac);
     if (!prowadziBiuro) return undefined;
     // Biuro wysyła same składki, więc w dniu samego VAT nie ma czego czytać. Klient serwisowy omija RLS, ale odczyt filtruje firmę,
     // miesiąc i `wyslano_o`, więc to ta sama ostatnia wysłana wersja, którą klient ma w aplikacji, także po zmianie biura (00245).
-    if (!grupy.includes('zus')) return { wyslane: [] };
+    if (!grupy.includes('zus')) return wynikKwot([]);
     const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
     if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);
-    return { wyslane: wynik.kwoty };
+    return wynikKwot(wynik.kwoty);
   } catch (e) {
     if (!ostatniaProba) throw e;
     Sentry.captureException(e, {
       tags: { area: 'ksiegowosc.terminy' },
       extra: { tenantId, miesiac: t.miesiac, etap: t.etap, krok: 'kwoty-biura-ostatnia-proba' },
     });
-    return prowadziBiuro ? { wyslane: [] } : 'nieznane';
+    return prowadziBiuro ? wynikKwot([]) : 'nieznane';
   }
 }
 

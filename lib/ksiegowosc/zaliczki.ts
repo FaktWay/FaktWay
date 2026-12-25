@@ -16,7 +16,10 @@
  *   więc dają brak;
  * - zaliczki na całą cenę nie mają faktury rozliczającej (art. 106f ust. 3 i 4
  *   ustawy o VAT), więc dzień wykonania wpisuje firma (Z-107, `zaliczki_wykonanie`,
- *   00279) i zaliczki wchodzą tego dnia. Przyjęta faktura rozliczająca go wyłącza.
+ *   00279) i zaliczki wchodzą tego dnia. Przyjęta faktura rozliczająca go wyłącza;
+ * - faktura rozliczająca wystawiona w miesiącu wcześniejszym niż wykonanie daje brak
+ *   od miesiąca wystawienia do miesiąca wykonania, a z nią zaliczki z tych miesięcy
+ *   (Z-132), jak zwykła faktura z takimi datami (Z-074).
  *
  * Poza zakresem: wykonanie w częściach (Z-079) i VAT od zaliczki (Z-075).
  */
@@ -29,6 +32,7 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isReceiptInvoiceColumns } from '@/lib/invoices/receipt-invoice';
 import type { FakturaEwidencji, PominietaFaktura } from '@/lib/ksiegowosc/ewidencja';
+import { miesiaceMiedzy, type OkresFaktury } from '@/lib/ksiegowosc/pytania';
 import { multiplyToGrosze, toGrosze } from '@/lib/xml/invoice-calculator';
 import type { KsefEnvironment } from '@/types/ksef';
 
@@ -234,8 +238,27 @@ export interface ZaliczkiOkresowe {
    * zaliczkę zamówienia (także bez daty) wyłącza go wszystkim: pełną kwotę zamówienia ma ona, więc przychód jest jeden.
    */
   wykonanaDnia: Map<string, string>;
+  /** Po `id` zaliczki: rozliczenie wystawione w miesiącu wcześniejszym niż wykonanie (Z-132). */
+  przedWykonaniem: Map<string, OkresPrzedWykonaniem>;
   /** Jak `wykonanaDnia`, ale zaliczki zamówienia nie dają razem całej jego ceny: tego dnia jest brak, a nie przychód. */
   nieCalaCena: Map<string, string>;
+}
+
+export type OkresPrzedWykonaniem = Extract<OkresFaktury, { stan: 'przed_wykonaniem' }>;
+
+/** Rozliczenie z dniem wykonania w miesiącu późniejszym niż wystawienie: brak od jednego do drugiego; `null`: daty tego nie mówią. */
+export function rozliczeniePrzedWykonaniem(numer: string, r: { issue_date: string; sale_date: string | null }): OkresPrzedWykonaniem | null {
+  if (!r.sale_date || miesiac(r.sale_date) <= miesiac(r.issue_date)) return null;
+  return { stan: 'przed_wykonaniem', numer, wykonanie: r.sale_date, miesiace: miesiaceMiedzy(miesiac(r.issue_date), miesiac(r.sale_date)) };
+}
+
+/**
+ * Ten sam brak przy zaliczce, w miesiącu jej otrzymania. Zaliczka sprzed miesiąca rozliczenia na pewno nie jest przychodem
+ * swojego miesiąca, więc zostaje na liście pominiętych (`null`).
+ */
+export function zaliczkaPrzedWykonaniem(rozliczenie: OkresPrzedWykonaniem | undefined, z: { issue_date: string; sale_date: string | null }): OkresPrzedWykonaniem | null {
+  const otrzymana = miesiac(dzienZDat(z.sale_date, z.issue_date));
+  return rozliczenie?.miesiace.includes(otrzymana) ? { ...rozliczenie, miesiace: [otrzymana] } : null;
 }
 
 /** Tyle identyfikatorów na jedno zapytanie (długość adresu PostgREST). */
@@ -247,6 +270,9 @@ function porcje(ids: Iterable<string>): string[][] {
   for (let i = 0; i < lista.length; i += PORCJA) wynik.push(lista.slice(i, i + PORCJA));
   return wynik;
 }
+
+const numerDokumentu = (w: { internal_number: string | null; ksef_number: string | null }, bezNumeru: string) =>
+  (w.internal_number ?? w.ksef_number ?? '').replace(/\s+/g, ' ').trim() || bezNumeru;
 
 interface WierszZaliczki {
   id: string;
@@ -262,6 +288,8 @@ interface WierszZaliczki {
 
 interface WierszRozliczenia {
   id: string;
+  internal_number: string | null;
+  ksef_number: string | null;
   issue_date: string;
   sale_date: string | null;
   advance_invoice_ids: string[] | null;
@@ -336,7 +364,7 @@ export async function zaliczkiOkresowe(
   wiersze: ReadonlyArray<{ id: string; invoice_kind: string | null; issue_date: string; sale_date: string | null; currency: string | null; advance_invoice_ids: string[] | null }>,
   wpisane: ReadonlyMap<string, WpisanyDzien> = new Map(),
 ): Promise<ZaliczkiOkresowe> {
-  const wynik: ZaliczkiOkresowe = { rozliczenia: new Map(), rozliczonaDnia: new Map(), wykonanaDnia: new Map(), nieCalaCena: new Map() };
+  const wynik: ZaliczkiOkresowe = { rozliczenia: new Map(), rozliczonaDnia: new Map(), wykonanaDnia: new Map(), przedWykonaniem: new Map(), nieCalaCena: new Map() };
   const rozliczoneZamowienia = new Set<string>();
 
   const rozliczajace = wiersze.filter((w) => w.invoice_kind === 'final' && (w.advance_invoice_ids?.length ?? 0) > 0);
@@ -361,7 +389,7 @@ export async function zaliczkiOkresowe(
         waluta: waluta(r.currency),
         paragon: isReceiptInvoiceColumns(r.fp_paragon, r.fp),
         dzien: dzienZDat(r.sale_date, r.issue_date),
-        numer: (r.internal_number ?? r.ksef_number ?? '').replace(/\s+/g, ' ').trim() || 'zaliczka bez numeru',
+        numer: numerDokumentu(r, 'zaliczka bez numeru'),
       });
     }
   }
@@ -384,7 +412,7 @@ export async function zaliczkiOkresowe(
     const odczyt = await readCompletePagesByKey<WierszRozliczenia>('faktury rozliczające zaliczki', ({ afterId, limit, count, head }) => {
       let q = client
         .from('invoices')
-        .select('id, issue_date, sale_date, advance_invoice_ids', count ? { count: 'exact', head } : undefined)
+        .select('id, internal_number, ksef_number, issue_date, sale_date, advance_invoice_ids', count ? { count: 'exact', head } : undefined)
         .eq('tenant_id', tenantId)
         .eq('direction', 'outgoing')
         .eq('invoice_kind', 'final')
@@ -401,8 +429,10 @@ export async function zaliczkiOkresowe(
       }
       // Bez daty wykonania nie wiadomo, czy to miesiąc zaliczki: zaliczka czeka na liście, a rozliczenie daje brak.
       if (!r.sale_date) continue;
-      const dzien = dzienZDat(r.sale_date, r.issue_date);
+      const przed = rozliczeniePrzedWykonaniem(numerDokumentu(r, 'faktura bez numeru'), r);
+      const dzien = przed ? przed.wykonanie : dzienZDat(r.sale_date, r.issue_date);
       for (const id of r.advance_invoice_ids ?? []) {
+        if (przed) wynik.przedWykonaniem.set(id, przed);
         const dotychczas = wynik.rozliczonaDnia.get(id);
         if (!dotychczas || dzien < dotychczas) wynik.rozliczonaDnia.set(id, dzien);
       }
