@@ -3,9 +3,10 @@ import { act, startTransition, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { DaneStanu } from '@/lib/biuro/miesiac-klienta-dane';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
-import { daneZWiersza } from './helpers/stan-klientow';
+import { daneZWiersza, kwotyZatwierdzone } from './helpers/stan-klientow';
 
 /**
  * Z-027: ekran „Dziś” biura od wierszy z bazy do tekstu na stronie. Atrapą jest
@@ -18,6 +19,9 @@ import { daneZWiersza } from './helpers/stan-klientow';
 const mocks = vi.hoisted(() => ({
   stan: { data: [] as unknown, error: null as { message: string } | null },
   pojazdy: { data: [] as unknown, error: null as { message: string } | null },
+  /** Dane firmy (`tenant_id`), których nie da się wyczytać z liczb jej wiersza. */
+  dane: {} as Record<string, object>,
+  odczytyStanow: vi.fn(),
   otworz: vi.fn(),
   push: vi.fn(),
   rpc: vi.fn(),
@@ -35,7 +39,10 @@ vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: moc
 vi.mock('@/lib/biuro/miesiac-klienta-dane', async (orig) => ({
   ...(await orig<object>()),
   // Dane firmy z liczb jej wiersza; od wierszy bazy idzie `biuro-stan-z-jednego-miejsca.test.tsx`.
-  czytajDaneKlientow: async (_klient: unknown, wiersze: BiuroStanMiesiacaRow[], miesiac: string) => wiersze.map((w) => daneZWiersza(w, miesiac)),
+  czytajDaneKlientow: async (_klient: unknown, wiersze: BiuroStanMiesiacaRow[], miesiac: string) => {
+    mocks.odczytyStanow(miesiac);
+    return wiersze.map((w) => daneZWiersza(w, miesiac, mocks.dane[w.tenant_id]));
+  },
 }));
 const klient = { rpc: mocks.rpc };
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient }));
@@ -44,6 +51,7 @@ vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ s
 const { stanFirmy } = await import('@/lib/biuro/stan-klienta');
 const { STANY } = await import('@/app/(dashboard)/biuro/klienci/_components/filtry');
 const { default: Dzis } = await import('@/app/(dashboard)/biuro/page');
+const { zKwotamiBiura } = await import('@/lib/biuro/kwota-biura');
 
 let nr = 0;
 function wiersz(zmiany: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMiesiacaRow {
@@ -101,6 +109,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-22T23:30:00Z'), toFake: ['Date'] });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.stan = { data: [], error: null };
+  mocks.dane = {};
+  mocks.odczytyStanow.mockReset();
   mocks.pojazdy = { data: [], error: null };
   mocks.rpc.mockReset().mockImplementation(async (nazwa: string) =>
     nazwa === 'moje_biura' ? { data: ['biuro-1'], error: null } : nazwa === 'biuro_pojazdy_z_ue' ? mocks.pojazdy : mocks.stan,
@@ -613,35 +623,140 @@ describe('odczyt danych', () => {
   });
 });
 
-describe('najbliższe terminy', () => {
+describe('terminy miesiąca z ekranu', () => {
+  const VAT = 'VAT i JPK_V7 klientów, którzy rozliczają VAT';
+  const DOCHODOWY = 'ZUS i podatek dochodowy';
+  const MINAL = 'Termin minął.';
+  const TABLICA = '/biuro/klienci?miesiac=2026-11&rodzaj=dzialalnosc';
   const terminy = () => [...host.querySelectorAll('[aria-labelledby="dzis-terminy"] li')].map((li) => li.textContent);
+  const poTerminie = () => host.querySelector('[data-po-terminie]');
+  const dnia = (dzien: string) => vi.setSystemTime(new Date(`${dzien}T11:00:00Z`));
+  /** Termin, który dostaje składka na stronie klienta. */
+  const terminUKlienta = (miesiac: string) => {
+    const [s] = zKwotamiBiura(miesiac, [{ rodzaj: 'zdrowotna', stan: 'brak', powod: '' }], [{ rodzaj: 'zdrowotna', kwotaGr: 1, kto: '', kiedy: '' }]);
+    return s?.doZatwierdzenia.stan === 'kwota' ? s.doZatwierdzenia.termin.split('-').reverse().join('.') : null;
+  };
 
-  it('dwa najbliższe dni od dziś, sama data i nazwa', async () => {
-    await otworz([wiersz()]);
-    // 20.12.2026 (niedziela) przesuwa się na 21.12, już minął; 25.12 to święto, więc 28.12.
-    expect(terminy()).toEqual(['28.12.2026VAT i JPK_V7 klientów, którzy rozliczają VAT', '20.01.2027ZUS i podatek dochodowy']);
+  it('25.12.2026 przy listopadzie: miniony termin składek zostaje, a terminu za grudzień nie ma', async () => {
+    dnia('2026-12-25');
+    await otworz([wiersz(ZATWIERDZONY)]);
+    // 20.12.2026 to niedziela, a 25.12 święto przed weekendem.
+    expect(terminy()).toEqual([`21.12.2026${DOCHODOWY}${MINAL}`, `28.12.2026${VAT}`]);
+    expect(tekst()).not.toContain('20.01.2027');
+    expect(terminUKlienta('2026-11')).toBe('21.12.2026');
+    expect(host.querySelector('#dzis-terminy')?.textContent).toBe('Terminy działalności za listopad 2026');
   });
 
-  it('są podpisane jako terminy działalności, bo kalendarz opisuje tylko je; samym spółkom ich nie pokazuje', async () => {
+  it.each([
+    ['miesiąc, który trwa', '2026-12', [`20.01.2027${DOCHODOWY}`, `25.01.2027${VAT}`]],
+    ['miesiąc sprzed dwóch', '2026-10', [`20.11.2026${DOCHODOWY}${MINAL}`, `25.11.2026${VAT}${MINAL}`]],
+  ])('%s ma swoje terminy', async (_, miesiac, oczekiwane) => {
+    dnia('2026-12-25');
+    mocks.dane = { 't-1': { zatwierdzone: { ok: true, dane: kwotyZatwierdzone({ wyslano_o: '2026-12-11T10:00:00Z' }) } } };
+    await otworz([wiersz(ZATWIERDZONY)], miesiac);
+    expect(terminy()).toEqual(oczekiwane);
+    expect(terminy()[0]).toContain(terminUKlienta(miesiac));
+  });
+
+  it('w dniu terminu nie ma słowa „minął”, a po północy w Warszawie jest', async () => {
+    vi.setSystemTime(new Date('2026-12-21T22:59:00Z'));
+    await otworz([wiersz()]);
+    expect(terminy()[0]).toBe(`21.12.2026${DOCHODOWY}1 z 1 bez wysłanych kwot`);
+    expect(tekst()).not.toContain('minął');
+    expect(poTerminie()).toBeNull();
+    vi.setSystemTime(new Date('2026-12-21T23:00:00Z'));
+    await otworz([wiersz()]);
+    expect(terminy()[0]).toBe(`21.12.2026${DOCHODOWY}${MINAL}`);
+    expect(poTerminie()).not.toBeNull();
+  });
+
+  describe('ile działalności nie ma wysłanych kwot', () => {
+    const firmy12z45 = () => [...ile(33, ZATWIERDZONY), ...ile(4, NIEWYSLANY), ...ile(4, {}), ...ile(4, DECYZJA), ...ile(15, SPOLKA)];
+
+    it('przed terminem zdanie stoi przy terminie składek', async () => {
+      dnia('2026-12-18');
+      await otworz(firmy12z45());
+      expect(terminy()).toEqual([`21.12.2026${DOCHODOWY}12 z 45 bez wysłanych kwot`, `28.12.2026${VAT}`]);
+      expect(poTerminie()).toBeNull();
+    });
+
+    it('po terminie zdanie jest pierwsze i prowadzi na tablicę tego samego miesiąca', async () => {
+      dnia('2026-12-22');
+      mocks.pojazdy = { data: [{ expense_id: 'k-1', tenant_id: 't-1', nazwa: 'Alfa', dokument: 'R-1', data: '2026-12-10' }], error: null };
+      await otworz(firmy12z45());
+      expect(poTerminie()?.textContent).toBe('Termin składek za listopad 2026 minął 21.12.2026. Działalności: 12 z 45 bez wysłanych kwot.');
+      expect(host.querySelector('a')).toBe(poTerminie()?.querySelector('a'));
+      expect(poTerminie()?.querySelector('a')?.getAttribute('href')).toBe(TABLICA);
+      expect(tekst().match(/bez wysłanych kwot/g)).toHaveLength(1);
+    });
+
+    it.each(['2026-12-18', '2026-12-22'])('gdy wszyscy mają kwoty, zdania nie ma: %s', async (dzien) => {
+      dnia(dzien);
+      await otworz([...ile(45, ZATWIERDZONY), ...ile(2, SPOLKA)]);
+      expect(terminy()).toHaveLength(2);
+      expect(tekst()).not.toContain('wysłanych kwot');
+      expect(poTerminie()).toBeNull();
+    });
+
+    it('kwoty zmienione po wysłaniu liczą się jako niewysłane, tak jak na tablicy', async () => {
+      dnia('2026-12-18');
+      const zmieniona = wiersz(ZATWIERDZONY);
+      const zmiany: Partial<DaneStanu> = { zatwierdzone: { ok: true, dane: kwotyZatwierdzone({ wyslano_o: ZATWIERDZONY.kwoty_wyslano_o, zdrowotna: 40_000 }) } };
+      mocks.dane = { [zmieniona.tenant_id]: zmiany };
+      await otworz([zmieniona, wiersz(ZATWIERDZONY)]);
+      expect(terminy()[0]).toContain('1 z 2 bez wysłanych kwot');
+      // Tablica rysuje kropkę „Kwoty” z tego samego etapu.
+      expect(stanFirmy(daneZWiersza(zmieniona, '2026-11', zmiany), new Date()).etapy?.kwoty).toBe('otwarte');
+    });
+
+    it.each([
+      ['obok niewysłanych', () => [wiersz(), ...ile(2, ZATWIERDZONY)], '1 z 5 bez wysłanych kwot, 2 bez sprawdzonego stanu'],
+      ['gdy reszta ma kwoty', () => ile(3, ZATWIERDZONY), '2 z 5 bez sprawdzonego stanu'],
+    ])('firmy z nieznanym stanem są nazwane osobno, %s', async (_, reszta, zdanie) => {
+      // Druga ma też otwarte pytanie, więc jest „Czeka na klienta”, ale o jej kwotach dalej nic nie wiadomo.
+      const nieznane = [wiersz(ZATWIERDZONY), wiersz({ ...ZATWIERDZONY, ...CZEKA })];
+      mocks.dane = Object.fromEntries(nieznane.map((w) => [w.tenant_id, { koszty: { ok: false, awaria: true, komunikat: 'awaria' } }]));
+      const firmy = [...nieznane, ...reszta()];
+      dnia('2026-12-18');
+      await otworz(firmy);
+      expect(terminy()[0]).toBe(`21.12.2026${DOCHODOWY}${zdanie}`);
+      dnia('2026-12-22');
+      await otworz(firmy);
+      expect(poTerminie()?.textContent).toBe(`Termin składek za listopad 2026 minął 21.12.2026. Działalności: ${zdanie}.`);
+    });
+
+    it('nie dokłada odczytów: te same trzy funkcje bazy i jedno liczenie stanów, także po terminie', async () => {
+      for (const dzien of ['2026-12-18', '2026-12-22']) {
+        mocks.rpc.mockClear();
+        mocks.odczytyStanow.mockClear();
+        dnia(dzien);
+        await otworz(firmy12z45());
+        expect(mocks.rpc.mock.calls.map(([nazwa]) => nazwa).sort()).toEqual(['biuro_pojazdy_z_ue', 'biuro_stan_miesiaca', 'moje_biura']);
+        expect(mocks.odczytyStanow.mock.calls).toEqual([['2026-11']]);
+      }
+    });
+  });
+
+  it('dotyczą tylko działalności: samym spółkom nie pokazuje ani terminów, ani zdania o kwotach', async () => {
     await otworz([wiersz(), wiersz(KOMPLET)]);
-    expect(host.querySelector('#dzis-terminy')?.textContent).toBe('Najbliższe terminy działalności');
     // Wiersz z bazy nie mówi, kto płaci VAT ani czy rozlicza się kwartalnie, więc ekran tego nie udaje.
     expect(tekst()).toContain('Nie każdy termin dotyczy każdego klienta');
     expect(tekst()).not.toContain('JPK_V7M');
-    await otworz([wiersz(KOMPLET)]);
+    await otworz([wiersz(KOMPLET), wiersz(SPOLKA)]);
     expect(terminy()).toEqual([]);
-    expect(tekst()).not.toContain('Najbliższe terminy');
+    expect(poTerminie()).toBeNull();
+    expect(tekst()).not.toMatch(/Terminy działalności|wysłanych kwot/);
+  });
+
+  it('miesiąc, którego terminów kalendarz nie zna, nie ma ani terminów, ani zdania', async () => {
+    await otworz([wiersz()], '2025-10');
+    expect(terminy()).toEqual([]);
+    expect(poTerminie()).toBeNull();
   });
 
   it('są przed listą pracy', async () => {
     await otworz(ile(3, DECYZJA));
     const kolejnosc = [...host.querySelectorAll('h2')].map((h) => h.id);
     expect(kolejnosc).toEqual(['dzis-terminy', 'dzis-do_decyzji']);
-  });
-
-  it('dzień terminu jeszcze się liczy', async () => {
-    vi.setSystemTime(new Date('2026-12-28T12:00:00Z'));
-    await otworz([wiersz()]);
-    expect(terminy()[0]).toBe('28.12.2026VAT i JPK_V7 klientów, którzy rozliczają VAT');
   });
 });

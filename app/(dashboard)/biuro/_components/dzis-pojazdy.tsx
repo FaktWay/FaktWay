@@ -8,8 +8,9 @@ import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 /**
  * Samochody z innego kraju UE, które czekają na biuro (Z-093, R-0095-v7). Stoją
- * nad wszystkim i nie zależą od wybranego miesiąca: „Dziś” pokazuje domyślnie
- * poprzedni miesiąc, a część terminów mija wcześniej. Załatwia się je przy koszcie.
+ * nad listą (wyżej jest tylko miniony termin składek, Z-146) i nie zależą od
+ * wybranego miesiąca: „Dziś” pokazuje domyślnie poprzedni miesiąc, a część
+ * terminów mija wcześniej. Załatwia się je przy koszcie.
  */
 export function DzisPojazdy({ pojazdy }: { pojazdy: readonly PojazdBiura[] | null }) {
   if (pojazdy === null) {
