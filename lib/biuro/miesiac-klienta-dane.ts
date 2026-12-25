@@ -785,7 +785,7 @@ async function czytajWyliczenie(
   // Awarię, którą moduł zgłasza sam (`bladOdczytu`), oddajemy bez zmian: to „brak” z jego powodem. Kwoty biura od niej nie zależą (Z-117, `awariaOdczytu`).
   if (!dane.ok) {
     // Moduł nie podaje tu formy, a od niej zależy, czy sprzedaż jest do obejrzenia (Z-136). Nieudany odczyt zostawia ją nieznaną.
-    const forma = await czesc('forma przy braku wyliczenia', '', () => formaMiesiaca(client, tenantId, miesiac));
+    const forma = await czesc('forma przy braku wyliczenia', 'Nie udało się odczytać formy opodatkowania.', () => formaMiesiaca(client, tenantId, miesiac));
     return { ok: true, dane: forma.ok ? { ...dane, forma: forma.dane } : dane };
   }
   // Skala i podatek liniowy mają „brak” składki zdrowotnej zawsze (Z-102), więc od przychodu nic tam nie zależy.

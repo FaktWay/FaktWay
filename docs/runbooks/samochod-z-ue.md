@@ -26,16 +26,6 @@ wyszedłby za niski. To samo dotyczy miesiąca przed fakturą, bo przy wcześnie
 VAT należy do tamtego miesiąca. Rozlicza się go poza FaktWay.
 „Zgadza się”, opis kosztu i „Uwzględnij w KPiR” sprawy nie zmieniają.
 
-## Panel biura jest wyłączony (flaga `biuroEnabled`)
-
-Baza o flagę nie pyta: dopóki ktoś z biura ma dostęp do firmy, sprawę zamyka tylko pracownik biura, także bez panelu.
-To celowe, bo krótkie wyłączenie panelu nie może oddać klientowi spraw, w których biuro pilnuje terminów 14 dni.
-
-- **Panel wróci:** pracownik biura przełącza się na firmę klienta, otwiera koszt (`/expenses/[id]`) i klika „Sprawa załatwiona”
-  albo wyłącza przełącznik. To miejsce działa bez panelu. Fakty i terminy są tylko w panelu, więc do jego powrotu terminów pilnuje biuro.
-- **Panel ma być wyłączony na stałe:** operator odpina firmę w `/admin/biura/[id]` (Z-058). Sprawę zamyka wtedy właściciel,
-  administrator albo księgowa firmy, tak jak w firmie bez biura.
-
 ## Usunięcie kosztu (migracja 00282)
 
 W firmie z biurem klient nie usunie kosztu, przy którym sprawa czeka: baza odmawia i mówi, że najpierw sprawę
