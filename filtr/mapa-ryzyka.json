@@ -1016,7 +1016,6 @@
         "mobile/src/app/(zakladki)/(pulpit)/**",
         "mobile/src/app/(zakladki)/ksiegowosc/**",
         "mobile/src/stan/ksiegowosc.tsx",
-        "mobile/src/lib/ten-miesiac.ts",
         "mobile/src/komponenty/zaplaty-spoza-wyliczenia.tsx",
         "mobile/src/komponenty/zapisy-ksiegi.tsx",
         "mobile/src/lib/{plik-jpk,miesiace}.ts",

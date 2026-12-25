@@ -16,7 +16,6 @@ import { Tekst } from '@/komponenty/tekst';
 import { dataKrotka, dataPelna, dniMiedzy, kwota } from '@/lib/format';
 import { miesiacPoLinku, type LinkMiesiaca, type OtwartyMiesiac } from '@/lib/kwoty-biura';
 import { kiedyTermin } from '@/lib/status-faktury';
-import { nieOdswiezono } from '@/lib/ten-miesiac';
 import { otworzStrone } from '@/komponenty/na-stronie';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
@@ -88,9 +87,6 @@ function EkranKsiegowosciZBazy({ konto, miesiac, setMiesiac, nadwyzka, setNadwyz
   const [poleNadwyzki, setPoleNadwyzki] = useState(nadwyzka ?? '');
   const [bladNadwyzki, setBladNadwyzki] = useState<string>();
   const ten = useTenMiesiac(miesiac, nadwyzka);
-  const { bezSieci } = useStanFaktur().dane;
-  // Odpowiedź na pytanie w Ewidencji, KPiR albo VAT i zapłata w arkuszu zmieniają kwoty tego ekranu.
-  useSwiezyPoPowrocie(() => void ten?.odswiez(), bezSieci);
   const [trwa, setTrwa] = useState(false);
   const [blad, setBlad] = useState<string>();
   const wToku = useRef(false);
@@ -177,7 +173,6 @@ function EkranKsiegowosciZBazy({ konto, miesiac, setMiesiac, nadwyzka, setNadwyz
     );
   }
 
-  const nieaktualne = nieOdswiezono(ten.blad, bezSieci);
   const policzone = d.pozycje.filter((p) => p.kwotaGr !== null);
   // Pozycje bez kwoty (np. stawki roku czekają na sprawdzenie): „Nic do zapłaty” byłoby nieprawdą.
   const bezKwoty = d.pozycje.length - policzone.length;
@@ -218,11 +213,6 @@ function EkranKsiegowosciZBazy({ konto, miesiac, setMiesiac, nadwyzka, setNadwyz
           }
           statusKolor={d.braki || (doZaplaty === 0 && bezKwoty > 0) ? 'ostrzezenie' : doZaplaty === 0 ? 'sukces' : 'etykietaDrugorzedna'}
         />
-        {nieaktualne ? (
-          <Tekst styl="footnote" kolor="etykietaDrugorzedna" style={styles.nota}>
-            {nieaktualne}
-          </Tekst>
-        ) : null}
 
         {d.braki ? (
           // Całe zdania (bez ucinania wiersza listy): każdy brak mówi, co dalej.

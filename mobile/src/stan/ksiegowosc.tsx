@@ -3,10 +3,11 @@
  * `GET /api/mobile/v1/ksiegowosc`, to samo wyliczenie co strona
  * `reports/ten-miesiac` (terminy, kwoty, dane do przelewu, stan wersji i zapłat).
  *
- * Magazyn jest w `lib/ten-miesiac.ts`: lista, arkusz „Dane do przelewu” i Pulpit widzą
- * te same odpowiedzi. Kwoty są w groszach. Na danych przykładowych `useTenMiesiac`
- * zwraca `null`. Importy względne, bo hook uruchamia też
- * `tests/unit/mobile-ten-miesiac-odswiezanie.test.tsx`.
+ * Jeden magazyn dla konta, firmy i miesiąca (wzór `stan/naleznosci.tsx`): lista
+ * i arkusz „Dane do przelewu” widzą tę samą wersję, a zapis na jednym ekranie
+ * od razu widać na drugim. Odpowiedź dla miesiąca domyślnego (poprzedniego,
+ * jak strona) trafia też pod klucz właściwego miesiąca. Kwoty są w groszach.
+ * Na danych przykładowych `useTenMiesiac` zwraca `null`.
  *
  * Od M10d z nadwyżką VAT wpisaną przy pozycji VAT (`?nadwyzka=` jak strona; klucz
  * magazynu ją zawiera, więc arkusz przelewu dostaje ją w parametrach trasy) oraz
@@ -14,41 +15,84 @@
  */
 import { useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 
-import { kluczTenMiesiac, pobierzTenMiesiac, subskrybujTenMiesiac, wpisTenMiesiac, type PytanieTenMiesiac, type TenMiesiacTelefonu } from '../lib/ten-miesiac';
-import { useKontoFirmy } from './dane';
+import type { TenMiesiacOdpowiedz } from '@/lib/api/kontrakt';
+import type { TenMiesiacDodatki } from '@/lib/api/kontrakt-ksiegowosc';
+import type { Wynik } from '@/lib/api/rdzen';
+import { czyscPrzyKoncuSesji } from '@/stan/czyszczenie';
+import { useKontoFirmy } from '@/stan/dane';
 
-export type { TenMiesiacTelefonu } from '../lib/ten-miesiac';
+/** Odpowiedź „Ten miesiąc” z dodatkami M10d (nadwyżka VAT, zapłaty spoza wyliczenia). */
+export type TenMiesiacTelefonu = TenMiesiacOdpowiedz & TenMiesiacDodatki;
 
 export type StanTenMiesiac = {
   stan: 'ladowanie' | 'gotowe' | 'blad';
   dane?: TenMiesiacTelefonu;
-  /** Zdanie dla klienta, gdy ostatnie pytanie się nie udało; `dane` są wtedy z poprzedniego. */
   blad?: string;
   odswiez: () => Promise<void>;
 };
 
+type Wpis = { stan: StanTenMiesiac['stan']; dane?: TenMiesiacTelefonu; blad?: string };
+
+const wpisy = new Map<string, Wpis>();
+const sluchacze = new Set<() => void>();
+const LADOWANIE: Wpis = { stan: 'ladowanie' };
+
+function ustaw(klucz: string, wpis: Wpis): void {
+  wpisy.set(klucz, wpis);
+  for (const s of sluchacze) s();
+}
+
+function subskrybuj(sluchacz: () => void): () => void {
+  sluchacze.add(sluchacz);
+  return () => sluchacze.delete(sluchacz);
+}
+
+czyscPrzyKoncuSesji(() => {
+  wpisy.clear();
+  for (const s of sluchacze) s();
+});
+
+function przyjmij(baza: string, klucz: string, nadwyzka: string, w: Wynik<TenMiesiacTelefonu>): void {
+  const byl = wpisy.get(klucz);
+  if (w.ok) {
+    ustaw(klucz, { stan: 'gotowe', dane: w.dane });
+    ustaw(`${baza}:${w.dane.miesiac}:${nadwyzka}`, { stan: 'gotowe', dane: w.dane });
+  } else {
+    ustaw(klucz, { stan: byl?.dane ? 'gotowe' : 'blad', dane: byl?.dane, blad: w.blad.komunikat });
+  }
+}
+
 /**
  * `miesiac`: RRRR-MM albo `undefined` (domyślny, poprzedni miesiąc). `nadwyzka`:
  * P_39 w pełnych złotych wpisane przy pozycji VAT (same cyfry) albo `undefined`.
- * Pyta przy otwarciu; ekran, który zostaje otwarty, pyta od nowa sam (`stan/swiezy.ts`).
  */
 export function useTenMiesiac(miesiac?: string, nadwyzka?: string): StanTenMiesiac | null {
   const k = useKontoFirmy();
   const firma = k?.firma?.id;
-  const pytanie: PytanieTenMiesiac | undefined = k?.konto && firma ? { konto: k.konto.konto.id, firma, miesiac, nadwyzka } : undefined;
-  const klucz = pytanie && kluczTenMiesiac(pytanie);
-  const wpis = useSyncExternalStore(subskrybujTenMiesiac, () => wpisTenMiesiac(klucz));
+  const baza = k?.konto && firma ? `${k.konto.konto.id}:${firma}` : undefined;
+  const n = nadwyzka ?? '';
+  const klucz = baza ? `${baza}:${miesiac ?? 'domyslny'}:${n}` : undefined;
+  const wpis = useSyncExternalStore(subskrybuj, () => (klucz ? (wpisy.get(klucz) ?? LADOWANIE) : LADOWANIE));
+  const zapytanie = [miesiac ? `miesiac=${miesiac}` : '', n ? `nadwyzka=${n}` : ''].filter(Boolean).join('&');
+  const sciezka = zapytanie ? `ksiegowosc?${zapytanie}` : 'ksiegowosc';
 
-  const odswiez = async () => {
-    if (k && pytanie) await pobierzTenMiesiac(pytanie, k.zapytaj);
-  };
-  const pobierzTeraz = useEffectEvent(() => odswiez());
+  const zapytaj = k?.zapytaj;
+  const pobierzTeraz = useEffectEvent(() => zapytaj?.<TenMiesiacTelefonu>(sciezka));
   useEffect(() => {
-    if (klucz) void pobierzTeraz();
-  }, [klucz]);
+    if (!baza || !klucz) return;
+    void pobierzTeraz()?.then((w) => przyjmij(baza, klucz, n, w));
+  }, [baza, klucz, n]);
 
   if (!k) return null;
-  return { stan: wpis.stan, dane: wpis.dane, blad: wpis.blad, odswiez };
+  return {
+    stan: wpis.stan,
+    dane: wpis.dane,
+    blad: wpis.blad,
+    odswiez: async () => {
+      if (!baza || !klucz) return;
+      przyjmij(baza, klucz, n, await k.zapytaj<TenMiesiacTelefonu>(sciezka));
+    },
+  };
 }
 
 const MIESIAC = new Intl.DateTimeFormat('pl-PL', { month: 'long', year: 'numeric' });
@@ -59,4 +103,4 @@ export function nazwaMiesiaca(miesiac: string): string {
 }
 
 /** Reguła w pliku bez React Native, bo używa jej też Pulpit (`lib/pulpit.ts`). */
-export { doZaplatyGr } from '../lib/do-zaplaty';
+export { doZaplatyGr } from '@/lib/do-zaplaty';

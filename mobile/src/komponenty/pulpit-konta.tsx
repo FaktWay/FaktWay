@@ -19,7 +19,6 @@ import { WierszPytan } from '@/komponenty/wiersz-pytan';
 import type { PulpitOdpowiedz } from '@/lib/api/kontrakt-pulpit';
 import { dataKrotka, kwota } from '@/lib/format';
 import { inicjalyFirmy, kartaPulpitu, stanDoPrzejrzenia, stanTerminow, stopkaTerminow } from '@/lib/pulpit';
-import { nieOdswiezono } from '@/lib/ten-miesiac';
 import { useBiuro } from '@/stan/biuro';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur, type Stan } from '@/stan/faktury';
@@ -38,6 +37,8 @@ const ZRODLO: Record<Koszt['zrodlo'], string> = { ksef: 'KSeF', zdjecie: 'Zdjęc
 
 /** Prawdziwe konto może mieć setki nieopisanych kosztów: Pulpit pokazuje najnowsze, reszta jest w Kosztach. */
 const NAJWYZEJ_KOSZTOW = 5;
+
+const nieOdswiezono = (blad: string | undefined) => (blad ? `Nie udało się odświeżyć: ${blad}` : undefined);
 
 export function PulpitKonta({ konto }: { konto: KontoFirmy }) {
   const router = useRouter();
