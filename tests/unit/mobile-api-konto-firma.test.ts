@@ -1,8 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -79,16 +74,10 @@ vi.mock('@/lib/email/send', () => ({ sendGdprDeletionScheduledEmail: fake.mail }
 vi.mock('@/lib/rate-limit/password', () => ({ checkPasswordOperationRateLimit: fake.limit }));
 vi.mock('@/lib/gdpr/deletion', () => ({ createGdprRequest: fake.create, cancelOwnGdprRequest: fake.cancel, getActiveGdprRequest: fake.active }));
 
-vi.mock('@/components/auth/turnstile-widget', () => ({ TurnstileWidget: () => null }));
-vi.mock('@/app/(dashboard)/settings/account/actions', () => ({ requestGdprDeletionAction: vi.fn(), cancelOwnGdprDeletionAction: vi.fn() }));
-
-import { GdprSection } from '@/app/(dashboard)/settings/account/_components/gdpr-section';
 import { POST as firmaRoute } from '@/app/api/mobile/v1/firma/route';
 import { GET as stanUsunieciaRoute, POST as usunRoute } from '@/app/api/mobile/v1/konto/usuniecie/route';
 import { POST as anulujRoute } from '@/app/api/mobile/v1/konto/usuniecie/anuluj/route';
-import type { UsuniecieKontaOdpowiedz } from '@/lib/api/mobile/kontrakt';
 import { GdprDeletionBlockedError } from '@/lib/gdpr/deletion-blockers';
-import { oBiurzePrzedUsunieciem } from '../../mobile/src/lib/biuro-po-koncie';
 
 // ─── Tokeny i atrapa GoTrue ───────────────────────────────────────────
 
@@ -121,12 +110,6 @@ const memberships = [
 let passwordLogins: Array<{ email: string; apikey: string | null }> = [];
 let logouts = 0;
 let userUpdates: Array<{ token: string | null; id: string | null; body: Record<string, unknown> }> = [];
-/** Skład biur rachunkowych widoczny dla osoby przez RLS; `null`: awaria bazy przy tym odczycie. */
-let pracownicyBiur: Array<{ id: string; biuro_id: string; user_id: string; rola: 'wlasciciel' | 'pracownik' }> | null = [];
-const BIURO = 'dddddddd-0000-4000-8000-000000000001';
-const INNE_BIURO = 'dddddddd-0000-4000-8000-000000000002';
-const KTOS = 'aaaaaaaa-1111-4111-8111-000000000009';
-const NAZWY_BIUR = [{ id: BIURO, nazwa: 'Biuro Próbne' }, { id: INNE_BIURO, nazwa: 'Inne Biuro' }];
 
 const eq = (url: URL, column: string) => {
   const value = url.searchParams.get(column);
@@ -171,12 +154,6 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     userUpdates.push({ token, id: eq(url, 'id'), body: JSON.parse(await request.text()) as Record<string, unknown> });
     return new Response(null, { status: 204 });
   }
-  if (url.pathname === '/rest/v1/biuro_pracownicy') {
-    if (!pracownicyBiur) return Response.json({ message: 'awaria' }, { status: 400 });
-    const poId = url.searchParams.get('id')?.replace(/^gt\./, '') ?? '';
-    return Response.json(pracownicyBiur.filter((p) => ['user_id', 'biuro_id'].every((k) => eq(url, k) === null || p[k as 'user_id' | 'biuro_id'] === eq(url, k)) && p.id > poId));
-  }
-  if (url.pathname === '/rest/v1/biura') return Response.json(NAZWY_BIUR.filter((b) => url.searchParams.get('id')?.includes(b.id)));
   return Response.json({ message: `nieznana ścieżka ${url.pathname}` }, { status: 404 });
 }
 
@@ -204,7 +181,6 @@ beforeEach(() => {
   passwordLogins = [];
   logouts = 0;
   userUpdates = [];
-  pracownicyBiur = [];
   fake.limit.mockResolvedValue({ allowed: true, retryAfter: 0, unavailable: false });
   fake.active.mockResolvedValue(null);
   fake.create.mockResolvedValue({ id: 'r-1', scheduledFor: ZAPLANOWANE, cancelToken: 'a'.repeat(64), alreadyScheduled: false });
@@ -249,75 +225,12 @@ describe('GET /api/mobile/v1/konto/usuniecie', () => {
   it('metoda potwierdzenia z serwera: hasło albo świeże logowanie (z terminem), stan żądania', async () => {
     fake.active.mockResolvedValue({ id: 'r-1', scheduled_for: ZAPLANOWANE.toISOString(), status: 'pending' });
     const haslo = await (await stanUsunieciaRoute(req('konto/usuniecie', { method: 'GET' }))).json();
-    expect(haslo).toEqual({ zaplanowane: ZAPLANOWANE.toISOString(), potwierdzenie: 'haslo', swiezeDo: null, biura: [] });
+    expect(haslo).toEqual({ zaplanowane: ZAPLANOWANE.toISOString(), potwierdzenie: 'haslo', swiezeDo: null });
     fake.active.mockResolvedValue(null);
     const google = await (await stanUsunieciaRoute(req('konto/usuniecie', { method: 'GET', token: TOKEN_GOOGLE_SWIEZY }))).json();
-    expect(google).toEqual({ zaplanowane: null, potwierdzenie: 'swieze_logowanie', swiezeDo: new Date(NOW.getTime() + 8 * 60 * 1000).toISOString(), biura: [] });
+    expect(google).toEqual({ zaplanowane: null, potwierdzenie: 'swieze_logowanie', swiezeDo: new Date(NOW.getTime() + 8 * 60 * 1000).toISOString() });
     const googleStary = await (await stanUsunieciaRoute(req('konto/usuniecie', { method: 'GET', token: TOKEN_GOOGLE_STARY }))).json();
     expect(googleStary).toMatchObject({ potwierdzenie: 'swieze_logowanie', swiezeDo: null });
-  });
-
-  const stan = async () => {
-    const odp = await stanUsunieciaRoute(req('konto/usuniecie', { method: 'GET' }));
-    return { status: odp.status, dane: (await odp.json()) as UsuniecieKontaOdpowiedz };
-  };
-
-  it('Z-047: biura, które zmieni usunięcie konta, z tym samym zdaniem co strona', async () => {
-    pracownicyBiur = [
-      { id: '1', biuro_id: BIURO, user_id: USER_PASS, rola: 'wlasciciel' },
-      { id: '2', biuro_id: INNE_BIURO, user_id: USER_PASS, rola: 'wlasciciel' },
-      { id: '3', biuro_id: INNE_BIURO, user_id: KTOS, rola: 'pracownik' },
-    ];
-    const { dane } = await stan();
-    expect(dane.biura).toEqual([
-      { nazwa: 'Biuro Próbne', skutek: 'zniknie', zdanie: expect.stringMatching(/^Jesteś jedyną osobą w biurze „Biuro Próbne”: .* biuro zniknie/) },
-      { nazwa: 'Inne Biuro', skutek: 'bez_wlasciciela', zdanie: expect.stringMatching(/^Jesteś ostatnim właścicielem biura „Inne Biuro”: /) },
-    ]);
-    const strona = renderToStaticMarkup(createElement(GdprSection, { biura: dane.biura }));
-    for (const b of dane.biura!) expect(strona).toContain(b.zdanie);
-  });
-
-  it('Z-047: osoba bez biura i biuro, w którym zostaje właściciel: pusta lista', async () => {
-    expect((await stan()).dane.biura).toEqual([]);
-    pracownicyBiur = [
-      { id: '1', biuro_id: BIURO, user_id: USER_PASS, rola: 'pracownik' },
-      { id: '2', biuro_id: BIURO, user_id: KTOS, rola: 'wlasciciel' },
-    ];
-    expect((await stan()).dane.biura).toEqual([]);
-  });
-
-  it('Z-047: nieudany odczyt biur to `null`, a stan konta i usunięcie działają dalej', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    pracownicyBiur = null;
-    expect(await stan()).toEqual({ status: 200, dane: { zaplanowane: null, potwierdzenie: 'haslo', swiezeDo: null, biura: null } });
-    const usuniecie = await usunRoute(req('konto/usuniecie', { body: { haslo: 'fixture-haslo' } }));
-    expect(usuniecie.status).toBe(200);
-  });
-
-  it('Z-047: po zaplanowaniu usunięcia zapowiedzi nie ma, jak na stronie', async () => {
-    pracownicyBiur = [{ id: '1', biuro_id: BIURO, user_id: USER_PASS, rola: 'wlasciciel' }];
-    fake.active.mockResolvedValue({ id: 'r-1', scheduled_for: ZAPLANOWANE.toISOString(), status: 'pending' });
-    expect((await stan()).dane.biura).toEqual([]);
-  });
-
-  it('Z-047: ekran konta mówi to samo co serwer, bez biura nic, a po nieudanym odczycie prosi o sprawdzenie', async () => {
-    expect(oBiurzePrzedUsunieciem((await stan()).dane.biura)).toEqual({ rodzaj: 'nic' });
-    pracownicyBiur = [{ id: '1', biuro_id: BIURO, user_id: USER_PASS, rola: 'wlasciciel' }];
-    const { biura } = (await stan()).dane;
-    expect(oBiurzePrzedUsunieciem(biura)).toEqual({ rodzaj: 'zdania', zdania: [biura![0]!.zdanie] });
-    for (const nieWiadomo of [null, undefined]) {
-      expect(oBiurzePrzedUsunieciem(nieWiadomo)).toEqual({ rodzaj: 'nieudane', zdanie: expect.stringMatching(/^Nie udało się sprawdzić, czy usunięcie konta zmieni coś w Twoim biurze/) });
-    }
-    // Ponowienie, które też się nie udało, widać.
-    expect(oBiurzePrzedUsunieciem(null, 'Sprawdź internet.')).toMatchObject({ zdanie: expect.stringMatching(/Sprawdź internet\.$/) });
-  });
-
-  it('Z-047: zapowiedź stoi nad przyciskiem usunięcia, a przycisk od niej nie zależy', () => {
-    const ekran = readFileSync(join(__dirname, '../../mobile/src/app/(zakladki)/wiecej/ustawienia/konto.tsx'), 'utf8');
-    const sekcja = ekran.indexOf('<BiuroPoKoncie biura={stan.biura} ');
-    expect(sekcja).toBeGreaterThan(0);
-    expect(sekcja).toBeLessThan(ekran.indexOf("'Usuń moje konto'"));
-    expect(ekran).toContain("{zHaslem || swiezeTeraz ? <Wiersz tytul={trwa ? 'Wysyłamy żądanie…' : 'Usuń moje konto'}");
   });
 });
 

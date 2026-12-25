@@ -9,11 +9,25 @@ import { Input } from '@/components/ui/input';
 import { MfaStepUpNotice } from '@/components/auth/mfa-step-up-notice';
 import { TurnstileWidget } from '@/components/auth/turnstile-widget';
 import { Separator } from '@/components/ui/separator';
-import { zapowiedzBiura, type BiuroPoKoncie } from '@/lib/gdpr/zapowiedz-biura';
+import type { SkutekDlaBiura } from '@/lib/gdpr/account-deletion-steps';
 import {
   cancelOwnGdprDeletionAction, requestGdprDeletionAction,
   type GdprCancellationResult, type GdprDeletionResult,
 } from '../actions';
+
+/** Biuro rachunkowe, które usunięcie konta zmieni (`skutkiDlaBiur`). */
+export interface BiuroPoKoncie {
+  nazwa: string;
+  skutek: SkutekDlaBiura['skutek'];
+}
+
+/** Jedno zdanie na biuro. Skład liczy się w dniu wykonania, stąd „jeśli do tego dnia”. */
+const ZAPOWIEDZ: Record<BiuroPoKoncie['skutek'], (nazwa: string) => string> = {
+  zniknie: (nazwa) =>
+    `Jesteś jedyną osobą w biurze „${nazwa}”: jeśli do dnia usunięcia konta nikt do niego nie dołączy, biuro zniknie razem z nazwą, logo i powiązaniami z firmami, a same firmy klientów i ich dane zostaną.`,
+  bez_wlasciciela: (nazwa) =>
+    `Jesteś ostatnim właścicielem biura „${nazwa}”: po usunięciu konta biuro będzie działać dalej, ale bez właściciela, dopóki pomoc techniczna nie wyznaczy następcy.`,
+};
 
 const ERROR_MESSAGES: Record<string, string> = {
   not_authenticated: 'Sesja wygasła. Zaloguj się ponownie.',
@@ -184,8 +198,8 @@ export function GdprSection({ initialRequest = null, biura = [] }: {
               odśwież stronę przed potwierdzeniem.
             </p>
           ) : (
-            biura.map((biuro) => (
-              <p key={`${biuro.skutek}-${biuro.nazwa}`} className="text-sm">{zapowiedzBiura(biuro)}</p>
+            biura.map(({ nazwa, skutek }) => (
+              <p key={`${skutek}-${nazwa}`} className="text-sm">{ZAPOWIEDZ[skutek](nazwa)}</p>
             ))
           )}
           {confirming ? (
