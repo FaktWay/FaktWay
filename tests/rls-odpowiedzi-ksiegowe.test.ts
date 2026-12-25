@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
 import { kluczNajmu, opcjeNajmu, RODZAJE_PYTAN_NAJMU } from '@/lib/ksiegowosc/najem-powiazani';
 import { czytajDaneNajmu } from '@/lib/ksiegowosc/najem-powiazani-dane';
 import { odczytajOdpowiedzOkres } from '@/lib/ksiegowosc/pytania';
@@ -138,6 +139,43 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
     expect([await wBazie(), dodane]).toEqual([[], []]);
   });
 
+  it('pytanie o korektę (Z-076, 00285): odpowiada właściciel, administrator i księgowa firmy, inna firma i członek nie, a zmiana zostawia ślad', async () => {
+    const KOREKTA = uuid('a8');
+    const kor = (z: { odpowiedz?: object; firma?: string; id?: string; dotyczy?: string } = {}) => ({ rodzaj: 'korekta', id: KOREKTA, odpowiedz: { przyczyna: 'nowa_okolicznosc', okolicznosci: 'nie' }, ...z });
+    bezBledu(await admin.from('invoices').delete().eq('id', KOREKTA));
+    bezBledu(await admin.from('invoices').insert({ ...faktura('KOR/1', KOREKTA, FIRMA), invoice_type: 'KOR', correction_cause: 'nowa_okolicznosc' }));
+    try {
+      for (const osoba of ['owner', 'admin', 'ksiegowa'] as const) {
+        const dodane = await noweSlady(async () => {
+          expect(await zapisz(osoba, kor())).toEqual({ status: 'saved' });
+          expect(await zapisz(osoba, kor())).toEqual({ status: 'unchanged' });
+          expect(await zapisz(osoba, kor({ odpowiedz: { przyczyna: 'cofniecie_korekty', okolicznosci: 'nie', omylka: 'tak' } }))).toEqual({ status: 'saved' });
+        });
+        expect(dodane).toMatchObject([
+          { user_id: id[osoba], rodzaj: 'korekta', dotyczyId: KOREKTA, przed: null, po: { przyczyna: 'nowa_okolicznosc' } },
+          { user_id: id[osoba], przed: { przyczyna: 'nowa_okolicznosc' }, po: { przyczyna: 'cofniecie_korekty', omylka: 'tak' } },
+        ]);
+        expect([...(await czytajOdpowiedziKorekt(klienci.czlonek, FIRMA))]).toEqual([[KOREKTA, { przyczyna: 'cofniecie_korekty', okolicznosci: 'nie', omylka: 'tak' }]]);
+        expect((await czytajOdpowiedziKorekt(klienci.obcy, FIRMA)).size).toBe(0);
+        bezBledu(await admin.from('odpowiedzi_ksiegowe').delete().eq('tenant_id', FIRMA));
+      }
+      for (const [osoba, z, code] of [
+        ['czlonek', kor(), 'role'], ['obcy', kor(), 'tenant'], ['obcy', kor({ firma: INNA }), 'not_found'], ['owner', kor({ id: FAKTURA }), 'not_found'], ['owner', kor({ dotyczy: 'szablon', id: SZABLON }), 'not_found'],
+      ] as const) expect(await zapisz(osoba, z), JSON.stringify([osoba, z])).toEqual({ status: 'refused', code });
+      const p = { przyczyna: 'bledny_nip' };
+      for (const odpowiedz of [{}, { okolicznosci: 'nie' }, { ...p, okolicznosci: 'moze' }, { okolicznosci: 'nie', przyczyna: 'inna' }, { ...p, okolicznosci: 'nie', omylka: null }, { ...p, okolicznosci: 'nie', nowa: 'moze' }, { ...p, okolicznosci: 'nie', x: 1 }]) {
+        await expect(zapisz('owner', kor({ odpowiedz })), JSON.stringify(odpowiedz)).rejects.toMatchObject({ code: '23514' });
+      }
+      // Rodzaj bez własnego CHECK kształtu: śmieciowy wpis zatrzymałby migrację zadania, które ten CHECK dodaje.
+      expect(await zapisz('owner', { rodzaj: 'nieznany', id: KOREKTA, odpowiedz: { a: 1 } })).toEqual({ status: 'refused', code: 'kind' });
+      // Kolumna faktury zostaje przy trzech przyczynach z 00222, także dla klucza serwisowego: dwóch nowych ewidencja i KPiR jeszcze nie liczą.
+      for (const przyczyna of ['bledny_nip', 'cofniecie_korekty', 'inna']) expect((await admin.from('invoices').update({ correction_cause: przyczyna }).eq('id', KOREKTA)).error?.code, przyczyna).toBe('23514');
+      expect(await wBazie()).toEqual([]);
+    } finally {
+      await admin.from('invoices').delete().eq('id', KOREKTA);
+    }
+  });
+
   it('00265 (Z-016): każda odpowiedź o najmie z listy w kodzie zapisuje się ze śladem, a spoza listy nie', async () => {
     const cele = { firma: '2027', nabywca: '2027:PL1234567890' } as const;
     for (const rodzaj of RODZAJE_PYTAN_NAJMU) {
@@ -150,7 +188,7 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
       }
     }
     for (const id of ['2027:PL1', 'rok']) await expect(zapisz('owner', { rodzaj: 'najem_warunki', dotyczy: 'firma', id, odpowiedz: { wybor: 'tak' } })).rejects.toMatchObject({ code: '23514' });
-    await expect(zapisz('owner', { rodzaj: 'inne', dotyczy: 'firma', id: '2027', odpowiedz: { wybor: 'tak' } })).rejects.toMatchObject({ code: '23514' });
+    expect(await zapisz('owner', { rodzaj: 'inne', dotyczy: 'firma', id: '2027', odpowiedz: { wybor: 'tak' } })).toEqual({ status: 'refused', code: 'kind' });
     expect(await zapisz('ksiegowa', { rodzaj: 'najem_warunki', dotyczy: 'firma', id: '2027', odpowiedz: { wybor: 'tak' } })).toEqual({ status: 'refused', code: 'role' });
     const dodane = await noweSlady(() => zapisz('admin', { rodzaj: 'najem_warunki', dotyczy: 'firma', id: '2027', odpowiedz: { wybor: 'tak' } }));
     expect(dodane).toMatchObject([{ rodzaj: 'najem_warunki', dotyczyId: '2027', przed: { wybor: 'nie_wiem' }, po: { wybor: 'tak' } }]);

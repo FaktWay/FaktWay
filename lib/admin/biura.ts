@@ -156,6 +156,12 @@ const ODMOWY = {
   modulBezZmiany: 'Moduł składek ma już ten stan. Odśwież stronę.',
   modulBlad: 'Nie udało się zmienić modułu składek, został bez zmian. Odśwież stronę i spróbuj ponownie.',
   modulNieznany: 'Nie wiemy, czy zmiana modułu składek się zapisała. Odśwież stronę i sprawdź jego stan na liście.',
+  // Pytania do klienta (Z-127, `biuro-pytania.ts`).
+  powodPytan: 'Wpisz powód zmiany: od 5 do 300 znaków.',
+  pytaniaBezZmiany: 'Pytania do klienta mają już ten stan. Odśwież stronę.',
+  pytaniaBlad: 'Nie udało się zmienić pytań do klienta, zostały bez zmian. Odśwież stronę i spróbuj ponownie.',
+  pytaniaNiepelne: 'Zmiana jest niepełna: przełączyła się tylko część pytań do klienta. Zrób to samo jeszcze raz, żeby ją dokończyć.',
+  pytaniaNieznane: 'Nie wiemy, czy zmiana pytań do klienta się zapisała. Odśwież stronę i sprawdź ich stan na liście.',
   niesprawdzone: 'Zmiana się zapisała, ale nie udało się sprawdzić, czy biuro ma właściciela. Otwórz stronę biura i sprawdź.',
 } as const;
 
