@@ -132,6 +132,17 @@ it('pytanie ze starszego miesiąca nie zmienia stanu, a z tego miesiąca tak (Z-
   expect(await stan('2026-11')).toMatchObject({ stan: 'czeka', pytania: 1, etapy: { pytania: 'otwarte' } });
 });
 
+it.each<[string, Parameters<typeof baza>[1], () => void]>([
+  ...['expenses', 'invoices', 'flo_proposals', 'expense_ksef_copies', 'biuro_miesiace', 'biuro_kwoty_wpisane'].map(
+    (padaTabela): [string, Parameters<typeof baza>[1], () => void] => [padaTabela, { padaTabela }, () => {}],
+  ),
+  ['wyliczenie składek', {}, () => m.tenMiesiac.mockRejectedValue(new Error('awaria'))],
+])('nieudany odczyt z bazy to „nieznany”, a nie sprawa do decyzji: %s (Z-117)', async (_opis, o, ustaw) => {
+  ustaw();
+  const d = await czytaj({}, { ...o, stan: { ksef_podlaczony: true } });
+  expect(stanFirmy(d, new Date('2026-12-23T12:00:00Z'))).toMatchObject({ stan: 'nieznany', etapy: null });
+});
+
 it.each([
   ['połączona według tablicy, także klient biura pokazowego bez danych dostępowych', true, 'ok', '1 dokument, firma jest połączona z KSeF.'],
   ['niepołączona według tablicy', false, 'uwaga', '1 dokument, komplet nieoznaczony.'],
