@@ -69,11 +69,11 @@ export async function czytajOdpowiedziKlienta(tenantId: string, miesiac: string,
 function czytajKarty(
   client: SupabaseClient,
   tenantId: string,
-  stany: readonly FloProposalRow['status'][],
+  status: 'open' | 'done' | 'dismissed',
   od?: { kolumna: 'executed_at' | 'dismissed_at'; chwila: string },
 ): Promise<FloProposalRow[]> {
-  return readAllById<FloProposalRow>(`pytania ${stany.join(', ')}`, (afterId, limit) => {
-    let q = client.from('flo_proposals').select('*').eq('tenant_id', tenantId).in('status', [...stany]).in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
+  return readAllById<FloProposalRow>(`pytania ${status}`, (afterId, limit) => {
+    let q = client.from('flo_proposals').select('*').eq('tenant_id', tenantId).in('status', status === 'open' ? [...STANY_CZEKAJACE] : [status]).in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
     if (od) q = q.gte(od.kolumna, od.chwila);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
@@ -81,7 +81,7 @@ function czytajKarty(
 }
 
 async function czytajCzekajace(client: SupabaseClient, tenantId: string, teraz: Date): Promise<CzekajacePytanie[]> {
-  const karty = await zKosztami(client, tenantId, await czytajKarty(client, tenantId, STANY_CZEKAJACE));
+  const karty = await zKosztami(client, tenantId, await czytajKarty(client, tenantId, 'open'));
   // Połączona kopia rozstrzyga tylko przy `expense.review`.
   const kopie = karty.some(({ karta }) => karta.kind === 'expense.review') ? await czytajPolaczoneKopie(client, tenantId) : new Map<string, string>();
   return karty
@@ -106,8 +106,8 @@ const ODRZUCENIA: Partial<Record<FloDismissedReason, { przycisk: Przycisk; slowa
 async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date): Promise<OdpowiedzKlienta[]> {
   const chwila = warsawMidnightIso(`${miesiac}-01`);
   const [wykonane, odrzucone] = await Promise.all([
-    czytajKarty(client, tenantId, ['done'], { kolumna: 'executed_at', chwila }),
-    czytajKarty(client, tenantId, ['dismissed'], { kolumna: 'dismissed_at', chwila }),
+    czytajKarty(client, tenantId, 'done', { kolumna: 'executed_at', chwila }),
+    czytajKarty(client, tenantId, 'dismissed', { kolumna: 'dismissed_at', chwila }),
   ]);
   const zamkniete = [...wykonane, ...odrzucone.filter((k) => k.dismissed_reason !== null && k.dismissed_reason in ODRZUCENIA)];
   const pytania = (await zKosztami(client, tenantId, zamkniete)).filter(({ karta, koszt }) => bylaPytaniem(karta, koszt, teraz));

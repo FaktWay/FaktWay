@@ -323,7 +323,7 @@ describe('GET /api/mobile/v1/biuro/pytania: zgoda, której wykonanie się nie ud
   const ZGADZA_SIE = [{ id: 'zgadza_sie', etykieta: 'Zgadza się' }];
   const przyciski = async () => (await lista()).pytania.map((p) => p.odpowiedzi);
 
-  it.each([['ze strony', null], ['z telefonu', { value: 'zgadza_sie' }]])('koszt potwierdzony %s wraca z tym samym przyciskiem', async (_opis, input) => {
+  it.each([null, { value: 'zgadza_sie' }])('koszt potwierdzony zgodą %j wraca z tym samym przyciskiem', async (input) => {
     przerwana(przeglad(dodajKoszt()), input);
     expect(await przyciski()).toEqual([ZGADZA_SIE]);
   });

@@ -180,24 +180,17 @@ describe('strony „Dziś” i „Klienci”', () => {
     expect(html).not.toContain('Biuro nie ma jeszcze klientów');
   });
 
-  describe.each(Z_DANYMI)('%s: nikogo na liście (Z-124)', (_naglowek, Strona) => {
-    const html = async (bezDostepu: unknown) => {
-      const reszta = mocks.rpc.getMockImplementation()!;
-      mocks.rpc.mockImplementation(async (nazwa: string) => (nazwa === 'biuro_klienci_bez_dostepu' ? bezDostepu : reszta(nazwa)));
-      return renderToStaticMarkup(await Strona(adres()));
-    };
-
-    it('osoba, której brakuje tylko dostępu, czyta o dostępie', async () => {
-      const strona = await html({ data: 3, error: null });
-      expect(strona).toContain('Nie masz dostępu do żadnego klienta biura');
-      expect(strona).not.toContain('Biuro nie ma jeszcze klientów');
-    });
-
-    it('nieznana liczba: strona nie twierdzi, że biuro nie ma klientów', async () => {
-      const strona = await html({ data: null, error: { message: 'awaria' } });
-      expect(strona).toContain('Nie widzisz żadnego klienta biura');
-      expect(strona).not.toContain('Biuro nie ma jeszcze klientów');
-    });
+  it.each([
+    ['osoba, której brakuje tylko dostępu', { data: 3, error: null }, 'Nie masz dostępu do żadnego klienta biura'],
+    ['nieznana liczba', { data: null, error: { message: 'awaria' } }, 'Nie widzisz żadnego klienta biura'],
+  ])('nikogo na liście, %s: „Dziś” i „Klienci” mówią to samo (Z-124)', async (_opis, bezDostepu, zdanie) => {
+    const reszta = mocks.rpc.getMockImplementation()!;
+    mocks.rpc.mockImplementation(async (nazwa: string) => (nazwa === 'biuro_klienci_bez_dostepu' ? bezDostepu : reszta(nazwa)));
+    for (const [, Strona] of Z_DANYMI) {
+      const html = renderToStaticMarkup(await Strona(adres()));
+      expect(html).toContain(zdanie);
+      expect(html).not.toContain('Biuro nie ma jeszcze klientów');
+    }
   });
 
   it('„Dziś” po błędzie listy nie pyta o klientów bez dostępu', async () => {
