@@ -145,6 +145,9 @@
         "lib/ksiegowosc/{kpir,kpir-dane,spis-z-natury}.ts",
         "lib/expenses/pojazd-z-ue.ts",
         "supabase/migrations/00258_pojazdy_z_ue.sql",
+        "lib/expenses/{srodek-trwaly,srodek-trwaly-dane}.ts",
+        "app/actions/srodek-trwaly.ts",
+        "supabase/migrations/00268_srodek_trwaly.sql",
         "supabase/migrations/00269_dubel_kosztu_odpowiedz.sql",
         "components/ksiegowosc/spis-z-natury-form.tsx",
         "supabase/migrations/{00171,00173}_*.sql"
