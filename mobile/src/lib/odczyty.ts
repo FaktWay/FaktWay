@@ -71,7 +71,7 @@ export function wpisOdczytu(klucz: string | undefined): Wpis {
   return (klucz && wpisy.get(klucz)) || LADOWANIE;
 }
 
-/** Odmowa samego telefonu: status 0, bo żądanie nie wyszło (`zapytaj` w `stan/dane.tsx`, inna firma niż ekranu). Odmowa serwera ma status HTTP. */
+/** Odmowa telefonu (`zapytaj` w `stan/dane.tsx`, inna firma niż ekranu): status 0, bo żądanie nie wyszło. */
 export function odmowaBezZadania(blad: BladApi): boolean {
   return blad.rodzaj === 'odmowa' && blad.status === 0;
 }

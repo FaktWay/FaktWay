@@ -1,8 +1,4 @@
-/**
- * Pytania od biura w aplikacji (Z-030): wiersz na Pulpicie, kolejność i licznik, przyciski,
- * wysłanie odpowiedzi. Ekran jest w osobnym workspace, więc to, czego używa z React
- * Native, sprawdza odczyt źródła; decyzje i wysyłka idą przez prawdziwe funkcje.
- */
+/** Pytania od biura w aplikacji (Z-030). Decyzje, wysyłka i magazyn to prawdziwe funkcje; części z React Native (osobny workspace) sprawdza odczyt źródła. */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -19,6 +15,7 @@ import {
   nastepne,
   poOdpowiedzi,
   POCZATEK,
+  ponowienie,
   przyciskiPytania,
   SCIEZKA_PYTAN,
   utworzWysylanie,
@@ -315,15 +312,32 @@ describe('wysłanie odpowiedzi', () => {
 
 describe('zdanie o nieudanej wysyłce', () => {
   it('po zerwanym połączeniu nie twierdzi, że odpowiedź się nie zapisała', () => {
-    const k = { pytanieId: 'p1', rodzaj: 'nieudana', zdanie: 'Sprawdź internet.', odpowiedz: 'prywatne' } as const;
-    expect(zdanieKlopotu(k, 'p1')).toEqual({ tytul: 'Nie wiemy, czy odpowiedź się zapisała', opis: 'Sprawdź internet.' });
-    expect(zdanieKlopotu({ ...k, odpowiedz: undefined }, 'p1').tytul).toBe('Odpowiedź nie została przyjęta');
+    const k = { p: P1, rodzaj: 'nieudana', zdanie: 'Sprawdź internet.', odpowiedz: 'prywatne' } as const;
+    expect(zdanieKlopotu(k, P1)).toEqual({ tytul: 'Nie wiemy, czy odpowiedź się zapisała', opis: 'Sprawdź internet.' });
+    expect(zdanieKlopotu({ ...k, odpowiedz: undefined }, P1).tytul).toBe('Odpowiedź nie została przyjęta');
   });
 
   it('nad innym pytaniem mówi o poprzednim, więc klient nie pominie tego na ekranie', () => {
-    expect(zdanieKlopotu({ pytanieId: 'p1', rodzaj: 'nieaktualne' }, 'p2').tytul).toBe('Poprzednie pytanie zeszło z listy');
-    expect(zdanieKlopotu({ pytanieId: 'p1', rodzaj: 'nieaktualne' }, 'p1').tytul).toBe('To pytanie zmieniło się w międzyczasie');
-    expect(zdanieKlopotu({ pytanieId: 'p1', rodzaj: 'nieudana', zdanie: 'x' }, null).tytul).toContain('poprzedniej odpowiedzi');
+    expect(zdanieKlopotu({ p: P1, rodzaj: 'nieaktualne' }, P2).tytul).toBe('Poprzednie pytanie zeszło z listy');
+    expect(zdanieKlopotu({ p: P1, rodzaj: 'nieaktualne' }, P1).tytul).toBe('To pytanie zmieniło się w międzyczasie');
+    expect(zdanieKlopotu({ p: P1, rodzaj: 'nieudana', zdanie: 'x' }, null).tytul).toContain('poprzedniej odpowiedzi');
+  });
+});
+
+describe('„Wyślij jeszcze raz”', () => {
+  const k = { p: P1, rodzaj: 'nieudana', zdanie: 'x', odpowiedz: 'zgadza_sie' } as const;
+
+  it('ponawia to samo pytanie, także po odświeżeniu listy bez zmian', () => {
+    expect(ponowienie(k, pytanie('p1'))).toBe('zgadza_sie');
+    expect(ponowienie(k, P2)).toBeUndefined();
+    expect(ponowienie({ ...k, odpowiedz: undefined }, P1)).toBeUndefined();
+  });
+
+  // Poprawka samego kosztu nie zmienia `wersja` (kontrakt-pytania.ts), a na ekranie jest już inna kwota.
+  it.each([{ wersja: 'b'.repeat(64) }, { kwotaGr: 99_900 }])('po zmianie pytania (%o) nie ma ponowienia', (zmiana) => {
+    const p = pytanie('p1', zmiana);
+    expect(ponowienie(k, p)).toBeUndefined();
+    expect(zdanieKlopotu(k, p).tytul).toBe('To pytanie zmieniło się w międzyczasie');
   });
 });
 
@@ -332,7 +346,7 @@ describe('zmiana firmy w trakcie odpowiadania', () => {
   const wpis = (firma: string) => wpisOdczytu(kluczOdczytu(KONTO, firma, SCIEZKA_PYTAN));
   const pobierz = (firma: string, k: ReturnType<typeof konto>) => pobierzOdczyt({ konto: KONTO, firma, sciezka: SCIEZKA_PYTAN }, k.zapytaj);
 
-  /** Atrapa konta: warunek firmy jak w `stan/dane.tsx` (pilnuje go test niżej), `zadania` wyszły do serwera, odpowiedź po `odpowiedz()`. */
+  /** Atrapa konta: warunek firmy jak w `stan/dane.tsx` (pilnuje go test niżej). */
   function konto(serwer: Record<string, unknown>) {
     const k = { wybrana: FIRMA_A, zadania: [] as { firma: string; sciezka: string }[], odpowiedz: () => undefined as void };
     const zapytaj = async <T,>(sciezka: string, { firmaEkranu }: { firmaEkranu?: string | null }): Promise<Wynik<T>> => {
@@ -458,6 +472,7 @@ describe('ekrany', () => {
 
   it('ekran trzyma wysyłane pytanie, a po „Zgadza się” i przed „Popraw” odświeża listę kosztów', () => {
     const ekran = plik('app/(zakladki)/(pulpit)/pytania.tsx');
+    expect(ekran).toContain('const ponow = ponowienie(klopot, p);');
     expect(ekran).toContain('pytania.dane && !wysylana ? zgraj(zapamietany, lista) : zapamietany');
     expect(ekran).toContain("if (p.rodzaj === 'expense.review') void odswiezWydatki()");
     expect(ekran).toMatch(/if \(naLiscie\(akcja\.id\)\) return router\.push[^]*?await odswiezWydatki\(\);/);

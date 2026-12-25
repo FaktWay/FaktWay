@@ -20,6 +20,7 @@ import {
   nastepne,
   poOdpowiedzi,
   POCZATEK,
+  ponowienie,
   przyciskiPytania,
   pytaniaDoPokazania,
   utworzWysylanie,
@@ -87,10 +88,10 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     const nowy: Klopot =
-      skutek.rodzaj === 'nieaktualne' ? { pytanieId: p.id, rodzaj: 'nieaktualne' } : { pytanieId: p.id, rodzaj: 'nieudana', zdanie: skutek.zdanie, odpowiedz: skutek.ponow ? id : undefined };
+      skutek.rodzaj === 'nieaktualne' ? { p, rodzaj: 'nieaktualne' } : { p, rodzaj: 'nieudana', zdanie: skutek.zdanie, odpowiedz: skutek.ponow ? id : undefined };
     setKlopot(nowy);
     // `accessibilityLiveRegion` działa tylko na Androidzie, VoiceOver potrzebuje ogłoszenia.
-    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(zdanieKlopotu(nowy, p.id).tytul);
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(zdanieKlopotu(nowy, p).tytul);
   };
 
   const naLiscie = (id: string | undefined) => koszty.some((k) => k.id === id);
@@ -146,7 +147,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     // Klucz pytania: następne zaczyna się od góry, także po przewinięciu długiej listy sprzedawców.
     <EkranOdczytu key={przebieg.biezace ?? ''} odczyt={pytania} tytulBledu="Nie udało się wczytać pytań" szkielet="Wczytujemy pytania od biura">
       {({ mozeOdpowiadac }) => {
-        const zdanie = klopot ? zdanieKlopotu(klopot, p?.id ?? null) : undefined;
+        const zdanie = klopot ? zdanieKlopotu(klopot, p ?? null) : undefined;
         if (!p && zdanie && klopot?.rodzaj === 'nieudana') {
           return (
             <StanPusty
@@ -172,8 +173,8 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
           );
         }
         const trwa = wysylana !== undefined || otwierany;
-        const ponow = klopot?.rodzaj === 'nieudana' && klopot.pytanieId === p.id ? klopot.odpowiedz : undefined;
-        const oPoprzednim = klopot !== undefined && klopot.pytanieId !== p.id;
+        const ponow = ponowienie(klopot, p);
+        const oPoprzednim = klopot !== undefined && klopot.p.id !== p.id;
         const sprzedawcy = wierszeSprzedawcow(p);
         const dalej = () => {
           setKlopot(undefined);

@@ -1,7 +1,6 @@
 /**
- * Pytania od biura (Z-030): lista z `GET /biuro/pytania` (magazyn `stan/odczyt.tsx`, wspólny dla
- * Pulpitu i ekranu pytań) i odpowiedź przez `POST /biuro/pytania/{id}/odpowiedz`. Na danych
- * przykładowych lista i odpowiedzi żyją w pamięci.
+ * Pytania od biura (Z-030): lista z `GET /biuro/pytania` i odpowiedź przez
+ * `POST /biuro/pytania/{id}/odpowiedz`. Na danych przykładowych lista i odpowiedzi żyją w pamięci.
  */
 import { useSyncExternalStore } from 'react';
 
