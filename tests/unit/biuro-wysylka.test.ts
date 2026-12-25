@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import type { Podsumowanie } from '@/lib/biuro/wysylka';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
@@ -42,6 +43,8 @@ let padaPowiadomienie: Set<string>;
 /** Firmy, w których są tylko pracownicy biura (`biuro_firmy_z_odbiorca`, 00273). */
 let bezOdbiorcy: Set<string>;
 let padaRpc: Set<string>;
+/** Pada tylko odczyt wersji wysłanych wcześniej (`czyPoprawka`). */
+let padaWczesniejsza: boolean;
 /** Raz, tuż przed wysłaniem w bazie: tu test zmienia coś między planem a wysłaniem. */
 let przedWyslaniem: (() => void) | null;
 
@@ -51,13 +54,13 @@ const wyslaneWersje = () => kwoty().filter((k) => k.wyslano_o !== null && k.rodz
 const wywolania = vi.fn();
 
 /** Zatwierdzenie jak w `biuro_zatwierdz_miesiac`: nowa wersja, która czeka na wysłanie. */
-function zatwierdz(firma: string, { biuro = BIURO, zdrowotna = 49_835 }: { biuro?: string; zdrowotna?: number } = {}) {
+function zatwierdz(firma: string, { biuro = BIURO, spoleczne = 42_086, zdrowotna = 49_835 }: { biuro?: string; spoleczne?: number; zdrowotna?: number } = {}) {
   const wersja = Math.max(0, ...kwoty().filter((k) => k.tenant_id === firma).map((k) => k.wersja as number)) + 1;
   const miesiac = tabele.biuro_miesiace!.find((w) => w.tenant_id === firma);
   const pola = { biuro_id: biuro, zatwierdzono_o: CZAS, zatwierdzil: null, kwoty_wyslano_o: null };
   if (miesiac) Object.assign(miesiac, pola);
   else tabele.biuro_miesiace!.push({ ...zapis(), id: `m-${firma}`, tenant_id: firma, ...pola });
-  for (const [rodzaj, kwota_gr] of [['zus_spoleczne', 42_086], ['zdrowotna', zdrowotna]] as const) {
+  for (const [rodzaj, kwota_gr] of [['zus_spoleczne', spoleczne], ['zdrowotna', zdrowotna]] as const) {
     kwoty().push({
       id: `${firma}-${wersja}-${rodzaj}`, biuro_id: biuro, tenant_id: firma, miesiac: '2026-11-01', wersja, rodzaj, kwota_gr, termin: '2026-12-21',
       zatwierdzil: null, zatwierdzono_o: CZAS, wyslano_o: null, zaplacono_o: null, zaplacil: null,
@@ -108,19 +111,25 @@ function rpc(nazwa: string, a: Row) {
   if (nazwa === 'app_notification_publish') {
     const firma = a.p_tenant_id as string;
     if (padaPowiadomienie.has(firma)) return Promise.resolve({ data: null, error: { message: 'awaria' } });
-    if (wpisy().some(([f, klucz]) => f === firma && klucz === a.p_object_key)) return wynik(0);
-    tabele.app_notifications!.push({ id: `p-${tabele.app_notifications!.length}`, tenant_id: firma, kind: a.p_kind, object_key: a.p_object_key });
+    if (bezOdbiorcy.has(firma) || wpisy().some(([f, klucz]) => f === firma && klucz === a.p_object_key)) return wynik(0);
+    tabele.app_notifications!.push({ id: `p-${tabele.app_notifications!.length}`, tenant_id: firma, kind: a.p_kind, object_key: a.p_object_key, title: a.p_title, body: a.p_body });
     return wynik(1);
   }
   throw new Error(`nieznana funkcja ${nazwa}`);
 }
 
+/** Zapytanie, które kończy się błędem bazy bez względu na dalsze warunki. */
+const padnij = (): unknown => {
+  const q: unknown = new Proxy({}, { get: (_c, k) => (k === 'then' ? (tak: (w: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak) : () => q) });
+  return q;
+};
 const podsumuj = async (miesiac = MIESIAC) => {
   const wynik = await podsumujWysylkeAction({ miesiac });
   if (!wynik.success) throw new Error(wynik.error);
   return wynik.podsumowanie;
 };
 const wyslij = (skrot: string, miesiac = MIESIAC) => wyslijKwotyAction({ miesiac, skrot });
+const nazwy = (p: Podsumowanie) => p.doWyslania.map((f) => f.nazwa);
 const ileRazy = (nazwa: string) => wywolania.mock.calls.filter(([n]) => n === nazwa).length;
 
 beforeEach(() => {
@@ -137,6 +146,7 @@ beforeEach(() => {
   padaPowiadomienie = new Set();
   bezOdbiorcy = new Set();
   padaRpc = new Set();
+  padaWczesniejsza = false;
   przedWyslaniem = null;
   wywolania.mockReset();
   m.revalidate.mockReset();
@@ -147,6 +157,8 @@ beforeEach(() => {
     from: (tabela: string) => {
       const q = memoryClient(tabele, { maxRows: 1000 }).from(tabela) as unknown as Record<string, unknown>;
       q.returns = () => q;
+      const lt = q.lt as (kolumna: string, wartosc: unknown) => unknown;
+      q.lt = (kolumna: string, wartosc: unknown) => (padaWczesniejsza ? padnij() : lt(kolumna, wartosc));
       return q;
     },
   };
@@ -166,13 +178,13 @@ describe('wysyłka', () => {
     zatwierdz(B);
     const p = await podsumuj();
     expect(p).toMatchObject({
-      doWyslania: ['Firma A', 'Firma B'], juzWyslane: 0, bezPowiadomienia: [], bezDostepu: 0, spolki: 1,
+      doWyslania: [{ nazwa: 'Firma A' }, { nazwa: 'Firma B' }], juzWyslane: 0, bezPowiadomienia: [], bezDostepu: 0, spolki: 1,
       pominieci: [{ powod: 'Miesiąc nie jest zatwierdzony.', firmy: ['Firma C'] }],
     });
     // Podsumowanie niczego nie wysyła.
     expect([ileRazy('biuro_wyslij_kwoty'), ileRazy('app_notification_publish')]).toEqual([0, 0]);
     expect(await wyslij(p.skrot)).toEqual({
-      success: true, wyslane: [{ tenantId: A, nazwa: 'Firma A' }, { tenantId: B, nazwa: 'Firma B' }], niewyslane: [], bezPowiadomienia: [], ponowione: 0,
+      success: true, wyslane: [{ tenantId: A, nazwa: 'Firma A' }, { tenantId: B, nazwa: 'Firma B' }], niewyslane: [], bezKonta: [], bezPowiadomienia: [], ponowione: 0,
     });
     expect(wywolania).toHaveBeenCalledWith('biuro_wyslij_kwoty', { p_tenants: [A, B], p_miesiac: '2026-11-01' });
     expect(wyslaneWersje()).toEqual([[A, 1], [B, 1]]);
@@ -212,7 +224,7 @@ describe('wysyłka', () => {
 
     zatwierdz(A, { zdrowotna: 60_000 });
     const poprawka = await podsumuj();
-    expect(poprawka).toMatchObject({ doWyslania: ['Firma A'], juzWyslane: 0 });
+    expect(poprawka).toMatchObject({ doWyslania: [{ nazwa: 'Firma A', poprawka: true }], juzWyslane: 0 });
     expect(await wyslij(poprawka.skrot)).toMatchObject({ success: true, bezPowiadomienia: [] });
     expect(wyslaneWersje()).toEqual([[A, 1], [A, 2]]);
     expect(wpisy()).toEqual([[A, '2026-11:1'], [A, '2026-11:2']]);
@@ -229,7 +241,7 @@ describe('wysyłka', () => {
     const p = await podsumuj();
     expect(p).toMatchObject({ doWyslania: [], juzWyslane: 2, bezPowiadomienia: ['Firma B'] });
     wywolania.mockClear();
-    expect(await wyslij(p.skrot)).toEqual({ success: true, wyslane: [], niewyslane: [], bezPowiadomienia: [], ponowione: 1 });
+    expect(await wyslij(p.skrot)).toEqual({ success: true, wyslane: [], niewyslane: [], bezKonta: [], bezPowiadomienia: [], ponowione: 1 });
     expect(ileRazy('biuro_wyslij_kwoty')).toBe(0);
     expect(wpisy()).toEqual([[A, '2026-11:1'], [B, '2026-11:1']]);
     expect((await podsumuj()).bezPowiadomienia).toEqual([]);
@@ -244,6 +256,104 @@ describe('wysyłka', () => {
     expect(await podsumuj()).toMatchObject({ juzWyslane: 2, bezPowiadomienia: ['Firma B'] });
     padaRpc.add('biuro_firmy_z_odbiorca');
     expect(await podsumujWysylkeAction({ miesiac: MIESIAC })).toMatchObject({ success: false });
+  });
+});
+
+describe('co idzie i czy ktoś to zobaczy (Z-145)', () => {
+  it('trzy firmy, w dwóch klient nie ma konta: widać to przed wysłaniem, a wynik liczy je osobno; po założeniu konta czeka zaległe powiadomienie', async () => {
+    for (const firma of [A, B, C]) zatwierdz(firma);
+    bezOdbiorcy = new Set([B, C]);
+    // Także nieudany zapis u firmy bez konta nie jest zaległością: nie ma komu go ponowić.
+    padaPowiadomienie.add(C);
+    const p = await podsumuj();
+    expect(p.doWyslania.map((f) => [f.nazwa, f.maKonto])).toEqual([['Firma A', true], ['Firma B', false], ['Firma C', false]]);
+    expect(await wyslij(p.skrot)).toMatchObject({
+      success: true, wyslane: [{ tenantId: A }, { tenantId: B }, { tenantId: C }],
+      bezKonta: [{ tenantId: B, nazwa: 'Firma B' }, { tenantId: C, nazwa: 'Firma C' }], bezPowiadomienia: [],
+    });
+    expect(wpisy()).toEqual([[A, '2026-11:1']]);
+    expect(await podsumuj()).toMatchObject({ doWyslania: [], juzWyslane: 3, bezPowiadomienia: [] });
+
+    bezOdbiorcy.delete(B);
+    const zalegle = await podsumuj();
+    expect(zalegle.bezPowiadomienia).toEqual(['Firma B']);
+    expect(await wyslij(zalegle.skrot)).toMatchObject({ success: true, wyslane: [], bezKonta: [], ponowione: 1 });
+    expect(wpisy()).toEqual([[A, '2026-11:1'], [B, '2026-11:1']]);
+  });
+
+  it('nieudane sprawdzenie kont: podsumowanie mówi, że się nie udało, i nic nie wychodzi', async () => {
+    zatwierdz(A);
+    const { skrot } = await podsumuj();
+    padaRpc.add('biuro_firmy_z_odbiorca');
+    expect(await podsumujWysylkeAction({ miesiac: MIESIAC })).toEqual({ success: false, error: 'Nie udało się przygotować podsumowania. Spróbuj ponownie za chwilę.' });
+    expect(await wyslij(skrot)).toMatchObject({ success: false });
+    expect([wyslaneWersje(), wpisy()]).toEqual([[], []]);
+  });
+
+  it('obie składki z terminem; „termin minął” dopiero dzień po nim, według dnia w Polsce', async () => {
+    m.tenMiesiac.mockResolvedValue(wyliczenie([{ ...SKLADKI[0], kwotaGr: 120_000, spoleczneBezFpGr: 120_000 }, SKLADKI[1]]));
+    zatwierdz(A, { spoleczne: 120_000 });
+    const skladki = (poTerminie: boolean) => [
+      { rodzaj: 'zus_spoleczne', kwotaGr: 120_000, termin: '2026-12-21', poTerminie },
+      { rodzaj: 'zdrowotna', kwotaGr: 49_835, termin: '2026-12-21', poTerminie },
+    ];
+    const wDniu = async (chwila: string) => {
+      vi.setSystemTime(new Date(chwila));
+      return (await podsumuj()).doWyslania[0]!.skladki;
+    };
+    expect(await wDniu('2026-12-21T22:59:00Z')).toEqual(skladki(false)); // 23:59 w Warszawie
+    expect(await wDniu('2026-12-21T23:00:00Z')).toEqual(skladki(true)); // 22 grudnia, 0:00
+  });
+
+  /** Wersje po kolei: zdrowotna w groszach i czy ją wysłano, zanim zatwierdzono następną. Ostatnia idzie teraz. */
+  it.each<[string, [number, 'wysłana' | 'zatwierdzona'][], boolean]>([
+    ['pierwsza wersja', [[49_835, 'zatwierdzona']], false],
+    ['wersja 2, a pierwsza nigdy nie wyszła', [[60_000, 'zatwierdzona'], [49_835, 'zatwierdzona']], false],
+    ['druga wysłana wersja', [[60_000, 'wysłana'], [49_835, 'zatwierdzona']], true],
+    ['wersja 3 po wysłanej pierwszej', [[60_000, 'wysłana'], [70_000, 'zatwierdzona'], [49_835, 'zatwierdzona']], true],
+    // Biuro zmieniło kwotę i wróciło do tej, którą klient już ma: dla niego nic się nie zmieniło.
+    ['te same kwoty co wysłane wcześniej', [[49_835, 'wysłana'], [70_000, 'zatwierdzona'], [49_835, 'zatwierdzona']], false],
+  ])('poprawka, %s: okno i dzwonek mówią to samo', async (_opis, wersje, poprawka) => {
+    for (const [zdrowotna, stanWersji] of wersje) {
+      zatwierdz(A, { zdrowotna });
+      if (stanWersji === 'wysłana') wyslijWBazie([A]);
+    }
+    const p = await podsumuj();
+    expect(p.doWyslania.map((f) => f.poprawka)).toEqual([poprawka]);
+    // Także wtedy, gdy powiadomienie poszło dopiero za drugim razem.
+    padaPowiadomienie.add(A);
+    expect(await wyslij(p.skrot)).toMatchObject({ success: true, bezPowiadomienia: [{ tenantId: A }] });
+    padaPowiadomienie.clear();
+    expect(await wyslij((await podsumuj()).skrot)).toMatchObject({ success: true, ponowione: 1 });
+    expect(tabele.app_notifications!.map((w) => w.title)).toEqual([`Biuro Wzorcowe: ${poprawka ? 'poprawione kwoty' : 'kwoty do zapłaty'} za listopad`]);
+  });
+});
+
+describe('nie wiadomo, co klient dostał wcześniej (Z-145)', () => {
+  beforeEach(() => {
+    zatwierdz(A, { zdrowotna: 60_000 });
+    wyslijWBazie([A]);
+    zatwierdz(A);
+  });
+
+  it('przed wysłaniem: firma czeka z powodem i nic nie wychodzi', async () => {
+    const { skrot } = await podsumuj();
+    padaWczesniejsza = true;
+    expect(await podsumuj()).toMatchObject({
+      doWyslania: [], pominieci: expect.arrayContaining([{ powod: 'Nie udało się sprawdzić, jakie kwoty klient dostał wcześniej. Spróbuj ponownie za chwilę.', firmy: ['Firma A'] }]),
+    });
+    expect(await wyslij(skrot)).toMatchObject({ success: false });
+    expect(wyslaneWersje()).toEqual([[A, 1]]);
+  });
+
+  it('po wysłaniu: wpisu nie ma, a następne kliknięcie dodaje go jako poprawkę', async () => {
+    const { skrot } = await podsumuj();
+    przedWyslaniem = () => void (padaWczesniejsza = true);
+    expect(await wyslij(skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A }], bezPowiadomienia: [{ tenantId: A }] });
+    expect(wpisy()).toEqual([]);
+    padaWczesniejsza = false;
+    expect(await wyslij((await podsumuj()).skrot)).toMatchObject({ success: true, ponowione: 1 });
+    expect(tabele.app_notifications!.map((w) => w.title)).toEqual(['Biuro Wzorcowe: poprawione kwoty za listopad']);
   });
 });
 
@@ -271,7 +381,7 @@ describe('kto nie dostanie kwot', () => {
     }));
     m.tenMiesiac.mockResolvedValue({ ok: false, braki: ['Nie udało się odczytać rozliczeń.'], rozliczenia: [], zaplatyReczne: [], bladOdczytu: true });
     const plan = await podsumuj();
-    expect(plan.doWyslania).toEqual(['Firma A']);
+    expect(nazwy(plan)).toEqual(['Firma A']);
     expect(plan.pominieci).toContainEqual({ powod: 'Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.', firmy: ['Firma B'] });
   });
 
@@ -284,7 +394,7 @@ describe('kto nie dostanie kwot', () => {
     tabele.biuro_kwoty_wpisane = [wpisana(A, 'zus_spoleczne', 42_086), wpisana(A, 'zdrowotna', 49_835), wpisana(B, 'zdrowotna', 49_835)];
     m.modul = false;
     const plan = await podsumuj();
-    expect(plan.doWyslania).toEqual(['Firma A']);
+    expect(nazwy(plan)).toEqual(['Firma A']);
     expect(plan.pominieci).toContainEqual({ powod: 'Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.', firmy: ['Firma B'] });
     expect(await wyslij(plan.skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A }] });
     expect(m.tenMiesiac).not.toHaveBeenCalled();
@@ -310,7 +420,7 @@ describe('kto nie dostanie kwot', () => {
     expect(await wyslij(skrot)).toMatchObject({ success: false });
     expect(wyslaneWersje()).toEqual([]);
     tabele.biuro_miesiace![0]!.sprawdzone_wyjatki = [klucz];
-    expect((await podsumuj()).doWyslania).toEqual(['Firma A']);
+    expect(nazwy(await podsumuj())).toEqual(['Firma A']);
   });
 
   it('poprawka zatwierdzona w trakcie układania planu: nic nie wychodzi, bo biuro potwierdziło inną wersję', async () => {
@@ -386,7 +496,7 @@ describe('odmowy', () => {
     const powod = { success: false, error: 'Kwoty wysyła się po zakończeniu miesiąca.' };
     expect([await podsumujWysylkeAction({ miesiac: MIESIAC }), await wyslij('0'.repeat(64))]).toEqual([powod, powod]);
     vi.setSystemTime(new Date('2026-11-30T23:00:00Z'));
-    expect((await podsumuj()).doWyslania).toEqual(['Firma A']);
+    expect(nazwy(await podsumuj())).toEqual(['Firma A']);
     bezWysylki();
   });
 
