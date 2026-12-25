@@ -2,7 +2,8 @@ type Wiersz = Record<string, unknown>;
 
 /**
  * Z-076: w testach o czym innym klient odpowiedział już na pytanie o korektę: żadna szczególna okoliczność nie zaszła,
- * a przyczyna jest ta z korekty. Korekta bez przyczyny odpowiedzi nie dostaje.
+ * a przyczyna jest ta z korekty. Korekta bez przyczyny odpowiedzi nie dostaje. Odpowiedzi „tak”, „nie wiem” i ich brak
+ * sprawdzają `korekta-regula` i `korekta-przyczyna-miesiac`.
  */
 export const odpowiedziKorekt = (faktury: readonly Wiersz[]): Wiersz[] =>
   faktury

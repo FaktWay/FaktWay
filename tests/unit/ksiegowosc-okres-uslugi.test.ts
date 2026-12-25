@@ -259,7 +259,7 @@ describe('pytanie i brak', () => {
     expect(e.braki.filter((x) => x.dokument === 'CZYNSZ').map((x) => x.dzien)).toEqual(['2027-04-30', '2027-05-28', '2027-06-01', '2027-07-01', '2027-08-01', '2027-09-01', '2027-10-01', '2027-11-01', '2027-12-01']);
     expect(e.braki.find((x) => x.dzien === '2027-05-28')!.komunikat).toMatch(/^Faktura CZYNSZ ma stawkę najmu, a nie wiadomo, za jaki okres\..*maj 2027.*w najnowszej aplikacji FaktWay na telefonie/);
     expect(e.braki.some((x) => x.dokument === 'KOR' && x.dzien.startsWith('2027-06') && x.komunikat.includes('Korekta KOR dotyczy faktury CZYNSZ'))).toBe(true);
-    expect(pytaniaMiesiaca(pytania, '2027-05').filter((p) => p.rodzaj !== 'korekta').map(pytanieDlaTelefonu)).toMatchObject([
+    expect(pytaniaMiesiaca(pytania, '2027-05').map(pytanieDlaTelefonu)).toMatchObject([
       { rodzaj: 'okres_uslugi', dotyczy: 'faktura', dotyczyId: 'czynsz', tytul: 'Faktura CZYNSZ z 28.05.2027', odpowiedz: null, pola: [{ klucz: 'okres', rodzaj: 'wybor' }, { klucz: 'od', kluczDo: 'do', rodzaj: 'okres' }] },
       { rodzaj: 'noclegi', dotyczy: 'firma', odpowiedz: { doby: 'nie' } },
     ]);
@@ -551,17 +551,22 @@ describe('Z-132: jedno pytanie o noclegi', () => {
   });
 
   it('korekta noclegu: przed odpowiedzią czeka z fakturą i jest przy tym samym pytaniu, po „tak” wchodzi w dniu wystawienia', async () => {
-    // Dwie faktury: każda ma jedną korektę.
-    const faktury = [faktura('nocleg', '2027-01-10', 200), faktura('nocleg-2', '2027-01-12', 100), korekta('kor', '2028-03-02', -50, 'nocleg', { correction_cause: 'blad_rachunkowy' }), korekta('kor-2', '2027-03-02', -30, 'nocleg-2')];
+    const faktury = [faktura('nocleg', '2027-01-10', 200), korekta('kor', '2028-03-02', -50, 'nocleg', { correction_cause: 'blad_rachunkowy' }), korekta('kor-2', '2027-03-02', -30, 'nocleg')];
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2028-04-10T10:00:00Z') });
     try {
-      expect(cele((await ewidencja({ faktury })).pytania.filter((p) => p.rodzaj !== 'korekta'))).toEqual([`noclegi:firma:${FIRMA}`]);
+      expect(cele((await ewidencja({ faktury })).pytania)).toEqual([`noclegi:firma:${FIRMA}`]);
       expect(await przychod({ faktury }, '2027-03')).toBe('brak');
       const b = { faktury, odpowiedzi: [doby('tak')] };
-      expect([await przychod(b, '2027-01'), await przychod(b, '2027-03')]).toEqual([250, -30]);
+      expect([await przychod(b, '2027-01'), await przychod(b, '2027-03')]).toEqual([150, -30]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('dwie faktury za noclegi, każda z jedną korektą: po „tak” obie korekty wchodzą według swojej przyczyny', async () => {
+    const faktury = [faktura('nocleg', '2027-01-10', 200), faktura('nocleg-2', '2027-01-12', 100), korekta('kor', '2027-04-02', -50, 'nocleg', { correction_cause: 'blad_rachunkowy' }), korekta('kor-2', '2027-03-02', -30, 'nocleg-2')];
+    const b = { faktury, odpowiedzi: [doby('tak')] };
+    expect([await przychod(b, '2027-01'), await przychod(b, '2027-03'), await przychod(b, '2027-04')]).toEqual([250, -30, 0]);
   });
 
   it('firma z biurem i firma bez najmu pytania nie dostają, a zapis spoza listy albo dla innej firmy to brak odpowiedzi', async () => {

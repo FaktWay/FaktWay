@@ -65,7 +65,7 @@ interface Dane {
 function atrapa(dane: Dane) {
   const wywolania: Wywolanie[] = [];
   const from = (tabela: string) => {
-    const stan = { head: false, tylkoZeStawka: false, ids: null as string[] | null, idsFaktur: null as string[] | null, rodzaj: '', korekty: false };
+    const stan = { head: false, tylkoZeStawka: false, ids: null as string[] | null, idsFaktur: null as string[] | null, rodzaj: '', firma: '', korekty: false };
     const wynik = () => {
       if (tabela === 'invoices' && stan.head) return { count: dane.niepelneSrodowisko ?? 0, error: null };
       if (tabela === 'invoices') {
@@ -75,7 +75,7 @@ function atrapa(dane: Dane) {
           return { data: r, count: r.length, error: null };
         }
         // Odczyt korekt firmy ze wszystkich lat (Z-076) widzi też dokumenty spoza roku.
-        const f = [...(dane.faktury ?? []), ...(stan.korekty ? (dane.rodzice ?? []) : [])].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        const f = stan.korekty ? [...(dane.faktury ?? []), ...(dane.rodzice ?? [])].sort((a, b) => String(a.id).localeCompare(String(b.id))) : (dane.faktury ?? []);
         return { data: f, count: f.length, error: null };
       }
       if (tabela === 'invoice_line_items') {
@@ -92,6 +92,7 @@ function atrapa(dane: Dane) {
       }
       if (tabela === 'tenants') return { data: { nip: '1234563218' }, error: null };
       if (tabela === 'odpowiedzi_ksiegowe' && stan.rodzaj === 'korekta') {
+        if (stan.firma === '') throw new Error('odpowiedzi o korekty czytane bez firmy');
         const o = odpowiedziKorekt([...(dane.faktury ?? []), ...(dane.rodzice ?? [])]);
         return { data: o, count: o.length, error: null };
       }
@@ -113,6 +114,7 @@ function atrapa(dane: Dane) {
             if (prop === 'select' && (args[1] as { head?: boolean } | undefined)?.head) stan.head = true;
             if (prop === 'or' && String(args[0]).includes('invoice_kind.eq.correction')) stan.korekty = true;
             if (prop === 'eq' && args[0] === 'rodzaj') stan.rodzaj = String(args[1]);
+            if (prop === 'eq' && args[0] === 'tenant_id') stan.firma = String(args[1]);
             if (prop === 'not') stan.tylkoZeStawka = true;
             if (prop === 'in' && args[0] === 'invoice_id') stan.ids = args[1] as string[];
             if (prop === 'in' && args[0] === 'id' && tabela === 'invoices') stan.idsFaktur = args[1] as string[];
