@@ -76,9 +76,11 @@ Tak samo ponowny CSV, EDI++ i Comarch, tu także przy zapisie dziesiętnym: prog
 pokazać fakturę wczytaną już pod dawnym numerem jako drugi dokument.
 
 **Poprawianie numeru w bazie (Z-108).** `cron.import-number-repair` (05:20, `lib/jobs/runners/numery-z-importu.ts`)
-zamienia dawny zapis na zwykły numer: bierze `numerZOryginalu`, a bez niego rozkodowany numer. Dawna jest faktura
-ze śladem importu (`fa3_data.import`) bez znacznika `numerRozkodowany`; nowy import zapisuje znacznik od razu.
-Zadanie nie rusza numeru wpisanego w FaktWay, numeru z CSV (tam „&#47;” to treść pliku) ani faktury, którą FaktWay wysłał do KSeF. Każda zmiana ma wpis
+zamienia dawny zapis na zwykły numer. Bierze tylko importy z XML (`fa3_data.import.source`: `ksef_history`, `jpk_fa`)
+bez znacznika `numerRozkodowany`; nowy import zapisuje znacznik od razu. Fakturę z KSeF zmienia tylko wtedy, gdy
+rozkodowany numer jest równy numerowi z KSeF (`numerZOryginalu` albo `ksef_history_items.invoice_number`), a fakturę
+z pliku tylko wtedy, gdy wczytano ją przed wejściem Z-013 na `main` (22.12.2026 r.). Nie rusza numeru wpisanego
+w FaktWay, numeru z CSV (tam „&#47;” to treść pliku) ani faktury, którą FaktWay wysłał do KSeF. Każda zmiana ma wpis
 `invoice.import_number_corrected` (dawny i nowy numer). Od tej chwili JPK, lista, PDF i korekty podają zwykły numer,
 więc uwaga o korekcie JPK i ponownym CSV wyżej dotyczy także tych faktur.
 
@@ -89,6 +91,9 @@ Faktura, której zadanie nie może poprawić, ma jeden wpis `invoice.import_numb
 |---|---|---|
 | `unsent_correction` | czeka niewysłana korekta z dawnym numerem; po zmianie KSeF by jej nie dostał | klient wysyła korektę albo usuwa jej szkic i wystawia ją od nowa po poprawieniu numeru; odrzuconą i nieudaną trzeba najpierw przywrócić do szkicu (klient albo operator w `/admin/ksef`). Dopóki wysyłka korekt na produkcji jest wstrzymana, zostaje usunięcie szkicu |
 | `number_taken` | firma ma już fakturę z poprawnym numerem, zwykle tę samą sprzedaż wpisaną drugi raz | porównaj obie faktury (nabywca, dzień, kwota) i ustal z klientem, która jest właściwa; zbędny szkic usuwa klient, a zmiana przyjętej faktury tylko za zgodą właściciela |
+| `original_unknown` | w historii KSeF nie ma jeszcze tej faktury, więc nie wiadomo, jaki numer ma w KSeF | nic, dopóki trwa pobieranie historii: po nim zadanie samo poprawi numer. Gdy historia firmy jest już pobrana, sprawdź numer w KSeF i jej zakres (`stan`) |
+| `original_differs` | KSeF podaje inny numer (`correct_number`) niż rozkodowany | sprawdź, czy to ta sama faktura; zmiana numeru przyjętej faktury tylko za zgodą właściciela |
+| `import_date` | plik JPK wczytano 22.12.2026 r. o 23:53 lub później, więc „&#47;” może być prawdziwą częścią numeru | porównaj z plikiem klienta; szkic klient usuwa i wczytuje plik ponownie. Gdy pierwsze wydanie z Z-013 wyszło później, można przesunąć na jego chwilę `PARSER_ROZKODOWUJE_OD` (zmiana w kodzie, przez PR) |
 
 Błąd zadania (Sentry, `job: import-number-repair`, w szczegółach `invoiceIds`) nie zatrzymuje pozostałych faktur;
 ponowienie i następna noc biorą tylko te, które zostały.

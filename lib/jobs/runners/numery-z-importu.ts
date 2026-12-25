@@ -5,7 +5,6 @@ import type { AuditAction } from '@/lib/audit/log';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { NUMER_ROZKODOWANY, numerZOryginalu } from '@/lib/import/numer-z-importu';
 import type { JobContext } from '@/lib/jobs/registry';
-import { ORIGINAL_IMPORT_SOURCE } from '@/lib/ksef/duplicate-check';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
 
@@ -13,9 +12,11 @@ import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
  * Cron `cron.import-number-repair` (raz na dobę, Z-108): numer faktury z importu sprzed Z-013, zapisany w bazie
  * z odwołaniem do znaku („FV&#47;1/2026”), staje się zwykłym numerem („FV/1/2026”).
  *
- * Dawna jest faktura ze śladem importu z XML (`fa3_data.import`) bez znacznika `numerRozkodowany`. Każdy import od
- * Z-108 zapisuje znacznik, bo parser sam rozkodowuje numer, więc „&#47;” w takiej fakturze to prawdziwa część numeru.
- * Bez śladu importu (numer wpisany w FaktWay, szkic zapisany potem w formularzu) numeru nie zmieniamy.
+ * Zadanie bierze tylko faktury ze śladem importu z XML (`ZRODLA_XML`) bez znacznika `numerRozkodowany`, który zapisuje
+ * każdy import od Z-108. Sam brak znacznika nie dowodzi, że zapis jest dawny, bo „&#47;” bywa prawdziwą częścią numeru:
+ * - faktura z KSeF: rozkodowany numer musi być równy numerowi, który podaje KSeF;
+ * - faktura z pliku: musiała powstać, zanim parser zaczął rozkodowywać numery (`PARSER_ROZKODOWUJE_OD`).
+ * Bez tego dowodu numer zostaje, z wpisem dla operatora.
  *
  * Jeden UPDATE zmienia numer i zostawia w `fa3_data.import.dawnyNumer` dawny zapis z chwilą zmiany, a potem powstaje
  * wpis w audycie. UPDATE przechodzi tylko, gdy od odczytu nikt faktury nie zmienił (`updated_at` ustawia wyzwalacz bazy).
@@ -29,10 +30,15 @@ const BUDZET_MS = 10 * 60 * 1000;
 /** Zapis korekty trwa sekundy, a zadanie idzie co noc: to zapas na kilka nieudanych nocy. */
 const PONOWNE_SPRAWDZENIE_MS = 14 * 24 * 60 * 60 * 1000;
 
+/** Importy z XML. Numer z każdego innego źródła (CSV i przyszłe) jest taki jak w pliku i ten sam plik poda go drugi raz. */
+const ZRODLA_XML: readonly unknown[] = ['ksef_history', 'jpk_fa'];
+/** Z-013 weszło wtedy na `main` (#1189), więc żadna wcześniejsza wersja, także na produkcji, nie rozkodowywała numerów. */
+const PARSER_ROZKODOWUJE_OD = Date.parse('2026-12-22T22:53:22Z');
+
 const POPRAWIONO: AuditAction = 'invoice.import_number_corrected';
 const ZOSTAWIONO: AuditAction = 'invoice.import_number_left';
 
-type Powod = 'number_taken' | 'unsent_correction';
+type Powod = 'number_taken' | 'unsent_correction' | 'original_unknown' | 'original_differs' | 'import_date';
 type Wynik = 'poprawiona' | 'zostawiona' | 'bez_zmian';
 type Klucz = { id: string; tenant_id: string };
 type Obiekt = Record<string, unknown>;
@@ -43,8 +49,9 @@ interface Faktura extends Klucz {
   seller_nip: string | null;
   issue_date: string;
   origin: string | null;
-  notes: string | null;
   ksef_status: string | null;
+  ksef_number: string | null;
+  ksef_environment: string | null;
   submitted_to_ksef_at: string | null;
   offline_idempotency_key: string | null;
   updated_at: string;
@@ -52,7 +59,7 @@ interface Faktura extends Klucz {
 }
 
 const KOLUMNY =
-  'id, tenant_id, direction, internal_number, seller_nip, issue_date, origin, notes, ksef_status, submitted_to_ksef_at, offline_idempotency_key, updated_at, fa3_data';
+  'id, tenant_id, direction, internal_number, seller_nip, issue_date, origin, ksef_status, ksef_number, ksef_environment, submitted_to_ksef_at, offline_idempotency_key, updated_at, fa3_data';
 
 const obiekt = (v: unknown): Obiekt | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obiekt) : null);
 const sladImportu = (f: Faktura) => obiekt(obiekt(f.fa3_data)?.import);
@@ -63,20 +70,28 @@ function blad(co: string, error: { message: string } | null): never {
   throw new Error(`Numery z importu: ${co}: ${error?.message ?? 'brak danych'}`);
 }
 
-/** Poprawny numer dawnej faktury z importu albo `null`, gdy tej faktury zadanie nie dotyczy. */
-export function poprawnyNumer(f: Faktura): string | null {
+/** Rozkodowany numer faktury z importu XML bez znacznika albo `null`, gdy tej faktury zadanie nie dotyczy. */
+function rozkodowanyNumer(f: Faktura): string | null {
   const slad = sladImportu(f);
-  if (!slad || slad[NUMER_ROZKODOWANY] === true || !f.internal_number?.includes('&#')) return null;
-  // CSV nie ma odwołań do znaków: numer jest taki jak w pliku i ten sam plik poda go drugi raz.
-  if (typeof slad.source === 'string' && slad.source.endsWith('_csv')) return null;
-  // Oryginał po decyzji o duplikacie 440: jego numer musi zostać równy numerowi dokumentu z FaktWay.
-  if (slad.source === ORIGINAL_IMPORT_SOURCE) return null;
+  // Lista źródeł pomija też oryginał po decyzji o duplikacie 440: jego numer ma być równy numerowi dokumentu z FaktWay.
+  if (!slad || !ZRODLA_XML.includes(slad.source) || slad[NUMER_ROZKODOWANY] === true || !f.internal_number?.includes('&#')) return null;
   // Import zapisuje szkic albo fakturę przyjętą; każdy inny stan daje dopiero wysyłka z FaktWay.
   if (f.ksef_status !== 'draft' && f.ksef_status !== 'accepted') return null;
   if (f.submitted_to_ksef_at || f.offline_idempotency_key) return null;
-  // Pochodzenia dowodzi ślad importu, więc notatka zmieniona przez klienta (`dawnyNumerZImportu`) nic tu nie znaczy.
-  const numer = (f.origin === 'ksef_import' && numerZOryginalu(f.fa3_data)) || dekodujOdwolaniaXml(f.internal_number).trim();
+  const numer = dekodujOdwolaniaXml(f.internal_number).trim();
   return numer && numer !== f.internal_number ? numer : null;
+}
+
+/** Numer, który podaje KSeF: z oryginału zapisanego przy uzupełnieniu albo z listy faktur w historii KSeF. */
+async function numerWKsef(client: SupabaseClient, f: Faktura): Promise<string | null> {
+  const zapisany = f.origin === 'ksef_import' ? numerZOryginalu(f.fa3_data) : null;
+  if (zapisany || !f.ksef_number || !f.ksef_environment) return zapisany;
+  const { data, error } = await client
+    .from('ksef_history_items').select('invoice_number')
+    .eq('tenant_id', f.tenant_id).eq('environment', f.ksef_environment).eq('direction', f.direction).eq('ksef_number', f.ksef_number)
+    .maybeSingle();
+  if (error) blad('odczyt historii KSeF', error);
+  return (data?.invoice_number as string | undefined)?.trim() || null;
 }
 
 async function odczytaj(client: SupabaseClient, { id, tenant_id }: Klucz): Promise<Faktura | null> {
@@ -171,8 +186,19 @@ async function sprawdzZmiane(client: SupabaseClient, klucz: Klucz): Promise<Wyni
 async function popraw(client: SupabaseClient, klucz: Klucz): Promise<Wynik> {
   const f = await odczytaj(client, klucz);
   const stary = f?.internal_number;
-  const nowy = f && poprawnyNumer(f);
+  const nowy = f && rozkodowanyNumer(f);
   if (!f || !stary || !nowy || (await wysylanaStad(client, f))) return 'bez_zmian';
+
+  const slad = sladImportu(f);
+  if (slad?.source === 'jpk_fa' && !f.ksef_number) {
+    // Nieczytelna data daje NaN, więc też nie jest dowodem.
+    if (!(Date.parse(String(slad.importedAt)) < PARSER_ROZKODOWUJE_OD)) return zostaw(client, f, 'import_date', stary, nowy, null);
+  } else {
+    const oryginal = await numerWKsef(client, f);
+    // KSeF ma „&#47;” w samym numerze: zapis w bazie jest poprawny i nie ma czego zgłaszać.
+    if (oryginal === stary) return 'bez_zmian';
+    if (oryginal !== nowy) return zostaw(client, f, oryginal ? 'original_differs' : 'original_unknown', stary, oryginal ?? nowy, null);
+  }
 
   const korekta = await niewyslanaKorekta(client, f);
   if (korekta) return zostaw(client, f, 'unsent_correction', stary, nowy, korekta);
@@ -181,7 +207,7 @@ async function popraw(client: SupabaseClient, klucz: Klucz): Promise<Wynik> {
 
   const zapisane = await zapisz(client, f, {
     internal_number: nowy,
-    fa3_data: zeSladem(f, { ...sladImportu(f), [NUMER_ROZKODOWANY]: true, dawnyNumer: { numer: stary, od: new Date().toISOString() } }),
+    fa3_data: zeSladem(f, { ...slad, [NUMER_ROZKODOWANY]: true, dawnyNumer: { numer: stary, od: new Date().toISOString() } }),
   });
   if (zapisane === 'zajety') return zostaw(client, f, 'number_taken', stary, nowy, await zajetyPrzez(client, f, nowy));
   return zapisane ? sprawdzZmiane(client, f) : 'bez_zmian';

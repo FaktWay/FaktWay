@@ -20,6 +20,7 @@ import { generateJpkFa } from '@/lib/exports/jpk-fa-generator';
 import { generateJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
+import { FILE_IMPORT_SOURCES } from '@/lib/import/file-sources';
 import { processImportedInvoices } from '@/lib/import/import-engine';
 import { getCorrectionParentContext, saveCorrectionDraft, type CorrectionIssueContext } from '@/lib/invoices/issue-correction';
 import type { JobContext } from '@/lib/jobs/registry';
@@ -72,14 +73,22 @@ async function nowa(numer: string, ksef: string | null = numerKsef(++licznik)): 
   expect(wynik, wynik.warnings.join('; ')).toMatchObject({ invoicesImported: 1, invoicesFailed: 0 });
   return (await wszystkie()).find((w) => !przed.has(w.id))!;
 }
-/** Wiersz, jaki zapisał import sprzed Z-013: numer dosłowny i ślad importu bez znacznika. */
+/** Wiersz, jaki zapisał import sprzed Z-013: numer dosłowny i ślad importu bez znacznika, z dawną datą. */
 async function postarz(w: Wiersz, zapis: string, zmiana: Record<string, unknown> = {}): Promise<Wiersz> {
   const { numerRozkodowany: _znacznik, ...slad } = w.fa3_data.import!;
-  await ustaw(w.id, { internal_number: zapis, fa3_data: { ...w.fa3_data, import: slad }, ...zmiana });
+  await ustaw(w.id, { internal_number: zapis, fa3_data: { ...w.fa3_data, import: { ...slad, importedAt: '2026-10-01T10:00:00.000Z' } }, ...zmiana });
   return czytaj(w.id);
 }
-/** `dawna(zapis)`: faktura sprzed Z-013 z numerem w tym zapisie. Do pliku idzie numer pomocniczy. */
-const dawna = async (zapis: string, zmiana: Record<string, unknown> = {}, ksef?: string | null) => postarz(await nowa(`POM/${licznik}`, ksef), zapis, zmiana);
+/** Pozycja listy faktur z KSeF: numer, jaki podaje KSeF. */
+const wHistorii = (w: Wiersz, numer: string, environment = 'test') => sprawdz(admin.from('ksef_history_items').insert({
+  tenant_id: FIRMA, environment, direction: w.direction, ksef_number: w.ksef_number, invoice_number: numer, issue_date: '2026-09-10', status: 'imported',
+}).select('id'));
+/** `dawna(zapis)`: faktura sprzed Z-013 z numerem w tym zapisie. Do pliku idzie numer pomocniczy, a KSeF podaje `oryginal`. */
+async function dawna(zapis: string, zmiana: Record<string, unknown> = {}, ksef?: string | null, oryginal: string | null = zapis.replace(/&#(47|x2F);/, '/')) {
+  const w = await postarz(await nowa(`POM/${licznik}`, ksef), zapis, zmiana);
+  if (w.ksef_number && oryginal) await wHistorii(w, oryginal);
+  return w;
+}
 
 /** Baza jest wspólna dla testów, a zadanie obejmuje wszystkie firmy: odczyty zawężamy do firmy testu. */
 const klient = (awaria: Awaria = () => {}) => ({
@@ -144,6 +153,7 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
     // Wyzwalacze bronią przyjętych faktur i dziennika: baza testowa, rola replica.
     await boss.getDb().executeSql(`BEGIN; SET LOCAL session_replication_role = replica;
       DELETE FROM public.audit_logs WHERE tenant_id = '${FIRMA}';
+      DELETE FROM public.ksef_history_items WHERE tenant_id = '${FIRMA}';
       DELETE FROM public.ksef_submissions WHERE tenant_id = '${FIRMA}';
       DELETE FROM public.invoice_line_items WHERE invoice_id IN (SELECT id FROM public.invoices WHERE tenant_id = '${FIRMA}');
       DELETE FROM public.invoices WHERE tenant_id = '${FIRMA}'; COMMIT;`);
@@ -228,6 +238,41 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
       expect(await bezZmian(w)).toEqual([]);
       expect(await csv()).toMatchObject({ invoicesImported: 0, invoicesFailed: 0 });
       expect(await wszystkie()).toHaveLength(1);
+    });
+
+    it.each([...FILE_IMPORT_SOURCES, 'ocr_photo', 'nowe_zrodlo', null])('źródło %s: tylko importy z XML są na liście', async (source) => {
+      const w = await dawna('FV&#47;1/2026', {}, null);
+      await ustaw(w.id, { fa3_data: { ...w.fa3_data, import: { ...w.fa3_data.import, source } } });
+      expect(await bezZmian(await czytaj(w.id))).toEqual([]);
+    });
+
+    const zostawiona = (reason: string, correct_number = 'FV/1/2026') =>
+      ({ action: 'invoice.import_number_left', metadata: { reason, old_number: 'FV&#47;1/2026', correct_number, other_invoice_id: null, source: 'system' } });
+
+    it.each(['2026-12-22T22:53:22.000Z', '2027-01-15T10:00:00.000Z', 'nieczytelna', null])('plik wczytany %s, gdy parser mógł już rozkodować numer: wpis dla operatora', async (importedAt) => {
+      const w = await dawna('FV&#47;1/2026', {}, null);
+      await ustaw(w.id, { fa3_data: { ...w.fa3_data, import: { ...w.fa3_data.import, importedAt } } });
+      const przed = await czytaj(w.id);
+      expect(await bezZmian(przed)).toEqual([zostawiona('import_date')]);
+      expect(await bezZmian(przed)).toHaveLength(1);
+    });
+
+    it('KSeF podaje numer z „&#47;”: zapis w bazie jest poprawny', async () => {
+      expect(await bezZmian(await dawna('FV&#47;1/2026', {}, undefined, 'FV&#47;1/2026'))).toEqual([]);
+    });
+
+    it('KSeF podaje jeszcze inny numer: wpis dla operatora z numerem z KSeF', async () => {
+      expect(await bezZmian(await dawna('FV&#47;1/2026', {}, undefined, 'FV-1/2026'))).toEqual([zostawiona('original_differs', 'FV-1/2026')]);
+    });
+
+    it('numeru z KSeF jeszcze nie ma: wpis dla operatora, a gdy historia go poda, numer się poprawia', async () => {
+      const w = await dawna('FV&#47;1/2026', {}, undefined, null);
+      // Ta sama faktura w innym środowisku KSeF niczego nie dowodzi.
+      await wHistorii(w, 'FV/1/2026', 'demo');
+      expect(await bezZmian(w)).toEqual([zostawiona('original_unknown')]);
+      await wHistorii(w, 'FV/1/2026');
+      expect(await przebieg()).toMatchObject({ poprawiona: 1, zostawiona: 0 });
+      expect((await czytaj(w.id)).internal_number).toBe('FV/1/2026');
     });
 
     it('faktura z próbą wysyłki i oryginał zapisany po decyzji o duplikacie', async () => {
@@ -379,7 +424,8 @@ describe.skipIf(!hasDatabase)('Z-108: dawny zapis numeru faktury z importu', () 
   });
 
   it('faktura z numerem z oryginału ma w plikach JPK ten sam numer co przed poprawką', async () => {
-    const w = await dawna('FV&#x2F;1/2026');
+    // Bez pozycji w historii: dowodem jest numer zapisany z oryginału.
+    const w = await dawna('FV&#x2F;1/2026', {}, undefined, null);
     await ustaw(w.id, { fa3_data: { ...w.fa3_data, numerZOryginalu: 'FV/1/2026' } });
     const przed = [await jpkV7m(), await jpkFa()];
     expect(przed).toEqual([['FV/1/2026'], ['FV/1/2026']]);
