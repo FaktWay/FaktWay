@@ -16,7 +16,9 @@ import { readJsonBody } from '@/lib/api/mobile/tresc';
 import { clientIpFromHeaders } from '@/lib/auth/client-ip';
 import { confirmAccountPassword } from '@/lib/auth/password-check';
 import { cancelAccountDeletion, scheduleAccountDeletion } from '@/lib/gdpr/account-deletion';
+import { biuraPoKoncie } from '@/lib/gdpr/account-deletion-steps';
 import { getActiveGdprRequest } from '@/lib/gdpr/deletion';
+import { zapowiedzBiura } from '@/lib/gdpr/zapowiedz-biura';
 
 /**
  * Usunięcie konta z telefonu (plan aplikacji mobilnej, M10b; RODO, 14 dni na
@@ -71,10 +73,13 @@ export async function deletionStateForMobile(caller: MobileCaller): Promise<Next
   const active = await activeRequest(caller);
   const haslo = maHaslo(caller);
   const swieze = haslo ? null : swiezeDo(caller);
+  // Zapowiedź stoi przed potwierdzeniem, więc przy zaplanowanym usunięciu jest zbędna (jak na stronie).
+  const biura = active ? [] : await biuraPoKoncie(caller.db as unknown as Parameters<typeof biuraPoKoncie>[0], caller.user.id);
   const odpowiedz: UsuniecieKontaOdpowiedz = {
     zaplanowane: active ? new Date(active.scheduled_for).toISOString() : null,
     potwierdzenie: haslo ? 'haslo' : 'swieze_logowanie',
     swiezeDo: swieze === null ? null : new Date(swieze).toISOString(),
+    biura: biura && biura.map((b) => ({ ...b, zdanie: zapowiedzBiura(b) })),
   };
   return mobileJson(odpowiedz, 200, caller.headers);
 }
