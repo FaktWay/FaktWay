@@ -14,6 +14,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { powiadomOPytaniach } from '@/lib/biuro/powiadomienia';
 import { renderCopy } from '@/lib/flo/copy';
+import { FLO_DAILY_NEW_CARDS_CAP } from '@/lib/flo/daily-cap';
 import { floDb, type FloProposalRow } from '@/lib/flo/db-types';
 import { factsFromPayload, fingerprintOf, vehicleFacts } from '@/lib/flo/fingerprint';
 import { registerFloHandler, type FloHandler } from '@/lib/flo/handlers';
@@ -21,10 +22,12 @@ import { formatMoneyPlain } from '@/lib/flo/money';
 import {
   createProposal,
   readOdpowiedzi,
+  RODZAJE_Z_WYBOREM,
   type CreateProposalInput,
   type CreateProposalResult,
 } from '@/lib/flo/proposals';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { nazwaBezAdresu } from '@/lib/import/bank/tekst';
 import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
@@ -78,12 +81,24 @@ export function czyPytanieDoKlienta(
 /** Zawsze ostatnia: klient ma wyjście, gdy nie zna odpowiedzi. */
 export const NIE_WIEM: FloAnswer = { id: 'nie_wiem', label: 'Nie wiem, zapytaj biuro' };
 
+/** Po tej odpowiedzi o przelewy do tego odbiorcy nie pytamy przez rok (Z-135). */
+export const ODPOWIEDZ_PRYWATNE = 'prywatne';
+
 const ODPOWIEDZI_PRZELEWU: readonly FloAnswer[] = [
   { id: 'podwykonawca', label: 'Podwykonawca, mam rachunek' },
-  { id: 'prywatne', label: 'Prywatne' },
+  { id: ODPOWIEDZ_PRYWATNE, label: 'Prywatne' },
   { id: 'inne', label: 'Inne' },
   NIE_WIEM,
 ];
+
+/**
+ * Tyle pytań o przelew i auto czeka naraz w jednej firmie (Z-135): każde wstrzymuje
+ * zatwierdzenie miesiąca. Ta sama liczba co dzienny limit nowych kart.
+ */
+export const MAX_OTWARTYCH_Z_WYBOREM = FLO_DAILY_NEW_CARDS_CAP;
+
+/** Temat karty przelewu: po kluczu operacji poznaje się, że pytanie już było. */
+export const tematPrzelewu = (operacjaId: string): string => `payment.unknown:${operacjaId}`;
 
 /** Z „Nie wiem” daje najwyżej sześć odpowiedzi. */
 const MAX_POJAZDOW = 5;
@@ -131,7 +146,20 @@ export type WynikPytania =
   | { status: 'answered'; id: string }
   /** Odpowiedź jest właśnie zapisywana; przerwany zapis otwiera pytanie ponownie (`flo.tick`). */
   | { status: 'in_progress'; id: string }
-  | { status: 'no_expense' };
+  | { status: 'no_expense' }
+  /** Na odpowiedź czeka już `MAX_OTWARTYCH_Z_WYBOREM` innych pytań; tego nie zadaliśmy. */
+  | { status: 'limit' };
+
+/** Zapis przerwał się w środku: `wyniki` mówią o pytaniach sprzed błędu. */
+export class PytaniaPrzerwane extends Error {
+  constructor(
+    readonly wyniki: readonly WynikPytania[],
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : 'Nie udało się zadać wszystkich pytań', { cause });
+    this.name = 'PytaniaPrzerwane';
+  }
+}
 
 const WAZNOSC_DNI = 30;
 
@@ -140,7 +168,8 @@ const WAZNOSC_DNI = 30;
  * tematu to rodzaj i identyfikator operacji albo kosztu, więc powtórzone
  * wywołanie odświeża otwartą kartę zamiast stawiać drugą.
  *
- * Błędne pytanie to wyjątek, zanim powstanie którakolwiek karta.
+ * Błędne pytanie to wyjątek, zanim powstanie którakolwiek karta. Błąd w trakcie to
+ * `PytaniaPrzerwane`, a klient dostaje powiadomienie o kartach, które już powstały.
  *
  * Firma prowadzona przez biuro dostaje przy nowych kartach jedno powiadomienie
  * o wszystkich otwartych pytaniach, najwyżej jedno dziennie (Z-033). Nieudane nie
@@ -153,7 +182,15 @@ export async function zapytajKlienta(
 ): Promise<WynikPytania[]> {
   pytania.forEach(sprawdzPytanie);
   const wyniki: WynikPytania[] = [];
-  for (const pytanie of pytania) wyniki.push(await zadajPytanie(tenantId, pytanie));
+  let przerwane: PytaniaPrzerwane | null = null;
+  for (const pytanie of pytania) {
+    try {
+      wyniki.push(await zadajPytanie(tenantId, pytanie));
+    } catch (error) {
+      przerwane = new PytaniaPrzerwane(wyniki, error);
+      break;
+    }
+  }
 
   const zywe = new Set(wyniki.flatMap((w) => (w.status === 'created' || w.status === 'updated' ? [w.id] : [])));
   if (powiadom && zywe.size > 0) {
@@ -168,6 +205,7 @@ export async function zapytajKlienta(
       return nowe ? otwarte.length : 0;
     });
   }
+  if (przerwane) throw przerwane;
   return wyniki;
 }
 
@@ -244,6 +282,8 @@ async function zadajPytanie(tenantId: string, pytanie: Pytanie): Promise<WynikPy
   const odpowiedziane = await odpowiedzianaKarta(tenantId, karta.topicKey);
   if (odpowiedziane) return odpowiedziane;
 
+  if (await brakMiejsca(tenantId, karta.topicKey)) return { status: 'limit' };
+
   let wynik = await createProposal(karta);
   // Puste id: równoległe wywołanie utworzyło tę kartę przed nami. Teraz już ją widać.
   if (wynik.status === 'updated' && !wynik.id) wynik = await createProposal(karta);
@@ -260,6 +300,24 @@ async function zadajPytanie(tenantId: string, pytanie: Pytanie): Promise<WynikPy
     .eq('status', 'open');
   if (error) throw new Error(error.message);
   return wMiedzyczasie;
+}
+
+/**
+ * Liczone przed każdą kartą. Dwa te same żądania naraz dają te same karty (temat jest unikalny).
+ * Dwa różne w tej samej chwili mogą przekroczyć limit o jedno pytanie, bo odczyt i zapis to dwa kroki.
+ * Otwarte pytanie na ten temat odświeża się zawsze.
+ */
+async function brakMiejsca(tenantId: string, topicKey: string): Promise<boolean> {
+  const { data, error } = await floDb()
+    .from('flo_proposals')
+    .select('topic_key')
+    .eq('tenant_id', tenantId)
+    .eq('status', 'open')
+    .in('kind', RODZAJE_Z_WYBOREM)
+    .gt('expires_at', new Date().toISOString());
+  if (error) throw new Error(error.message);
+  const otwarte = data ?? [];
+  return otwarte.length >= MAX_OTWARTYCH_Z_WYBOREM && !otwarte.some((k) => k.topic_key === topicKey);
 }
 
 async function odpowiedzianaKarta(tenantId: string, topicKey: string): Promise<WynikPytania | null> {
@@ -280,7 +338,8 @@ function kartaPrzelewu(
   pytanie: Extract<Pytanie, { rodzaj: 'payment.unknown' }>,
 ): CreateProposalInput {
   const { waluta } = pytanie;
-  const kontrahent = pytanie.odbiorca?.trim() || null;
+  // Adres odbiorcy, który bank dokleja do nazwy, nie jest do niczego potrzebny.
+  const kontrahent = nazwaBezAdresu(pytanie.odbiorca);
   const payload = {
     ...wspolnyLadunek(ODPOWIEDZI_PRZELEWU),
     operacjaId: pytanie.operacjaId,
@@ -293,7 +352,7 @@ function kartaPrzelewu(
   return {
     tenantId,
     kind: 'payment.unknown',
-    topicKey: `payment.unknown:${pytanie.operacjaId}`,
+    topicKey: tematPrzelewu(pytanie.operacjaId),
     ...renderCopy('payment.unknown', {
       kwota: formatMoneyPlain(pytanie.kwotaGr / 100, waluta),
       odbiorca: kontrahent ?? 'bez nazwy na wyciągu',

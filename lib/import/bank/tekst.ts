@@ -37,3 +37,29 @@ export function foldText(value: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036F]/g, '');
 }
+
+/** Skrót ulicy, alei, osiedla albo placu przed adresem („ul. Polna 3”); „sklep.pl” to nie plac. */
+const SKROT_ULICY = /(?:^|[\s,])(?:UL\.|UL\s|AL\.|OS\.|PL\.)\s*\S/iu;
+const KOD_POCZTOWY = /(?:^|[\s,])\d{2}-\d{3}(?![\d-])/u;
+/** Ulica z jednego słowa i numer domu na końcu: „POLNA 3”, „Długa 5A/12”. */
+const ULICA_I_NUMER = /[\s,]+[^\s,\d]+\s+\d+\s?\p{L}?(?:\/\d+\s?\p{L}?)?$/u;
+
+/**
+ * Nazwa odbiorcy bez adresu. MT940 i CSV PKO BP mają „nazwę i adres” w jednym polu
+ * („JAN TESTOWY UL. POLNA 3 00-950 WARSZAWA”), CAMT.053 samą nazwę. Adres poznajemy po
+ * skrócie ulicy albo kodzie pocztowym; bez nich napis zostaje cały. Sam adres to `null`.
+ */
+export function nazwaBezAdresu(value: string | null | undefined): string | null {
+  const nazwa = cleanText(value);
+  if (nazwa === null) return null;
+  const ulica = SKROT_ULICY.exec(nazwa);
+  const kod = KOD_POCZTOWY.exec(nazwa);
+  if (ulica && (!kod || ulica.index < kod.index)) return bezPrzecinka(nazwa.slice(0, ulica.index));
+  if (!kod) return nazwa;
+  const przedKodem = nazwa.slice(0, kod.index);
+  const bezUlicy = przedKodem.replace(ULICA_I_NUMER, '');
+  // „Jan Testowy 3 00-950”: jedno słowo to za mało na nazwę, więc nazwisko nie jest tu ulicą.
+  return bezPrzecinka(/\S\s+\S/.test(bezUlicy) ? bezUlicy : przedKodem.replace(/\s+\d+\S*$/, ''));
+}
+
+const bezPrzecinka = (tekst: string) => cleanText(tekst.replace(/[\s,]+$/, ''));
