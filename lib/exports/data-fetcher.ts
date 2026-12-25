@@ -12,8 +12,6 @@ import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
 import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
 import { parseVatUe } from '@/lib/invoices/vat-ue';
 import { przyczynaKorekty } from '@/lib/ksiegowosc/korekty';
-import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
-import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
@@ -431,27 +429,14 @@ async function mapRowsToJpkInvoices(
   // Parents (faktury korygowane: numer i GTU pozycji) i linie pozycji są
   // niezależne — jeden SELECT po `invoices`, drugi po `invoice_line_items`.
   // Promise.all ścina latencję per direction o ~50% przy paczkach miesięcznych.
-  const [parentById, linesByInvoiceId, answers] = await Promise.all([
+  const [parentById, linesByInvoiceId] = await Promise.all([
     fetchParentInvoices(supabase, rows, tenantId, environment),
     resolveLinesForInvoices(supabase, rows),
-    // Z-076: przyczyna z odpowiedzi ma pierwszeństwo przed każdą zapisaną przy wystawieniu, nie tylko przed pustą. To jeden fakt
-    // o korekcie, z którego wynika okres w VAT, PIT i ryczałcie (D35), a pole faktury po przyjęciu w KSeF jest zamknięte: odpowiedź
-    // to jedyna droga, żeby poprawić źle wybraną przyczynę. Inaczej VAT i PIT liczyłyby tę samą korektę z różnych przyczyn.
-    rows.some((row) => row.invoice_kind === 'correction') ? correctionAnswers(supabase, tenantId) : null,
   ]);
 
   return rows.map((row) =>
-    mapInvoiceRow({ ...row, correction_cause: answers?.get(row.id)?.przyczyna ?? row.correction_cause }, linesByInvoiceId.get(row.id) ?? [], parentById),
+    mapInvoiceRow(row, linesByInvoiceId.get(row.id) ?? [], parentById),
   );
-}
-
-/**
- * Odpowiedzi o korekty tylko przy włączonym module (NZ-WYL-01). Obszar `ewidencja` to ekran księgi, na którym stoi pytanie, także
- * przy skali i liniowym: `kpir` nie ma własnego ekranu (`wylacznik.ts`). Po wyłączeniu klient nie widzi pytania, więc liczy się
- * przyczyna z korekty. Błąd odczytu wyłącznika rzuca i zatrzymuje eksport: „nie wiem” to nie „bez odpowiedzi”.
- */
-async function correctionAnswers(supabase: ReturnType<typeof createAdminClient>, tenantId: string) {
-  return (await czyKsiegowoscWlaczona(supabase, tenantId, 'ewidencja')).wlaczony ? czytajOdpowiedziKorekt(supabase, tenantId) : null;
 }
 
 /** Faktura korygowana: numer i oznaczenia GTU jej pozycji (krok 2.6, część 2b-2). */

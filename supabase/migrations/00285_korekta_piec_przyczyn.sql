@@ -7,6 +7,10 @@
 -- wiersze zostają bez zmian i spełniają nowe warunki. Stary kod nowych wartości
 -- nie zapisuje. Bez tej migracji nie zapisze się ani nowa przyczyna, ani odpowiedź.
 --
+-- Odpowiedzi o korekty nikt jeszcze nie czyta: ani VAT, ani ewidencja, ani KPiR. Wszystkie
+-- trzy zaczną razem, w części Z-076 z ewidencją, więc zapis niczego teraz nie zmienia
+-- w kwotach. Księgowa odpowiada, bo tak mówi zadanie (kryterium o rolach), ze śladem w audycie.
+--
 -- Nowe przyczyny: bledny_nip (korekta do zera i nowa faktura) i cofniecie_korekty
 -- (cofnięcie wcześniejszej błędnej korekty).
 --
