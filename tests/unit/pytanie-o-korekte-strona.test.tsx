@@ -33,9 +33,9 @@ vi.mock('@/lib/ksiegowosc/sprzedaz-majatku', async (orig) => ({ ...(await orig<o
 vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({ ...(await orig<object>()), czytajWersjeProfilu: async () => [{ id: 'p1', validFrom: '2026-01-01', forma: m.forma, najem: false }] }));
 vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
   ...(await orig<object>()),
-  czytajPytanieOKorekte: async () => m.pytania[0] ?? null,
   czytajEwidencje: async () => ({ ok: true, pytania: m.pytania }),
 }));
+vi.mock('@/lib/ksiegowosc/pytanie-korekty', () => ({ czytajPytanieOKorekte: async () => m.pytania[0] ?? null }));
 vi.mock('@/lib/ksiegowosc/kpir-dane', () => ({ czytajKpir: async () => ({ ok: true, pytania: m.pytania }) }));
 vi.mock('@/components/invoices/invoice-detail-view', () => ({ InvoiceDetailView: () => <p>widok faktury</p> }));
 
@@ -91,6 +91,13 @@ describe('pytanie o korektę na jej stronie', () => {
       p_firma: FIRMA, p_rodzaj: 'korekta', p_dotyczy: 'faktura', p_dotyczy_id: KOREKTA, p_odpowiedz: { przyczyna: 'cofniecie_korekty', omylka: 'tak', okolicznosci: 'nie' },
     });
     for (const sciezka of [`/invoices/${KOREKTA}`, '/reports/ewidencja', '/reports/ten-miesiac']) expect(m.odswiez).toHaveBeenCalledWith(sciezka);
+  });
+
+  it('dopóki księgi o korekty nie pytają, prawdziwy odczyt nie dotyka bazy i nie daje ani pytania, ani komunikatu', async () => {
+    const { czytajPytanieOKorekte } = await vi.importActual<typeof import('@/lib/ksiegowosc/pytanie-korekty')>('@/lib/ksiegowosc/pytanie-korekty');
+    const from = vi.fn(() => { throw new Error('odczyt roku'); });
+    expect(await czytajPytanieOKorekte({ from } as never, FIRMA, { id: KOREKTA, dataWystawienia: '2027-02-10' })).toBeNull();
+    expect(from).not.toHaveBeenCalled();
   });
 
   it('niepełna odpowiedź: komunikat przy polu, bez zapisu', async () => {

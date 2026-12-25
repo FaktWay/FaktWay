@@ -260,7 +260,7 @@ export interface OdpowiedzWejscie {
   odpowiedz: Record<string, string>;
 }
 
-const NIE_MA_PYTANIA = 'Tego pytania nie ma już przy tym miesiącu. Po odświeżeniu księgi widać aktualne pytania.';
+const NIE_MA_PYTANIA = 'Tego pytania nie ma już przy tym miesiącu. Po odświeżeniu widać aktualne pytania.';
 const FIRMA_Z_BIUREM = 'Podatek tej firmy liczy biuro rachunkowe, więc FaktWay nie pyta tu o okres faktury.';
 
 type OdmowaOdpowiedzi = { komunikat: string; pole: string } | null;

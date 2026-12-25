@@ -51,7 +51,6 @@ import {
   type RodzajFaktury,
   type WpisReczny,
 } from '@/lib/ksiegowosc/ewidencja';
-import type { PytanieOKorekte } from '@/lib/ksiegowosc/korekty';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
@@ -648,7 +647,7 @@ export async function czytajFakturyRoku(
     const wykonaneWRoku = stareZaliczki.filter((w) => (zaliczki.wykonanaDnia.get(w.id) ?? zaliczki.nieCalaCena.get(w.id))?.startsWith(String(rok)));
     const zBrzegow = await fakturyZBrzegowRoku(client, tenantId, srodowisko, rok, new Set(wiersze.map((w) => w.id)));
     const pierwotne = await dniPierwotne(client, tenantId, srodowisko, wiersze, zBrzegow);
-    const korektyBezFaktury = [...wiersze, ...zBrzegow].filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta' && !pierwotne.faktury.has(w.id));
+    const korektyBezFaktury = [...wiersze, ...zBrzegow].filter((w) => czyKorekta(w) && !pierwotne.faktury.has(w.id));
     const zPliku = await fakturyZPlikuKorekty(client, tenantId, srodowisko, korektyBezFaktury, [...wiersze, ...zBrzegow]);
     const poprawiane = new Map([...pierwotne.faktury, ...zPliku]);
     // Korekta zaliczki i rozliczenia ma własne zasady (D36), a błąd rachunkowy bez faktury pierwotnej kończy odczyt wcześniej.
@@ -715,17 +714,6 @@ export async function czytajFakturyRoku(
     if (e instanceof BrakFakturyPierwotnej) return { ok: false, komunikat: komunikatBrakuPierwotnej(e.numerKorekty) };
     return { ok: false, komunikat: KOMUNIKAT_ODCZYT };
   }
-}
-
-/**
- * Pytanie o jedną korektę dla jej strony w przeglądarce (Z-076); `null`: program o nic nie pyta, `komunikat`: roku nie da się teraz odczytać.
- * Pytania o korekty doda do odczytu roku dopiero część, która podłącza regułę do ewidencji i KPiR. Do tego czasu jest tu zawsze `null`,
- * a `zapiszOdpowiedz` odmawia, więc nie powstanie odpowiedź, której księgi jeszcze nie liczą.
- */
-export async function czytajPytanieOKorekte(client: SupabaseClient, tenantId: string, korekta: { id: string; dataWystawienia: string }): Promise<PytanieOKorekte | { komunikat: string } | null> {
-  const w = await czytajFakturyRoku(client, tenantId, Number(korekta.dataWystawienia.slice(0, 4)), { kurs: async () => ({ found: false, reason: 'no_table_before' }) });
-  if (!w.ok) return { komunikat: w.komunikat };
-  return w.pytania.find((p): p is PytanieOKorekte => p.rodzaj === 'korekta' && p.dotyczyId === korekta.id) ?? null;
 }
 
 export async function czytajEwidencje(

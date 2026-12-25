@@ -39,9 +39,10 @@ import { duplicateRecheckView, type DuplicateRecheckView } from '@/lib/ksef/dupl
 import { invoiceVerificationUrl, ksefEnvForQr, qrLabel } from '@/lib/ksef/qr-verification';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { jestFakturaSpozaKsef } from '@/lib/import/outside-ksef-teksty';
-import { czytajPytanieOKorekte, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
+import { rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { stanEwidencji } from '@/lib/ksiegowosc/ewidencja-pliki';
 import { pytanieDlaTelefonu } from '@/lib/ksiegowosc/pytania';
+import { czytajPytanieOKorekte } from '@/lib/ksiegowosc/pytanie-korekty';
 import { oznaczeniaDoPrzelacznikow } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { stanWykonania, type StanWykonania } from '@/lib/ksiegowosc/wykonanie-zamowienia';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';

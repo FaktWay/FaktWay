@@ -122,6 +122,8 @@ describe('pytanie w księdze i odpowiedź z telefonu', () => {
       [{ dotyczy: 'szablon', dotyczyId: SZABLON, odpowiedz: { okres: 'nie' } }, undefined],
       [{ miesiac: '2026-03' }, undefined],
       [{ rodzaj: 'inne_pytanie' }, undefined],
+      // Z-076: przy tej fakturze program pyta o okres, więc odpowiedź o korektę nie może się pod nią zapisać.
+      [{ rodzaj: 'korekta', odpowiedz: { przyczyna: 'nowa_okolicznosc', okolicznosci: 'nie' } }, undefined],
     ] as const) {
       const r = await odpowiedz({ ...PYTANIE, ...zmiana });
       expect(r.status, JSON.stringify(zmiana)).toBe(422);

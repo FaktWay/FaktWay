@@ -257,7 +257,7 @@ describe('pytanie i brak', () => {
     expect(e.braki.filter((x) => x.dokument === 'CZYNSZ').map((x) => x.dzien)).toEqual(['2027-04-30', '2027-05-28', '2027-06-01', '2027-07-01', '2027-08-01', '2027-09-01', '2027-10-01', '2027-11-01', '2027-12-01']);
     expect(e.braki.find((x) => x.dzien === '2027-05-28')!.komunikat).toMatch(/^Faktura CZYNSZ ma stawkę najmu, a nie wiadomo, za jaki okres\..*maj 2027.*w najnowszej aplikacji FaktWay na telefonie/);
     expect(e.braki.some((x) => x.dokument === 'KOR' && x.dzien.startsWith('2027-06') && x.komunikat.includes('Korekta KOR dotyczy faktury CZYNSZ'))).toBe(true);
-    expect(pytaniaMiesiaca(pytania, '2027-05').filter((p) => p.rodzaj === 'okres_uslugi').map(pytanieDlaTelefonu)).toMatchObject([
+    expect(pytaniaMiesiaca(pytania, '2027-05').map(pytanieDlaTelefonu)).toMatchObject([
       { rodzaj: 'okres_uslugi', dotyczy: 'faktura', dotyczyId: 'czynsz', tytul: 'Faktura CZYNSZ z 28.05.2027', odpowiedz: null, pola: [{ klucz: 'okres', rodzaj: 'wybor' }, { klucz: 'od', kluczDo: 'do', rodzaj: 'okres' }] },
     ]);
     expect(pytaniaMiesiaca(pytania, '2027-03')).toEqual([]);
