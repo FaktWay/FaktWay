@@ -77,6 +77,8 @@ export type Kolory = {
   naGradiencieDrugorzedny: string;
   /** Tło pod logo biura (Z-047): białe w obu motywach, bo logo bywa ciemne z przezroczystym tłem. */
   tabliczkaLogo: string;
+  /** Tło pod białym logo biura z przezroczystym tłem. */
+  tabliczkaLogoCiemna: string;
   /** Fala przy dotknięciu na Androidzie (M12): na kartach, polach i przyciskach jasnych. */
   fala: string;
   /** Fala na przycisku w kolorze marki. */
@@ -121,6 +123,7 @@ export const JASNE: Kolory = {
   naGradiencieTlo: 'rgba(255,255,255,0.2)',
   naGradiencieDrugorzedny: 'rgba(255,255,255,0.72)',
   tabliczkaLogo: '#FFFFFF',
+  tabliczkaLogoCiemna: '#262626',
   fala: 'rgba(36,99,239,0.12)',
   falaNaAkcencie: 'rgba(255,255,255,0.24)',
 };
@@ -163,6 +166,7 @@ export const CIEMNE: Kolory = {
   naGradiencieTlo: 'rgba(255,255,255,0.16)',
   naGradiencieDrugorzedny: 'rgba(255,255,255,0.72)',
   tabliczkaLogo: '#FFFFFF',
+  tabliczkaLogoCiemna: '#262626',
   fala: 'rgba(97,164,247,0.16)',
   falaNaAkcencie: 'rgba(0,0,0,0.16)',
 };

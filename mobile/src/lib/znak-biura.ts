@@ -7,7 +7,7 @@
  * firma, brak biura, nowe logo) zapamiętany obrazek nie wraca na ekran. Obrazki są tylko w pamięci.
  */
 import { czyscPrzyKoncuSesji } from '../stan/czyszczenie';
-import type { Wynik } from './api/rdzen';
+import type { Obraz, Wynik } from './api/rdzen';
 import type { BiuroFirmy } from './api/kontrakt-biuro';
 import { odmowaBezZadania } from './odczyty';
 
@@ -16,10 +16,10 @@ export const SCIEZKA_LOGO = 'biuro/logo';
 
 export type Wymiary = { szer: number; wys: number };
 /** `ponow`: awaria albo brak sieci; brak pliku i zły plik nie zmienią się do następnego logo. */
-export type WpisLogo = { stan: 'trwa' } | { stan: 'gotowe'; adres: string; wymiary: Wymiary | null } | { stan: 'blad'; ponow: boolean };
+export type WpisLogo = { stan: 'trwa' } | ({ stan: 'gotowe'; wymiary: Wymiary | null } & Obraz) | { stan: 'blad'; ponow: boolean };
 
 /** `logo: null`: sama nazwa. `wymiary: null`: obrazek jest, a telefon jeszcze go mierzy (też sama nazwa). */
-export type Znak = { nazwa: string; logo: { klucz: string; adres: string; wymiary: Wymiary | null } | null };
+export type Znak = { nazwa: string; logo: ({ klucz: string; wymiary: Wymiary | null } & Obraz) | null };
 
 const loga = new Map<string, WpisLogo>();
 const sluchacze = new Set<() => void>();
@@ -56,18 +56,18 @@ export const wpisLogo = (klucz: string | undefined): WpisLogo | undefined => (kl
  */
 export function znakBiura(biuro: BiuroFirmy | null | undefined, klucz: string | undefined, wpis = wpisLogo(klucz)): Znak | null {
   if (!biuro) return null;
-  return { nazwa: biuro.nazwa, logo: klucz !== undefined && wpis?.stan === 'gotowe' ? { klucz, adres: wpis.adres, wymiary: wpis.wymiary } : null };
+  return { nazwa: biuro.nazwa, logo: klucz !== undefined && wpis?.stan === 'gotowe' ? { klucz, adres: wpis.adres, ciemneTlo: wpis.ciemneTlo, wymiary: wpis.wymiary } : null };
 }
 
 /** Pobiera obrazek raz; po awarii próbuje ponownie dopiero przy następnym wywołaniu (otwarcie albo odświeżenie ekranu). */
-export async function pobierzLogo(klucz: string, pytaj: () => Promise<Wynik<string>>): Promise<void> {
+export async function pobierzLogo(klucz: string, pytaj: () => Promise<Wynik<Obraz>>): Promise<void> {
   const jest = loga.get(klucz);
   if (jest && !(jest.stan === 'blad' && jest.ponow)) return;
   const zEpoki = epoka;
   ustaw(klucz, { stan: 'trwa' });
   const w = await pytaj();
   if (zEpoki !== epoka) return;
-  if (w.ok) return ustaw(klucz, { stan: 'gotowe', adres: w.dane, wymiary: null });
+  if (w.ok) return ustaw(klucz, { stan: 'gotowe', ...w.dane, wymiary: null });
   if (odmowaBezZadania(w.blad)) {
     // Firma zmieniła się w międzyczasie i żądanie nie wyszło.
     loga.delete(klucz);

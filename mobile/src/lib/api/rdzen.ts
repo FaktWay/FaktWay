@@ -11,6 +11,7 @@
  */
 import { bladApi, bladTelefonu, type BladApi } from './bledy';
 import { MOBILE_ACTIVE_ORG_HEADER, MOBILE_IDEMPOTENCY_HEADER } from './kontrakt';
+import { LOGO_CIEMNE_TLO_HEADER } from './kontrakt-biuro';
 
 /** Token dostępu z sesji telefonu albo powód, dla którego go nie ma. */
 export type Token = { token: string } | { brak: 'sesja' | 'polaczenie' };
@@ -49,11 +50,14 @@ export type OpcjeZapytania = {
    * `Content-Type` z granicą części ustawia sam `fetch`, więc klient go nie podaje.
    */
   formularz?: FormData;
-  /** Obrazek PNG albo JPG zamiast JSON (Z-047, `GET /biuro/logo`): `dane` to adres `data:` z jego bajtami. */
+  /** Obrazek PNG albo JPG zamiast JSON (Z-047, `GET /biuro/logo`): `dane` to `Obraz`. */
   obraz?: boolean;
   /** Limit czasu tego żądania (wgranie pliku trwa dłużej niż zwykłe 15 s). */
   limitMs?: number;
 };
+
+/** `adres`: `data:` z bajtami obrazka. `ciemneTlo`: na białym tle by go nie było widać. */
+export type Obraz = { adres: string; ciemneTlo: boolean };
 
 export const BRAK_ADRESU_API = 'Aplikacja nie ma adresu serwera FaktWay (EXPO_PUBLIC_API_URL).';
 
@@ -113,7 +117,7 @@ function base64(bajty: Uint8Array): string {
 }
 
 /** Bajty obrazka jako adres `data:`: token zostaje w nagłówku żądania i nie trafia do adresu, który widzi ekran. */
-async function odczytajObraz(odp: Awaited<ReturnType<Zaleznosci['pobierz']>>): Promise<Wynik<string>> {
+async function odczytajObraz(odp: Awaited<ReturnType<Zaleznosci['pobierz']>>): Promise<Wynik<Obraz>> {
   const typ = (odp.headers.get('Content-Type') ?? '').split(';')[0]!.trim().toLowerCase();
   let bajty: Uint8Array;
   try {
@@ -123,7 +127,7 @@ async function odczytajObraz(odp: Awaited<ReturnType<Zaleznosci['pobierz']>>): P
     return { ok: false, blad: bladTelefonu('polaczenie') };
   }
   if ((typ !== 'image/png' && typ !== 'image/jpeg') || bajty.length === 0) return { ok: false, blad: { ...bladTelefonu('serwer'), status: odp.status } };
-  return { ok: true, dane: `data:${typ};base64,${base64(bajty)}`, status: odp.status };
+  return { ok: true, dane: { adres: `data:${typ};base64,${base64(bajty)}`, ciemneTlo: odp.headers.get(LOGO_CIEMNE_TLO_HEADER) === '1' }, status: odp.status };
 }
 
 /** Klient tras `/api/mobile/v1`. */

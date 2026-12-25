@@ -184,6 +184,37 @@ export function checkStoredLogo(input: Uint8Array): PreparedLogo | null {
   return null;
 }
 
+/** Od tej jasności (0-255) piksel jest na białym tle niewidoczny albo prawie niewidoczny. */
+const PRAWIE_BIALY = 230;
+
+/**
+ * Logo, którego na białym tle nie widać (Z-047): PNG z przezroczystym tłem, w którym co najmniej połowa rysunku
+ * jest biała albo prawie biała. Logo z własnym tłem (JPEG, PNG bez przezroczystości) widać zawsze. Plik, którego
+ * nie da się odczytać, to `false`: zostaje zwykłe, białe tło.
+ */
+export function logoGinieNaBialym(input: Uint8Array): boolean {
+  const bytes = asBuffer(input);
+  if (detectLogoFormat(bytes) !== 'png') return false;
+  const png = readPng(bytes);
+  if (typeof png === 'string' || !storedSizeOk(png.width, png.height)) return false;
+  const rgba = decodePng(png);
+  if (!rgba) return false;
+  let rysunek = 0;
+  let bialy = 0;
+  let tlo = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    const krycie = rgba[i + 3]!;
+    if (krycie < 128) {
+      tlo += 1;
+      continue;
+    }
+    rysunek += 1;
+    if (0.299 * rgba[i]! + 0.587 * rgba[i + 1]! + 0.114 * rgba[i + 2]! >= PRAWIE_BIALY) bialy += 1;
+  }
+  // Same przezroczyste rogi białej etykiety to jeszcze nie przezroczyste tło.
+  return rysunek > 0 && tlo * 10 >= rysunek + tlo && bialy * 2 >= rysunek;
+}
+
 // ---------------------------------------------------------------------------
 // PNG
 

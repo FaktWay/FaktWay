@@ -9,8 +9,8 @@ import { join } from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { BiuroOdpowiedz } from '../../lib/api/mobile/kontrakt-biuro';
-import { utworzKlienta, type Zaleznosci } from '../../mobile/src/lib/api/rdzen';
+import { LOGO_CIEMNE_TLO_HEADER, type BiuroOdpowiedz } from '../../lib/api/mobile/kontrakt-biuro';
+import { utworzKlienta, type Obraz, type Zaleznosci } from '../../mobile/src/lib/api/rdzen';
 import { kluczOdczytu, pobierzOdczyt, wpisOdczytu } from '../../mobile/src/lib/odczyty';
 import { kluczLogo, odrzucLogo, pobierzLogo, rozmiarLogo, SCIEZKA_BIURA, SCIEZKA_LOGO, wpisLogo, zapiszWymiary, znakBiura } from '../../mobile/src/lib/znak-biura';
 import { wyczyscMagazyny } from '../../mobile/src/stan/czyszczenie';
@@ -23,7 +23,7 @@ const SKROT = 'a'.repeat(32);
 const NAZWA = 'Biuro Rachunkowe Testowe';
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-type Odp = { status: number; typ?: string; bajty?: Uint8Array; json?: unknown };
+type Odp = { status: number; typ?: string; bajty?: Uint8Array; json?: unknown; ciemneTlo?: string };
 
 /** Klient telefonu z prawdziwym składaniem adresu i nagłówków; `odpowiedzi` zastępują serwer. */
 function telefon(...odpowiedzi: (Odp | Error)[]) {
@@ -34,14 +34,14 @@ function telefon(...odpowiedzi: (Odp | Error)[]) {
     return {
       ok: o.status < 300,
       status: o.status,
-      headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? (o.typ ?? null) : null) },
+      headers: { get: (n: string) => (n === 'Content-Type' ? (o.typ ?? null) : n === LOGO_CIEMNE_TLO_HEADER ? (o.ciemneTlo ?? null) : null) },
       json: async () => o.json ?? null,
       arrayBuffer: async () => new Uint8Array(o.bajty ?? []).buffer as ArrayBuffer,
     };
   });
   const z: Zaleznosci = { adres: 'https://faktway.test', token: async () => ({ token: TOKEN }), odswiez: async () => 'koniec', pobierz };
   const zapytaj = utworzKlienta(z);
-  return { pobierz, logo: (firma: string) => () => zapytaj<string>(SCIEZKA_LOGO, { firma, obraz: true }), biuro: (firma: string) => () => zapytaj<unknown>(SCIEZKA_BIURA, { firma }) };
+  return { pobierz, logo: (firma: string) => () => zapytaj<Obraz>(SCIEZKA_LOGO, { firma, obraz: true }), biuro: (firma: string) => () => zapytaj<unknown>(SCIEZKA_BIURA, { firma }) };
 }
 
 const obrazek: Odp = { status: 200, typ: 'image/png', bajty: PNG };
@@ -58,9 +58,15 @@ describe('wariant znaku', () => {
     await trwa;
     const adres = `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`;
     // Bez wymiarów ekran obrazek dopiero mierzy i dalej pokazuje samą nazwę.
-    expect(znak()).toEqual({ nazwa: NAZWA, logo: { klucz, adres, wymiary: null } });
+    expect(znak()).toEqual({ nazwa: NAZWA, logo: { klucz, adres, ciemneTlo: false, wymiary: null } });
     zapiszWymiary(klucz, { szer: 600, wys: 200 });
-    expect(znak()).toEqual({ nazwa: NAZWA, logo: { klucz, adres, wymiary: { szer: 600, wys: 200 } } });
+    expect(znak()).toEqual({ nazwa: NAZWA, logo: { klucz, adres, ciemneTlo: false, wymiary: { szer: 600, wys: 200 } } });
+  });
+
+  it('białe logo z przezroczystym tłem (nagłówek serwera) dostaje ciemną tabliczkę', async () => {
+    await pobierzLogo(klucz, telefon({ ...obrazek, ciemneTlo: '1' }).logo(FIRMA));
+    expect(znak()!.logo!.ciemneTlo).toBe(true);
+    expect(readFileSync(join(__dirname, '../../mobile/src/komponenty/znak-biura.tsx'), 'utf8')).toContain('logo.ciemneTlo ? kolory.tabliczkaLogoCiemna : kolory.tabliczkaLogo');
   });
 
   it('biuro bez logo: sama nazwa', () => {
@@ -192,7 +198,7 @@ describe('podłączenie ekranów', () => {
 
   it('stan czyta `biuro` przez useOdczyt, a obrazek dla firmy z klucza', () => {
     expect(STAN).toContain('useOdczyt<BiuroOdpowiedz>(SCIEZKA_BIURA)');
-    expect(STAN).toContain('zapytaj<string>(SCIEZKA_LOGO, { firmaEkranu: firma, obraz: true })');
+    expect(STAN).toContain('zapytaj<Obraz>(SCIEZKA_LOGO, { firmaEkranu: firma, obraz: true })');
   });
 
   it('obrazek nie trafia na dysk, a jego błąd zostawia samą nazwę', () => {

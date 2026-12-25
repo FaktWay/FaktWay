@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -51,7 +52,8 @@ vi.mock('@/lib/storage/r2-client', () => ({
 
 import { GET as logoRoute } from '@/app/api/mobile/v1/biuro/logo/route';
 import { GET as biuroRoute } from '@/app/api/mobile/v1/biuro/route';
-import type { BiuroOdpowiedz } from '@/lib/api/mobile/kontrakt-biuro';
+import { LOGO_CIEMNE_TLO_HEADER, type BiuroOdpowiedz } from '@/lib/api/mobile/kontrakt-biuro';
+import { prepareLogoUpload } from '@/lib/pdf/logo-obraz';
 
 const b64url = (value: string) => Buffer.from(value).toString('base64url');
 function accessToken(sub: string): string {
@@ -324,6 +326,38 @@ describe('GET /api/mobile/v1/biuro/logo', () => {
     const response = await logoRoute(req('biuro/logo'));
     expect(response.status).toBe(503);
     expect(fake.magazyn).not.toHaveBeenCalled();
+  });
+});
+
+describe('białe logo z przezroczystym tłem (Z-047)', () => {
+  /** Obrazek 40 × 20: rysunek `[r, g, b]` w lewej połowie, reszta `tlo`; przygotowany jak przy wgraniu. */
+  const logo = async (rysunek: number[], tlo: number[]) => {
+    const piksele = Buffer.from(Array.from({ length: 800 }, (_, i) => (i % 40 < 20 ? [...rysunek, 255] : tlo)).flat());
+    const png = await sharp(piksele, { raw: { width: 40, height: 20, channels: 4 } }).png().toBuffer();
+    const gotowe = prepareLogoUpload(png);
+    if (!gotowe.ok) throw new Error('test: zły obrazek');
+    return gotowe.logo.data;
+  };
+  const PRZEZROCZYSTE = [0, 0, 0, 0];
+
+  it.each([
+    ['białe', [255, 255, 255], PRZEZROCZYSTE, '1'],
+    ['kremowe', [250, 245, 230], PRZEZROCZYSTE, '1'],
+    ['ciemne', [20, 33, 61], PRZEZROCZYSTE, null],
+    ['żółte', [240, 180, 0], PRZEZROCZYSTE, null],
+    ['białe na własnym ciemnym tle', [255, 255, 255], [11, 61, 46, 255], null],
+  ])('%s: nagłówek mówi, czy logo ginie na białym', async (_nazwa, rysunek, tlo, oczekiwane) => {
+    const bajty = await logo(rysunek, tlo);
+    fake.magazyn.mockResolvedValue(plik(bajty));
+    const response = await logoRoute(req('biuro/logo'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get(LOGO_CIEMNE_TLO_HEADER)).toBe(oczekiwane);
+  });
+
+  it('plik, którego nie da się rozpakować, wychodzi jak dotąd, bez nagłówka', async () => {
+    const response = await logoRoute(req('biuro/logo'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get(LOGO_CIEMNE_TLO_HEADER)).toBeNull();
   });
 });
 
