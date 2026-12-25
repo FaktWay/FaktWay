@@ -120,6 +120,9 @@
         "lib/api/mobile/ksiegowosc-zapisy.ts",
         "components/ksiegowosc/wpis-reczny-form.tsx",
         "supabase/migrations/00260_*.sql",
+        "lib/ksiegowosc/najem-powiazani.ts",
+        "lib/ksiegowosc/najem-powiazani-dane.ts",
+        "supabase/migrations/00265_*.sql",
         "supabase/migrations/00167_*.sql"
       ]
     },
@@ -161,7 +164,9 @@
         "lib/expenses/zakup-z-zagranicy.ts",
         "app/actions/zakup-z-zagranicy.ts",
         "supabase/migrations/00262_zakupy_z_zagranicy.sql",
-        "lib/biuro/ocena-jpk.ts"
+        "lib/biuro/ocena-jpk.ts",
+        "lib/biuro/kontrola-jpk-plik.ts",
+        "app/api/uploads/jpk-v7m/route.ts"
       ]
     },
     {
@@ -174,8 +179,10 @@
         "lib/biuro/kwoty-miesiaca.ts",
         "lib/biuro/{miesiac-klienta-dane,lista-kontrolna,wyjatki}.ts",
         "lib/biuro/zatwierdzenie.ts",
+        "lib/biuro/kwota-biura.ts",
         "lib/biuro/wysylka.ts",
         "app/actions/biuro-wysylka.ts",
+        "app/(dashboard)/biuro/klienci/_components/wyslij-klientom.tsx",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/zatwierdzenie.tsx",
         "lib/api/mobile/ksiegowosc.ts",
         "app/api/mobile/v1/ksiegowosc/**",
@@ -1200,11 +1207,13 @@
         "supabase/migrations/00254_biuro_stan_miesiaca_srodowisko.sql",
         "supabase/migrations/00257_biuro_klienci_bez_dostepu.sql",
         "lib/biuro/biuro-klienta.ts",
+        "proxy.ts",
         "lib/biuro/pojazdy-z-ue.ts",
         "lib/biuro/pojazdy-z-ue-fakty.ts",
         "supabase/migrations/00264_pojazdy_z_ue_fakty.sql",
         "app/actions/pojazd-z-ue.ts",
         "supabase/migrations/00261_biuro_pojazdy_z_ue.sql",
+        "supabase/migrations/00271_biuro_kwota_z_programu.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
         "app/api/mobile/v1/biuro/**",
         "app/api/biuro/dane-demo/logo/route.ts",
@@ -1212,6 +1221,7 @@
         "lib/biuro/stan-miesiaca-db.ts",
         "lib/biuro/stan-miesiaca-odczyt.ts",
         "lib/biuro/stan-miesiaca.ts",
+        "lib/biuro/powrot.ts",
         "app/(dashboard)/biuro/_components/dzien-slownie.ts",
         "app/(dashboard)/biuro/klienci/_components/braki.ts",
         "app/actions/biuro-miesiac.ts",

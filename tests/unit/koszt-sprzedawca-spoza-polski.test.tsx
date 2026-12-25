@@ -115,8 +115,8 @@ it.each([
 describe('karta „Zakup za granicą”', () => {
   let host: HTMLDivElement;
   let root: Root;
-  const pokaz = (zapisane: Parameters<typeof ZakupZZagranicyKarta>[0]['zapisane']) =>
-    act(async () => root.render(<ZakupZZagranicyKarta tenantId={FIRMA} expenseId={KOSZT} zapisane={zapisane} />));
+  const pokaz = (zapisane: Parameters<typeof ZakupZZagranicyKarta>[0]['zapisane'], pytanie = false) =>
+    act(async () => root.render(<ZakupZZagranicyKarta tenantId={FIRMA} expenseId={KOSZT} zapisane={zapisane} pytanie={pytanie} />));
   const ustaw = (pole: HTMLSelectElement | HTMLInputElement, v: string) =>
     act(async () => {
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(pole), 'value')!.set!.call(pole, v);
@@ -151,6 +151,13 @@ describe('karta „Zakup za granicą”', () => {
     expect(m.rpc).toHaveBeenCalledWith('zakup_z_zagranicy_zapisz', { p_expense_id: KOSZT, p_odpowiedz: 'tak', p_dzien_uslugi: '2027-01-12' });
     expect(m.toast.success).toHaveBeenCalled();
     expect(m.refresh).toHaveBeenCalled();
+  });
+
+  it('gdy koszt czeka na odpowiedź, karta mówi, co to znaczy', async () => {
+    await pokaz({ odpowiedz: null, dzienUslugi: null }, true);
+    expect(host.textContent).toContain('Bez odpowiedzi czynny podatnik VAT nie ma kwot VAT ani pliku JPK_V7M');
+    await pokaz({ odpowiedz: null, dzienUslugi: null });
+    expect(host.textContent).not.toContain('Bez odpowiedzi');
   });
 
   it('kraj z dokumentu ustawia „Tak”; źle odczytany kraj i dzień da się poprawić i usunąć', async () => {
