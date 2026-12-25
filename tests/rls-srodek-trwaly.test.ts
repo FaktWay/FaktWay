@@ -193,6 +193,13 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await odczyt()).toEqual([0, ['KOR/1', 'KOR/2']]);
     expect(await decyduj('wlasciciel', SAMA, minus, 'srodek_trwaly', -1_230)).toBe('zapisano');
     expect(await odczyt()).toEqual([0, ['KOR/2']]);
+    // Zakup zmienia decyzję po korekcie: korekta czeka od nowa, a ta sama odpowiedź drugi raz ją zamyka.
+    expect(await decyduj('wlasciciel', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('zapisano');
+    await decyduj('wlasciciel', SAMA, serwer, 'zwykly_koszt');
+    await decyduj('wlasciciel', SAMA, serwer, 'srodek_trwaly');
+    expect(await odczyt()).toEqual([0, ['KOR/1', 'KOR/2']]);
+    expect(await decyduj('wlasciciel', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('bez_zmian');
+    expect(await odczyt()).toEqual([1, ['KOR/2']]);
   });
 
   it('odczyt do ksiąg przy koszcie z KSeF: „czeka” i obie decyzje', async () => {

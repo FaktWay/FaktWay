@@ -76,7 +76,11 @@ BEGIN
 
   SELECT s.srodek_trwaly AS decyzja, s.srodek_trwaly_brutto AS brutto INTO v_jest
     FROM public.pojazdy_z_ue AS s WHERE s.expense_id = p_expense_id;
-  IF v_jest.decyzja = p_decyzja AND v_jest.brutto IS NOT DISTINCT FROM v_brutto THEN RETURN 'bez_zmian'; END IF;
+  IF v_jest.decyzja = p_decyzja AND v_jest.brutto IS NOT DISTINCT FROM v_brutto THEN
+    -- Sam czas: decyzja przy korekcie starsza niż inna decyzja przy zakupie nie obowiązuje, więc potwierdzenie ją odnawia.
+    UPDATE public.pojazdy_z_ue AS s SET srodek_trwaly_o = now() WHERE s.expense_id = p_expense_id;
+    RETURN 'bez_zmian';
+  END IF;
 
   -- Nowy wiersz ma stan „zwykly”: to nie jest sprawa samochodu z innego kraju UE. Istniejącego stanu decyzja nie rusza.
   INSERT INTO public.pojazdy_z_ue AS s (expense_id, tenant_id, stan, srodek_trwaly, srodek_trwaly_brutto, srodek_trwaly_zmienil, srodek_trwaly_o)

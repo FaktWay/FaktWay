@@ -6,8 +6,8 @@
  * VAT do odliczenia od tej decyzji nie zależy. Decyzja stoi w `pojazdy_z_ue` (00268), a to, czy koszt
  * czeka, liczy się przy każdym odczycie z formy opodatkowania, kwoty, kolumny i kategorii.
  *
- * Ten PR (Z-106, część 1) wstrzymuje koszt w księdze modułu: KPiR, JPK_PKPIR, zaliczka PIT i składka zdrowotna. Raport i eksport
- * KPiR, Pulpit i wyjątek w „Miesiącu klienta” dokłada część 2, dlatego plik jest poza `lib/ksiegowosc`, jak `pojazd-z-ue.ts`.
+ * Część 1 wstrzymuje koszt w księdze modułu (KPiR, JPK_PKPIR, zaliczka PIT, składka zdrowotna). Raport, eksport, Pulpit
+ * i „Miesiąc klienta” dokłada część 2, dlatego plik jest poza `lib/ksiegowosc`, jak `pojazd-z-ue.ts`.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -25,8 +25,8 @@ import { readAllById } from '@/lib/pagination/keyset';
 /** Art. 22d ust. 1 ustawy o PIT: do 10 000 zł włącznie wydatek może być od razu kosztem. */
 const PROG_GR = 1_000_000;
 /**
- * Od kiedy program pyta. To zakres zadania Z-106, a nie przepis: próg z art. 22d ust. 1 dotyczy też kosztów z 2026 r.,
- * a te dalej wchodzą do KPiR w całości, więc droższą rzecz z 2026 r. trzeba sprawdzić poza programem.
+ * Od kiedy program pyta: zakres zadania Z-106, a nie przepis. Rzecz droższa niż próg kupiona w 2026 r. dalej wchodzi
+ * do KPiR w całości i trzeba ją sprawdzić poza programem.
  */
 const OD_DNIA = '2027-01-01';
 
@@ -65,12 +65,11 @@ function pozycjeZdjecia(odczyt: unknown, brutto: boolean): { pozycjeGr: (number 
 
 /**
  * Czy cena najdroższej rzeczy przekracza próg. Kwota to ta, która weszłaby do KPiR (`kpirCostAmount`): netto u czynnego
- * podatnika VAT, brutto u zwolnionego, a VAT nieodliczony (np. połowa przy samochodzie) dolicza się do ceny. Dalej liczy się jedna rzecz, nie suma faktury. Cena to udział pozycji
- * w sumie razy kwota kosztu w złotych, więc działa też po przeliczeniu waluty; porównanie na liczbach
- * całkowitych, bez zaokrągleń. Cały dokument liczy się, gdy pozycje nie składają się na jego sumę (do grosza
- * na pozycję), jest wśród nich rabat albo pozycji nie ma: koszt wpisany ręcznie i faktura ze Skrzynki KSeF,
- * z której program zapisuje tylko sumy. Kilku tańszych pozycji, które razem są jedną rzeczą (części jednego serwera),
- * program nie rozpozna: faktura na 15 000 zł z dwiema rzeczami po 7 500 zł według Z-106 nie czeka.
+ * podatnika VAT, brutto u zwolnionego, a VAT nieodliczony (np. połowa przy samochodzie) dolicza się do ceny. Liczy się
+ * jedna rzecz, nie suma faktury: udział pozycji w sumie razy kwota kosztu w złotych. Cały dokument liczy się, gdy pozycje
+ * nie składają się na jego sumę (do grosza na pozycję), jest wśród nich rabat albo pozycji nie ma: koszt wpisany ręcznie
+ * i faktura ze Skrzynki KSeF, z której program zapisuje tylko sumy. Kilku tańszych pozycji, które razem są jedną rzeczą
+ * (części jednego serwera), program nie rozpozna: dwie rzeczy po 7 500 zł według Z-106 nie czekają.
  */
 function ponadProg(k: KosztDoProgu): boolean {
   const caloscGr = groszeZBazy(kpirCostAmount(k));
@@ -155,9 +154,8 @@ async function korektyKsef(client: SupabaseClient, tenantId: string, ids: readon
  *
  * Korekta ceny jest osobnym kosztem, więc ma osobną decyzję. Czeka, gdy jest ujemna albo KSeF mówi, że to korekta,
  * a od tego sprzedawcy jest wcześniejszy zakup, który czeka albo jest środkiem trwałym. Późniejsza, inna decyzja przy
- * takim zakupie unieważnia decyzję przy korekcie, żeby jedna część ceny nie została w kosztach bez drugiej. Której faktury dotyczy,
- * program nie zgaduje: przy innej odpowiedzią jest „zwykły koszt”. Korekty podnoszącej cenę spoza KSeF (zdjęcie, wpis ręczny)
- * nie odróżnia od zwykłej faktury, bo koszt nie ma takiego rodzaju dokumentu.
+ * takim zakupie unieważnia decyzję przy korekcie. Której faktury dotyczy korekta, program nie zgaduje: przy innej
+ * odpowiedzią jest „zwykły koszt”. Korekty podnoszącej cenę spoza KSeF nie odróżnia od zwykłej faktury.
  */
 export async function srodkiTrwale(
   baza: unknown,
