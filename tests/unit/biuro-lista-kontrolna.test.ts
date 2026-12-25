@@ -152,6 +152,7 @@ const PRZYPADKI: Przypadek[] = [
 
   ['zatwierdzenie', 'zatwierdzony', {}, 'ok', 'Miesiąc zatwierdzony 05.12.2026.'],
   ['zatwierdzenie', 'bez zapisu', { zapis: ok(null) }, 'uwaga', 'Miesiąc nie jest jeszcze zatwierdzony.'],
+  ['zatwierdzenie', 'nieodczytane kwoty', { zatwierdzone: blad('Błąd kwot.') }, 'brak', 'Błąd kwot.'],
   ['zatwierdzenie', 'błąd', { zapis: blad('Błąd zapisu.') }, 'brak', 'Błąd zapisu.'],
 ];
 

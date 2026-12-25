@@ -35,7 +35,7 @@ vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi
 import { POST as zaplataRoute } from '@/app/api/mobile/v1/biuro/kwoty/[id]/zaplata/route';
 import { GET as kwotyRoute } from '@/app/api/mobile/v1/biuro/kwoty/route';
 import type { KwotaOdBiura, KwotyBiuraWyslane } from '@/lib/api/mobile/kontrakt-kwoty-biura';
-import { miesiaceKwot, widokKwot } from '../../mobile/src/lib/kwoty-biura';
+import { miesiaceKwot, nadchodzaceBiura, widokKwot } from '../../mobile/src/lib/kwoty-biura';
 
 // ─── Konta i tokeny ───────────────────────────────────────────────────
 
@@ -414,21 +414,36 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
 });
 
 describe('poprawiona kwota bez oznaczonej zapłaty (Z-139)', () => {
+  const DZIS = '2026-12-16';
   const V1 = { kwota_gr: 112_274, wyslano_o: '2026-12-10T10:00:00+00:00' };
   const V2 = { id: ZUS_V2, wersja: 2, kwota_gr: 122_274, wyslano_o: '2026-12-15T10:00:00+00:00' };
+  const ekran = async () => {
+    const w = widokKwot({ stan: 'gotowe', dane: await wyslane(), swiezy: true }, null, undefined, DZIS);
+    if (w.rodzaj !== 'kwoty') throw new Error(w.rodzaj);
+    return w;
+  };
+  const tekst = (z: { poprzednia: string; zdanie: string } | null | undefined) => z && [z.poprzednia, z.zdanie].map((t) => t.replace(/\s/g, ' '));
 
-  it('odpowiedź podaje obie kwoty, bez różnicy', async () => {
+  it('odpowiedź i ekran podają obie kwoty i każą zapytać biuro, a sumy i terminu nie ruszają', async () => {
     kwoty = [skladka(V1), skladka(V2)];
     expect((await wyslane()).pozycje[0]).toMatchObject({
       kwotaGr: 122_274, poprzednia: null, wczesniejsza: { kwotaGr: 112_274, wyslanoO: '2026-12-10T10:00:00+00:00', zaplaconoO: null },
     });
-    expect(JSON.stringify(await wyslane())).not.toContain('10000');
+    const w = await ekran();
+    expect(tekst(w.skladki[0]?.zmiana)).toEqual([
+      'Biuro zmieniło tę kwotę z 1122,74 zł na 1222,74 zł', 'Jeśli z banku wyszedł już przelew za tę składkę, o dopłatę albo zwrot zapytaj biuro.',
+    ]);
+    expect([w.sumaGr, w.status, w.skladki[0]?.opis]).toEqual([122_274, 'Do zapłaty, najbliższy termin za 5 dni', 'Termin 21 grudnia']);
+    expect(JSON.stringify([w, await wyslane()])).not.toMatch(/10000|100,00/);
   });
 
-  it('pierwsza oznaczona jako zapłacona ma dzień zapłaty, a `poprzednia` zostaje', async () => {
+  it('pierwsza oznaczona jako zapłacona: zostaje zdanie z Z-036', async () => {
     kwoty = [skladka({ ...V1, zaplacono_o: '2026-12-11T08:00:00+00:00' }), skladka(V2)];
     poprzednie = [{ rodzaj: 'zus_spoleczne', kwota_gr: 112_274, zaplacono_o: '2026-12-11T08:00:00+00:00' }];
     expect((await wyslane()).pozycje[0]).toMatchObject({ poprzednia: { kwotaGr: 112_274 }, wczesniejsza: { kwotaGr: 112_274, zaplaconoO: '2026-12-11T08:00:00+00:00' } });
+    const w = await ekran();
+    expect(tekst(w.skladki[0]?.zmiana)).toEqual(['Poprzednia: 1122,74 zł, zapłacona 11 grudnia 2026', 'Biuro zmieniło tę kwotę. O dopłatę albo zwrot zapytaj biuro.']);
+    expect(w.status).toBe('Zmieniona kwota, zapytaj biuro');
   });
 
   it('pierwsza wersja, ta sama kwota drugi raz i wersja niewysłana niczego nie dodają', async () => {
@@ -436,6 +451,7 @@ describe('poprawiona kwota bez oznaczonej zapłaty (Z-139)', () => {
     for (const wBazie of [[pierwsza], [pierwsza, skladka({ ...V2, kwota_gr: V1.kwota_gr })], [pierwsza, skladka({ ...V2, wyslano_o: null })]]) {
       kwoty = wBazie;
       expect((await wyslane()).pozycje[0]).not.toHaveProperty('wczesniejsza');
+      expect((await ekran()).skladki[0]?.zmiana).toBeNull();
     }
   });
 
@@ -446,6 +462,7 @@ describe('poprawiona kwota bez oznaczonej zapłaty (Z-139)', () => {
 });
 
 describe('wcześniejsze miesiące (Z-139)', () => {
+  const DZIS = '2026-12-29';
   const ZAPLACONO = '2026-12-14T08:00:00+00:00';
   /** Obie składki jednej wersji miesiąca. */
   const miesiac = (m: string, wersja: number, kwotyGr: [number, number], pola: Record<string, unknown> = {}) => {
@@ -458,28 +475,42 @@ describe('wcześniejsze miesiące (Z-139)', () => {
   const LISTOPAD = miesiac('2026-11', 1, [43_258, 43_258], { zaplacono_o: ZAPLACONO });
   const PAZDZIERNIK_V2 = miesiac('2026-10', 2, [90_000, 90_000], { termin: '2026-11-20', wyslano_o: '2026-12-28T10:00:00+00:00' });
   const lista = async (kto: Kto = 'owner', zapytanie = '') => (await wyslane(kto, zapytanie)).wczesniejsze;
+  const ekran = async () => {
+    const w = widokKwot({ stan: 'gotowe', dane: await wyslane(), swiezy: true }, null, undefined, DZIS);
+    if (w.rodzaj !== 'kwoty') throw new Error(w.rodzaj);
+    return w;
+  };
   beforeEach(() => void vi.setSystemTime(new Date('2026-12-29T10:00:00Z')));
 
-  it('listopad zapłacony, a biuro wysłało poprawiony październik: u góry listopad, na liście październik', async () => {
+  it('listopad zapłacony, a biuro wysłało poprawiony październik: u góry listopad, na liście październik, a samego „Składki zapłacone” nie ma nigdzie', async () => {
     kwoty = [...LISTOPAD, ...miesiac('2026-10', 1, [43_258, 43_258], { termin: '2026-11-20' }), ...PAZDZIERNIK_V2];
     const o = await wyslane();
     expect(o.miesiac).toBe('2026-11');
     expect(o.wczesniejsze).toEqual([{ miesiac: '2026-10', doZaplatyGr: 180_000, termin: '2026-11-20', zmiana: 'bez_oznaczenia' }]);
+    const w = await ekran();
+    expect(w.status).toBe('Składki za listopad 2026 zapłacone');
+    expect(w.wczesniejsze).toMatchObject([{ miesiac: '2026-10', tytul: 'Październik 2026', kwotaGr: 180_000, opis: 'Termin minął 20 listopada. Biuro zmieniło tę kwotę.' }]);
+    const pulpit = nadchodzaceBiura(w);
+    expect(pulpit).toMatchObject({ rodzaj: 'terminy', terminy: [{ termin: '2026-11-20', pozycje: [{ nazwa: 'Składki za październik 2026, kwota zmieniona', kwotaGr: 180_000, miesiac: '2026-10' }] }] });
+    for (const co of [w, pulpit]) expect(JSON.stringify(co)).not.toContain('Składki zapłacone');
   });
 
-  it('kwota zmieniona po zapłacie: znacznik, bez różnicy; po zapłacie miesiąc znika', async () => {
+  it('kwota zmieniona po zapłacie: znacznik i zdanie o biurze, bez różnicy; po zapłacie miesiąc znika', async () => {
     kwoty = [...LISTOPAD, ...miesiac('2026-10', 1, [43_258, 43_258], { termin: '2026-11-20', zaplacono_o: ZAPLACONO }), ...PAZDZIERNIK_V2];
     poprzednie = ['zus_spoleczne', 'zdrowotna'].map((r) => ({ rodzaj: r, kwota_gr: 43_258, zaplacono_o: ZAPLACONO }));
     miesiacPoprzednich = '2026-10-01';
     expect(await lista()).toMatchObject([{ miesiac: '2026-10', zmiana: 'po_zaplacie' }]);
+    const w = await ekran();
+    expect(w.wczesniejsze[0]?.opis).toBe('Biuro zmieniło kwotę po zapłacie. O dopłatę albo zwrot zapytaj biuro.');
     // 900,00 zł bez 432,58 zł to 467,42 zł.
-    expect(JSON.stringify(await wyslane())).not.toMatch(/467|934/);
+    expect(JSON.stringify([w, await wyslane()])).not.toMatch(/467|934/);
 
     // Zmieniona społeczna jest już zapłacona, a zdrowotna, też zmieniona, nie: znacznik zostaje.
     kwoty = kwoty.map((k) => (k.id === '26102a' ? { ...k, zaplacono_o: ZAPLACONO } : k));
     expect(await lista()).toMatchObject([{ doZaplatyGr: 90_000, zmiana: 'po_zaplacie' }]);
     kwoty = kwoty.map((k) => ({ ...k, zaplacono_o: ZAPLACONO }));
     expect(await wyslane()).not.toHaveProperty('wczesniejsze');
+    expect((await ekran()).status).toBe('Składki zapłacone');
   });
 
   it('zmiana, która nie dotyczy niezapłaconej kwoty, nie daje znacznika', async () => {

@@ -1,6 +1,6 @@
 /**
  * Dokumenty biura demo (Z-026): faktury, koszty i stany miesiąca 60 firm, a przy
- * jednej działalności także wpłaty z wyciągu (Z-038). Pytania: `biuro-demo-pytania.ts`.
+ * jednej działalności także wpłaty z wyciągu (Z-038). Pytania: `pytania.ts`.
  *
  * Treść to czysta funkcja firmy i miesiąca (`dokumentyFirmy`): kwoty, liczby
  * i dni losuje stałe ziarno z numeru firmy, a miesiąc tylko przesuwa daty.
@@ -15,18 +15,16 @@ import { createHash } from 'node:crypto';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import type { RodzajKwoty } from '../../lib/biuro/kwoty-zapis';
-import { domyslnyMiesiacBiura, type StanKlienta } from '../../lib/biuro/stan-miesiaca';
-import { shiftMonth } from '../../lib/expenses/month';
-import { requireConfiguredKsefEnvironment } from '../../lib/ksef/claim-environment';
-import { brakujace, parametryRoku } from '../../lib/ksiegowosc/parametry';
-import { zWiersza } from '../../lib/ksiegowosc/profil';
-import { skladkiSpoleczne } from '../../lib/ksiegowosc/zus';
-import type { InvoiceAnnotations } from '../../types/invoice';
-import type { KsefEnvironment } from '../../types/ksef';
+import type { RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
+import { domyslnyMiesiacBiura, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
+import { shiftMonth } from '@/lib/expenses/month';
+import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { brakujace } from '@/lib/ksiegowosc/parametry';
+import type { InvoiceAnnotations } from '@/types/invoice';
+import type { KsefEnvironment } from '@/types/ksef';
 
-import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK, PROFIL_OD, pulaNip } from './biuro-demo-dane';
-import { PYTANIA_FIRM, zadajPytania, type PytanieDemo } from './biuro-demo-pytania';
+import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK, PROFIL_OD, pulaNip } from './dane';
+import { PYTANIA_FIRM, zadajPytania, type PytanieDemo } from './pytania';
 
 export const MIESIAC_DOMYSLNY = '2026-11';
 /** Tyle miesięcy przed miesiącem demo ma mniejszą historię. */
@@ -81,7 +79,7 @@ export const KWOTA_BIURA_GR = 85_894;
 /**
  * Składki, których program nie policzy „gotowej” działalności (Z-117), więc bez wpisu biura nie dałoby się jej zatwierdzić:
  * zdrowotna przy skali i podatku liniowym, a społeczne tylko, dopóki stawki roku nie mają podpisu księgowej.
- * Społeczne liczy ten sam silnik, który poda je po podpisie; zdrowotna jest zmyślona.
+ * Obie udają kwoty przepisane z programu biura, więc stoją tu wprost, a nie z silnika FaktWay.
  */
 export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwoty; kwota_gr: number }[] {
   const { rodzaj, forma } = FIRMY_DEMO[nr]!;
@@ -94,18 +92,26 @@ export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwo
   ];
 }
 
-/** Etap i odpowiedzi o składkach każdej działalności demo: te same idą do `tax_profiles` i do wyliczenia niżej. */
-const profilZus = (miesiac: string) => ({
+/** Etap i odpowiedzi o składkach każdej działalności demo: z nich wynika kwota niżej. */
+export const profilZus = (miesiac: string) => ({
   zus_etap: 'preferencyjny' as const, zus_od: poczatekPreferencyjnych(miesiac),
   zus_inne_osoby: 'nie' as const, zus_wylaczenie_ulg: 'nie' as const, zus_wyzsza_podstawa: 'nie' as const,
 });
 
+/**
+ * Społeczne z programu biura, od miesiąca do miesiąca: te same kwoty, które po podpisie stawek poda FaktWay (test liczy
+ * je silnikiem). Wcześniejszych miesięcy `miesiacDemo` nie przyjmuje.
+ * Miesiąc bez kwoty zatrzymuje skrypt i reset przed usuwaniem. Od kwietnia 2027 r. brakuje stawki wypadkowej.
+ */
+export const SPOLECZNE_DEMO: ReadonlyArray<{ od: string; do: string; kwotaGr: number }> = [
+  { od: PIERWSZY_MIESIAC, do: '2026-12', kwotaGr: 42_086 },
+  { od: '2027-01', do: '2027-03', kwotaGr: 43_347 },
+];
+
 function spoleczneDemoGr(miesiac: string): number {
-  const profil = zWiersza({ id: 'demo', valid_from: PROFIL_OD, forma: 'ryczalt', stawka_domyslna: null, chorobowe: false, nrs_zus: null, ...profilZus(miesiac) });
-  const parametry = parametryRoku(Number(miesiac.slice(0, 4)));
-  const wynik = parametry ? skladkiSpoleczne(miesiac, profil, parametry.zus.liczby) : { ok: false as const, brak: 'Program nie ma stawek na ten rok.' };
-  if (!wynik.ok) throw new Error(`Składek społecznych firm demo za ${miesiac} nie da się policzyć, więc żadna działalność nie byłaby gotowa. ${wynik.brak} Dokumentów nie zmieniam. Podaj wcześniejszy --miesiac.`);
-  return wynik.skladki.razemGr;
+  const kwota = SPOLECZNE_DEMO.find((k) => k.od <= miesiac && miesiac <= k.do)?.kwotaGr;
+  if (kwota === undefined) throw new Error(`Składek społecznych firm demo za ${miesiac} nie da się policzyć, więc żadna działalność nie byłaby gotowa. Dokumentów nie zmieniam. Podaj wcześniejszy --miesiac.`);
+  return kwota;
 }
 
 /** Stan, który firma ma mieć w miesiącu demo na „Dziś” i na tablicy (`stanFirmy`). */
@@ -458,9 +464,10 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
   })));
   // Operacje przed wpłatami, a koszty i wpłaty przed fakturami, bo na nie wskazują. Reguły kosztów i powiadomienia
   // usuwamy, bo reguła z odpowiedzi na pokazie zmieniłaby następne pytania, a powiadomienie jest jedno dziennie.
+  // Odpowiedzi klienta też: odtworzone dokumenty mają te same identyfikatory, więc odpowiedź z pokazu dalej by do nich pasowała.
   for (const tabela of [
     'payment_imports', 'payments', 'categorization_rules', 'app_notifications', 'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'tenant_feature_flags', 'tax_profiles',
-    'biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_kontrole_jpk', 'biuro_miesiace', 'tax_settlements', 'expenses', 'invoices',
+    'odpowiedzi_ksiegowe', 'biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_kontrole_jpk', 'biuro_miesiace', 'tax_settlements', 'expenses', 'invoices',
   ]) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
     sprawdz(`Usunięcie z ${tabela}`, error);

@@ -7,16 +7,16 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import type { FloDbClient } from '../../lib/flo/db-types';
-import { buildExpenseReviewProposal } from '../../lib/flo/functions/expense-review';
-import { buildRuleProposal } from '../../lib/flo/functions/expense-rules';
-import { zapytajKlienta, type Pytanie } from '../../lib/flo/functions/pytanie-klienta';
-import { setKindForTenant } from '../../lib/flo/kind-switch';
-import { createProposal, type CreateProposalInput } from '../../lib/flo/proposals';
-import type { FloProposalKind } from '../../types/flo';
+import type { FloDbClient } from '@/lib/flo/db-types';
+import { buildExpenseReviewProposal } from '@/lib/flo/functions/expense-review';
+import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
+import { zapytajKlienta, type Pytanie } from '@/lib/flo/functions/pytanie-klienta';
+import { setKindForTenant } from '@/lib/flo/kind-switch';
+import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
+import type { FloProposalKind } from '@/types/flo';
 
-import { FIRMY_DEMO, NR_KLIENTA } from './biuro-demo-dane';
-import type { DokumentyFirmy } from './biuro-demo-dokumenty';
+import { FIRMY_DEMO, NR_KLIENTA } from './dane';
+import type { DokumentyFirmy } from './dokumenty';
 
 type WzorPytania =
   /** Pewność odczytu zdjęcia: niska daje kartę „słabo czytelne”, wysoka pytanie o nieznanego sprzedawcę. */

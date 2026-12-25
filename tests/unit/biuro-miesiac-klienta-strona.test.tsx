@@ -91,7 +91,7 @@ const stan = (o: Partial<BiuroStanMiesiacaRow>): BiuroStanMiesiacaRow => ({
 });
 const koszt = (n: number, o: Row = {}): Row => ({
   id: id(n), tenant_id: T, issue_date: '2026-11-10', seller_name: `Dostawca ${n}`, seller_nip: '5252241585', gross_amount: '123.00', is_reviewed: false,
-  source: 'manual', ksef_invoice_id: null, ocr_extracted_data: null, faktura: null, ...o,
+  source: 'manual', ksef_invoice_id: null, ocr_extracted_data: null, faktura: null, created_at: '2026-11-10T10:00:00Z', ...o,
 });
 const profil = (o: Row = {}): Row => ({ id: id(50), tenant_id: T, valid_from: '2026-01-01', forma: 'liniowy', ...o });
 

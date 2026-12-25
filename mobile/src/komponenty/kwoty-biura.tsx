@@ -5,11 +5,11 @@
  */
 import * as Haptics from 'expo-haptics';
 import { Stack, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Share, StyleSheet, View } from 'react-native';
 
 import { KartyTerminow } from '@/komponenty/karty-terminow';
-import { EkranListy, Sekcja, Wiersz } from '@/komponenty/lista';
+import { EkranListy, Sekcja, usePrzewijanie, Wiersz } from '@/komponenty/lista';
 import { otworzStrone } from '@/komponenty/na-stronie';
 import { NaglowekKwoty } from '@/komponenty/naglowek';
 import { PrzyciskGlowny } from '@/komponenty/przycisk-glowny';
@@ -18,7 +18,7 @@ import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
 import type { PodatekPoliczyBiuro, ZaplataKwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
 import { dataPelna, kwota } from '@/lib/format';
-import { miesiaceKwot, nadchodzaceBiura, podpisZaplaty, poOdmowieZaplaty, przyciskZaplaty, skladkaZWidoku, wejscieVat, wiadomoscPrzelewu, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
+import { miesiaceKwot, nadchodzaceBiura, numerDotkniecia, podpisZaplaty, poOdmowieZaplaty, przyciskZaplaty, skladkaZWidoku, wejscieVat, wiadomoscPrzelewu, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
 import { kiedyTermin } from '@/lib/status-faktury';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
@@ -31,13 +31,22 @@ import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 /** Bez `bez-biura`: tę firmę obsługuje dotychczasowy ekran. */
 export type WidokBiura = Exclude<WidokKwot, { rodzaj: 'bez-biura' }>;
 
-type PropsEkranu = { widok: WidokBiura; odswiez: () => Promise<void>; miesiac: string | undefined; onMiesiac: (m: string) => void };
+type PropsEkranu = { widok: WidokBiura; odswiez: () => Promise<void>; miesiac: string | undefined; onMiesiac: (m: string) => void; klik: string | undefined };
 
 /** „Ten miesiąc” firmy z biurem oraz miesiąca, za który kwoty wysłało biuro, którego firma już nie ma. */
-export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkranu) {
+export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac, klik }: PropsEkranu) {
   const pasek = useKoloryPaska(true);
   const { dzis } = useStanFaktur();
   const modul = useModulKsiegowosci();
+  const { lista, naPoczatek } = usePrzewijanie();
+  const naPoczatekTeraz = useEffectEvent(naPoczatek);
+  const pierwszyKlik = useRef(klik);
+  // Dotknięcie na Pulpicie zmienia miesiąc w otwartej zakładce, która mogła być przewinięta.
+  useEffect(() => {
+    if (klik === pierwszyKlik.current) return;
+    pierwszyKlik.current = klik;
+    naPoczatekTeraz();
+  }, [klik]);
   const otwarty = 'miesiac' in widok ? widok.miesiac : miesiac;
 
   // Spółka nie ma tu kwot za żaden miesiąc, więc nie ma czego wybierać.
@@ -58,7 +67,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
     return (
       <>
         {menu}
-        <EkranListy gradient>
+        <EkranListy {...lista} gradient>
           {widok.rodzaj === 'blad' ? (
             <BladKwot zdanie={widok.zdanie} odswiez={odswiez} />
           ) : (
@@ -75,7 +84,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
   return (
     <>
       {menu}
-      <EkranListy gradient onOdswiez={async () => void (await Promise.all([odswiez(), modul.odswiez()]))}>
+      <EkranListy {...lista} gradient onOdswiez={async () => void (await Promise.all([odswiez(), modul.odswiez()]))}>
         {widok.rodzaj === 'kwoty' ? (
           <>
             <NaglowekKwoty podpis={`Rozliczenie za ${nazwaMiesiaca(widok.miesiac)}`} wartosc={kwota(widok.sumaGr)} styl="title1" status={widok.status} statusKolor={widok.statusKolor} />
@@ -93,6 +102,25 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
                 <WierszPodatku key={p.rodzaj} podatek={p} />
               ))}
             </Sekcja>
+            {widok.wczesniejsze.length > 0 ? (
+              <Sekcja naglowek="Wcześniejsze miesiące">
+                {widok.wczesniejsze.map((m) => (
+                  <Wiersz
+                    key={m.miesiac}
+                    tytul={m.tytul}
+                    podtytul={m.opis}
+                    wartosc={kwota(m.kwotaGr)}
+                    strzalka
+                    onPress={() => {
+                      // Lista stoi nisko, a wybrany miesiąc czyta się od góry.
+                      naPoczatek();
+                      onMiesiac(m.miesiac);
+                    }}
+                    etykietaDostepnosci={`${m.tytul}, ${m.zmiana === 'po_zaplacie' ? '' : 'do zapłaty '}${kwota(m.kwotaGr)}. ${m.opis.replace(/\.$/, '')}. Dotknij, żeby otworzyć ten miesiąc.`}
+                  />
+                ))}
+              </Sekcja>
+            ) : null}
           </>
         ) : (
           <>
@@ -157,7 +185,7 @@ function WierszPodatku({ podatek }: { podatek: PodatekPoliczyBiuro }) {
   return <Wiersz tytul={podatek.nazwa} wartosc="policzy biuro" />;
 }
 
-/** Kwota zmieniona po zapłacie: poprzednia obok nowej, bez policzonej różnicy. */
+/** Zmieniona kwota: poprzednia obok nowej, bez policzonej różnicy. */
 function ZmianaKwoty({ zmiana }: { zmiana: NonNullable<Skladka['zmiana']> }) {
   return (
     <View style={styles.zmiana} accessible>
@@ -172,10 +200,11 @@ function ZmianaKwoty({ zmiana }: { zmiana: NonNullable<Skladka['zmiana']> }) {
 }
 
 /** „Nadchodzące” na Pulpicie: te same kwoty co w „Ten miesiąc” (`nadchodzaceBiura`). */
-export function NadchodzaceOdBiura({ widok, odswiez }: { widok: WidokBiura; odswiez: () => Promise<void> }) {
+export function NadchodzaceOdBiura({ widok, odswiez, firma }: { widok: WidokBiura; odswiez: () => Promise<void>; firma: string | undefined }) {
   const router = useRouter();
   const { dzis } = useStanFaktur();
-  const otworz = () => router.push('/ksiegowosc');
+  // Zakładka jest już otwarta, może na innym miesiącu: `miesiacPoLinku` ustawia go przy każdym dotknięciu.
+  const otworz = (miesiac?: string) => router.push({ pathname: '/ksiegowosc', params: { ...(miesiac && { miesiac }), firma, klik: numerDotkniecia() } });
   if (widok.rodzaj === 'ladowanie') return null;
   if (widok.rodzaj === 'blad') {
     // Bez tego wiersza brak sekcji znaczyłby „nic do zapłaty”.
@@ -190,18 +219,18 @@ export function NadchodzaceOdBiura({ widok, odswiez }: { widok: WidokBiura; odsw
   const nieOdswiezono = widok.blad ? `Nie udało się odświeżyć: ${widok.blad}` : '';
   if (n.rodzaj === 'terminy') {
     return (
-      <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: otworz }} stopka={[n.zdanie, nieOdswiezono].filter(Boolean).join(' ') || undefined} bezKarty>
+      <Sekcja naglowek="Nadchodzące" naglowekAkcja={{ tytul: 'Ten miesiąc', onPress: () => otworz() }} stopka={[n.zdanie, nieOdswiezono].filter(Boolean).join(' ') || undefined} bezKarty>
         <KartyTerminow
           dzis={dzis}
           terminy={n.terminy.map((t) => ({ termin: t.termin, pozycje: t.pozycje.map((p) => ({ klucz: p.rodzaj, nazwa: p.nazwa, kwotaGr: p.kwotaGr })) }))}
-          onPress={otworz}
+          onPress={(klucz) => otworz(n.terminy.flatMap((t) => t.pozycje).find((p) => p.rodzaj === klucz)?.miesiac)}
         />
       </Sekcja>
     );
   }
   return (
     <Sekcja naglowek="Nadchodzące" stopka={nieOdswiezono || undefined}>
-      <Wiersz tytul={n.tytul} podtytul={n.opis} strzalka onPress={otworz} />
+      <Wiersz tytul={n.tytul} podtytul={n.opis} strzalka onPress={() => otworz()} />
     </Sekcja>
   );
 }
@@ -275,7 +304,7 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
 
   const zaplacone = s.zaplacono !== null;
   // Klient już coś za tę kwotę zapłacił, więc zamiast terminu stoi to samo zdanie co nad sumą.
-  const zmieniona = !zaplacone && s.zmiana !== null && s.kwotaGr > 0;
+  const zmieniona = !zaplacone && s.zmiana?.poZaplacie === true && s.kwotaGr > 0;
   const przycisk = przyciskZaplaty(widok, s);
 
   const zapisz = async () => {

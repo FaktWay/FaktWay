@@ -962,6 +962,7 @@
       "opis": "Dane przykładowe (tryb demo): klient nie może wziąć ich za swoje; granicę przykład-prawda pilnuje tests/unit/dane-granica.test.ts.",
       "sciezki": [
         "lib/demo/**",
+        "lib/jobs/runners/biuro-demo-reset.ts",
         "scripts/demo/**"
       ]
     },
