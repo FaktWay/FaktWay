@@ -68,6 +68,28 @@ type Powod = { etykieta: string; zdanie: string };
 export function wyjatki(dane: DaneStanu): WynikWyjatkow {
   const sprzedaz = sprzedazDoObejrzenia(dane);
   const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
+  return { otwarte: bezSprawdzonych(wszystkie(dane), dane.zapis), bledy };
+}
+
+/** Pozycja, którą biuro oznaczyło jako sprawdzoną w tym miesiącu. */
+export interface SprawdzonyWyjatek extends Wyjatek {
+  /** Zapisane klucze, które ją zamykają. Bywa ich kilka, np. po drugim „nie wiem”, więc „Cofnij” zdejmuje wszystkie. */
+  zapisane: string[];
+  /** Bez „Cofnij”, choć ten miesiąc nie jest zatwierdzony: opiera się na niej inny, już zatwierdzony miesiąc roku. Odmawia też baza (00292). */
+  bezCofania?: true;
+}
+
+/** Część „Sprawdzone” (Z-147). Nie ma w niej kosztu, który po opisaniu nie ma już żadnego powodu, żeby go oglądać. */
+export function sprawdzoneWyjatki(dane: DaneStanu): SprawdzonyWyjatek[] {
+  const klucze = kluczeSprawdzonych(dane.zapis);
+  return [...wszystkie(dane), ...potwierdzonaSprzedaz(dane)].flatMap((w) => {
+    const zapisane = w.czekaNaDecyzje ? [] : klucze.filter((s) => obejmuje(s, w.klucz));
+    return zapisane.length > 0 ? [{ ...w, zapisane }] : [];
+  });
+}
+
+/** Sprawdzone i niesprawdzone razem. */
+function wszystkie(dane: DaneStanu): Wyjatek[] {
   const pytamy = new Set(dane.pytania.ok ? dane.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
   const { miesiac: koszty, historia } = dane.koszty.ok ? dane.koszty.dane : { miesiac: [], historia: [] };
   const nieWiem = dane.nieWiem.ok ? dane.nieWiem.dane : [];
@@ -135,7 +157,7 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
   }
 
   if (zdrowotnaZProgramu(dane)) lista.push(...wyjatkiSprzedazy(dane), ...wyjatekPrzychodu(dane), ...wyjatkiZaliczek(dane));
-  return { otwarte: bezSprawdzonych(lista, dane.zapis), bledy };
+  return lista;
 }
 
 /**
@@ -161,9 +183,39 @@ function wyjatkiSprzedazy(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>): Wyjat
   return [...bezPrzyjeciaWRoku.filter((f) => f.nettoGr !== 0).map(wyjatekBezPrzyjecia), ...korektyBezPrzyczyny.filter((k) => k.nettoGr !== 0).map(wyjatekKorekty)];
 }
 
+const kluczeSprawdzonych = (zapis: DaneKlienta['zapis']): string[] => (zapis.ok && zapis.dane?.sprawdzone_wyjatki) || [];
+
+/** Zapisane klucze, na których opiera się zatwierdzenie miesiąca: z jego wiersza i przychód od stycznia, potwierdzony może w innym miesiącu (Z-147). */
+export function kluczeDoZatwierdzenia({ zapis, wyliczenie }: Pick<DaneKlienta, 'zapis' | 'wyliczenie'>): string[] {
+  const przychod = wyliczenie.ok && wyliczenie.dane?.ok ? wyliczenie.dane.przychodOdStycznia : null;
+  return [...new Set([...kluczeSprawdzonych(zapis), ...(przychod?.stan === 'znany' && przychod.potwierdzony ? [przychod.potwierdzony.klucz] : [])])];
+}
+
 function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis']): Wyjatek[] {
-  const sprawdzone = (zapis.ok && zapis.dane?.sprawdzone_wyjatki) || [];
+  const sprawdzone = kluczeSprawdzonych(zapis);
   return lista.filter((w) => w.czekaNaDecyzje || !sprawdzone.some((s) => obejmuje(s, w.klucz)));
+}
+
+/**
+ * Potwierdzony przychód od stycznia i sprawdzone zaliczki: z listy zdejmuje je już odczyt, więc układamy je tak, jakby
+ * nikt ich nie kliknął. Potwierdzenie z innego miesiąca też tu jest, ale cofa się je w tamtym miesiącu (`sprawdzoneWyjatki`).
+ */
+function potwierdzonaSprzedaz(dane: DaneStanu): (Wyjatek & Pick<SprawdzonyWyjatek, 'bezCofania'>)[] {
+  if (!zdrowotnaZProgramu(dane) || !dane.wyliczenie.ok || !dane.wyliczenie.dane?.ok) return [];
+  const { przychodOdStycznia: przychod, zaliczkiBezDnia: zaliczki } = dane.wyliczenie.dane;
+  const przed = {
+    miesiac: dane.miesiac,
+    wyliczenie: {
+      ok: true as const,
+      dane: {
+        ...dane.wyliczenie.dane,
+        przychodOdStycznia: (przychod.stan === 'znany' && przychod.potwierdzony) || przychod,
+        zaliczkiBezDnia: zaliczki.stan === 'odczytane' ? { stan: 'odczytane' as const, niesprawdzone: zaliczki.sprawdzone ?? [] } : zaliczki,
+      },
+    },
+  };
+  const bezCofania = przychod.stan === 'znany' && przychod.rokZatwierdzony;
+  return [...wyjatekPrzychodu(przed).map((w) => (bezCofania ? { ...w, bezCofania: true as const } : w)), ...wyjatkiZaliczek(przed)];
 }
 
 /** Niesprawdzone faktury, przez które policzona składka może być za niska albo za wysoka, choć kwota się nie zmieniła. Nieodczytaną część wykrywa wołający. */

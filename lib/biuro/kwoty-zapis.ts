@@ -101,6 +101,7 @@ export function wyjatek(gdzie: string, e: unknown): Odmowa {
  * Zmienione kwoty to kolejna wersja, która czeka na wysłanie. Te same kwoty
  * (drugie kliknięcie, ponowienie) oddają numer dotychczasowej i nie cofają wysłania.
  * Dokumenty z ekranu zapisują się w tej samej transakcji (00287).
+ * `sprawdzone`: klucze z odczytu, na których opiera się zatwierdzenie. Gdy któryś cofnięto przed zapisem, baza odmawia jak przy zmienionej kwocie (00292).
  */
 export async function zatwierdzMiesiacKlienta(
   client: SupabaseClient,
@@ -108,13 +109,15 @@ export async function zatwierdzMiesiacKlienta(
   miesiac: string,
   kwoty: readonly KwotaDoZatwierdzenia[],
   dokumenty: DokumentyDoZapisu,
+  sprawdzone: readonly string[] = [],
 ): Promise<{ ok: true; wersja: number } | Odmowa | KwotyZmienione> {
   try {
-    const { data, error } = await client.rpc('biuro_zatwierdz_miesiac_z_dokumentami', {
+    const { data, error } = await client.rpc('biuro_zatwierdz_miesiac_sprawdzony', {
       p_tenant: tenantId,
       p_miesiac: `${miesiac}-01`,
       p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin, zrodlo }) => ({ rodzaj, kwota_gr, termin, ...(zrodlo && { zrodlo }) })),
       p_dokumenty: dokumenty,
+      p_sprawdzone: sprawdzone,
     });
     if (error?.message === 'amounts_changed') return { ok: false, powod: 'zmienione' };
     if (error) return odmowa('zatwierdzenie miesiąca', error);

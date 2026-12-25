@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacDoWysylki, czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
-import { sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
+import { sprawdzoneWyjatki, sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
 import { przeszkody, skladkiMiesiaca } from '@/lib/biuro/zatwierdzenie';
 import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 
@@ -158,6 +158,15 @@ describe('zaliczka 40 000 zł z maja na całą cenę, przy 50 000 zł sprzedaży
     const listopad = await czytaj('2026-11', { tabele });
     expect(zdrowotna(listopad)?.stan).toBe('brak');
     expect(wyjatkiZaliczek(listopad)).toHaveLength(1);
+  });
+
+  it('sprawdzona stoi w „Sprawdzone” tylko w swoim miesiącu, z kluczem do cofnięcia (Z-147)', async () => {
+    const [wyjatek] = wyjatkiZaliczek(await czytaj('2026-10'));
+    const tabele = sprawdzone('2026-10', [wyjatek!.klucz]);
+    const d = await czytaj('2026-10', { tabele });
+    expect(sprawdzoneWyjatki(d)).toEqual([{ ...wyjatek, zapisane: [wyjatek!.klucz] }]);
+    expect(wyjatkiZaliczek(d)).toEqual([]);
+    expect(sprawdzoneWyjatki(await czytaj('2026-11', { tabele }))).toEqual([]);
   });
 
   it('„Sprawdzone” poprzedniego biura nic nie daje nowemu, także w wierszu, który nowe przejęło', async () => {

@@ -54,9 +54,9 @@ describe('kwoty biura: zapis', () => {
     const { client, wywolania } = atrapa({ data: 3 });
     const kwota = { rodzaj: 'zdrowotna' as const, kwota_gr: 43_258, termin: '2026-12-21' };
     expect(await zatwierdzMiesiacKlienta(client, T1, '2026-11', [{ ...kwota, dodatkowe: 1 } as typeof kwota], BEZ)).toEqual({ ok: true, wersja: 3 });
-    expect(wywolania).toEqual([['biuro_zatwierdz_miesiac_z_dokumentami', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [kwota], p_dokumenty: BEZ }]]);
+    expect(wywolania).toEqual([['biuro_zatwierdz_miesiac_sprawdzony', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [kwota], p_dokumenty: BEZ, p_sprawdzone: [] }]]);
     await zatwierdzMiesiacKlienta(client, T1, '2026-11', [{ ...kwota, zrodlo: 'biuro' }], BEZ);
-    expect(wywolania[1]).toEqual(['biuro_zatwierdz_miesiac_z_dokumentami', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [{ ...kwota, zrodlo: 'biuro' }], p_dokumenty: BEZ }]);
+    expect(wywolania[1]).toEqual(['biuro_zatwierdz_miesiac_sprawdzony', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [{ ...kwota, zrodlo: 'biuro' }], p_dokumenty: BEZ, p_sprawdzone: [] }]);
   });
 
   it.each([null, 0, '1'])('zatwierdzenie: odpowiedź %j zamiast numeru wersji to błąd', async (data) => {

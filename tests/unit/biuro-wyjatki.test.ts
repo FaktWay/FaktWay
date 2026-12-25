@@ -234,6 +234,19 @@ describe('wyjatki', () => {
     expect(wyjatki(dane(o)).otwarte.map((w) => w.klucz)).toEqual([`pytanie:${id(71)}`]);
   });
 
+  it('w kluczach, które idą do dziennika, nie ma nazwy dostawcy, NIP-u, numeru faktury ani treści pytania (Z-147)', () => {
+    const d = zKorekta(korekta(), {
+      koszty: ok({ miesiac: [koszt(1, { opisany: false, nip: '1234567890', bruttoGr: 200_000 })], historia: PIEC }), nieWiem: ok([nieWiem(), nieWiem({ kartaId: id(71), kosztId: id(1) })]),
+    });
+    if (!d.sprzedaz.ok) throw new Error('dane testu');
+    d.sprzedaz.dane.bezPrzyjeciaWRoku = [{ ...korekta({ id: id(81), numer: 'FV/7' }), szkic: null }];
+    const klucze = wyjatki(d).otwarte.map((w) => w.klucz);
+    expect(klucze.map((k) => k.split(':')[0])).toEqual(['koszt', 'pytanie', 'nieprzyjeta', 'korekta']);
+    // Rodzaj, identyfikator, kwota dokumentu w groszach i końcówki kart; nic poza tym.
+    for (const k of klucze) expect(k).toMatch(/^(koszt|pytanie|nieprzyjeta|korekta):[0-9a-f-]{36}(:-?\d+)?(:[0-9a-f]{8})*$/);
+    expect(klucze.join(' ')).not.toMatch(/1234567890|Hurtownia|FV|KOR/);
+  });
+
   it('klucz mieści się w granicy bazy (200 znaków) także przy wielu odpowiedziach, a sprawdzony znika', () => {
     const k = koszt(1, { opisany: false, bruttoGr: 999_999_999_999_999 });
     const wiele = ok(Array.from({ length: 40 }, (_, i) => nieWiem({ kartaId: crypto.randomUUID(), kosztId: id(1), pytanie: `Pytanie ${i}` })));

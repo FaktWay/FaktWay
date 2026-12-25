@@ -821,14 +821,13 @@ async function czytajWyliczenie(
 async function czytajNiesprawdzoneZaliczki(client: SupabaseClient, tenantId: string, miesiac: string, biuroId: string, teraz: Date, zapisany: () => Promise<BiuroMiesiacRow | null>): Promise<ZaliczkiBezDnia> {
   const odczyt = await czesc('zaliczki bez dnia wykonania', '', async () => {
     const zaliczki = await czytajZaliczkiBezDnia(client, tenantId, requireConfiguredKsefEnvironment(), monthRange(miesiac).to);
-    if (zaliczki.length === 0) return [];
+    if (zaliczki.length === 0) return { niesprawdzone: [] };
     const sprawdzone = (await zapisany())?.sprawdzone_wyjatki ?? [];
     const trwa = !miesiacZakonczony(miesiac, todayInWarsaw(teraz));
-    return zaliczki
-      .map((z) => ({ ...z, trwa, klucz: `zaliczka:${z.id}:${z.przychodDoGr ?? 'brak'}:${biuroId}${trwa ? ':w-trakcie' : ''}` }))
-      .filter((z) => !sprawdzone.includes(z.klucz));
+    const zKluczem = zaliczki.map((z) => ({ ...z, trwa, klucz: `zaliczka:${z.id}:${z.przychodDoGr ?? 'brak'}:${biuroId}${trwa ? ':w-trakcie' : ''}` }));
+    return { niesprawdzone: zKluczem.filter((z) => !sprawdzone.includes(z.klucz)), sprawdzone: zKluczem.filter((z) => sprawdzone.includes(z.klucz)) };
   });
-  return odczyt.ok ? { stan: 'odczytane', niesprawdzone: odczyt.dane } : { stan: 'nieodczytane' };
+  return odczyt.ok ? { stan: 'odczytane', ...odczyt.dane } : { stan: 'nieodczytane' };
 }
 
 /** Potwierdzenie z dowolnego miesiąca działa w całym roku, więc szukamy klucza w każdym jego wierszu. */
@@ -846,13 +845,14 @@ async function czytajPrzychodOdStycznia(client: SupabaseClient, tenantId: string
     // Bez filtra po biurze: jego identyfikator jest w kluczu, a `biuro_id` wiersza zmienia się przy przejęciu firmy.
     const { data, error } = await client
       .from('biuro_miesiace')
-      .select('sprawdzone_wyjatki')
+      .select('sprawdzone_wyjatki, zatwierdzono_o')
       .eq('tenant_id', tenantId)
       .gte('miesiac', `${stan.rok}-01-01`)
       .lte('miesiac', `${stan.rok}-12-01`);
     if (error) throw new Error(error.message);
-    const potwierdzony = (data as Pick<BiuroMiesiacRow, 'sprawdzone_wyjatki'>[]).some((w) => w.sprawdzone_wyjatki.includes(stan.klucz));
-    return potwierdzony ? ({ stan: 'znany' } as const) : stan;
+    const wiersze = data as Pick<BiuroMiesiacRow, 'sprawdzone_wyjatki' | 'zatwierdzono_o'>[];
+    const potwierdzony = wiersze.some((w) => w.sprawdzone_wyjatki.includes(stan.klucz));
+    return potwierdzony ? ({ stan: 'znany', potwierdzony: stan, rokZatwierdzony: wiersze.some((w) => w.zatwierdzono_o !== null) } as const) : stan;
   });
   return odczyt.ok ? odczyt.dane : { stan: 'nieodczytany' };
 }

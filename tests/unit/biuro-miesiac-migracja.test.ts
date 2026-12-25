@@ -2,6 +2,7 @@ import { existsSync, globSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { poczatekPrzychodu } from '@/lib/biuro/przychod-od-stycznia';
 import { statusKsef } from '@/lib/dashboard/moi-klienci';
 import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
 
@@ -123,5 +124,33 @@ describe('00244: stan miesiąca klientów biura, treść migracji', () => {
       'GRANT SELECT ON public.biuro_miesiace TO authenticated;',
     ]);
     expect(kod.match(/CREATE POLICY \w+ ON public\.biuro_miesiace\s+FOR \w+/g)).toHaveLength(1);
+  });
+});
+
+describe('00292: cofnięcie sprawdzonego wyjątku, treść migracji (Z-147)', () => {
+  const plik = readFileSync('supabase/migrations/00292_biuro_cofnij_wyjatek.sql', 'utf8');
+  const sql = plik.replace(/--.*$/gm, '');
+  const PODPISY = ['public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[])', 'public.biuro_zatwierdz_miesiac_sprawdzony(UUID, DATE, JSONB, JSONB, TEXT[])'];
+
+  it('ten sam dostęp co przy „Sprawdzone”, tylko dla zalogowanych, do wgrania przed wdrożeniem', () => {
+    expect(plik).toContain('-- KIEDY WGRAĆ: PRZED wdrożeniem');
+    expect(sql.match(/SECURITY DEFINER\s+SET search_path = ''/g)).toHaveLength(2);
+    expect(sql).toMatch(/FROM public\.moi_klienci_biura\(\)/);
+    expect(sql).not.toMatch(/public\.(biuro_klienci|biuro_pracownicy|memberships)\b/);
+    for (const podpis of PODPISY) expect(sql).toContain(`REVOKE ALL ON FUNCTION ${podpis} FROM PUBLIC, anon, authenticated, service_role;`);
+    expect(sql.match(/GRANT [^;]+;/g)).toEqual(PODPISY.map((podpis) => `GRANT EXECUTE ON FUNCTION ${podpis} TO authenticated;`));
+    expect(sql).toContain("NOTIFY pgrst, 'reload schema';");
+  });
+
+  it('przychód od stycznia poznaje po tym samym początku klucza, który układa aplikacja', () => {
+    const stan = poczatekPrzychodu({ miesiac: '2026-11', biuroId: 'biuro-1', powiazanoO: '2026-11-04T10:00:00Z', startDzialalnosci: null });
+    expect(stan).toMatchObject({ stan: 'niepewny', klucz: expect.stringMatching(/^przychod-od-stycznia:2026:/) });
+    expect(sql).toContain("LIKE 'przychod-od-stycznia:%'");
+  });
+
+  it('stan zatwierdzenia czyta na zablokowanym wierszu, przed zapisem', () => {
+    const kolejnosc = ['FOR UPDATE', "'month_approved'", 'UPDATE public.biuro_miesiace', 'INSERT INTO public.audit_logs'].map((co) => sql.indexOf(co));
+    expect(kolejnosc.every((n) => n > 0)).toBe(true);
+    expect(kolejnosc).toEqual([...kolejnosc].sort((a, b) => a - b));
   });
 });

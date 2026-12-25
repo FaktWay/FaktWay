@@ -6,11 +6,12 @@
  * `lib/biuro/db-types.ts`.
  *
  * Miesiąc to zawsze pierwszy dzień (`RRRR-MM-01`), inna wartość to błąd 22023.
- * Zapisują tylko `biuro_oznacz_dokumenty(p_tenant, p_miesiac, p_komplet)` i
- * `biuro_sprawdz_wyjatek(p_tenant, p_miesiac, p_klucz)`: bez wyniku, odmowa to
- * błąd 42501 (`insufficient_role`).
+ * Zapisują tylko `biuro_oznacz_dokumenty(p_tenant, p_miesiac, p_komplet)`,
+ * `biuro_sprawdz_wyjatek(p_tenant, p_miesiac, p_klucz)` i
+ * `biuro_cofnij_wyjatek(p_tenant, p_miesiac, p_klucze)` (00292): bez wyniku, odmowa to
+ * błąd 42501 (`insufficient_role`), a cofnięcie po zatwierdzeniu to `month_approved`.
  *
- * Listę dokumentów z chwili zatwierdzenia zapisuje `biuro_zatwierdz_miesiac_z_dokumentami` (00287, Z-149).
+ * Listę dokumentów z chwili zatwierdzenia zapisuje `biuro_zatwierdz_miesiac_z_dokumentami` (00287, Z-149), wołane przez `biuro_zatwierdz_miesiac_sprawdzony` (00292).
  *
  * `biuro_klienci_bez_dostepu()` (00257, Z-080) oddaje samą liczbę: ilu klientów
  * swojego biura zalogowany nie widzi, bo nie ma do nich dostępu.
