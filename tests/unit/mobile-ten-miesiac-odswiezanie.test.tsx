@@ -37,8 +37,13 @@ vi.mock('../../mobile/src/stan/dane', () => ({
 
 import { nieOdswiezono } from '../../mobile/src/lib/ten-miesiac';
 import { wyczyscMagazyny } from '../../mobile/src/stan/czyszczenie';
-import { useTenMiesiac } from '../../mobile/src/stan/ksiegowosc';
-import { useSwiezyPoPowrocie } from '../../mobile/src/stan/swiezy';
+
+/** Po nazwie, nie przez zwykły import: kontrola typów strony wciągnęłaby inaczej ekrany aplikacji, których paczek CI strony nie ma. */
+const zAplikacji = (sciezka: string) => import(/* @vite-ignore */ `../../mobile/src/${sciezka}`);
+const { useTenMiesiac } = (await zAplikacji('stan/ksiegowosc')) as {
+  useTenMiesiac: (miesiac?: string) => { stan: string; dane?: { podpis: string }; blad?: string; odswiez: () => Promise<void> } | null;
+};
+const { useSwiezyPoPowrocie } = (await zAplikacji('stan/swiezy')) as { useSwiezyPoPowrocie: (odswiez: () => void, bezSieci: boolean) => void };
 
 const plik = (sciezka: string) => readFileSync(join(__dirname, '../../mobile/src', sciezka), 'utf8');
 const EKRAN = plik('app/(zakladki)/ksiegowosc/index.tsx');
