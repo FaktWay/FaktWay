@@ -245,8 +245,12 @@ describe('Z-119: firma z biurem, VAT z faktur', () => {
       return strona();
     };
     const html = await po({ zatwierdzono_o: '2026-11-11T10:00:00Z' });
-    expect(html).toContain('VAT za ten miesiąc policzyło biuro, które prowadziło wtedy firmę. Kwota z faktur może się od tamtej różnić.');
+    const PO_BIURZE = 'VAT za ten miesiąc policzyło biuro, które prowadziło wtedy firmę. Kwota z faktur może się od tamtej różnić, a plik JPK_V7M za ten miesiąc biuro mogło już złożyć.';
+    expect(html).toContain(PO_BIURZE);
     expect(html).not.toContain(ZDANIE);
+    // Poza tym zdaniem strona jest taka sama jak przy obecnym biurze, z plikiem i wysyłką JPK włącznie: biuro nigdy ich nie blokowało (Z-119).
+    mocks.tabele = zBiurem();
+    expect(html.replace(PO_BIURZE, ZDANIE)).toBe(await strona());
     for (const wiersz of [{ miesiac: '2026-09-01', zatwierdzono_o: '2026-10-11T10:00:00Z' }, { dokumenty_komplet_o: '2026-11-11T10:00:00Z' }]) expect(await po(wiersz)).not.toContain('biuro');
   });
 

@@ -1572,6 +1572,25 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
       expect(poOdejsciu.tresci.join()).not.toContain('biuro');
     });
 
+    it('wyłączony panel biura: firma nie ma biura, pracownik nie widzi kwot, a miesiąc rozliczony przez biuro jest jak bez niego', async () => {
+      m.dzis = '2026-12-12';
+      biuroPrzyWylaczonejFladze();
+      expect([await firmaMaBiuro(FIRMA), await widziKwotyBiura(FIRMA, PRACOWNIK)]).toEqual([false, false]);
+      expect(await pozycjaVat(LISTOPAD)).toMatchObject({ kwotaGr: VAT_GR });
+    });
+
+    it('firma bez biura: dochodzi jeden odczyt miesiąca biura, i nic więcej', async () => {
+      const odczytyBiura = async () => {
+        m.odczyty = [];
+        await czytajTenMiesiac(baza, FIRMA, LISTOPAD);
+        return m.odczyty.filter((t) => t.startsWith('biuro_'));
+      };
+      firmaZBiurem();
+      expect(await odczytyBiura()).toEqual(['biuro_klienci']);
+      biuroOdeszlo();
+      expect(await odczytyBiura()).toEqual(['biuro_klienci', 'biuro_miesiace']);
+    });
+
     it('błąd odczytu miesięcy biura: VAT bez kwoty, a zadanie ponawia próbę', async () => {
       biuroOdeszlo();
       m.bledy.add('biuro_miesiace');
