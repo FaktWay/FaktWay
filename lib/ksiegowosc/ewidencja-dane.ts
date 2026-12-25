@@ -397,6 +397,8 @@ export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {
     return { brak: `Brak progu najmu w parametrach na ${rok} r., więc stawki nie ustalimy.` };
   }
   // Po sprawdzeniu liczb: bez nich pliku też nie będzie, więc to brak, a nie zasłonięcie.
+  // Tego zdania nie czyta żadna firma: strona i telefon pomijają braki z `zasloniety` i piszą `zdanieZaslonietych`,
+  // takie samo z biurem i bez biura (Z-131 go nie zmienia). Dlatego jest neutralne i nie wymaga pytania o biuro.
   if (!jawny) return { brak: brakDlaKlienta('ryczalt'), zasloniety: true };
   return { progGr, stawkaNajmuPb, stawkaPonadProgPb };
 }

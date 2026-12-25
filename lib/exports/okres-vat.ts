@@ -11,6 +11,9 @@
  * - zwykła faktura: miesiąc daty sprzedaży (P_6), a bez niej miesiąc
  *   wystawienia (sprzedaż w dniu wystawienia);
  * - sprzedaż wcześniejsza niż wystawienie: miesiąc sprzedaży;
+ * - kilka dni sprzedaży w pozycjach (P_6A), wszystkie w miesiącu wystawienia:
+ *   ten miesiąc (Z-131). Kwota jest na ekranie, a plik dalej odmawia, bo ma
+ *   jedno pole na datę sprzedaży (`amountsOf`);
  * - sprzedaż późniejsza niż wystawienie (faktura przed dostawą), metoda
  *   kasowa (P_16) i data sprzedaży niejasna: ODMOWA, bo okres zależy od
  *   zapłaty albo wyjątków, których FaktWay tu nie zna;
@@ -37,20 +40,31 @@ export type OkresVatSprzedazy = { okres: string } | { odmowa: PowodOdmowyOkresuV
 
 export type OkresVatWejscie = Pick<
   JpkInvoice,
-  'invoiceType' | 'issueDate' | 'saleDate' | 'annotations' | 'importedSaleDateUnclear' | 'ksefMarkers' | 'importedDocumentType'
+  'invoiceType' | 'issueDate' | 'saleDate' | 'annotations' | 'importedSaleDateUnclear' | 'importedSaleDays' | 'ksefMarkers' | 'importedDocumentType'
 >;
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Rodzaje dokumentów, które idą po swoich regułach (FP, zaliczka, ROZ, korekta), a nie po dacie sprzedaży. */
+const poDacieWystawienia = (inv: OkresVatWejscie) => inv.invoiceType !== 'regular' || Boolean(inv.importedDocumentType) || isPlainReceiptInvoice(inv);
+
+/**
+ * Z-131: niejasna data to tylko kilka dni sprzedaży w jednym miesiącu, tym samym co wystawienie, więc miesiąc jest pewny.
+ * Pozycja bez P_6A ma datę z nagłówka albo wystawienia (`fa3ImportContent`), a obie są tu sprawdzone (nagłówek P_6 to `saleDate`).
+ * Faktura w walucie obcej nie ma `importedSaleDays`, więc zostaje niejasna.
+ */
+export function kilkaDniWMiesiacu(inv: OkresVatWejscie): boolean {
+  if (poDacieWystawienia(inv) || inv.importedSaleDateUnclear !== true || !inv.importedSaleDays?.length) return false;
+  const naglowek = inv.saleDate?.trim();
+  return [...inv.importedSaleDays, ...(naglowek ? [naglowek] : [])].every((d) => d.slice(0, 7) === inv.issueDate.slice(0, 7));
+}
+
 /** Miesiąc `YYYY-MM` okresu VAT faktury albo powód odmowy. */
 export function okresVatSprzedazy(inv: OkresVatWejscie): OkresVatSprzedazy {
   const wystawienie = inv.issueDate.slice(0, 7);
-  // Pozostałe rodzaje dokumentów idą po swoich regułach (FP, zaliczka, ROZ, korekta).
-  if (inv.invoiceType !== 'regular' || inv.importedDocumentType || isPlainReceiptInvoice(inv)) {
-    return { okres: wystawienie };
-  }
+  if (poDacieWystawienia(inv)) return { okres: wystawienie };
   if (inv.annotations?.cashMethod === true) return { odmowa: 'metoda_kasowa' };
-  if (inv.importedSaleDateUnclear === true) return { odmowa: 'data_niejasna' };
+  if (inv.importedSaleDateUnclear === true) return kilkaDniWMiesiacu(inv) ? { okres: wystawienie } : { odmowa: 'data_niejasna' };
   const data = inv.saleDate?.trim() ?? '';
   const sprzedaz = ISO_DAY.test(data) ? data.slice(0, 7) : wystawienie;
   if (sprzedaz > wystawienie) return { odmowa: 'przed_dostawa' };
