@@ -244,7 +244,7 @@ describe('przełącznik na liście firm', () => {
     expect(pokazowa).not.toContain(NAPIS);
     // Rada o przełączniku też jest tylko tam, gdzie on jest.
     const strona = async (biuro: string) => renderToStaticMarkup(await BiuroPage({ params: Promise.resolve({ id: biuro }) }));
-    expect(await strona(BIURO)).toMatch(/pytaniaKlientaEnabled.*killFloAgent/s);
+    expect(await strona(BIURO)).toMatch(/pytaniaKlientaEnabled[^]*killFloAgent/);
     expect(await strona(DEMO)).not.toContain('pytaniaKlientaEnabled');
   });
 
