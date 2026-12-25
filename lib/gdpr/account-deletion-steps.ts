@@ -86,6 +86,7 @@ export async function skutkiDlaBiur(klient: KlientBiur, userId: string): Promise
  * działają dalej, a wiersz osoby zabiera kaskada razem z kontem. Baza sama
  * czyści powiązania (00243-00245, 00271): `biuro_klienci` znika, a firmy klientów,
  * `biuro_miesiace`, `biuro_kwoty` i `biuro_kwoty_wpisane` zostają z pustym `biuro_id`.
+ * `biuro_kontrole_jpk` (00274) to notatki biura, więc znikają razem z nim.
  *
  * Nieodwracalne: wołać po wszystkich sprawdzeniach, tuż przed anonimizacją
  * i deleteUser. Pliki logo idą przed wierszem biura: gdy magazyn zawiedzie,
