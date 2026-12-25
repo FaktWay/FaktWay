@@ -706,6 +706,21 @@ describe.skipIf(!hasDatabase)('00244: stan miesiąca klientów biura na prawdziw
       expect((await zapisane()).map((w) => w.sprawdzone_wyjatki)).toEqual([[], ['k']]);
     });
 
+    it('przychód od stycznia działa w całym roku: odmowa, gdy zatwierdzony jest inny miesiąc tego roku, a inne klucze i inny rok bez zmian', async () => {
+      const c = await zaloguj('pracownik-a');
+      const przychod = `przychod-od-stycznia:2026:2026-10:${BIURO_A}`;
+      const zatwierdzony = (miesiac: string) => ({ biuro_id: BIURO_A, tenant_id: A1, miesiac, sprawdzone_wyjatki: [], zatwierdzono_o: '2026-12-10T10:00:00Z' });
+      await zapisz('biuro_miesiace', [{ biuro_id: BIURO_A, tenant_id: A1, miesiac: '2026-10-01', sprawdzone_wyjatki: ['k', przychod] }, zatwierdzony(MIESIAC), zatwierdzony('2025-12-01')]);
+      expect((await cofnij(c, A1, [przychod, 'k'], '2026-10-01')).error).toMatchObject({ code: 'P0001', message: 'income_approved' });
+      const pazdziernik = async () => (await zapisane()).find((w) => w.miesiac === '2026-10-01')!.sprawdzone_wyjatki;
+      expect(await pazdziernik()).toEqual(['k', przychod]);
+      expect((await cofnij(c, A1, ['k'], '2026-10-01')).error).toBeNull();
+      expect(await pazdziernik()).toEqual([przychod]);
+      expect((await admin.from('biuro_miesiace').delete().eq('tenant_id', A1).eq('miesiac', MIESIAC)).error).toBeNull();
+      expect((await cofnij(c, A1, [przychod], '2026-10-01')).error).toBeNull();
+      expect(await pazdziernik()).toEqual([]);
+    });
+
     it('klient, osoba spoza biura, firma bez membership i firma innego biura: odmowa bez zmiany', async () => {
       await zapisz('biuro_miesiace', FIRMY.map((tenant_id) => ({ tenant_id, miesiac: MIESIAC, sprawdzone_wyjatki: ['k'] })));
       const proby: [Osoba, string][] = [['klient-a1', A1], ['bez-biura', A3], ['wlasciciel-b', A1], ['pracownik-a', A2], ['pracownik-a', B1], ['pracownik-a', uuid(999)]];

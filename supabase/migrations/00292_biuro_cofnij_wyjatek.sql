@@ -59,6 +59,17 @@ BEGIN
   -- Ponowienie nic nie zmienia i nie dopisuje dziennika.
   IF cardinality(v_zdjete) = 0 THEN RETURN; END IF;
 
+  -- Potwierdzony przychód od stycznia działa w całym roku (lib/biuro/przychod-od-stycznia.ts), więc opiera się na nim
+  -- zdrowotna z każdego zatwierdzonego miesiąca tego roku, nie tylko z tego, w którym go kliknięto.
+  IF EXISTS (SELECT 1 FROM unnest(v_zdjete) AS z(klucz) WHERE z.klucz LIKE 'przychod-od-stycznia:%')
+     AND EXISTS (
+       SELECT 1 FROM public.biuro_miesiace AS bm
+        WHERE bm.tenant_id = p_tenant AND bm.zatwierdzono_o IS NOT NULL
+          AND date_trunc('year', bm.miesiac) = date_trunc('year', p_miesiac)
+     ) THEN
+    RAISE EXCEPTION 'income_approved' USING ERRCODE = 'P0001';
+  END IF;
+
   UPDATE public.biuro_miesiace AS bm
      SET biuro_id = v_biuro, sprawdzone_wyjatki = v_zostaje
    WHERE bm.tenant_id = p_tenant AND bm.miesiac = p_miesiac;
@@ -73,7 +84,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[]) IS
-  '00292: zdejmuje klucze sprawdzonej pozycji, dopóki miesiąc nie jest zatwierdzony (month_approved); tylko pracownik biura z aktywnym membership w firmie.';
+  '00292: zdejmuje klucze sprawdzonej pozycji, dopóki miesiąc nie jest zatwierdzony (month_approved), a przychód od stycznia, dopóki żaden miesiąc roku nie jest (income_approved); tylko pracownik biura z aktywnym membership w firmie.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.biuro_cofnij_wyjatek(UUID, DATE, TEXT[]) FROM PUBLIC, anon, authenticated, service_role;

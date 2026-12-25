@@ -505,6 +505,13 @@ describe('„Sprawdzone” i „Cofnij” (Z-147)', () => {
     expect(wyjatkiNaEkranie()).toHaveLength(0);
     await kliknij(przycisk('Cofnij', czesc()!));
     expect((m.zapisz.mock.calls[0]![1] as Row).p_klucze).toEqual([klucz]);
+    // Inny miesiąc roku jest już zatwierdzony (00292): pozycja zostaje, a komunikat mówi, co zrobić.
+    await otworz(u('2026-11-01'));
+    vi.setSystemTime(Date.now() + 1_000);
+    m.zapisz.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'income_approved' } });
+    await kliknij(przycisk('Cofnij', czesc()!));
+    expect(m.blad).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/działa w całym roku, więc nie można go cofnąć\..*wpisz przy składce zdrowotnej kwotę ze swojego programu\.$/));
+    expect(sprawdzone()).toHaveLength(1);
     await otworz(u('2026-12-01'));
     expect(czesc()).toBeNull();
   });

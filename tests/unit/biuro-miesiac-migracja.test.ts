@@ -2,6 +2,7 @@ import { existsSync, globSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { poczatekPrzychodu } from '@/lib/biuro/przychod-od-stycznia';
 import { statusKsef } from '@/lib/dashboard/moi-klienci';
 import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
 
@@ -139,6 +140,12 @@ describe('00292: cofnięcie sprawdzonego wyjątku, treść migracji (Z-147)', ()
     expect(sql).toContain(`REVOKE ALL ON FUNCTION ${podpis} FROM PUBLIC, anon, authenticated, service_role;`);
     expect(sql.match(/GRANT [^;]+;/g)).toEqual([`GRANT EXECUTE ON FUNCTION ${podpis} TO authenticated;`]);
     expect(sql).toContain("NOTIFY pgrst, 'reload schema';");
+  });
+
+  it('przychód od stycznia poznaje po tym samym początku klucza, który układa aplikacja', () => {
+    const stan = poczatekPrzychodu({ miesiac: '2026-11', biuroId: 'biuro-1', powiazanoO: '2026-11-04T10:00:00Z', startDzialalnosci: null });
+    expect(stan).toMatchObject({ stan: 'niepewny', klucz: expect.stringMatching(/^przychod-od-stycznia:2026:/) });
+    expect(sql).toContain("LIKE 'przychod-od-stycznia:%'");
   });
 
   it('stan zatwierdzenia czyta na zablokowanym wierszu, przed zapisem', () => {
