@@ -53,7 +53,7 @@ const odp = (id: string, z: Record<string, string> = {}): Wiersz =>
   ({ id: `o-${id}`, tenant_id: FIRMA, rodzaj: 'korekta', dotyczy: 'faktura', dotyczy_id: id, odpowiedz: { okolicznosci: 'nie', ...z } });
 
 type Profil = 'najem' | 'ryczalt' | 'skala' | 'liniowy';
-interface Baza { faktury: Wiersz[]; odpowiedzi?: Wiersz[]; profil?: Profil; wersje?: [string, Profil][]; majatek?: string[]; pozycje?: Wiersz[]; rozliczenia?: Wiersz[] }
+interface Baza { faktury: Wiersz[]; odpowiedzi?: Wiersz[]; profil?: Profil; wersje?: [string, Profil][]; majatek?: string[]; pozycje?: Wiersz[]; rozliczenia?: Wiersz[]; wykonania?: Wiersz[] }
 /** Odpowiedź bez podanej przyczyny ma tę z korekty, jak zaznaczona na jej stronie. */
 const zPrzyczyna = (b: Baza, o: Wiersz): Wiersz => {
   const przyczyna = b.faktury.find((f) => f.id === o.dotyczy_id)?.correction_cause;
@@ -63,7 +63,7 @@ type Zapytanie = { or(f: string): Zapytanie; lte?: unknown };
 function klient(b: Baza): SupabaseClient {
   const wersje = b.wersje ?? [['2026-01-01', b.profil ?? 'ryczalt'] as [string, Profil]];
   const baza = fakePostgrest({
-    invoices: b.faktury, invoice_line_items: b.pozycje ?? [], odpowiedzi_ksiegowe: (b.odpowiedzi ?? []).map((o) => zPrzyczyna(b, o)), recurring_invoices: [], tax_settlements: b.rozliczenia ?? [], ledger_manual_entries: [], expenses: [],
+    invoices: b.faktury, invoice_line_items: b.pozycje ?? [], odpowiedzi_ksiegowe: (b.odpowiedzi ?? []).map((o) => zPrzyczyna(b, o)), recurring_invoices: [], tax_settlements: b.rozliczenia ?? [], ledger_manual_entries: [], expenses: [], zaliczki_wykonanie: b.wykonania ?? [],
     sprzedaz_majatku: (b.majatek ?? []).map((id) => ({ id: `sm-${id}`, tenant_id: FIRMA, invoice_id: id, ledger_entry_id: null })),
     tax_profiles: wersje.map(([od, profil]) => ({
       id: `p-${od}`, tenant_id: FIRMA, valid_from: od, forma: profil === 'najem' ? 'ryczalt' : profil, stawka_domyslna: { najem: 850, ryczalt: 850, skala: null, liniowy: null }[profil],
@@ -163,6 +163,20 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
   it('poprawianej faktury nie ma w FaktWay: brak w każdym miesiącu do wystawienia korekty, a nie cisza', async () => {
     const b = dane('nowa_okolicznosc', 'blad_rachunkowy', { parent_invoice_id: 'nieznana' });
     for (const zKsiegi of [zEwidencji, zKpir]) expect([await zKsiegi(b, '2026-06'), await zKsiegi(b, '2027-01'), await zKsiegi(b, '2027-02'), await zKsiegi(b, '2027-03')]).toEqual(['brak', 'brak', 'brak', 3_000]);
+  });
+
+  it('korekta zaliczki z wpisanym dniem wykonania: brak stoi też w miesiącu wykonania, w którym jest przychód', async () => {
+    const b = dane('nowa_okolicznosc', 'blad_rachunkowy');
+    b.faktury[0] = { ...b.faktury[0], invoice_kind: 'advance', invoice_type: 'ZAL' };
+    b.faktury[1] = { ...b.faktury[1], issue_date: '2027-05-05', sale_date: '2027-05-05' };
+    b.faktury[2] = { ...b.faktury[2], issue_date: '2027-04-10' };
+    b.wykonania = [{ id: 'w-1', tenant_id: FIRMA, invoice_id: 'fv-1', zamowienie_id: 'zam-1', dzien_wykonania: '2027-03-20' }];
+    for (const [zKsiegi, odczyt] of [[zEwidencji, async () => (await ewidencja(b)).ewidencja], [zKpir, async () => (await kpir(b)).kpir]] as const) {
+      expect([await zKsiegi(b, '2027-03'), await zKsiegi(b, '2027-04'), await zKsiegi(b, '2027-05')]).toEqual(['brak', 'brak', 3_000]);
+      const braki = (await odczyt()).braki.filter((x) => x.dokument === 'KOR-1').map((x) => x.dzien.slice(0, 7));
+      expect(braki).toEqual(expect.arrayContaining(['2027-03', '2027-04']));
+      expect(new Set(braki).size).toBe(braki.length);
+    }
   });
 
   it('usługa za okres z otwartym pytaniem: spór nie zasłania pytania, a pytanie nie zasłania sporu', async () => {

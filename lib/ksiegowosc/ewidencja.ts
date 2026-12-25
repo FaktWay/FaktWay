@@ -564,6 +564,8 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
       braki.push({ dzien, dokument: f.numer, komunikat: brakPowiazaniaZaliczki(f.numer, dzien, f.bezPowiazania, 'ewidencji') });
       continue;
     }
+    // Braki tej korekty są już wyżej: jej kwota nie wchodzi do księgi żadną drogą.
+    if (f.korekta?.stan === 'brak') continue;
     if (f.fp) {
       const p = pokrycieFp.get(f.id) ?? { pokryta: false, komunikat: brakFakturyDoParagonu(f.numer, dzien, 'ewidencji', { powod: 'brak_raportu' }) };
       if (p.pokryta) pominiete.push({ numer: f.numer, dzien, powod: p.powod });

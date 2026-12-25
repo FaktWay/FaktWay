@@ -84,9 +84,12 @@ describe('rozstrzygnięcie reguły korekt w ewidencji i KPiR', () => {
     }
   });
 
-  it('niepewny import ze sporem: żadnej kwoty, a każdy możliwy miesiąc ma brak raz', () => {
-    const w = ksiegi([korekta(BRAK, { niepewnyImport: 'sumy' })]);
-    for (const x of [w.ewidencja, w.kpir]) expect([x.wiersze, x.braki.map((b) => b[1].slice(0, 7)).sort()]).toEqual([[], ['2027-02', '2027-04']]);
+  it('niepewny import albo zaliczka bez powiązania ze sporem: żadnej kwoty, a każdy możliwy miesiąc ma brak raz', () => {
+    const niepewne: Partial<FakturaEwidencji>[] = [...(['przed_odczytem', 'daty_sprzedazy', 'sumy'] as const).map((niepewnyImport) => ({ niepewnyImport })), { bezPowiazania: 'korekta' }];
+    for (const z of niepewne) {
+      const w = ksiegi([korekta(BRAK, z)]);
+      for (const x of [w.ewidencja, w.kpir]) expect([x.wiersze, x.braki.map((b) => b[1].slice(0, 7)).sort()], JSON.stringify(z)).toEqual([[], ['2027-02', '2027-04']]);
+    }
   });
 
   it('brak w miesiącu sprzed ustawień podatkowych stoi w obu księgach, żeby nie zniknął z żadnej', () => {

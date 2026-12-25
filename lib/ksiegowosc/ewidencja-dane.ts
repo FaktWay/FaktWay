@@ -719,8 +719,10 @@ export async function czytajFakturyRoku(
     const korekta = (w: WierszFaktury): Pick<FakturaEwidencji, 'korekta'> => {
       if (!sporna(w)) return {};
       const p = poprawiane.get(w.id);
-      const miesiace = miesiaceSporu({ dataWystawienia: w.issue_date, sprzedaz: p ? dzienFaktury(p) : null }, odpowiedziKorekt.get(w.id)!);
-      return { korekta: brakPrzySporze({ numer: numerFaktury(w), dataWystawienia: w.issue_date }, [...miesiace, ...zOkresu(okresy.get(w.id)), ...(p ? zOkresu(okresy.get(p.id)) : [])]) };
+      const miesiace = miesiaceSporu({ dataWystawienia: w.issue_date, sprzedaz: p ? dzienFaktury(p) : null }, odpowiedziKorekt.get(w.id)!, `${PIERWSZY_ROK}-01`);
+      // Przychód z poprawianej faktury może powstać innego dnia niż sprzedaż z jej dat, np. przy zaliczce w dniu wykonania zamówienia.
+      const dniPrzychodu = p ? [dzienPrzychodu(zWierszaFaktury(p, zaliczki, zeStawkami, pierwotne, okresy.get(p.id) ?? null)), zaliczki.rozliczonaDnia.get(p.id)] : [];
+      return { korekta: brakPrzySporze({ numer: numerFaktury(w), dataWystawienia: w.issue_date }, [...miesiace, ...dniPrzychodu.flatMap((d) => (d ? [d.slice(0, 7)] : [])), ...zOkresu(okresy.get(w.id)), ...(p ? zOkresu(okresy.get(p.id)) : [])]) };
     };
     const doFaktury = (w: WierszFaktury): FakturaEwidencji => ({ ...zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne, okresy.get(w.id) ?? null), ...korekta(w) });
     // Zbiory się nie nakładają (wystawione od początku roku albo przed nim), a klucz po `id` pilnuje, żeby tak zostało.
