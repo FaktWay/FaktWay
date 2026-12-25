@@ -48,6 +48,7 @@ import {
 } from '@/lib/ksiegowosc/ewidencja';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { brakiOkresuFaktury, uwagaOkresu } from '@/lib/ksiegowosc/pytania';
+import { UWAGA_COFNIECIA } from '@/lib/ksiegowosc/korekty';
 import { brakPowiazaniaZaliczki, pominietaPrzedWykonaniem, uwagaZaliczki, uwagiRozliczenia, zaliczkaNieJestPrzychodem } from '@/lib/ksiegowosc/zaliczki';
 
 // Ten sam tekst co w `ewidencja.ts`.
@@ -366,6 +367,12 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
       braki.push(...doKsiegi.map((b) => ({ ...b, dokument: f.numer })));
       continue;
     }
+    if (f.korekta?.stan === 'brak') {
+      const doKsiegi = f.korekta.braki.filter((b) => wRoku(b.dzien, rok) && wersjaNa(wersje, b.dzien)?.forma !== 'ryczalt');
+      braki.push(...doKsiegi.map((b) => ({ ...b, dokument: f.numer })));
+      // Niepewny import ma niżej własny brak, w miesiącu wystawienia.
+      if (!f.niepewnyImport && !f.bezPowiazania) continue;
+    }
     const przedWykonaniem = pominietaPrzedWykonaniem(f, rok);
     if (przedWykonaniem) pominiete.push(przedWykonaniem);
     const dzien = dzienPrzychodu(f);
@@ -391,7 +398,7 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
       else braki.push({ dzien, dokument: f.numer, komunikat: p.komunikat });
       continue;
     }
-    const pozaPrzychodem = zaliczkaNieJestPrzychodem(f);
+    const pozaPrzychodem = f.korekta?.stan === 'poza' ? f.korekta.powod : zaliczkaNieJestPrzychodem(f);
     if (pozaPrzychodem) {
       pominiete.push({ numer: f.numer, dzien, powod: pozaPrzychodem });
       continue;
@@ -401,7 +408,7 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
 
     const uwagi: string[] = [];
     if (f.rodzaj === 'korekta') {
-      uwagi.push(f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny ? UWAGA_KOREKTA_BLAD_RACHUNKOWY : 'Korekta (różnica)');
+      uwagi.push(f.korekta?.stan === 'dzien' ? UWAGA_COFNIECIA : f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny ? UWAGA_KOREKTA_BLAD_RACHUNKOWY : 'Korekta (różnica)');
     }
     if (f.rodzaj === 'zaliczka') uwagi.push(uwagaZaliczki(f));
     uwagi.push(...uwagiRozliczenia(f, kwotaTekst), ...uwagaOkresu(f.okres, dzienZDat));

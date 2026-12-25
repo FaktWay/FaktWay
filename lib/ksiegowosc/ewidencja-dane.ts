@@ -45,12 +45,12 @@ import {
   type FakturaEwidencji,
   type NiepewnyImport,
   type PominietaFaktura,
-  type PrzyczynaKorekty,
   type KursPrzychodu,
   type ProgNajmu,
   type RodzajFaktury,
   type WpisReczny,
 } from '@/lib/ksiegowosc/ewidencja';
+import { przyczynaKorekty } from '@/lib/ksiegowosc/korekty';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
@@ -139,10 +139,6 @@ interface WierszFaktury {
   /** Faktury poprawiane korektą z importu (`DaneFaKorygowanej`, Z-090). */
   import_korygowane?: unknown;
 }
-
-const PRZYCZYNY: readonly PrzyczynaKorekty[] = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc'];
-const przyczynaKorekty = (v: string | null | undefined): PrzyczynaKorekty | null =>
-  PRZYCZYNY.find((p) => p === v) ?? null;
 
 /** Korekta z błędu rachunkowego bez odczytywalnej faktury pierwotnej: odczyt kończy się komunikatem z numerem korekty. */
 class BrakFakturyPierwotnej extends Error {
