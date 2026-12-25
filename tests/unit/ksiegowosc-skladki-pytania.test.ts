@@ -166,8 +166,8 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
     expect(zawiera(/import [^;]*\btenMiesiac\b[^;]*from/)).toEqual(['lib/ksiegowosc/ten-miesiac-dane.ts']);
     expect(zawiera(/import [^;]*\bniezaplacone\b[^;]*from/)).toEqual(['lib/jobs/runners/ksiegowosc-terminy.ts']);
     ustaw({});
-    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg'];
-    for (const w of await czytajWersjeProfilu(baza, 't1')) expect([w.inneOsoby, w.wylaczenieUlg]).toEqual([null, null]);
+    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg', 'zus_wyzsza_podstawa', 'zus_najnizsza_pensja'];
+    for (const w of await czytajWersjeProfilu(baza, 't1')) expect([w.inneOsoby, w.wylaczenieUlg, w.wyzszaPodstawa, w.najnizszaPensja]).toEqual([null, null, null, null]);
   });
 
   it('wyłączenie ulgi nie zatrzymuje pełnych składek ani etatu obok', async () => {
@@ -184,8 +184,13 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
   });
 
   it('przed migracją: odczyt działa bez nowych kolumn i daje brak, bez 00168 też', async () => {
-    ustaw({});
-    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg'];
+    // Przed 00272: dawne odpowiedzi zostają, a nowe są puste.
+    ustaw({ ...NIE, zus_wyzsza_podstawa: 'tak', zus_najnizsza_pensja: 'nie_wiem' });
+    const nowe = async () => (await czytajWersjeProfilu(baza, 't1')).map((w) => [w.inneOsoby, w.wylaczenieUlg, w.wyzszaPodstawa, w.najnizszaPensja]);
+    expect(await nowe()).toEqual([['nie', 'nie', 'tak', 'nie_wiem']]);
+    m.brakKolumn = ['zus_wyzsza_podstawa', 'zus_najnizsza_pensja'];
+    expect(await nowe()).toEqual([['nie', 'nie', null, null]]);
+    m.brakKolumn.push('zus_inne_osoby', 'zus_wylaczenie_ulg');
     expect(await brak()).toContain(INNE);
     expect(m.zapytania.at(-1)).toContain('najem');
     m.brakKolumn.push('najem');

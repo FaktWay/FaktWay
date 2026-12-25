@@ -20,7 +20,9 @@ const SESSION = 'session-a';
 const getSession = vi.fn();
 const getUser = vi.fn();
 const getClaims = vi.fn();
-const client = { auth: { getSession, getUser, getClaims } } as never;
+/** Odpowiedź bazy na `biuro_czeka_na_kod` (00277). */
+const rpc = vi.fn();
+const client = { auth: { getSession, getUser, getClaims }, rpc } as never;
 
 /** Znacznik liczony niezależnie od kodu aplikacji. */
 function marker(sub: string, sessionId: string, expiry = Math.floor(Date.now() / 1000) + 3600): string {
@@ -57,6 +59,7 @@ beforeEach(() => {
   getSession.mockResolvedValue({ data: { session: { access_token: 'signed-token' } }, error: null });
   getUser.mockResolvedValue({ data: { user }, error: null });
   getClaims.mockResolvedValue({ data: { claims: { sub: user.id, aal: 'aal1', session_id: SESSION } }, error: null });
+  rpc.mockResolvedValue({ data: false, error: null });
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -102,6 +105,37 @@ describe('bramka panelu: AAL1 konta z 2FA', () => {
     await getPanelMfaState(client, () => marker(user.id, SESSION));
     expect(getUser).toHaveBeenCalledExactlyOnceWith('signed-token');
     expect(getClaims).toHaveBeenCalledExactlyOnceWith('signed-token');
+  });
+});
+
+describe('bramka panelu: pracownik biura po logowaniu biometrią (Z-130)', () => {
+  const zeZnacznikiem = () => getPanelMfaState(client, () => marker(user.id, SESSION));
+
+  it('dostaje prośbę o kod, chociaż znacznik tej sesji jest ważny', async () => {
+    rpc.mockResolvedValue({ data: true, error: null });
+    await expect(zeZnacznikiem()).resolves.toMatchObject({ status: 'challenge_required' });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('biuro_czeka_na_kod', {});
+  });
+
+  it('po podaniu kodu (AAL2) wchodzi bez pytania bazy', async () => {
+    rpc.mockResolvedValue({ data: true, error: null });
+    getClaims.mockResolvedValue({ data: { claims: { sub: user.id, aal: 'aal2', session_id: SESSION } }, error: null });
+    await expect(zeZnacznikiem()).resolves.toMatchObject({ status: 'verified' });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('właściciel firmy bez biura wchodzi po samej biometrii', async () => {
+    await expect(zeZnacznikiem()).resolves.toMatchObject({ status: 'verified' });
+  });
+
+  it.each([
+    ['błąd bazy', () => Promise.resolve({ data: null, error: { code: '57014' } })],
+    ['pusta odpowiedź', () => Promise.resolve({ data: null, error: null })],
+    ['zerwane połączenie', () => Promise.reject(new Error('fetch failed'))],
+  ])('%s to prośba o kod, nie wejście', async (_nazwa, odpowiedz) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    rpc.mockImplementation(odpowiedz);
+    await expect(zeZnacznikiem()).resolves.toMatchObject({ status: 'challenge_required' });
   });
 });
 
