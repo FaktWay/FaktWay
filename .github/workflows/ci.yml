@@ -70,6 +70,8 @@ jobs:
             tsc-eslint-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig.json', 'eslint.config.mjs') }}-
       - name: Typecheck
         run: pnpm run typecheck
+        env:
+          NODE_OPTIONS: '--max-old-space-size=6144'
       - name: Lint
         run: pnpm run lint
       - name: Testy tsx (generator, kalkulator i walidator FA(3))
