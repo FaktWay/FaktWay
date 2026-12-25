@@ -6,11 +6,10 @@
  * `biuro_sprawdz_wyjatek` i do dziennika, więc nie ma w nim NIP-u ani nazw.
  */
 
-import { korektaCeny } from '@/lib/expenses/srodek-trwaly';
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
-import type { DaneKlienta, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
+import type { DaneKlienta, DaneStanu, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
@@ -62,7 +61,7 @@ function podwojonaMediana(kwotyGr: readonly number[]): number {
 
 type Powod = { etykieta: string; zdanie: string };
 
-export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
+export function wyjatki(dane: DaneStanu): WynikWyjatkow {
   const sprzedaz = sprzedazDoObejrzenia(dane);
   const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
   const pytamy = new Set(dane.pytania.ok ? dane.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
@@ -71,17 +70,20 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
 
   const doOpisania = new Set(kosztyDoOpisania(koszty, pytamy).map((k) => k.id));
   const nipyHistorii = historia.flatMap((k) => k.nip ?? []);
-  const znaneNipy = nipyHistorii.length >= PROGI.minKosztowHistorii ? new Set(nipyHistorii) : null;
+  // Kosztów spółki program nie ocenia (Z-037): zostaje opis i odpowiedź „nie wiem”.
+  const zHistoria = dane.rodzaj !== 'spolka';
+  const znaneNipy = zHistoria && nipyHistorii.length >= PROGI.minKosztowHistorii ? new Set(nipyHistorii) : null;
   const kwotyHistorii = historia.flatMap((k) => (k.waluta === 'PLN' && k.bruttoGr !== null ? [k.bruttoGr] : []));
-  const mediana2 = kwotyHistorii.length >= PROGI.minKosztowHistorii ? podwojonaMediana(kwotyHistorii) : null;
+  const mediana2 = zHistoria && kwotyHistorii.length >= PROGI.minKosztowHistorii ? podwojonaMediana(kwotyHistorii) : null;
 
   const lista: Wyjatek[] = [];
   for (const k of koszty) {
     const powody: Powod[] = [];
-    if (k.srodekTrwaly === 'czeka') {
+    const czeka = k.srodekTrwaly?.stan === 'czeka';
+    if (czeka) {
       powody.push({
         etykieta: 'czeka na decyzję',
-        zdanie: korektaCeny(k.bruttoGr)
+        zdanie: k.srodekTrwaly?.korekta
           ? `Korekta ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} może dotyczyć zakupu powyżej 10 000 zł od tego sprzedawcy, który czeka na decyzję albo jest środkiem trwałym. Do decyzji nie ma jej w KPiR, a miesiąc nie ma kwot. Decyzję zapisuje się przy tej korekcie.`
           : `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} to zakup powyżej 10 000 zł. Do decyzji, czy to środek trwały, nie ma go w KPiR, a miesiąc nie ma kwot. Decyzję zapisuje się przy tym koszcie.`,
       });
@@ -90,7 +92,7 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
       powody.push({ etykieta: 'koszt do opisania', zdanie: `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} nie jest opisany.` });
     }
     // Z-106: kto zdecydował o środku trwałym, obejrzał ten dokument, więc dostawca ani kwota nie są już nowe.
-    const rozstrzygniety = k.srodekTrwaly !== undefined && k.srodekTrwaly !== 'czeka';
+    const rozstrzygniety = k.srodekTrwaly !== undefined && !czeka;
     if (!rozstrzygniety && znaneNipy !== null && k.nip !== null && !znaneNipy.has(k.nip)) {
       powody.push({ etykieta: 'nowy dostawca', zdanie: `W ${PROGI.miesiaceHistorii} poprzednich miesiącach nie było kosztu od tego dostawcy (NIP ${k.nip}).` });
     }
@@ -112,7 +114,7 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
       tytul: `${etykiety[0]!.toUpperCase()}${etykiety.slice(1)}: ${k.dostawca}`,
       powod: powody.map((p) => p.zdanie).join(' '),
       link: `/expenses/${k.id}`,
-      ...(k.srodekTrwaly === 'czeka' ? { czekaNaDecyzje: true as const } : {}),
+      ...(czeka ? { czekaNaDecyzje: true as const } : {}),
     });
   }
 
@@ -169,13 +171,20 @@ function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
   };
 }
 
-/** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF, ale też po powrocie do szkicu: szkiców tu nie ma. */
+const OPIS_BEZ_PRZYJECIA = {
+  wyslana: { tytul: 'Faktura bez przyjęcia w KSeF', stan: 'nie jest przyjęta w KSeF' },
+  cofniety: { tytul: 'Faktura cofnięta do szkicu', stan: 'wróciła do szkicu po nieudanej wysyłce do KSeF' },
+  dawny: { tytul: 'Stary szkic faktury', stan: 'jest starym szkicem i nie wiemy, czy była już wysyłana do KSeF' },
+} as const;
+
+/** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF i po usunięciu szkicu. */
 function wyjatekBezPrzyjecia(f: FakturaBezPrzyjecia): Wyjatek {
+  const opis = OPIS_BEZ_PRZYJECIA[f.szkic ?? 'wyslana'];
   return {
     klucz: `nieprzyjeta:${f.id}:${f.nettoGr ?? 'brak'}`,
-    tytul: `Faktura bez przyjęcia w KSeF: ${f.numer}`,
+    tytul: `${opis.tytul}: ${f.numer}`,
     powod:
-      `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} nie jest przyjęta w KSeF, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
+      `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} ${opis.stan}, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
       'Oznacz ją jako sprawdzoną tylko wtedy, gdy tej sprzedaży nie było albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay. W innym razie nie oznaczaj jej, a kwotę składki zdrowotnej weź ze swojego programu.',
     link: `/invoices/${f.id}`,
   };
@@ -198,7 +207,7 @@ function kluczKosztu(k: KosztKlienta, odpowiedzi: readonly NieWiem[]): string {
 
 /**
  * Zapisany klucz obejmuje wyjątek o tym samym koszcie i kwocie, gdy ma wszystkie jego odpowiedzi.
- * Może mieć ich więcej: dziennik z odpowiedziami kasuje się po 12 miesiącach, a sprawdzony koszt ma nie wracać.
+ * Może mieć ich więcej: klient mógł potem odpowiedzieć inaczej, a sprawdzony koszt ma nie wracać.
  */
 function obejmuje(zapisany: string, klucz: string): boolean {
   if (zapisany === klucz) return true;

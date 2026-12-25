@@ -4,7 +4,7 @@
  * PIT i składek ZUS,
  * 5 i 1 dzień przed terminem, jeśli rozliczenie nie ma oznaczonej zapłaty
  * albo (D32) najnowsza zapłacona wersja wyliczona ma brak w bieżących danych.
- * Push do członków firmy, mail do właściciela i wpis w dzwonku (00188).
+ * Push do właściciela i administratora (Z-129), mail do właściciela i wpis w dzwonku (00188).
  *
  * Idempotencja: `tax_notifications` (etap `termin-N:RRRR-MM-DD`), wpis przed
  * wysyłką; mail ma klucz idempotencji Resend z tym samym etapem. Ponowienie
@@ -19,7 +19,8 @@
  * płatnikowi VAT, gdy obszar `vat` jest puszczony w kodzie.
  *
  * W miesiącu, który prowadzi biuro, o składkach rozstrzygają kwoty wysłane
- * przez biuro i zapłata oznaczona w aplikacji (Z-112).
+ * przez biuro i zapłata oznaczona w aplikacji (Z-112), także wtedy, gdy biuro
+ * już odeszło (Z-132).
  *
  * Rejestracja pg-boss: lib/jobs/handlers/package-b.ts
  */
@@ -46,6 +47,7 @@ import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
 import { czytajWysylki, nadwyzkaPrzyjetej } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
+import { ODBIORCY_KSIEGOWOSCI, tagKsiegowosci, tytulZFirma } from '@/lib/push/odbiorcy';
 import { sendPushToTenant } from '@/lib/push/sender';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -80,23 +82,24 @@ async function kwotyOdBiura(
   grupy: readonly Grupa[],
   ostatniaProba: boolean,
 ): Promise<KwotyOdBiura | 'nieznane' | undefined> {
-  let prowadziBiuro = false;
+  let prowadziBiuro: Awaited<ReturnType<typeof miesiacProwadziBiuro>> = false;
+  const wynikKwot = (wyslane: KwotyOdBiura['wyslane']): KwotyOdBiura => (prowadziBiuro === 'dawne-biuro' ? { wyslane, dawne: true } : { wyslane });
   try {
     prowadziBiuro = await miesiacProwadziBiuro(tenantId, t.miesiac);
     if (!prowadziBiuro) return undefined;
     // Biuro wysyła same składki, więc w dniu samego VAT nie ma czego czytać. Klient serwisowy omija RLS, ale odczyt filtruje firmę,
     // miesiąc i `wyslano_o`, więc to ta sama ostatnia wysłana wersja, którą klient ma w aplikacji, także po zmianie biura (00245).
-    if (!grupy.includes('zus')) return { wyslane: [] };
+    if (!grupy.includes('zus')) return wynikKwot([]);
     const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
     if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);
-    return { wyslane: wynik.kwoty };
+    return wynikKwot(wynik.kwoty);
   } catch (e) {
     if (!ostatniaProba) throw e;
     Sentry.captureException(e, {
       tags: { area: 'ksiegowosc.terminy' },
       extra: { tenantId, miesiac: t.miesiac, etap: t.etap, krok: 'kwoty-biura-ostatnia-proba' },
     });
-    return prowadziBiuro ? { wyslane: [] } : 'nieznane';
+    return prowadziBiuro ? wynikKwot([]) : 'nieznane';
   }
 }
 
@@ -163,10 +166,7 @@ export async function przypomnijOTerminie(
     rozliczenia: dane.rozliczenia,
     pozycje: bezKwot ? null : dane.pozycje,
     profil,
-    bezSkladekSpolecznych: dane.ok && dane.bezSkladekSpolecznych === true,
-    // Z-071: firma bez VAT ma tu zawsze `ok: false` (każda sekcja bez podpisu albo zasłonięta przed klientem, a pozycji VAT nie ma).
-    // `dane.ok` z `bezKwot` to firma z VAT z brakiem albo błędem VAT: jej treść zostaje bez zmian (kryterium 3).
-    brakSkladekSpolecznych: !dane.ok && dane.brakSkladekSpolecznych === true,
+    brakSkladekSpolecznych: dane.brakSkladekSpolecznych === true,
     vatBiura: dane.ok ? dane.vatBiura : undefined,
     biuro,
   };
@@ -203,7 +203,7 @@ export async function przypomnijOTerminie(
     const mail = odbiorca
       ? await sendTerminRozliczeniaEmail(
           odbiorca.email,
-          { tytul: tresc.tytul, tresc: tresc.tresc, adres: tresc.adres, ...(biuro === undefined ? {} : { bezZdaniaOZaplacie: true as const }) },
+          { tytul: tytulZFirma(tresc.tytul, odbiorca.firma), tresc: tresc.tresc, adres: tresc.adres, ...(biuro === undefined ? {} : { bezZdaniaOZaplacie: true as const }) },
           { userId: odbiorca.userId, idempotencyKey: `ksiegowosc/${tenantId}/${t.miesiac}/${t.etap}` },
         )
       : null;
@@ -211,8 +211,8 @@ export async function przypomnijOTerminie(
       title: tresc.tytul,
       body: tresc.tresc,
       url: tresc.adres,
-      tag: `ksiegowosc-${t.miesiac}-${t.etap}`,
-    });
+      tag: tagKsiegowosci(tenantId, t.miesiac, t.etap),
+    }, ODBIORCY_KSIEGOWOSCI);
     await zamknij(admin, tenantId, t.miesiac, t.etap, {
       status: 'sent',
       wynik: { push: push.sent, mail: mail?.sent ?? false, ...(mail && !mail.sent ? { mailPowod: mail.reason ?? null } : {}) },

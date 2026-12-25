@@ -6,13 +6,15 @@
 --
 -- Decyzja stoi w tabeli spraw z 00258, obok stanu samochodu z innego kraju UE. Który koszt
 -- na nią czeka, liczy program (lib/expenses/srodek-trwaly-dane.ts), bo zależy to od formy
--- opodatkowania, VAT, kwoty i kategorii. Baza pilnuje, kto decyduje:
+-- opodatkowania, VAT, kwoty i kategorii. Decyzja przy koszcie, którego próg nie dotyczy, niczego
+-- w KPiR nie zmienia (tam też to liczy program). Baza pilnuje, kto decyduje:
 --   * w firmie z biurem tylko pracownik tego biura (rola owner, admin albo accountant);
 --   * w firmie bez biura właściciel albo administrator.
 --
 -- Wiersz założony tu ze stanem „zwykly” nie blokuje sprawy samochodu z innego kraju UE:
 -- wyzwalacz z 00258 działa przy INSERT kosztu, czyli przed decyzją, a pojazd_z_ue_zapisz (00261)
 -- robi ON CONFLICT DO UPDATE samego stanu. Obie kolejności: tests/rls-srodek-trwaly.test.ts.
+-- Brak wiersza i „zwykly” to dla ekranów ten sam stan (pojazd_z_ue_stan robi COALESCE), a listy biorą „czeka” i „zalatwione”.
 -- ═══════════════════════════════════════════════════════════════
 
 ALTER TABLE public.pojazdy_z_ue
@@ -47,7 +49,7 @@ AS $$
      AND e.tenant_id = public.get_current_tenant_id();
 $$;
 
--- p_brutto: kwota, którą widać było przy decyzji. Oddaje: zapisano, bez_zmian (ponowienie)
+-- p_brutto: kwota, którą widać było przy decyzji. Oddaje: zapisano, bez_zmian (ponowienie, bez zapisu)
 -- albo zmienione (koszt ma już inną kwotę). Brak prawa i cudzy koszt: 42501.
 CREATE OR REPLACE FUNCTION public.srodek_trwaly_zapisz(p_expense_id UUID, p_decyzja TEXT, p_brutto NUMERIC)
 RETURNS TEXT
@@ -73,13 +75,15 @@ BEGIN
 
   IF v_brutto IS DISTINCT FROM p_brutto THEN RETURN 'zmienione'; END IF;
 
-  SELECT s.srodek_trwaly AS decyzja, s.srodek_trwaly_brutto AS brutto INTO v_jest
+  SELECT s.srodek_trwaly AS decyzja, s.srodek_trwaly_brutto AS brutto, s.srodek_trwaly_o AS o INTO v_jest
     FROM public.pojazdy_z_ue AS s WHERE s.expense_id = p_expense_id;
-  IF v_jest.decyzja = p_decyzja AND v_jest.brutto IS NOT DISTINCT FROM v_brutto THEN
-    -- Sam czas: decyzja przy korekcie starsza niż inna decyzja przy zakupie nie obowiązuje, więc potwierdzenie ją odnawia.
-    UPDATE public.pojazdy_z_ue AS s SET srodek_trwaly_o = now() WHERE s.expense_id = p_expense_id;
-    RETURN 'bez_zmian';
-  END IF;
+  -- Ta sama decyzja jeszcze raz nic nie zapisuje, chyba że po niej zapadła inna przy innym koszcie firmy: decyzja przy
+  -- korekcie starsza niż inna decyzja przy zakupie nie obowiązuje, więc potwierdzenie to nowa decyzja, z osobą i dziennikiem.
+  -- Warunek jest celowo szerszy niż w programie (każdy koszt firmy, nie ten sam sprzedawca): najwyżej jeden wpis więcej.
+  IF v_jest.decyzja = p_decyzja AND v_jest.brutto IS NOT DISTINCT FROM v_brutto AND NOT EXISTS (
+    SELECT 1 FROM public.pojazdy_z_ue AS i
+     WHERE i.tenant_id = v_tenant AND i.expense_id <> p_expense_id AND i.srodek_trwaly <> p_decyzja AND i.srodek_trwaly_o > v_jest.o
+  ) THEN RETURN 'bez_zmian'; END IF;
 
   -- Nowy wiersz ma stan „zwykly”: to nie jest sprawa samochodu z innego kraju UE. Istniejącego stanu decyzja nie rusza.
   INSERT INTO public.pojazdy_z_ue AS s (expense_id, tenant_id, stan, srodek_trwaly, srodek_trwaly_brutto, srodek_trwaly_zmienil, srodek_trwaly_o)
@@ -94,6 +98,8 @@ BEGIN
   RETURN 'zapisano';
 END;
 $$;
+
+-- Prawa do tabeli zostają z 00258: role mają samo SELECT, więc kolumny zmienia tylko funkcja wyżej (test: UPDATE wprost to 42501).
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.srodek_trwaly_prawo(UUID) FROM PUBLIC, anon, authenticated, service_role;

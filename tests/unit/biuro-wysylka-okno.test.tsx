@@ -7,6 +7,9 @@ import type { WynikAkcjiWysylki, WynikPodsumowania } from '@/app/actions/biuro-w
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import type { Podsumowanie, WynikWyslania } from '@/lib/biuro/wysylka';
 
+import { memoryClient, type Row } from './helpers/baza-w-pamieci';
+import { daneZWiersza } from './helpers/stan-klientow';
+
 /**
  * Z-054: okno „Wyślij klientom” na prawdziwej stronie „Klienci”. Atrapą jest baza, nawigacja i obie akcje;
  * same akcje, od wierszy bazy do wyniku, sprawdzają `biuro-wysylka.test.ts` i `tests/rls-biuro-wysylka.test.ts`.
@@ -18,7 +21,7 @@ window.matchMedia ??= ((query: string) => ({
   addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false,
 })) as typeof window.matchMedia;
 
-const m = vi.hoisted(() => ({ wiersze: [] as unknown[], podsumuj: vi.fn(), wyslij: vi.fn() }));
+const m = vi.hoisted(() => ({ wiersze: [] as unknown[], kwoty: [] as Record<string, unknown>[], podsumuj: vi.fn(), wyslij: vi.fn() }));
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -32,7 +35,13 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     rpc: async (nazwa: string) => ({ data: nazwa === 'biuro_stan_miesiaca' ? m.wiersze : nazwa === 'moje_biura' ? ['biuro-1'] : 0, error: null }),
+    from: (tabela: string) => memoryClient({ biuro_kwoty: m.kwoty }).from(tabela),
   }),
+}));
+vi.mock('@/lib/biuro/miesiac-klienta-dane', async (orig) => ({
+  ...(await orig<object>()),
+  // Dane firmy z liczb jej wiersza; od wierszy bazy idzie `biuro-stan-z-jednego-miejsca.test.tsx`.
+  czytajDaneKlientow: async (_klient: unknown, wiersze: BiuroStanMiesiacaRow[], miesiac: string) => wiersze.map((w) => daneZWiersza(w, miesiac)),
 }));
 vi.mock('@/app/actions/biuro-wysylka', () => ({ podsumujWysylkeAction: m.podsumuj, wyslijKwotyAction: m.wyslij }));
 
@@ -59,7 +68,7 @@ let root: Root;
 async function otworz(miesiac = MIESIAC) {
   window.history.replaceState(null, '', `/biuro/klienci?miesiac=${miesiac}`);
   const strona = await KlienciPage({ searchParams: Promise.resolve({ miesiac }) });
-  act(() => root.render(strona));
+  await act(async () => root.render(strona));
 }
 const przycisk = (nazwa: string) => [...document.body.querySelectorAll('button')].find((b) => b.textContent === nazwa) ?? null;
 const kliknij = (nazwa: string) => act(async () => przycisk(nazwa)!.click());
@@ -71,6 +80,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-10T12:00:00Z'), toFake: ['Date'] });
   vi.stubEnv('KSEF_ENV', 'test');
   m.wiersze = [wiersz(1), wiersz(2), wiersz(3, { zatwierdzono_o: null })];
+  m.kwoty = [];
   m.podsumuj.mockReset().mockResolvedValue(plan({ doWyslania: ['Firma 1', 'Firma 2'] }));
   m.wyslij.mockReset().mockResolvedValue(wyslano({ wyslane: [firma(1), firma(2)] }));
   host = document.createElement('div');
@@ -121,6 +131,27 @@ describe('okno „Wyślij klientom”', () => {
     await kliknij('Wyślij powiadomienia');
     expect(okno()).toContain('Zaległe powiadomienia wysłane: 1.');
     expect(host.querySelector('[data-bez-powiadomienia]')).toBeNull();
+  });
+
+  it('po wysłaniu nowej wersji zdanie o poprzednich kwotach znika, a po nowym odczycie mówi o nowych (Z-126)', async () => {
+    const wersja = (nr: number, o: Row): Row => ({
+      id: uuid(10 + nr), tenant_id: uuid(1), miesiac: `${MIESIAC}-01`, wersja: nr, rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21', zaplacono_o: null, ...o,
+    });
+    const pierwsza = wersja(1, { wyslano_o: '2026-12-05T10:00:00+00:00', zaplacono_o: '2026-12-07T10:00:00+00:00' });
+    const zdanie = () => wierszeTabeli()[0]!.querySelector('[data-u-klienta]')?.textContent;
+    m.kwoty = [pierwsza, wersja(2, { wyslano_o: null })];
+    await otworz();
+    expect(zdanie()).toBe('Klient ma poprzednie kwoty, wysłane 5 grudnia 2026, zapłacone.');
+    await kliknij('Wyślij klientom');
+    await kliknij('Wyślij kwoty');
+    expect(kropkiKwot()[0]).toBe('Kwoty: zrobione');
+    expect(zdanie()).toBeUndefined();
+
+    const TERAZ = '2026-12-10T12:00:00+00:00';
+    m.wiersze = [wiersz(1, { kwoty_wyslano_o: TERAZ })];
+    m.kwoty = [pierwsza, wersja(2, { wyslano_o: TERAZ })];
+    await otworz();
+    expect(zdanie()).toBe('Kwoty wysłane 10 grudnia 2026, bez oznaczonej zapłaty.');
   });
 
   it('w trakcie wysyłania nie da się kliknąć drugi raz ani zamknąć okna', async () => {

@@ -4,7 +4,7 @@ exports[`migawka > VAT brak w danych, biuro 1`] = `"ślad bc59425d33df18f6, odpo
 
 exports[`migawka > VAT brak w danych, biuro bez dostępu 1`] = `"ślad 081b4c6afcecfef3, odpowiedź 345c7f522e0886c0: brak, brak, brak, brak"`;
 
-exports[`migawka > VAT brak w danych, klient bez biura 1`] = `"ślad 1785d44b0fba135b, odpowiedź 1ca1adb72e5a31be: braki: 4"`;
+exports[`migawka > VAT brak w danych, klient bez biura 1`] = `"ślad 58900e9bfde9cfbc, odpowiedź 1ca1adb72e5a31be: braki: 4"`;
 
 exports[`migawka > VAT brak w danych, klient z biurem 1`] = `"ślad e08dbf45e61a939f, odpowiedź e2b094044fa5b9e0: brak, brak, brak, brak"`;
 
@@ -24,7 +24,7 @@ exports[`migawka > VAT nieznana nadwyżka, biuro 1`] = `"ślad bc59425d33df18f6,
 
 exports[`migawka > VAT nieznana nadwyżka, biuro bez dostępu 1`] = `"ślad 081b4c6afcecfef3, odpowiedź 345c7f522e0886c0: brak, brak, brak, brak"`;
 
-exports[`migawka > VAT nieznana nadwyżka, klient bez biura 1`] = `"ślad e08dbf45e61a939f, odpowiedź d14eb48a6b4ede5e: brak, brak, brak, brak"`;
+exports[`migawka > VAT nieznana nadwyżka, klient bez biura 1`] = `"ślad cfafaaaaca31a893, odpowiedź d14eb48a6b4ede5e: brak, brak, brak, brak"`;
 
 exports[`migawka > VAT nieznana nadwyżka, klient z biurem 1`] = `"ślad e08dbf45e61a939f, odpowiedź e2b094044fa5b9e0: brak, brak, brak, brak"`;
 
@@ -34,7 +34,7 @@ exports[`migawka > VAT odmowa z danych, biuro 1`] = `"ślad bc59425d33df18f6, od
 
 exports[`migawka > VAT odmowa z danych, biuro bez dostępu 1`] = `"ślad 081b4c6afcecfef3, odpowiedź 345c7f522e0886c0: brak, brak, brak, brak"`;
 
-exports[`migawka > VAT odmowa z danych, klient bez biura 1`] = `"ślad 1785d44b0fba135b, odpowiedź 1bf86dcc7d7ec8fe: braki: 4"`;
+exports[`migawka > VAT odmowa z danych, klient bez biura 1`] = `"ślad 58900e9bfde9cfbc, odpowiedź 1bf86dcc7d7ec8fe: braki: 4"`;
 
 exports[`migawka > VAT odmowa z danych, klient z biurem 1`] = `"ślad e08dbf45e61a939f, odpowiedź e2b094044fa5b9e0: brak, brak, brak, brak"`;
 
@@ -54,7 +54,7 @@ exports[`migawka > VAT z groszami (alarm strażnika), biuro 1`] = `"ślad b907c6
 
 exports[`migawka > VAT z groszami (alarm strażnika), biuro bez dostępu 1`] = `"ślad 081b4c6afcecfef3, odpowiedź 345c7f522e0886c0: brak, brak, brak, brak"`;
 
-exports[`migawka > VAT z groszami (alarm strażnika), klient bez biura 1`] = `"ślad 7134eceb5f8b044e, odpowiedź 77316d42a4177626: brak, brak, brak, brak"`;
+exports[`migawka > VAT z groszami (alarm strażnika), klient bez biura 1`] = `"ślad 989794c250528d73, odpowiedź 77316d42a4177626: brak, brak, brak, brak"`;
 
 exports[`migawka > VAT z groszami (alarm strażnika), klient z biurem 1`] = `"ślad e08dbf45e61a939f, odpowiedź e2b094044fa5b9e0: brak, brak, brak, brak"`;
 
@@ -64,7 +64,7 @@ exports[`migawka > VAT z kwotą, biuro 1`] = `"ślad bc59425d33df18f6, odpowied�
 
 exports[`migawka > VAT z kwotą, biuro bez dostępu 1`] = `"ślad 081b4c6afcecfef3, odpowiedź 345c7f522e0886c0: brak, brak, brak, brak"`;
 
-exports[`migawka > VAT z kwotą, klient bez biura 1`] = `"ślad e08dbf45e61a939f, odpowiedź dbfb6aa82f0189ab: brak, brak, brak, 494500"`;
+exports[`migawka > VAT z kwotą, klient bez biura 1`] = `"ślad cfafaaaaca31a893, odpowiedź dbfb6aa82f0189ab: brak, brak, brak, 494500"`;
 
 exports[`migawka > VAT z kwotą, klient z biurem 1`] = `"ślad e08dbf45e61a939f, odpowiedź e2b094044fa5b9e0: brak, brak, brak, brak"`;
 
@@ -112,9 +112,9 @@ exports[`migawka > forma liniowy > biuro, 2026-10 1`] = `"ślad c8bd1d140ec36d21
 
 exports[`migawka > forma liniowy > biuro, 2027-01 1`] = `"ślad ef9b5bc1468aca61, odpowiedź d6fc3d008e349e96: 234600, 45618, 60491, 494500"`;
 
-exports[`migawka > forma liniowy > klient bez biura, 2026-10 1`] = `"ślad 9c986b74bc240c0f, odpowiedź 3083209204c395ed: brak, brak, brak, 494500"`;
+exports[`migawka > forma liniowy > klient bez biura, 2026-10 1`] = `"ślad f65e8a1d229b7ae5, odpowiedź 3083209204c395ed: brak, brak, brak, 494500"`;
 
-exports[`migawka > forma liniowy > klient bez biura, 2027-01 1`] = `"ślad 4ca906375c59c382, odpowiedź ad537730d1ad39b9: brak, brak, brak, 494500"`;
+exports[`migawka > forma liniowy > klient bez biura, 2027-01 1`] = `"ślad 562777b341ecf3e2, odpowiedź ad537730d1ad39b9: brak, brak, brak, 494500"`;
 
 exports[`migawka > forma liniowy > klient z biurem, 2026-10 1`] = `"ślad 9c986b74bc240c0f, odpowiedź 41bb69d11f22f086: brak, brak, brak, brak"`;
 
@@ -132,9 +132,9 @@ exports[`migawka > forma ryczalt > biuro, 2026-10 1`] = `"ślad 4e6dce30790f398f
 
 exports[`migawka > forma ryczalt > biuro, 2027-01 1`] = `"ślad 587963bfacbaaa2e, odpowiedź 55e529d2414c3c50: 0, 45618, 51111, 494500"`;
 
-exports[`migawka > forma ryczalt > klient bez biura, 2026-10 1`] = `"ślad 627d69468c0b52ad, odpowiedź dbfb6aa82f0189ab: brak, brak, brak, 494500"`;
+exports[`migawka > forma ryczalt > klient bez biura, 2026-10 1`] = `"ślad 3bb12bd2ad495d43, odpowiedź dbfb6aa82f0189ab: brak, brak, brak, 494500"`;
 
-exports[`migawka > forma ryczalt > klient bez biura, 2027-01 1`] = `"ślad a3f86f19fdd0ebea, odpowiedź 5bec441e1fed787e: brak, brak, brak, 494500"`;
+exports[`migawka > forma ryczalt > klient bez biura, 2027-01 1`] = `"ślad 4ca1fb5678d5c8ef, odpowiedź 5bec441e1fed787e: brak, brak, brak, 494500"`;
 
 exports[`migawka > forma ryczalt > klient z biurem, 2026-10 1`] = `"ślad 627d69468c0b52ad, odpowiedź e2b094044fa5b9e0: brak, brak, brak, brak"`;
 
@@ -152,9 +152,9 @@ exports[`migawka > forma skala > biuro, 2026-10 1`] = `"ślad c8bd1d140ec36d21, 
 
 exports[`migawka > forma skala > biuro, 2027-01 1`] = `"ślad ef9b5bc1468aca61, odpowiedź 4ec985296ffc9287: 0, 45618, 111105, 494500"`;
 
-exports[`migawka > forma skala > klient bez biura, 2026-10 1`] = `"ślad 9c986b74bc240c0f, odpowiedź 35fcaa0757e64bf0: brak, brak, brak, 494500"`;
+exports[`migawka > forma skala > klient bez biura, 2026-10 1`] = `"ślad f65e8a1d229b7ae5, odpowiedź 35fcaa0757e64bf0: brak, brak, brak, 494500"`;
 
-exports[`migawka > forma skala > klient bez biura, 2027-01 1`] = `"ślad 4ca906375c59c382, odpowiedź 69da3406c74e26f5: brak, brak, brak, 494500"`;
+exports[`migawka > forma skala > klient bez biura, 2027-01 1`] = `"ślad 562777b341ecf3e2, odpowiedź 69da3406c74e26f5: brak, brak, brak, 494500"`;
 
 exports[`migawka > forma skala > klient z biurem, 2026-10 1`] = `"ślad 9c986b74bc240c0f, odpowiedź de6968b090658e24: brak, brak, brak, brak"`;
 
@@ -172,9 +172,9 @@ exports[`migawka > podpisy: bez ZUS i zdrowotnej, biuro, VAT z kwotą 1`] = `"ś
 
 exports[`migawka > podpisy: bez ZUS i zdrowotnej, biuro, VAT zwolniona 1`] = `"ślad 4e6dce30790f398f, odpowiedź 1cb6f6be680cc319: 180000, brak, brak"`;
 
-exports[`migawka > podpisy: bez ZUS i zdrowotnej, klient bez biura, VAT brak w danych 1`] = `"ślad eccdbe46a333db82, odpowiedź ee6a4a9df4828939: braki: 4"`;
+exports[`migawka > podpisy: bez ZUS i zdrowotnej, klient bez biura, VAT brak w danych 1`] = `"ślad 0a318ceeca7c3ee2, odpowiedź ee6a4a9df4828939: braki: 4"`;
 
-exports[`migawka > podpisy: bez ZUS i zdrowotnej, klient bez biura, VAT z kwotą 1`] = `"ślad 627d69468c0b52ad, odpowiedź 4654aa3afe47fa7b: brak, brak, brak, 494500"`;
+exports[`migawka > podpisy: bez ZUS i zdrowotnej, klient bez biura, VAT z kwotą 1`] = `"ślad 3bb12bd2ad495d43, odpowiedź 4654aa3afe47fa7b: brak, brak, brak, 494500"`;
 
 exports[`migawka > podpisy: bez ZUS i zdrowotnej, klient bez biura, VAT zwolniona 1`] = `"ślad 2e7ccb9398c2bbd3, odpowiedź 631f8b6ef993ce38: braki: 3"`;
 
@@ -190,9 +190,9 @@ exports[`migawka > podpisy: bez podatku, biuro, VAT z kwotą 1`] = `"ślad 4e6dc
 
 exports[`migawka > podpisy: bez podatku, biuro, VAT zwolniona 1`] = `"ślad 4e6dce30790f398f, odpowiedź 45bce8d503091ab1: brak, 45618, 49835"`;
 
-exports[`migawka > podpisy: bez podatku, klient bez biura, VAT brak w danych 1`] = `"ślad eccdbe46a333db82, odpowiedź d0283201d8b6c97f: braki: 4"`;
+exports[`migawka > podpisy: bez podatku, klient bez biura, VAT brak w danych 1`] = `"ślad 0a318ceeca7c3ee2, odpowiedź d0283201d8b6c97f: braki: 4"`;
 
-exports[`migawka > podpisy: bez podatku, klient bez biura, VAT z kwotą 1`] = `"ślad 627d69468c0b52ad, odpowiedź 3f66e0ee36770ecf: brak, brak, brak, 494500"`;
+exports[`migawka > podpisy: bez podatku, klient bez biura, VAT z kwotą 1`] = `"ślad 3bb12bd2ad495d43, odpowiedź 3f66e0ee36770ecf: brak, brak, brak, 494500"`;
 
 exports[`migawka > podpisy: bez podatku, klient bez biura, VAT zwolniona 1`] = `"ślad 2e7ccb9398c2bbd3, odpowiedź cd8325a4c40644f7: braki: 3"`;
 
@@ -208,9 +208,9 @@ exports[`migawka > podpisy: żadna sekcja, biuro, VAT z kwotą 1`] = `"ślad 4e6
 
 exports[`migawka > podpisy: żadna sekcja, biuro, VAT zwolniona 1`] = `"ślad 2e7ccb9398c2bbd3, odpowiedź bebbe8062e146c1c: braki: 3"`;
 
-exports[`migawka > podpisy: żadna sekcja, klient bez biura, VAT brak w danych 1`] = `"ślad eccdbe46a333db82, odpowiedź bebbe8062e146c1c: braki: 3"`;
+exports[`migawka > podpisy: żadna sekcja, klient bez biura, VAT brak w danych 1`] = `"ślad 0a318ceeca7c3ee2, odpowiedź bebbe8062e146c1c: braki: 3"`;
 
-exports[`migawka > podpisy: żadna sekcja, klient bez biura, VAT z kwotą 1`] = `"ślad 627d69468c0b52ad, odpowiedź 19090faed1e71cfa: brak, brak, brak, 494500"`;
+exports[`migawka > podpisy: żadna sekcja, klient bez biura, VAT z kwotą 1`] = `"ślad 3bb12bd2ad495d43, odpowiedź 19090faed1e71cfa: brak, brak, brak, 494500"`;
 
 exports[`migawka > podpisy: żadna sekcja, klient bez biura, VAT zwolniona 1`] = `"ślad 2e7ccb9398c2bbd3, odpowiedź bebbe8062e146c1c: braki: 3"`;
 
@@ -220,11 +220,11 @@ exports[`migawka > podpisy: żadna sekcja, klient z biurem, przypomnienie, VAT z
 
 exports[`migawka > podpisy: żadna sekcja, klient z biurem, przypomnienie, VAT zwolniona 1`] = `"ślad 2e7ccb9398c2bbd3, odpowiedź bebbe8062e146c1c: braki: 3"`;
 
-exports[`migawka > przypomnienie, składki 0 zł: etat_obok, bez podpisu: [] 1`] = `"ślad 627d69468c0b52ad, odpowiedź fce23cc984d51b80: brak, brak, brak, brak"`;
+exports[`migawka > przypomnienie, składki 0 zł: etat_obok, bez podpisu: [] 1`] = `"ślad 627d69468c0b52ad, odpowiedź a4c58ea0842ccb91: brak, brak, brak, brak"`;
 
 exports[`migawka > przypomnienie, składki 0 zł: ulga_na_start, bez podpisu: ["zus"] 1`] = `"ślad 627d69468c0b52ad, odpowiedź 2289c5496c17dfd5: brak, brak, brak, brak"`;
 
-exports[`migawka > przypomnienie, składki 0 zł: ulga_na_start, bez podpisu: [] 1`] = `"ślad 627d69468c0b52ad, odpowiedź 9574eda29dc56616: brak, brak, brak, brak"`;
+exports[`migawka > przypomnienie, składki 0 zł: ulga_na_start, bez podpisu: [] 1`] = `"ślad 627d69468c0b52ad, odpowiedź 84d1c8d92c29715f: brak, brak, brak, brak"`;
 
 exports[`migawka > w całości: ryczałt, biuro 1`] = `
 "> vat ["firma-1","2026-10",null]

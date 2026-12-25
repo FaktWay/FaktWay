@@ -265,9 +265,11 @@ describe('menu profilu', () => {
     return wynik;
   }
 
-  it('„Panel biura” stoi zaraz po „Moi klienci”', () => {
+  // Z-114: przedtem były obie pozycje, a „Moi klienci” prowadziły pracownika biura do panelu.
+  it('„Panel biura” stoi w miejscu „Moich klientów”', () => {
     const lista = adresy(true);
-    expect(lista[lista.indexOf('/moi-klienci') + 1]).toBe('/biuro');
+    expect(lista).not.toContain('/moi-klienci');
+    expect(lista).toEqual(adresy().map((href) => (href === '/moi-klienci' ? '/biuro' : href)));
   });
 
   it('bez dostępu nie ma pozycji', () => {

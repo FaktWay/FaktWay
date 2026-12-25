@@ -115,6 +115,7 @@ async function koszty(client: SupabaseClient, tenantId: string, rok: number, wer
   const doKsiegi = (await filterExpensesForKsefEnvironment(client, tenantId, srodowisko, wiersze)).filter(
     (w) => !czyReprezentacja(w.category_label) && !zUe.has(w.id),
   );
+  // Brak zatrzymuje sumy okresu tak jak samochód z UE. Koszt po decyzji przechodzi dalej kontrolę waluty niżej.
   const { koszty: widoczne, braki: drogie } = await kosztyBezSrodkow(client, tenantId, doKsiegi, await wersje);
   try {
     await assertKsefExpensesReadyForPln(widoczne, async (ids) => {
@@ -240,7 +241,10 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
   const zaplatyFp = zaplatyFunduszuPracy(skladki);
   return {
     ok: true,
-    kpir: zbudujKpir({ rok, faktury: faktury.faktury, koszty: k.koszty, wpisy, zaplatyFp, zmianyPodzialu: zmianyPodzialu(skladki), czekajace: k.braki, wersje, kursy: faktury.kursy }),
+    kpir: {
+      ...zbudujKpir({ rok, faktury: faktury.faktury, koszty: k.koszty, wpisy, zaplatyFp, zmianyPodzialu: zmianyPodzialu(skladki), czekajace: k.braki, wersje, kursy: faktury.kursy }),
+      ...(faktury.czekajaceZPoprzednichLat ? { czekajaceZPoprzednichLat: faktury.czekajaceZPoprzednichLat } : {}),
+    },
     wpisy,
     wersje,
     spisy,

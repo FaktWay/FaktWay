@@ -32,7 +32,7 @@ import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { formatPlInt } from '@/lib/format/pl';
 import { NAZWY_FORM, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { brakiOkresuFaktury, uwagaOkresu, type OkresFaktury } from '@/lib/ksiegowosc/pytania';
-import { brakPowiazaniaZaliczki, uwagiRozliczenia, zaliczkaNieJestPrzychodem, type BezPowiazaniaZaliczki, type GrupaZaliczek } from '@/lib/ksiegowosc/zaliczki';
+import { brakPowiazaniaZaliczki, pominietaPrzedWykonaniem, uwagaZaliczki, uwagiRozliczenia, zaliczkaNieJestPrzychodem, type BezPowiazaniaZaliczki, type GrupaZaliczek } from '@/lib/ksiegowosc/zaliczki';
 
 /** Słownik K_9 JPK_EWP(4) w punktach bazowych: 17, 15, 14, 12,5, 12, 10, 8,5, 5,5 i 3 %. */
 export const STAWKI_JPK_EWP_PB = [1700, 1500, 1400, 1250, 1200, 1000, 850, 550, 300] as const;
@@ -79,6 +79,8 @@ export interface FakturaEwidencji {
   zaliczkiPozaPrzychodem?: GrupaZaliczek | null;
   /** Zaliczka: dzień wykonania (dzień przychodu faktury rozliczającej); bez niego zaliczka czeka i nie jest przychodem (D36). */
   zaliczkaRozliczonaDnia?: string | null;
+  /** Zaliczki na całą cenę: dzień wykonania wpisany przez firmę (Z-107); zaliczka jest wtedy przychodem w tym dniu. */
+  zaliczkaWykonanaDnia?: string | null;
   /** Korekta faktury zaliczkowej: nie zmienia przychodu (D36). */
   korektaZaliczki?: boolean;
   /** Dokument zaliczki, którego FaktWay nie rozliczy (import bez powiązań, różne waluty): zawsze brak. */
@@ -167,6 +169,8 @@ export interface Ewidencja {
   wiersze: WierszEwidencji[];
   braki: BrakEwidencji[];
   pominiete: PominietaFaktura[];
+  /** Zaliczki z poprzednich lat, które dalej czekają na wykonanie (Z-107): do zdania, w tym roku nie mają wiersza. */
+  czekajaceZPoprzednichLat?: PominietaFaktura[];
   /** Czy w roku jest choć jeden dzień z profilem ryczałtowym. */
   ryczaltWRoku: boolean;
 }
@@ -185,11 +189,13 @@ export const kluczKursu = (waluta: string, dzien: string) => `${waluta.toUpperCa
  * Wyjątek (RP-KOR-01, D35): korekta z błędu rachunkowego albo oczywistej
  * omyłki wchodzi w dniu przychodu faktury pierwotnej. Inne przyczyny i brak
  * przyczyny (korekty sprzed 00222): dzień wystawienia korekty.
+ * Zaliczka z wpisanym dniem wykonania zamówienia: ten dzień (R-0032-v4, R-0076-v4).
  * Usługa za okres i jej korekta sprzed końca okresu: ostatni dzień okresu (R-0039-v4).
  */
 export function dzienPrzychodu(
-  f: Pick<FakturaEwidencji, 'rodzaj' | 'dataWystawienia' | 'dataSprzedazy'> & Partial<Pick<FakturaEwidencji, 'przyczynaKorekty' | 'dzienPierwotny' | 'okres'>>,
+  f: Pick<FakturaEwidencji, 'rodzaj' | 'dataWystawienia' | 'dataSprzedazy'> & Partial<Pick<FakturaEwidencji, 'przyczynaKorekty' | 'dzienPierwotny' | 'okres' | 'zaliczkaWykonanaDnia'>>,
 ): string {
+  if (f.rodzaj === 'zaliczka' && f.zaliczkaWykonanaDnia) return f.zaliczkaWykonanaDnia;
   if (f.okres?.stan === 'dzien') return f.okres.dzien;
   if (f.rodzaj === 'korekta') {
     return f.przyczynaKorekty === 'blad_rachunkowy' && f.dzienPierwotny ? f.dzienPierwotny : f.dataWystawienia;
@@ -418,7 +424,7 @@ function uwagiFaktury(f: FakturaEwidencji): string[] {
       ? [UWAGA_KOREKTA_BLAD_RACHUNKOWY]
       : ['Korekta (różnica)'];
   }
-  if (f.rodzaj === 'zaliczka') return ['Zaliczka'];
+  if (f.rodzaj === 'zaliczka') return [uwagaZaliczki(f)];
   return uwagiRozliczenia(f, kwotaTekst);
 }
 
@@ -517,6 +523,8 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
       braki.push(...doEwidencji.map((b) => ({ ...b, dokument: f.numer })));
       continue;
     }
+    const przedWykonaniem = pominietaPrzedWykonaniem(f, rok);
+    if (przedWykonaniem) pominiete.push(przedWykonaniem);
     const dzien = dzienPrzychodu(f);
     if (!wRoku(dzien, rok)) continue;
 
@@ -597,8 +605,8 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
 
     for (const c of czesci) {
       wiersze.push({
-        // Faktura z grudnia za styczeń należy do ewidencji stycznia, więc wpis nie może być z poprzedniego roku.
-        dataWpisu: f.okres?.stan === 'dzien' && dzien > f.dataWystawienia ? dzien : f.dataWystawienia,
+        // Faktura z grudnia za styczeń (albo zaliczka na zamówienie wykonane w styczniu) należy do ewidencji stycznia, więc wpis nie może być z poprzedniego roku.
+        dataWpisu: (f.okres?.stan === 'dzien' || f.zaliczkaWykonanaDnia) && dzien > f.dataWystawienia ? dzien : f.dataWystawienia,
         dataPrzychodu: dzien,
         dowod: f.numer,
         numerKsef: f.numerKsef,

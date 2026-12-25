@@ -22,7 +22,7 @@ const BLAD_ZAPISU = 'Nie udało się zapisać. Spróbuj ponownie za chwilę.';
 
 /**
  * „Zwykły koszt” albo „Środek trwały” przy zakupie powyżej 10 000 zł (Z-106). Kto decyduje, sprawdza baza
- * (`srodek_trwaly_zapisz`, 00268), która w tej samej transakcji pisze dziennik. Ponowienie nic nie zmienia.
+ * (`srodek_trwaly_zapisz`, 00268), która w tej samej transakcji pisze dziennik. Ponowienie nic nie zapisuje.
  */
 export async function zapiszSrodekTrwalyAction(wejscie: z.input<typeof wejscieSchema>): Promise<WynikDecyzji> {
   const dane = wejscieSchema.safeParse(wejscie);

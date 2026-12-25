@@ -3,17 +3,17 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
-import { etapy } from '@/lib/biuro/stan-miesiaca';
-import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
+import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { czytajStanyKlientow } from '@/lib/biuro/stany-klientow';
 import { wyjatki } from '@/lib/biuro/wyjatki';
-import { powodPonowienia, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
-import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
+import { powodPonowienia, przeszkody, skladkiZBiurem, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
-import { wyliczenie } from './unit/helpers/miesiac-klienta';
+import { stanyBiura } from './helpers/stany-biura';
+import { SKLADKI, wyliczenie } from './unit/helpers/miesiac-klienta';
 
 /**
  * Z-029 na prawdziwej bazie: miesiąc jednego klienta czytany sesją pracownika
@@ -87,7 +87,7 @@ async function zapisz(tabela: string, wiersz: Record<string, unknown>): Promise<
 /** Jak na produkcji: sesja akcji ma w nagłówku aktywną firmę z ciasteczka, zwykle inną (B1) niż zatwierdzana (A1). */
 m.sesja = async () => ({ supabase: await m.klient(B1), user: { id: id[m.osoba as (typeof OSOBY)[number]], email: null } });
 
-const TABELE = ['biuro_kwoty', 'biuro_miesiace', 'expense_ksef_copies', 'flo_proposals', 'payment_imports', 'expenses', 'invoices'];
+const TABELE = ['biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_miesiace', 'expense_ksef_copies', 'flo_proposals', 'payment_imports', 'expenses', 'invoices'];
 async function wyczysc() {
   for (const tabela of TABELE) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
@@ -117,6 +117,13 @@ const karta = (kind: string, payload: Record<string, unknown>, pola: Record<stri
   zapisz('flo_proposals', {
     tenant_id: A1, kind, topic_key: `test:${randomUUID()}`, title: 'Co to było?', body: 'Treść', fingerprint: 'x', payload, expires_at: '2099-01-01T00:00:00Z', ...pola,
   });
+/** `executeProposal` zużywa zgodę i zamyka kartę z tym samym czasem. */
+const ODPOWIEDZ = '2026-12-02T10:00:00.000Z';
+const zgoda = (proposal_id: string, value: string, consumed_at: string) =>
+  zapisz('flo_approvals', {
+    tenant_id: A1, proposal_id, user_id: id.wlasciciel, consumed_at,
+    snapshot: { input: { value }, payload: { odpowiedzi: ['inne', 'nie_wiem'].map((o) => ({ id: o, label: o })) } },
+  });
 
 const wplyw = (tenant: string) =>
   zapisz('payment_imports', {
@@ -124,8 +131,8 @@ const wplyw = (tenant: string) =>
     amount: 50, file_format: 'mt940', import_batch_id: randomUUID(),
   });
 
-async function czytaj(): Promise<DaneKlienta> {
-  const wynik = await czytajMiesiacKlienta(A1, '2026-11', TERAZ);
+async function czytaj(miesiac = '2026-11'): Promise<DaneKlienta> {
+  const wynik = await czytajMiesiacKlienta(A1, miesiac, TERAZ);
   if (!wynik.ok) throw new Error(wynik.powod);
   return wynik.dane;
 }
@@ -252,16 +259,16 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     expect(wyjatki(await czytaj()).otwarte).toHaveLength(1);
   });
 
-  it('odpowiedź „nie wiem” z dziennika jest wyjątkiem, a baza przyjmuje oba klucze i sprawdzone znikają', async () => {
+  it('odpowiedź „nie wiem” jest wyjątkiem bez wpisu w dzienniku, późniejsza inna go zdejmuje, a baza przyjmuje oba klucze i sprawdzone znikają', async () => {
     const expense = await koszt({ is_reviewed: true });
-    const oKoszcie = await karta('expense.vehicle', { expenseId: expense }, { status: 'done' });
-    const oPrzelewie = await karta('payment.unknown', { month: '2026-11', data: '2026-11-03' }, { status: 'done' });
-    for (const entity_id of [oKoszcie, oPrzelewie]) {
-      const { error } = await admin.from('audit_logs').insert({
-        tenant_id: A1, user_id: id.wlasciciel, action: 'flo.proposal.executed', entity_type: 'flo_proposal', entity_id, metadata: { odpowiedz: 'nie_wiem' },
-      });
-      expect(error).toBeNull();
-    }
+    const oKoszcie = await karta('expense.vehicle', { expenseId: expense }, { status: 'done', executed_at: ODPOWIEDZ });
+    const przelew = () => karta('payment.unknown', { month: '2026-11', data: '2026-11-03' }, { status: 'done', executed_at: ODPOWIEDZ });
+    const [oPrzelewie, poprawiona] = [await przelew(), await przelew()];
+    for (const proposal_id of [oKoszcie, oPrzelewie]) await zgoda(proposal_id, 'nie_wiem', ODPOWIEDZ);
+    await zgoda(poprawiona, 'nie_wiem', '2026-12-01T09:00:00.000Z');
+    await zgoda(poprawiona, 'inne', ODPOWIEDZ);
+    const dziennik = await admin.from('audit_logs').select('id').in('entity_id', [oKoszcie, oPrzelewie, poprawiona]);
+    expect([dziennik.error, dziennik.data]).toEqual([null, []]);
     const klucze = wyjatki(await czytaj()).otwarte.map((w) => w.klucz);
     expect(klucze).toEqual([expect.stringMatching(`^koszt:${expense}:12300:[0-9a-f]{8}$`), `pytanie:${oPrzelewie}`]);
     const sesja = (await m.klient(A1)) as SupabaseClient;
@@ -287,21 +294,109 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     expect(wyjatki(await czytaj()).otwarte.map((w) => w.klucz)).toEqual([`nieprzyjeta:${odrzucona}:10000`]);
   });
 
+  it('faktura odrzucona i cofnięta do szkicu zostaje na liście, dopóki nikt jej nie usunie albo KSeF jej nie przyjmie (Z-121)', async () => {
+    const naLiscie = async (miesiac: string) => wyjatki(await czytaj(miesiac)).otwarte.map((w) => w.klucz);
+    const pola = { issue_date: '2026-10-12', net_total: 15_000, vat_total: 3_450, gross_total: 18_450, ksef_number: null, ksef_environment: null };
+    const nigdyNiewyslany = await faktura({ ...pola, ksef_status: 'draft' });
+    const odrzucona = await faktura({ ...pola, ksef_status: 'rejected' });
+    const klucz = `nieprzyjeta:${odrzucona}:1500000`;
+    expect(await naLiscie('2026-10')).toEqual([klucz]);
+
+    // Prawdziwe „Wróć do szkicu”: status zmienia baza, a ślad po wysyłce zostaje tylko w dzienniku.
+    const cofnij = async (id_: string) => {
+      const { error } = await admin.rpc('reset_ksef_send', { p_invoice_id: id_, p_tenant_id: A1, p_actor_user_id: id.wlasciciel });
+      if (error) throw new Error(error.message);
+    };
+    await cofnij(odrzucona);
+    expect((await admin.from('invoices').select('ksef_status').eq('id', odrzucona).single()).data).toEqual({ ksef_status: 'draft' });
+    // Wpis dziennika czyta sesja pracownika biura, który nie jest właścicielem firmy, przez RLS, a nie klient serwisowy.
+    const pracownik = (await m.klient(A1)) as SupabaseClient;
+    const wpisy = await pracownik.from('audit_logs').select('entity_id').eq('action', 'invoice.send_reset').eq('entity_id', odrzucona);
+    expect(wpisy).toMatchObject({ error: null, data: [{ entity_id: odrzucona }] });
+    for (const miesiac of ['2026-10', '2026-11']) {
+      const d = await czytaj(miesiac);
+      expect(wyjatki(d).otwarte).toEqual([expect.objectContaining({ klucz, tytul: expect.stringContaining('Faktura cofnięta do szkicu') })]);
+      expect(przeszkody(d, TERAZ)).toContain('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
+    }
+    expect(await naLiscie('2026-09')).toEqual([]);
+
+    const usunieta = await admin.from('invoices').delete().eq('id', odrzucona);
+    expect(usunieta.error).toBeNull();
+    expect(await naLiscie('2026-10')).toEqual([]);
+
+    const wyslanaPonownie = await faktura({ ...pola, ksef_status: 'rejected' });
+    await cofnij(wyslanaPonownie);
+    expect(await naLiscie('2026-10')).toEqual([`nieprzyjeta:${wyslanaPonownie}:1500000`]);
+    const przyjeta = await admin.from('invoices').update({ ksef_status: 'accepted', ksef_environment: 'test', ksef_number: '9480000096-20261012-000000000121-AB' }).eq('id', wyslanaPonownie);
+    expect(przyjeta.error).toBeNull();
+    expect(await naLiscie('2026-10')).toEqual([]);
+    expect((await admin.from('invoices').select('ksef_status').eq('id', nigdyNiewyslany).single()).data).toEqual({ ksef_status: 'draft' });
+  });
+
   it('bez danych dostępowych do KSeF: u klienta biura pokazowego dokumenty są w porządku, u zwykłego nie, na tablicy i na stronie tak samo', async () => {
     await koszt({ is_reviewed: true });
+    m.wyliczenie = wyliczenie();
     const dokumenty = async () => {
-      const stan = await czytajStanMiesiaca((await m.klient(A1)) as unknown as KlientRpc, '2026-11');
-      if (!stan.ok) throw new Error(stan.powod);
-      return { tablica: etapy(stan.wiersze.find((w) => w.tenant_id === A1)!).dokumenty, strona: wiersz(await czytaj(), 'dokumenty').stan };
+      const s = (await stanyBiura((await m.klient(A1)) as SupabaseClient, '2026-11', TERAZ)).stany[A1]!;
+      return { tablica: s.etapy!.dokumenty, stan: s.stan, strona: wiersz(await czytaj(), 'dokumenty').stan };
     };
     const pokazowe = async (demo: boolean) => expect((await admin.from('biura').update({ demo }).eq('id', BIURO_A)).error).toBeNull();
-    expect(await dokumenty()).toEqual({ tablica: 'otwarte', strona: 'uwaga' });
+    expect(await dokumenty()).toEqual({ tablica: 'otwarte', stan: 'do_decyzji', strona: 'uwaga' });
     await pokazowe(true);
     try {
-      expect(await dokumenty()).toEqual({ tablica: 'zrobione', strona: 'ok' });
+      expect(await dokumenty()).toEqual({ tablica: 'zrobione', stan: 'gotowy', strona: 'ok' });
     } finally {
       await pokazowe(false);
     }
+    // Bez KSeF także po zatwierdzeniu i wysłaniu (Z-117).
+    await zapisz('biuro_miesiace', { biuro_id: BIURO_A, tenant_id: A1, miesiac: '2026-11-01', zatwierdzono_o: ODPOWIEDZ, kwoty_wyslano_o: ODPOWIEDZ });
+    for (const [rodzaj, kwota_gr] of [['zus_spoleczne', 42_086], ['zdrowotna', 49_835]] as const) {
+      await zapisz('biuro_kwoty', { biuro_id: BIURO_A, tenant_id: A1, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr, termin: '2026-12-21', zatwierdzono_o: ODPOWIEDZ, wyslano_o: ODPOWIEDZ });
+    }
+    expect((await dokumenty()).stan).toBe('do_decyzji');
+  });
+
+  describe('odmowa na liście wielu firm (Z-117)', () => {
+    /** Wiersz listy przeczytany, zanim pracownik stracił dostęp, albo podstawiony. */
+    const wierszListy = (tenant_id: string): BiuroStanMiesiacaRow => ({
+      tenant_id, nazwa: 'Klient', nip: '1234567890', rodzaj: 'dzialalnosc', pytania_otwarte: 0, najstarsze_pytanie_o: null, starsze_pytania: 0, najstarszy_miesiac_pytan: null,
+      koszty_do_opisania: 0, dokumenty: 1, ksef_podlaczony: true, ksef_certyfikat_wygasl_o: null, dokumenty_komplet_o: null, dokumenty_komplet_kto: null, sprawdzone_wyjatki: [],
+      zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null,
+    });
+    /** Stany trzech firm i te, dla których w ogóle powstał klient bazy. */
+    const odczyt = async (naglowek: string) => {
+      const sesja = (await m.klient(naglowek)) as SupabaseClient;
+      const [klient, otwarte] = [m.klient, [] as string[]];
+      m.klient = (org) => (otwarte.push(org), klient(org));
+      try {
+        const stany = await czytajStanyKlientow(sesja, [A1, A2, B1].map(wierszListy), '2026-11', TERAZ);
+        return { stany: [A1, A2, B1].map((f) => stany[f]!.stan), otwarte };
+      } finally {
+        m.klient = klient;
+      }
+    };
+
+    beforeEach(async () => {
+      m.wyliczenie = wyliczenie();
+      await koszt({ is_reviewed: true });
+    });
+
+    it.each([['tej firmy', A1], ['firmy bez dostępu', A2], ['firmy innego biura', B1]])('bez membership i u klienta innego biura nic nie czyta, także z nagłówkiem %s', async (_opis, naglowek) => {
+      expect(await odczyt(naglowek)).toEqual({ stany: ['gotowy', 'nieznany', 'nieznany'], otwarte: [A1] });
+    });
+
+    it('membership cofnięte po odczytaniu listy zamyka też tę firmę', async () => {
+      const zmien = async (status: string) => expect((await admin.from('memberships').update({ status }).eq('organization_id', A1).eq('user_id', id.pracownik)).error).toBeNull();
+      await zmien('suspended');
+      try {
+        expect(await odczyt(B1)).toEqual({ stany: ['nieznany', 'nieznany', 'nieznany'], otwarte: [] });
+      } finally {
+        await zmien('active');
+      }
+      // `beforeEach` pliku przed każdym testem przywraca osobę i czyści wszystkie wiersze firm (`wyczysc`).
+      m.osoba = 'wlasciciel';
+      expect((await odczyt(A1)).otwarte).toEqual([]);
+    });
   });
 
   describe('zatwierdzenie miesiąca (Z-035)', () => {
@@ -374,6 +469,95 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
         expect(powodPonowienia(await czytaj())).toBeNull();
       } finally {
         await zmien('biuro_klienci', { biuro_id: BIURO_A }, 'tenant_id', A1);
+      }
+    });
+
+    it('skala z „brakiem” zdrowotnej: kwota z programu biura przechodzi od pola do klienta, a poprawka czeka na ponowne zatwierdzenie (Z-103)', async () => {
+      m.wyliczenie = wyliczenie(SKLADKI, { miesiac: '2026-11', profil: { forma: 'skala' }, zdrowotna: null });
+      const { wpiszKwoteBiuraAction, wycofajKwoteBiuraAction } = await import('@/app/actions/biuro-miesiac');
+      const pole = { tenantId: A1, miesiac: '2026-11', rodzaj: 'zdrowotna' as const };
+      const zatwierdzEkran = async () => zatwierdz(skrotMiesiaca(await czytaj())!);
+      const brak = { success: false, error: expect.stringContaining('Składka zdrowotna: brak kwoty.') };
+      expect(await zatwierdzEkran()).toEqual(brak);
+      expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '1,00' })).toEqual({ success: true });
+      expect(await wycofajKwoteBiuraAction(pole)).toEqual({ success: true });
+      expect(await zatwierdzEkran()).toEqual(brak);
+
+      expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '858,94' })).toEqual({ success: true });
+      const { kwotyBiura } = await czytaj();
+      expect(kwotyBiura).toMatchObject({ ok: true, dane: [{ rodzaj: 'zdrowotna', kwotaGr: 85_894, kto: 'pracownik' }] });
+      expect(await zatwierdzEkran()).toEqual({ success: true });
+      const pracownik = (await m.klient(A1)) as SupabaseClient;
+      const wyslij = () => wyslijKwotyKlientom(pracownik, [A1], '2026-11');
+      const klientWidzi = async () => {
+        m.osoba = 'wlasciciel';
+        const wynik = await czytajWyslaneKwoty((await m.klient(A1)) as SupabaseClient, A1, '2026-11');
+        m.osoba = 'pracownik';
+        return wynik.ok && wynik.kwoty.map((k) => [k.rodzaj, k.kwota_gr, k.termin]);
+      };
+      expect(await klientWidzi()).toEqual([]);
+      // Strona biura mówi to samo, co ma klient (Z-126).
+      const stronaBiura = async () => {
+        const { wyslane: w } = await czytaj();
+        return w.ok && w.dane.map((k) => [k.rodzaj, k.kwota_gr, k.termin]);
+      };
+      expect(await stronaBiura()).toEqual([]);
+      await wyslij();
+      const wyslane = [['zus_spoleczne', 42_086, '2026-12-21'], ['zdrowotna', 85_894, '2026-12-21']];
+      expect(await klientWidzi()).toEqual(wyslane);
+      expect(await stronaBiura()).toEqual(wyslane);
+
+      expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '900' })).toEqual({ success: true });
+      expect(powodPonowienia(await czytaj())).toContain('Dane się zmieniły');
+      expect(await zatwierdzEkran()).toEqual({ success: true });
+      expect(await klientWidzi()).toEqual(wyslane);
+      expect(await stronaBiura()).toEqual(wyslane);
+      await wyslij();
+      expect(await klientWidzi()).toEqual([wyslane[0], ['zdrowotna', 90_000, '2026-12-21']]);
+    });
+
+    it('wyłączony moduł: obie kwoty z programu biura przechodzą od pola do klienta, a włączenie i wyłączenie modułu ich nie rusza (Z-133)', async () => {
+      const { wpiszKwoteBiuraAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
+      const wpisz = (rodzaj: 'zus_spoleczne' | 'zdrowotna', kwota: string) => wpiszKwoteBiuraAction({ tenantId: A1, miesiac: '2026-11', rodzaj, kwota });
+      // Bez pytań o kwotę programu, więc i bez odpowiedzi.
+      const zatwierdzEkran = async () => zatwierdzMiesiacAction({ tenantId: A1, miesiac: '2026-11', skrot: skrotMiesiaca(await czytaj())!, odpowiedzi: {} });
+      const modul = (wlaczony: boolean) => zmien('tenant_feature_flags', { ksiegowosc_enabled: wlaczony }, 'tenant_id', A1);
+      const wDzienniku = async (action: string) => {
+        const { data, error } = await admin.from('audit_logs').select('user_id').eq('tenant_id', A1).eq('action', action).contains('metadata', { miesiac: '2026-11-01' });
+        if (error) throw new Error(error.message);
+        return data.filter((w) => w.user_id === id.pracownik).length;
+      };
+      const przed = [await wDzienniku('biuro.month_approved'), await wDzienniku('biuro.approval_questions_answered')] as const;
+      await modul(false);
+      try {
+        expect(await wpisz('zus_spoleczne', '1 200,00')).toEqual({ success: true });
+        expect(await zatwierdzEkran()).toEqual({ success: false, error: expect.stringContaining('Składka zdrowotna: brak kwoty. FaktWay nie liczy składek tej firmy') });
+        expect(await wpisz('zdrowotna', '498,35')).toEqual({ success: true });
+        expect(await zatwierdzEkran()).toEqual({ success: true });
+        // Bez pytań nie ma wpisu o odpowiedziach, a kto zatwierdził, zapisuje sama baza.
+        expect(await wDzienniku('biuro.month_approved')).toBe(przed[0] + 1);
+        expect(await wDzienniku('biuro.approval_questions_answered')).toBe(przed[1]);
+
+        await modul(true);
+        const poWlaczeniu = await czytaj();
+        expect(skladkiZBiurem(poWlaczeniu).map((s) => [s.program, s.doZatwierdzenia])).toMatchObject([
+          [{ kwotaGr: 42_086 }, { kwotaGr: 120_000 }], [{ kwotaGr: 49_835 }, { kwotaGr: 49_835 }],
+        ]);
+        expect(powodPonowienia(poWlaczeniu)).toBeNull();
+        // Przy włączonym module i obu kwotach biura też nie ma pytań, a zatwierdzenie zostawia wpis; wersja kwot zostaje jedna.
+        expect(await zatwierdzEkran()).toEqual({ success: true });
+        expect(await wDzienniku('biuro.month_approved')).toBe(przed[0] + 2);
+        expect(await wDzienniku('biuro.approval_questions_answered')).toBe(przed[1]);
+        expect((await kwotyWBazie()).map((k) => k.wersja)).toEqual([1, 1]);
+        await modul(false);
+        expect(powodPonowienia(await czytaj())).toBeNull();
+
+        expect(await wyslijKwotyKlientom((await m.klient(A1)) as SupabaseClient, [A1], '2026-11')).toMatchObject({ ok: true });
+        m.osoba = 'wlasciciel';
+        const wynik = await czytajWyslaneKwoty((await m.klient(A1)) as SupabaseClient, A1, '2026-11');
+        expect(wynik.ok && wynik.kwoty.map((k) => [k.rodzaj, k.kwota_gr, k.termin])).toEqual([['zus_spoleczne', 120_000, '2026-12-21'], ['zdrowotna', 49_835, '2026-12-21']]);
+      } finally {
+        await modul(true);
       }
     });
 

@@ -1,6 +1,6 @@
 # Zakup powyżej 10 000 zł (Z-106)
 
-Kod: `lib/expenses/srodek-trwaly-dane.ts` (które koszty czekają) i `srodek-trwaly.ts` (teksty). Decyzja: `pojazdy_z_ue.srodek_trwaly` i funkcje z migracji 00268.
+Kod: `lib/expenses/srodek-trwaly-dane.ts` (które koszty czekają) i `srodek-trwaly.ts` (teksty). Decyzja: `pojazdy_z_ue.srodek_trwaly` i funkcje z migracji 00268. Usunięcie kosztu: migracja 00289.
 
 ## Co widzi klient
 
@@ -10,7 +10,7 @@ Koszt, który rzeczą nie jest (paliwo, media, usługi obce i finansowe, czynsz,
 
 Korekta ceny ma własną decyzję: czeka, gdy jest ujemna albo KSeF mówi, że to korekta, a od tego sprzedawcy jest wcześniejszy zakup, który czeka albo jest środkiem trwałym. Późniejsza, inna decyzja przy zakupie unieważnia decyzję przy korekcie.
 
-Czego program nie łapie: rzeczy z 2026 r. (wchodzą do KPiR w całości, trzeba je sprawdzić poza programem), zaliczki i faktury końcowej poniżej progu, kilku tańszych pozycji, które razem są jedną rzeczą, oraz korekty podnoszącej cenę spoza KSeF.
+Czego program nie łapie: rzeczy z 2026 r. (wchodzą do KPiR w całości, trzeba je sprawdzić poza programem), zaliczki i faktury końcowej poniżej progu, kilku tańszych pozycji, które razem są jedną rzeczą, korekty podnoszącej cenę spoza KSeF oraz maszyny od sprzedawcy, dla którego firma ma regułę „towary”.
 
 ## Wyjście
 
@@ -19,7 +19,7 @@ Czego program nie łapie: rzeczy z 2026 r. (wchodzą do KPiR w całości, trzeba
 | Firma z biurem | pracownik biura: „Miesiąc klienta” → „Otwórz dokument” → karta „Zakup powyżej 10 000 zł” |
 | Firma bez biura albo z biurem, którego nikt nie ma już do niej dostępu | właściciel albo administrator, ta sama karta przy koszcie na stronie |
 | Korekta ceny | te same osoby, karta przy tej korekcie |
-| Pomyłka | ta sama osoba zmienia decyzję; po „Zwykły koszt” zmieniona kwota brutto czeka od nowa |
+| Pomyłka | ta sama osoba zmienia decyzję; zmieniona kwota brutto czeka od nowa |
 
 Odpisów program nie liczy: dodaje się je wpisem ręcznym w KPiR.
 

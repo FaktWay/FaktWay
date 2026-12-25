@@ -45,10 +45,6 @@ export function nonDeductedVat(e: KpirCostInput): number {
   return round2(vat - deducted);
 }
 
-export function kpirCostAmount(e: KpirCostInput): number {
-  return round2(Number(e.net_amount ?? 0) + nonDeductedVat(e));
-}
-
 /**
  * Kategoria „Reprezentacja” (także nadana przez Skrzynkę albo OCR, np. dla
  * restauracji): wydatki na reprezentację, w tym usługi gastronomiczne, nie są
@@ -57,6 +53,10 @@ export function kpirCostAmount(e: KpirCostInput): number {
  */
 export function czyReprezentacja(kategoria: string | null): boolean {
   return /^\s*reprezentacj/i.test(kategoria ?? '');
+}
+
+export function kpirCostAmount(e: KpirCostInput): number {
+  return round2(Number(e.net_amount ?? 0) + nonDeductedVat(e));
 }
 
 function round2(n: number): number {

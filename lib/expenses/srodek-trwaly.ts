@@ -12,12 +12,6 @@ export type StanZakupu = 'czeka' | Decyzja;
 /** Początek powodu: po nim zadanie i historia eksportu rozpoznają odmowę. */
 export const ODMOWA_SRODKA_TRWALEGO = 'Zakup powyżej 10 000 zł: ';
 
-/** Art. 22d ust. 1 ustawy o PIT: do 10 000 zł włącznie wydatek może być od razu kosztem. */
-export const PROG_GR = 1_000_000;
-
-/** Sam zakup czeka tylko powyżej progu, więc czekający koszt do 10 000 zł brutto to korekta. */
-export const korektaCeny = (bruttoGr: number | null): boolean => (bruttoGr ?? Infinity) <= PROG_GR;
-
 /** Powód braku (bez trybu rozkazującego, NZ-TRESC-04). */
 export function powodSrodkaTrwalego(k: { data: string; dokument: string; korekta?: boolean }, zBiurem: boolean): string {
   const dokument = `${k.dokument} z ${formatIsoDatePl(k.data)}`;

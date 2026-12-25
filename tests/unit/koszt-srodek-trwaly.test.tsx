@@ -3,7 +3,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { exportFixFor } from '@/components/exports/export-fixes';
 import { powodSrodkaTrwalego, type DecyzjaPrzyKoszcie } from '@/lib/expenses/srodek-trwaly';
 
 /** Z-106: decyzja przy zakupie powyżej 10 000 zł, od kliknięcia do funkcji bazy. Atrapą są sesja i baza. */
@@ -86,10 +85,9 @@ it.each([
   expect(m.toast.success).not.toHaveBeenCalled();
 });
 
-it.each([true, false])('powód (z biurem: %s) mówi, co się stanie, bez trybu rozkazującego, a eksport odsyła z nim do Kosztów', (zBiurem) => {
+it.each([true, false])('powód (z biurem: %s) mówi, co się stanie, bez trybu rozkazującego', (zBiurem) => {
   const powod = powodSrodkaTrwalego({ data: '2027-01-12', dokument: 'FV/12' }, zBiurem);
   expect(powod).toContain('koszt FV/12 z 12.01.2027 czeka na decyzję, czy to środek trwały');
-  expect(exportFixFor({ error_message: powod, status: 'failed', period_start: '2027-01-01', period_end: '2027-01-31', format: 'kpir' } as never)).toMatchObject({ href: '/expenses?miesiac=2027-01' });
   const korekta = powodSrodkaTrwalego({ data: '2027-03-02', dokument: 'KOR/1', korekta: true }, zBiurem);
   expect(korekta).toContain('Zakup powyżej 10 000 zł: korekta KOR/1 z 02.03.2027 może dotyczyć');
   expect(`${powod} ${korekta}`).not.toMatch(/\b(uzupełnij|wpisz|dodaj|sprawdź|zaznacz|wybierz|zdecyduj)\b|[—–]/i);

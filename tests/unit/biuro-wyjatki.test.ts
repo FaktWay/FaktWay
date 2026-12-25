@@ -182,7 +182,7 @@ describe('wyjatki', () => {
 });
 
 describe('zakup powyżej 10 000 zł (Z-106)', () => {
-  const drogi = (o: Partial<KosztKlienta> = {}) => koszt(1, { bruttoGr: 1_476_000, srodekTrwaly: 'czeka', ...o });
+  const drogi = (o: Partial<KosztKlienta> = {}) => koszt(1, { bruttoGr: 1_476_000, srodekTrwaly: { stan: 'czeka', korekta: false }, ...o });
   const sprawdzony = { zapis: ok(zapis({ sprawdzone_wyjatki: [`koszt:${id(1)}:1476000`] })) };
 
   it('czekający koszt to jeden wyjątek z powodem, bez „nietypowa kwota” o tym samym', () => {
@@ -198,13 +198,17 @@ describe('zakup powyżej 10 000 zł (Z-106)', () => {
   });
 
   it('korekta ceny ma własny powód, a nie „zakup powyżej 10 000 zł”', () => {
-    expect(wynik([drogi({ bruttoGr: -123_000 })]).otwarte[0]!.powod).toMatch(/^Korekta -1 230,00 zł brutto z 10\.11\.2026 może dotyczyć zakupu powyżej 10 000 zł od tego sprzedawcy/);
+    const powod = (bruttoGr: number) => wynik([drogi({ bruttoGr, srodekTrwaly: { stan: 'czeka', korekta: true } })]).otwarte[0]!.powod;
+    expect(powod(-123_000)).toMatch(/^Korekta -1 230,00 zł brutto z 10\.11\.2026 może dotyczyć zakupu powyżej 10 000 zł od tego sprzedawcy/);
+    // Korekta z KSeF, która sama jest większa niż próg.
+    expect(powod(1_107_000)).toMatch(/^Korekta 11 070,00 zł brutto/);
   });
 
   it('zamyka go decyzja, a „Sprawdzone” i opisanie kosztu nie', () => {
     expect(wynik([drogi()], PIEC, sprawdzony).otwarte).toHaveLength(1);
     expect(wynik([drogi({ opisany: false })]).otwarte.map((w) => w.tytul)).toEqual(['Czeka na decyzję, koszt do opisania: Hurtownia Testowa']);
-    for (const srodekTrwaly of ['zwykly_koszt', 'srodek_trwaly'] as const) {
+    for (const stan of ['zwykly_koszt', 'srodek_trwaly'] as const) {
+      const srodekTrwaly = { stan, korekta: false };
       expect(wynik([drogi({ srodekTrwaly })]).otwarte).toEqual([]);
       expect(wynik([drogi({ srodekTrwaly, nip: '1234567890' })]).otwarte).toEqual([]);
       expect(wynik([drogi({ srodekTrwaly, opisany: false })]).otwarte.map((w) => w.tytul)).toEqual(['Koszt do opisania: Hurtownia Testowa']);

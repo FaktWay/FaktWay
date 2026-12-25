@@ -161,7 +161,7 @@ export async function getCosts(
   const zUe = visible.length > 0 ? await stanyPojazdow(supabase, tenantId) : new Map<string, never>();
   // Z-106: tak samo środek trwały i zakup powyżej 10 000 zł, który czeka na decyzję, ale VAT od nich się odlicza.
   const srodki = await srodkiTrwale(supabase, tenantId, visible.filter((row) => !zUe.has(row.id)));
-  const pozaKosztami = (id: string) => zUe.has(id) || (srodki.get(id) ?? 'zwykly_koszt') !== 'zwykly_koszt';
+  const pozaKosztami = (id: string) => zUe.has(id) || (srodki.get(id)?.stan ?? 'zwykly_koszt') !== 'zwykly_koszt';
 
   return visible.map((row) => ({
     id: row.id,

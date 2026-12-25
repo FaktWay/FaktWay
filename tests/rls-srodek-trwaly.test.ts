@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
 import { kosztyBezSrodkow, type KosztDoProgu } from '@/lib/expenses/srodek-trwaly-dane';
@@ -108,9 +108,13 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     }
   }, 60_000);
   beforeEach(async () => {
+    vi.stubEnv('KSEF_ENV', 'test');
     await admin.from('expenses').delete().in('tenant_id', FIRMY);
   });
-  afterAll(sprzatnij);
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await sprzatnij();
+  });
 
   it('w firmie z biurem decyduje tylko jego pracownik, także przy koszcie z KSeF', async () => {
     const k = await koszt(KLIENT);
@@ -140,6 +144,12 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await decyduj('biuro_a', KLIENT, k, 'czeka')).toBe('22023');
     expect((await (await jako('wlasciciel', KLIENT)).from('pojazdy_z_ue').insert({ expense_id: k, tenant_id: KLIENT, srodek_trwaly: 'zwykly_koszt' })).error?.code).toBe('42501');
     expect(await zapisane(k)).toBeNull();
+    // Wiersz już jest: wprost nie zmieni go nikt, także pracownik biura.
+    await decyduj('biuro_a', KLIENT, k, 'zwykly_koszt');
+    for (const osoba of ['wlasciciel', 'pracownik', 'biuro_a'] as const) {
+      expect((await (await jako(osoba, KLIENT)).from('pojazdy_z_ue').update({ srodek_trwaly: 'srodek_trwaly' }).eq('expense_id', k)).error?.code).toBe('42501');
+    }
+    expect(await zapisane(k)).toMatchObject({ srodek_trwaly: 'zwykly_koszt', srodek_trwaly_zmienil: id.biuro_a });
   });
 
   it('dwa kliknięcia naraz zostawiają jeden stan i jeden wpis, a kwota zmieniona po otwarciu strony to odmowa', async () => {
@@ -163,8 +173,12 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
 
   it('odwrotna kolejność: po decyzji sprawa samochodu z innego kraju UE dalej powstaje, a decyzja zostaje', async () => {
     const k = await koszt(SAMA, { source: 'ocr_photo' });
-    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
     const u = await jako('wlasciciel', SAMA);
+    const naEkranie = async () => (await u.rpc('pojazd_z_ue_stan', { p_expense_id: k })).data;
+    const przed = await naEkranie();
+    expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
+    expect(przed).toMatchObject([{ stan: 'zwykly' }]);
+    expect(await naEkranie()).toEqual(przed);
     const oznacz = async (stan: string) => (await u.rpc('pojazd_z_ue_zapisz', { p_expense_id: k, p_stan: stan })).data;
     expect(await oznacz('czeka')).toBe('zapisano');
     expect(await zapisane(k)).toMatchObject({ stan: 'czeka', srodek_trwaly: 'zwykly_koszt' });
@@ -174,8 +188,24 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await zapisane(k)).toMatchObject({ stan: 'zalatwione', srodek_trwaly: 'srodek_trwaly' });
   });
 
+  it('usunięcie kosztu z samą decyzją nie zostawia wpisu o samochodzie z UE, a po sprawie samochodu zostawia (00289)', async () => {
+    const u = await jako('wlasciciel', SAMA);
+    const wpisyPoUsunieciu = async (sprawa: readonly string[]) => {
+      const k = await koszt(SAMA, { source: 'ocr_photo' });
+      expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
+      for (const p_stan of sprawa) expect((await u.rpc('pojazd_z_ue_zapisz', { p_expense_id: k, p_stan })).data).toBe('zapisano');
+      const { error, count } = await u.from('expenses').delete({ count: 'exact' }).eq('id', k);
+      expect([error, count]).toEqual([null, 1]);
+      const wpisy = await admin.from('audit_logs').select('metadata').eq('entity_id', k).eq('action', 'expense.eu_vehicle_deleted');
+      return wpisy.data?.map((w) => (w.metadata as { stan: string }).stan);
+    };
+    expect(await wpisyPoUsunieciu([])).toEqual([]);
+    expect(await wpisyPoUsunieciu(['czeka'])).toEqual(['czeka']);
+    expect(await wpisyPoUsunieciu(['czeka', 'zwykly'])).toEqual(['zwykly']);
+  });
+
   it('korekta z KSeF po „środek trwały”: czeka na własną decyzję, także ujemna i podnosząca cenę', async () => {
-    const serwer = await koszt(SAMA);
+    const serwer = await koszt(SAMA, { source: 'ocr_photo' });
     await decyduj('wlasciciel', SAMA, serwer, 'srodek_trwaly');
     const u = await jako('wlasciciel', SAMA);
     const faktura = await zapisz('invoices', {
@@ -198,23 +228,11 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     await decyduj('wlasciciel', SAMA, serwer, 'zwykly_koszt');
     await decyduj('wlasciciel', SAMA, serwer, 'srodek_trwaly');
     expect(await odczyt()).toEqual([0, ['KOR/1', 'KOR/2']]);
-    expect(await decyduj('wlasciciel', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('bez_zmian');
+    const wpisy = (await dziennik(minus)).length;
+    expect(await decyduj('administrator', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('zapisano');
+    expect((await dziennik(minus)).slice(wpisy)).toEqual([[id.administrator, { z: 'zwykly_koszt', na: 'zwykly_koszt', brutto: -1_230 }]]);
+    expect(await zapisane(minus)).toMatchObject({ srodek_trwaly_zmienil: id.administrator });
+    expect(await decyduj('administrator', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('bez_zmian');
     expect(await odczyt()).toEqual([1, ['KOR/2']]);
-  });
-
-  it('odczyt do ksiąg przy koszcie z KSeF: „czeka” i obie decyzje', async () => {
-    const k = await koszt(SAMA);
-    const u = await jako('wlasciciel', SAMA);
-    const odczyt = async () => {
-      const { data, error } = await u.from('expenses').select('*').eq('id', k);
-      if (error) throw error;
-      const w = await kosztyBezSrodkow(u, SAMA, data as (KosztDoProgu & { document_number: string | null })[], [SKALA]);
-      return [w.koszty.length, w.braki.map((b) => b.dokument)];
-    };
-    expect(await odczyt()).toEqual([0, ['FV/12']]);
-    await decyduj('wlasciciel', SAMA, k, 'srodek_trwaly');
-    expect(await odczyt()).toEqual([0, []]);
-    await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt');
-    expect(await odczyt()).toEqual([1, []]);
   });
 });

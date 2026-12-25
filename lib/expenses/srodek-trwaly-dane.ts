@@ -3,10 +3,8 @@
  *
  * Środek trwały droższy niż próg trafia do ewidencji środków trwałych, a kosztem są odpisy. Program
  * nie odróżni go od zwykłego kosztu, więc do decyzji trzyma cenę poza KPiR, a miesiąc ma „brak”.
- * VAT do odliczenia od tej decyzji nie zależy. Decyzja stoi w `pojazdy_z_ue` (00268), a to, czy koszt
- * czeka, liczy się przy każdym odczycie z formy opodatkowania, kwoty, kolumny i kategorii.
- *
- * Poza `lib/ksiegowosc`, jak `pojazd-z-ue.ts`: korzystają z tego też raport i eksport KPiR, Pulpit i „Miesiąc klienta”.
+ * VAT do odliczenia od tej decyzji nie zależy. Decyzja stoi w `pojazdy_z_ue` (00268), a to, czy koszt czeka, liczy się
+ * przy każdym odczycie.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -14,13 +12,17 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { czyKorekta, type RodzajDokumentu } from '@/lib/biuro/korygowane-faktury';
 import { czyReprezentacja, kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { isAutoCategorized } from '@/lib/categorization/methods';
-import { DECYZJE, korektaCeny, PROG_GR, powodSrodkaTrwalego, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
+import { DECYZJE, powodSrodkaTrwalego, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
+import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
+import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { readAllById } from '@/lib/pagination/keyset';
 
+/** Art. 22d ust. 1 ustawy o PIT: do 10 000 zł włącznie wydatek może być od razu kosztem. */
+const PROG_GR = 1_000_000;
 /**
  * Od kiedy program pyta: zakres zadania Z-106, a nie przepis. Rzecz droższa niż próg kupiona w 2026 r. dalej wchodzi
  * do KPiR w całości i trzeba ją sprawdzić poza programem.
@@ -53,10 +55,11 @@ export interface KosztDoProgu {
   ocr_extracted_data: unknown;
 }
 
-/** Pozycje ze zdjęcia mają tylko brutto, więc przy różnych stawkach VAT nie wiadomo, ile z nich to netto. */
+const STAWKI = new Set(['23', '8', '5', '0', 'zw', 'oo', 'np']);
+/** Pozycje ze zdjęcia mają tylko brutto, więc bez jednej znanej stawki VAT nie wiadomo, ile z nich to netto. */
 function pozycjeZdjecia(odczyt: unknown, brutto: boolean): { pozycjeGr: (number | null)[]; sumaGr: number | null } {
   const o = (typeof odczyt === 'object' && odczyt !== null ? odczyt : {}) as { line_items?: unknown; gross_amount?: unknown; vat_rate?: unknown };
-  if (!Array.isArray(o.line_items) || (!brutto && o.vat_rate === 'mixed')) return { pozycjeGr: [], sumaGr: null };
+  if (!Array.isArray(o.line_items) || (!brutto && !STAWKI.has(String(o.vat_rate)))) return { pozycjeGr: [], sumaGr: null };
   return { pozycjeGr: o.line_items.map((p: { gross?: unknown } | null) => groszeZBazy(p?.gross)), sumaGr: groszeZBazy(o.gross_amount) };
 }
 
@@ -66,7 +69,7 @@ function pozycjeZdjecia(odczyt: unknown, brutto: boolean): { pozycjeGr: (number 
  * jedna rzecz, nie suma faktury: udział pozycji w sumie razy kwota kosztu w złotych. Cały dokument liczy się, gdy pozycje
  * nie składają się na jego sumę (do grosza na pozycję), jest wśród nich rabat albo pozycji nie ma: koszt wpisany ręcznie
  * i faktura ze Skrzynki KSeF, z której program zapisuje tylko sumy. Kilku tańszych pozycji, które razem są jedną rzeczą
- * (części jednego serwera), program nie rozpozna: dwie rzeczy po 7 500 zł według Z-106 nie czekają.
+ * (części jednego serwera), program nie rozpozna: dwie rzeczy po 7 500 zł w osobnych pozycjach według Z-106 nie czekają.
  */
 function ponadProg(k: KosztDoProgu): boolean {
   const caloscGr = groszeZBazy(kpirCostAmount(k));
@@ -82,7 +85,9 @@ function ponadProg(k: KosztDoProgu): boolean {
 /**
  * Koszt, który rzeczą nie jest, nie czeka, ale tylko gdy kategorię wybrał człowiek. Automat bierze ją ze słów na
  * fakturze, więc panele fotowoltaiczne bywają „Energią”. „Zgadza się” i opisanie bez zmiany kategorii sprawy nie
- * zamykają (kryterium Z-106). Reguła firmy (`learned`) jest po sprzedawcy, więc zwalnia tylko kolumny 10 i 12.
+ * zamykają (kryterium Z-106). `manual` to wpis ręczny albo zapis ze zmianą: formularz pokazuje i zapisuje kategorię razem
+ * z kolumną, więc człowiek potwierdza obie. Reguła firmy (`learned`) jest po sprzedawcy, więc zwalnia tylko kolumny 10 i 12:
+ * hurtownia nie pyta o każdą dostawę towaru, ale maszyny od sprzedawcy z regułą „towary” program nie złapie.
  * Reprezentacji KPiR nie bierze w ogóle. Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
  */
 function czyRzecz(k: KosztDoProgu): boolean {
@@ -109,18 +114,23 @@ interface WierszDecyzji {
 
 const KOLUMNY_ZAKUPU =
   'id, issue_date, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, ' +
-  'is_deductible, ksef_invoice_id, seller_nip, seller_name, ocr_extracted_data';
+  'is_deductible, source, ksef_invoice_id, seller_nip, seller_name, ocr_extracted_data';
 
-/** Zakupy firmy powyżej progu bez względu na okres: korekta bywa w innym miesiącu albo roku niż zakup. */
-async function drogieZakupyFirmy(client: SupabaseClient, tenantId: string): Promise<(KosztDoProgu & { is_deductible: boolean })[]> {
-  return readAllById('zakupy powyżej 10 000 zł', (afterId, limit) => {
+type ZakupFirmy = KosztDoProgu & { is_deductible: boolean; source: string };
+/**
+ * Zakupy firmy powyżej progu bez względu na okres: korekta bywa w innym miesiącu albo roku niż zakup. Są tu też samochody
+ * z innego kraju UE: ceny takiego samochodu nie ma w KPiR, więc o korektę od jego sprzedawcy też trzeba zapytać.
+ */
+async function drogieZakupyFirmy(client: SupabaseClient, tenantId: string): Promise<ZakupFirmy[]> {
+  const zakupy = await readAllById<ZakupFirmy>('zakupy powyżej 10 000 zł', (afterId, limit) => {
     let q = client.from('expenses').select(KOLUMNY_ZAKUPU).eq('tenant_id', tenantId).gte('issue_date', OD_DNIA).gt('gross_amount', PROG_GR / 100);
     if (afterId) q = q.gt('id', afterId);
-    return q.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<{ data: (KosztDoProgu & { is_deductible: boolean })[] | null; error: { message: string } | null }>;
+    return q.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<{ data: ZakupFirmy[] | null; error: { message: string } | null }>;
   });
+  return zakupy.length === 0 ? [] : filterExpensesForKsefEnvironment(client, tenantId, requireConfiguredKsefEnvironment(), zakupy);
 }
 
-/** Po czym poznać tego samego sprzedawcę: NIP albo nazwa, bo zdjęcie bywa bez NIP. */
+/** Po czym poznać tego samego sprzedawcę: NIP albo nazwa, bo zdjęcie bywa bez NIP (inaczej zapisanej nazwy nie połączy). */
 function sprzedawca(k: KosztDoProgu): string[] {
   const nip = (k.seller_nip ?? '').replace(/\D/g, '');
   const nazwa = (k.seller_name ?? '').trim().toLowerCase();
@@ -144,20 +154,20 @@ async function korektyKsef(client: SupabaseClient, tenantId: string, ids: readon
 /**
  * Koszty, których dotyczy próg: czekające i rozstrzygnięte. Reszta liczy się jak zawsze. Podaj koszty z KPiR
  * (`is_deductible`) bez samochodów z innego kraju UE; wołaj po ich odczycie. Błąd odczytu rzuca, bo bez
- * tej listy cena weszłaby w koszty. „Zwykły koszt” dotyczy kwoty, którą widziała decydująca osoba; po jej
- * zmianie koszt czeka od nowa. „Środek trwały” zostaje do zmiany decyzji.
+ * tej listy cena weszłaby w koszty. Decyzja dotyczy kwoty, którą widziała decydująca osoba; po jej
+ * zmianie koszt czeka od nowa albo, gdy jest już poniżej progu, liczy się jak każdy inny.
  *
  * Korekta ceny jest osobnym kosztem, więc ma osobną decyzję. Czeka, gdy jest ujemna albo KSeF mówi, że to korekta,
  * a od tego sprzedawcy jest wcześniejszy zakup, który czeka albo jest środkiem trwałym. Późniejsza, inna decyzja przy
- * takim zakupie unieważnia decyzję przy korekcie. Której faktury dotyczy korekta, program nie zgaduje: przy innej
- * odpowiedzią jest „zwykły koszt”. Korekty podnoszącej cenę spoza KSeF nie odróżnia od zwykłej faktury.
+ * takim zakupie unieważnia decyzję przy korekcie. Której faktury dotyczy, program nie zgaduje: przy innej
+ * odpowiedzią jest „zwykły koszt”. Korekta podnosząca cenę spoza KSeF wygląda jak zwykła faktura.
  */
 export async function srodkiTrwale(
   baza: unknown,
   tenantId: string,
   koszty: readonly KosztDoProgu[],
   wersje?: readonly WersjaProfilu[],
-): Promise<ReadonlyMap<string, StanZakupu>> {
+): Promise<ReadonlyMap<string, { stan: StanZakupu; korekta: boolean }>> {
   const client = baza as SupabaseClient;
   const nowe = koszty.filter((k) => k.issue_date >= OD_DNIA);
   if (nowe.length === 0) return new Map();
@@ -168,10 +178,10 @@ export async function srodkiTrwale(
     return q.order('id', { ascending: true }).limit(limit);
   });
   const decyzje = new Map(zapisane.map((d) => [d.expense_id, d]));
-  const doOceny = (k: KosztDoProgu) => decyzje.has(k.id) || (czyRzecz(k) && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR);
-  const drogie = nowe.filter(doOceny);
+  const drogi = (k: KosztDoProgu) => czyRzecz(k) && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR;
+  const drogie = nowe.filter(drogi);
   const mozeKorekta = nowe.filter((k) => czyRzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null));
-  const zakupy = mozeKorekta.length === 0 ? [] : (await drogieZakupyFirmy(client, tenantId)).filter((k) => doOceny(k) && (k.is_deductible || decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly'));
+  const zakupy = mozeKorekta.length === 0 ? [] : (await drogieZakupyFirmy(client, tenantId)).filter((k) => drogi(k) && (k.is_deductible || decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly'));
   if (drogie.length === 0 && zakupy.length === 0) return new Map();
 
   const profil = wersje ?? (await wersjeFirmy(client, tenantId));
@@ -179,35 +189,40 @@ export async function srodkiTrwale(
     const tenSam = new Set(sprzedawca(k));
     return zakupy.filter((z) => z.id !== k.id && z.issue_date <= k.issue_date && sprzedawca(z).some((s) => tenSam.has(s)));
   };
-  // Czasy z bazy mają jeden format i strefę, więc porównuje się je jak napisy.
+  const mozeZKsef = [...mozeKorekta, ...zakupy].filter((k) => !ujemny(k) && k.ksef_invoice_id !== null && wczesniejszeTegoSprzedawcy(k).length > 0);
+  const zKsef = mozeZKsef.length === 0 ? new Set<string>() : await korektyKsef(client, tenantId, [...new Set(mozeZKsef.map((k) => k.ksef_invoice_id!))]);
+  const jestKorekta = (k: KosztDoProgu) => ujemny(k) || zKsef.has(k.ksef_invoice_id ?? '');
+  // Czasy z bazy mają jeden format i strefę, a „+” i „.” są przed cyframi, więc porównuje się je jak napisy.
   const nieaktualna = (k: KosztDoProgu, d: WierszDecyzji) =>
-    korektaCeny(groszeZBazy(k.gross_amount)) &&
+    jestKorekta(k) &&
     wczesniejszeTegoSprzedawcy(k).some((z) => {
       const przyZakupie = decyzje.get(z.id);
       return przyZakupie !== undefined && przyZakupie.srodek_trwaly !== d.srodek_trwaly && (przyZakupie.srodek_trwaly_o ?? '') > (d.srodek_trwaly_o ?? '');
     });
   const zKpir = (k: KosztDoProgu) => ['skala', 'liniowy'].includes(wersjaNa(profil, k.issue_date)?.forma ?? '');
-  const stan = (k: KosztDoProgu): StanZakupu | null => {
-    // Bez formy (moduł wyłączony, brak ustawień) nowego kosztu nie wstrzymujemy, ale zapisana decyzja „środek trwały” zostaje:
-    // inaczej wyłączenie modułu po cichu wpisałoby cenę z powrotem w koszty.
-    if (!wersjaNa(profil, k.issue_date)) return decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly' ? 'srodek_trwaly' : null;
-    if (!zKpir(k)) return null;
+  /** Decyzja, jeśli dalej obowiązuje; inaczej koszt czeka. Wołaj tylko dla kosztu, którego próg dotyczy. */
+  const zDecyzji = (k: KosztDoProgu): StanZakupu => {
     const d = decyzje.get(k.id);
-    if (d && !nieaktualna(k, d) && (d.srodek_trwaly === 'srodek_trwaly' || groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount))) return d.srodek_trwaly;
-    return czyRzecz(k) && ponadProg(k) ? 'czeka' : null;
+    return d && !nieaktualna(k, d) && groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount) ? d.srodek_trwaly : 'czeka';
   };
-  const wynik = new Map<string, StanZakupu>();
-  for (const k of drogie) {
+  const powyzejProgu = (k: KosztDoProgu) => czyRzecz(k) && ponadProg(k);
+  /**
+   * Bez formy (moduł wyłączony, brak ustawień) nowego kosztu nie wstrzymujemy, ale zapisana decyzja „środek trwały” zostaje:
+   * inaczej wyłączenie modułu po cichu wpisałoby cenę z powrotem w koszty.
+   */
+  const stan = (k: KosztDoProgu): StanZakupu | null => {
+    if (!wersjaNa(profil, k.issue_date)) return decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly' ? 'srodek_trwaly' : null;
+    return zKpir(k) ? zDecyzji(k) : null;
+  };
+  const wstrzymany = (z: KosztDoProgu) => powyzejProgu(z) && ['czeka', 'srodek_trwaly'].includes(stan(z) ?? '');
+  // Decyzja przy koszcie, który nie jest ani zakupem powyżej progu, ani korektą wstrzymanego zakupu, nic nie zmienia.
+  const wynik = new Map<string, { stan: StanZakupu; korekta: boolean }>();
+  for (const k of new Set([...drogie, ...mozeKorekta])) {
     const s = stan(k);
-    if (s) wynik.set(k.id, s);
+    if (!s) continue;
+    const korekta = jestKorekta(k) && wczesniejszeTegoSprzedawcy(k).some(wstrzymany);
+    if (korekta || powyzejProgu(k)) wynik.set(k.id, { stan: s, korekta });
   }
-
-  const podejrzane = mozeKorekta.filter(
-    (k) => !wynik.has(k.id) && zKpir(k) && wczesniejszeTegoSprzedawcy(k).some((z) => ['czeka', 'srodek_trwaly'].includes(stan(z) ?? '')),
-  );
-  const doSprawdzenia = podejrzane.flatMap((k) => (!ujemny(k) && k.ksef_invoice_id ? [k.ksef_invoice_id] : []));
-  const korekty = doSprawdzenia.length === 0 ? new Set<string>() : await korektyKsef(client, tenantId, doSprawdzenia);
-  for (const k of podejrzane) if (ujemny(k) || korekty.has(k.ksef_invoice_id ?? '')) wynik.set(k.id, 'czeka');
   return wynik;
 }
 
@@ -236,13 +251,13 @@ export async function kosztyBezSrodkow<T extends KosztDoProgu & { document_numbe
   wersje?: readonly WersjaProfilu[],
 ): Promise<{ koszty: T[]; braki: { dzien: string; dokument: string; komunikat: string }[] }> {
   const stany = await srodkiTrwale(client, tenantId, koszty, wersje);
-  const czekaja = koszty.filter((k) => stany.get(k.id) === 'czeka');
+  const czekaja = koszty.filter((k) => stany.get(k.id)?.stan === 'czeka');
   const zBiurem = czekaja.length > 0 && (await decydujeBiuro(client, tenantId));
   return {
-    koszty: koszty.filter((k) => (stany.get(k.id) ?? 'zwykly_koszt') === 'zwykly_koszt'),
+    koszty: koszty.filter((k) => (stany.get(k.id)?.stan ?? 'zwykly_koszt') === 'zwykly_koszt'),
     braki: czekaja.map((k) => {
       const dokument = k.document_number?.trim() || 'bez numeru';
-      return { dzien: k.issue_date, dokument, komunikat: powodSrodkaTrwalego({ data: k.issue_date, dokument, korekta: korektaCeny(groszeZBazy(k.gross_amount)) }, zBiurem) };
+      return { dzien: k.issue_date, dokument, komunikat: powodSrodkaTrwalego({ data: k.issue_date, dokument, korekta: stany.get(k.id)?.korekta }, zBiurem) };
     }),
   };
 }
@@ -251,12 +266,12 @@ export async function kosztyBezSrodkow<T extends KosztDoProgu & { document_numbe
 export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string, koszt: KosztDoProgu & { is_deductible: boolean }): Promise<DecyzjaPrzyKoszcie | 'blad' | null> {
   if (!koszt.is_deductible) return null;
   try {
-    const stan = (await srodkiTrwale(client, tenantId, [koszt])).get(koszt.id);
-    if (!stan) return null;
+    const wynik = (await srodkiTrwale(client, tenantId, [koszt])).get(koszt.id);
+    if (!wynik) return null;
     const { data, error } = await (client as { rpc(n: string, a: object): PromiseLike<{ data: unknown; error: { message: string } | null }> }).rpc('srodek_trwaly_prawo', { p_expense_id: koszt.id });
     const prawo = Array.isArray(data) ? (data[0] as { ma_biuro: boolean; moze: boolean } | undefined) : undefined;
     if (error || !prawo) throw new Error(error?.message ?? 'zła odpowiedź');
-    return { stan, korekta: korektaCeny(groszeZBazy(koszt.gross_amount)), brutto: Number(koszt.gross_amount), maBiuro: prawo.ma_biuro, moze: prawo.moze };
+    return { ...wynik, brutto: Number(koszt.gross_amount), maBiuro: prawo.ma_biuro, moze: prawo.moze };
   } catch (e) {
     console.error('[koszty] środek trwały:', e instanceof Error ? e.message : e);
     return 'blad';

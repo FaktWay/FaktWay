@@ -94,7 +94,7 @@ function atrapa(dane: Dane) {
         const o = (dane.faktury ?? []).map((f) => ({ id: `o-${String(f.id)}`, dotyczy: 'faktura', dotyczy_id: f.id, odpowiedz: { okres: 'nie' } }));
         return { data: o, count: o.length, error: null };
       }
-      if (['tax_settlements', 'sprzedaz_majatku', 'odpowiedzi_ksiegowe', 'recurring_invoices'].includes(tabela)) return { data: [], count: 0, error: null };
+      if (['tax_settlements', 'sprzedaz_majatku', 'odpowiedzi_ksiegowe', 'recurring_invoices', 'zaliczki_wykonanie'].includes(tabela)) return { data: [], count: 0, error: null };
       throw new Error(`nieoczekiwana tabela ${tabela}`);
     };
     const lancuch: Record<string, unknown> = new Proxy(
@@ -118,7 +118,7 @@ function atrapa(dane: Dane) {
   return { client: { from } as unknown as SupabaseClient, wywolania };
 }
 
-const PROFIL = { id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null, zus_inne_osoby: 'nie' };
+const PROFIL = { id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null, zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie' };
 
 function faktura(z: Record<string, unknown> = {}) {
   return {

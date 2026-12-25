@@ -16,21 +16,26 @@
  *   gdy nieznane składki nie mogą go zmienić (`progNiepewny`).
  * - Zwolnienia ze składki zdrowotnej (art. 82 ust. 8-9b ustawy o świadczeniach
  *   opieki zdrowotnej, t.j. Dz.U. 2025 poz. 1461): przy etacie obok i małym
- *   ryczałcie „brak” (`mozliweZwolnienie`), o pozostałych mówi `uwaga`, także
+ *   ryczałcie „brak” (`mozliweZwolnienie`), chyba że według ustawień pensja
+ *   jest w tym roku wyższa niż najniższa (Z-111). O pozostałych mówi `uwaga`, także
  *   o części etatu z niską pensją, bo taki klient ma w ustawieniach inny etap.
- * - Kwota składek ZUS też ma `uwaga` (`UWAGA_ZUS`): podstawę zgłasza klient,
- *   a program zna tylko najniższą. Zero przy etacie obok zależy od pensji.
+ * - Kwota składek ZUS też ma `uwaga` (`UWAGA_ZUS`). Jest tylko od najniższej
+ *   podstawy, przy odpowiedzi „nie” na pytanie o wyższą (Z-111). Zero przy etacie obok zależy od pensji.
  * - Kwota składki zdrowotnej ma `uwaga`: program pomija tylko oznaczoną
  *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
  *   wyboru przychodu z poprzedniego roku ani składek wyższych niż pełne
  *   za samego klienta (Z-102).
+ * - Stawki roku bez podpisu (Z-114): zdanie modułu jest dla klienta, więc biuro
+ *   dostaje własne. Stawki sprawdza FaktWay, nie księgowa w biurze.
+ * - Kwota wpisana przez biuro z jego programu (Z-103) dochodzi dopiero w `kwota-biura.ts`.
  * - `termin` to dzień po przesunięciu na dzień roboczy, taki przyjmuje
  *   `biuro_zatwierdz_miesiac` (00245).
  */
 
 import { RODZAJE_KWOT, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import { formatPlnPlain } from '@/lib/flo/money';
-import { parametryRoku, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
+import { brakujace, NAZWY_SEKCJI, PARAMETRY, parametryRoku, SEKCJE, type NazwaSekcji, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
+import { pensjaWyzszaNizNajnizsza, zdanieOPensji } from '@/lib/ksiegowosc/skladki-pytania';
 import type { WynikMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { procentGr } from '@/lib/ksiegowosc/zus';
@@ -38,7 +43,7 @@ import { procentGr } from '@/lib/ksiegowosc/zus';
 export const LICZY_PROGRAM = 'liczy Twój program';
 /** To samo zdanie co w lib/ksiegowosc/zus.ts przy braku stopy; zgodność sprawdza ksiegowosc-odbior-miesiaca.test.ts. */
 const BRAK_FUNDUSZU_PRACY = 'Kwoty składek społecznych nie pokazujemy, bo składka na Fundusz Pracy czeka na potwierdzenie.';
-const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
+export const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
 /**
  * Czego program nie wie o podstawie składki zdrowotnej (Z-087, Z-102): ekran
  * pokazuje to przy kwocie, a biuro sprawdza przed zatwierdzeniem. Kwotę ma tu
@@ -54,13 +59,13 @@ export const UWAGA_ZDROWOTNEJ =
   'Nie wiemy też, czy klient ma emeryturę lub rentę, umiarkowany albo znaczny stopień niepełnosprawności, niski zasiłek macierzyński albo etat (także część etatu) z pensją nie wyższą niż najniższa. Wtedy, najczęściej przy małym przychodzie, tej składki może nie być.';
 /**
  * Czego program nie wie o składkach ZUS (ustawa o systemie ubezpieczeń
- * społecznych, t.j. Dz.U. 2026 poz. 1474). Liczy od najniższej podstawy, a klient
- * mógł zgłosić wyższą (art. 18 ust. 8, art. 18a ust. 1). Mniej albo zero:
+ * społecznych, t.j. Dz.U. 2026 poz. 1474). Wyższą podstawę (art. 18 ust. 8,
+ * art. 18a ust. 1) wyklucza odpowiedź w ustawieniach (Z-111). Mniej albo zero:
  * zasiłek (art. 9 ust. 1c, art. 18 ust. 9 i 10), wakacje składkowe (art. 17a),
  * emerytura lub renta (art. 9 ust. 5), niepełny miesiąc działalności.
  */
 export const UWAGA_ZUS =
-  'Liczymy od najniższej podstawy. Nie wiemy, czy klient zgłosił do ZUS wyższą, czy w tym miesiącu miał prawo do zasiłku albo korzystał z wakacji składkowych, czy ma emeryturę lub rentę ani czy działalność była zawieszona albo zakończona. ' +
+  'Liczymy od najniższej podstawy, bo w ustawieniach podatkowych na pytanie o wyższą jest odpowiedź „nie”. Nie wiemy, czy klient w tym miesiącu miał prawo do zasiłku albo korzystał z wakacji składkowych, czy ma emeryturę lub rentę ani czy działalność była zawieszona albo zakończona. ' +
   'Każda z tych rzeczy może zmienić tę kwotę, także do zera.';
 /** Zero przy etacie obok: przy pensji poniżej płacy minimalnej składki z działalności są obowiązkowe (art. 9 ust. 1a tej ustawy). */
 export const UWAGA_ZERO_PRZY_ETACIE =
@@ -68,12 +73,20 @@ export const UWAGA_ZERO_PRZY_ETACIE =
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
+/** Firma z wyłączonym modułem księgowości (Z-133): powód przy obu składkach. */
+export const BEZ_WYLICZENIA = 'FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.';
 const BEZ_POZYCJI = 'Nie udało się policzyć tej składki, więc kwoty nie pokazujemy.';
+
+interface StawkiBezPodpisu {
+  rok: number;
+  sekcja: NazwaSekcji;
+}
 
 export type PozycjaSkladki =
   /** `termin`: RRRR-MM-DD. */
   | { rodzaj: RodzajKwoty; stan: 'kwota'; kwotaGr: number; termin: string; uwaga?: string }
-  | { rodzaj: RodzajKwoty; stan: 'brak'; powod: string };
+  /** `stawki`: powodem jest brak podpisu tych sekcji roku. */
+  | { rodzaj: RodzajKwoty; stan: 'brak'; powod: string; stawki?: readonly StawkiBezPodpisu[] };
 
 export type PozycjaKlienta =
   | PozycjaSkladki
@@ -87,9 +100,49 @@ export function kwotyKlienta(dane: DaneMiesiaca): PozycjaKlienta[] {
   ];
 }
 
+const SEKCJA: Readonly<Record<RodzajKwoty, NazwaSekcji>> = { zus_spoleczne: 'zus', zdrowotna: 'zdrowotna' };
+
+/** Odczyt miesiąca oddaje same zdania, więc powód „niesprawdzone” poznajemy po całym zdaniu z `brakujace`. */
+function stawkiBezPodpisu(komunikat: string): StawkiBezPodpisu | null {
+  for (const rok of Object.keys(PARAMETRY).map(Number)) {
+    const brak = brakujace(rok, SEKCJE).find((b) => b.powod === 'niesprawdzone' && b.komunikat === komunikat);
+    if (brak) return { rok, sekcja: brak.sekcja };
+  }
+  return null;
+}
+
+/** Jedno zdanie dla biura, każda sekcja raz, także przy kilku latach (w styczniu zdrowotna przy skali jest z poprzedniego roku). */
+function zdanieStawek(wszystkie: readonly StawkiBezPodpisu[]): string {
+  const stawki = wszystkie.filter((s, i) => wszystkie.findIndex((t) => t.rok === s.rok && t.sekcja === s.sekcja) === i);
+  const lata = [...new Set(stawki.map((s) => s.rok))].map(
+    (rok) => `na ${rok} r. (${stawki.filter((s) => s.rok === rok).map((s) => NAZWY_SEKCJI[s.sekcja]).join(' i ')})`,
+  );
+  return `Stawki ${lata.join(' i ')} sprawdza jeszcze FaktWay, więc ${stawki.length > 1 ? 'tych kwot' : 'tej kwoty'} na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.`;
+}
+
+/** Powody braków do jednego wiersza, każdy raz; stawki bez podpisu przy obu składkach to jedno zdanie. */
+export function powodyBrakow(pozycje: readonly PozycjaKlienta[]): string[] {
+  const braki = pozycje.flatMap((p) => (p.stan === 'brak' ? [p] : []));
+  const stawki = braki.flatMap((p) => p.stawki ?? []);
+  return [...new Set(braki.map((p) => (p.stawki ? zdanieStawek(stawki) : p.powod)))];
+}
+
 function skladka(dane: DaneMiesiaca, rodzaj: RodzajKwoty): PozycjaSkladki {
-  const brak = (powod: string): PozycjaSkladki => ({ rodzaj, stan: 'brak', powod });
-  if (!dane.ok) return brak(dane.braki.join(' ') || BEZ_POZYCJI);
+  const brakStawek = (stawki: readonly StawkiBezPodpisu[]): PozycjaSkladki => ({ rodzaj, stan: 'brak', powod: zdanieStawek(stawki), stawki });
+  const brak = (powod: string): PozycjaSkladki => {
+    const stawki = stawkiBezPodpisu(powod);
+    return stawki === null ? { rodzaj, stan: 'brak', powod } : brakStawek([stawki]);
+  };
+  if (!dane.ok) {
+    // Miesiąc bez żadnej kwoty: braki są tu wszystkich sekcji naraz. Składka bierze tylko swój, bo np. brak roku
+    // zdrowotnej nie dotyczy ZUS, a zdania o cudzych stawkach bez podpisu pomija.
+    const wlasny = dane.braki.find((b) => stawkiBezPodpisu(b)?.sekcja === SEKCJA[rodzaj]);
+    if (wlasny !== undefined) return brak(wlasny);
+    const inne = dane.braki.filter((b) => stawkiBezPodpisu(b) === null).join(' ');
+    if (inne) return brak(inne);
+    const cudze = dane.braki.flatMap((b) => stawkiBezPodpisu(b) ?? []);
+    return cudze.length > 0 ? brakStawek(cudze) : brak(BEZ_POZYCJI);
+  }
   const poz = dane.pozycje.find((p) => p.rodzaj === rodzaj);
   if (!poz) return brak(BEZ_POZYCJI);
   if (!poz.ok) return brak(poz.brak);
@@ -116,9 +169,9 @@ function brakZdrowotnej({ miesiac, profil, przychodGr: przychodMiesiacaGr, zdrow
   // Przy ryczałcie progi i kwoty są z roku kalendarzowego, także w styczniu (`rokZdrowotnej`).
   const parametry = parametryRoku(Number(miesiac.slice(0, 4)));
   if (!zdrowotna || !parametry) return BEZ_POZYCJI;
-  if (profil.zusEtap === 'etat_obok') {
+  if (profil.zusEtap === 'etat_obok' && !pensjaWyzszaNizNajnizsza(profil, miesiac)) {
     const powod = mozliweZwolnienie(przychodMiesiacaGr, parametry.zus);
-    if (powod !== null) return powod;
+    if (powod !== null) return `${powod} ${zdanieOPensji(profil, miesiac)}`;
   }
   const przychodGr = zdrowotna.przychodNarastajacoGr;
   const progGr = progNiepewny(przychodGr, Number(miesiac.slice(5, 7)), parametry);
@@ -135,7 +188,7 @@ const zl = (gr: number) => formatPlnPlain(gr / 100);
  * Etat obok i ryczałt: art. 82 ust. 9b zwalnia ze składki z działalności, gdy
  * podstawa z etatu jest „nie wyższa niż minimalne wynagrodzenie”, a przychody
  * z działalności są „w wysokości nie wyższej niż 50 % minimalnego
- * wynagrodzenia”. Pensji program nie zna, więc mały przychód miesiąca to
+ * wynagrodzenia”. Bez odpowiedzi, że pensja jest wyższa (Z-111), mały przychód miesiąca to
  * „brak”. Ustęp 9b nie mówi, za jaki okres liczyć przychód; miesiąc jest
  * wykładnią (składka jest miesięczna, art. 79 ust. 2). Bez podpisanej płacy
  * minimalnej (D7) nie wiadomo, który przychód jest mały, więc „brak” ma każdy.

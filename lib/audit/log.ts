@@ -71,6 +71,8 @@ export type AuditAction =
   | 'expense.needs_changes'
   | 'expense.foreign_currency_reviewed'
   | 'expense.foreign_currency_excluded'
+  // Z-077: koszt wyłączony z KPiR odpowiedzią „ten sam dokument”; zapisuje baza (`dubel_kosztu_zapisz`, 00269).
+  | 'expense.excluded_as_duplicate'
   // Koszty do zapłaty (00177, plan kompletnej aplikacji 3.4): metadane niosą dzień zapłaty, kwotę
   // i termin. Zapisuje baza (RPC `mark_expense_paid` i `undo_expense_paid`) w transakcji ze zmianą.
   | 'expense.marked_paid'
@@ -110,9 +112,13 @@ export type AuditAction =
   | 'invoice.xml_downloaded'
   | 'invoice.batch_pdf_downloaded'
   // Panel operatora /admin/ksef (cykl życia faktury, PR 3c) — aktor = operator.
+  // Z-108: numer faktury z dawnego importu poprawiony w bazie albo zostawiony do decyzji operatora (`metadata.reason`).
+  | 'invoice.import_number_corrected'
+  | 'invoice.import_number_left'
   | 'invoice.operator_requeue'
   | 'invoice.operator_reconcile'
   | 'invoice.operator_reset'
+  | 'invoice.operator_retry_upo'
   // D-A4-1b-3 PR B: operator zapisał decyzję klienta przy nierozstrzygniętym 440
   // (decyzję zapisuje RPC `decide_ksef_duplicate` — `invoice.ksef_duplicate_decided`).
   // PR C (00156): metadane niosą też `mode`, `offer` i `importedInvoiceId` (K zapisana z KSeF; brak przy `no-import`).
@@ -267,6 +273,10 @@ export type AuditAction =
   | 'admin.biuro.member_added'
   | 'admin.biuro.member_role_changed'
   | 'admin.biuro.member_removed'
+  // Z-058: podpięcie firmy do biura i odpięcie, z tenantId firmy, więc klient widzi je w swoim dzienniku.
+  | 'admin.biuro.client_attached'
+  | 'admin.biuro.client_detached'
+  | 'admin.biuro.questions_changed' // Z-127: pytania do klienta, z tenantId i powodem
   | 'biuro.approval_questions_answered' // Z-035: odpowiedzi biura przed zatwierdzeniem miesiąca, bez kwot
   | 'biuro.deleted' // Z-059: biuro zniknęło z kontem ostatniej osoby; bez osoby i nazwy biura
   /** Odsłonięcie, rozwinięcie albo schowanie funkcji agenta w kanarku. */
@@ -387,6 +397,9 @@ export type AuditAction =
   // Sprzedaż rzeczy używanej w firmie (00252, Z-087): wpisuje baza razem z oznaczeniem.
   | 'asset_sale.marked'
   | 'asset_sale.unmarked'
+  // Z-107: zapisuje `zaliczki_wykonanie_zapisz`.
+  | 'advance_performance.saved'
+  | 'advance_performance.cleared'
   // Z-074: zapisuje funkcja bazy `odpowiedz_ksiegowa_zapisz` (00260).
   | 'ledger_answer.saved'
   | 'ledger_inventory.created'
