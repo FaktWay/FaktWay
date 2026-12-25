@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS, type PozycjaKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import { kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS, type PozycjaKlienta, type WyliczenieKlienta as DaneMiesiaca } from '@/lib/biuro/kwoty-miesiaca';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { przeszkody } from '@/lib/biuro/zatwierdzenie';
 import { brakujace } from '@/lib/ksiegowosc/parametry';
 import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
-import type { DaneMiesiaca, PozycjaPoliczona, PozycjaZeSkrotem } from '@/lib/ksiegowosc/ten-miesiac-dane';
+import type { PozycjaPoliczona, PozycjaZeSkrotem } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
 import { dane as daneKlienta, ok, WYNIK_RYCZALTU } from './helpers/miesiac-klienta';
 
@@ -28,7 +28,7 @@ const TERMIN = { rodzaj: 'zus' as const, nominalny: '2026-12-20', faktyczny: '20
 const pozycja = (rodzaj: RodzajRozliczenia, kwotaGr: number, z: Partial<PozycjaPoliczona> = {}): PozycjaZeSkrotem => ({
   ok: true, rodzaj, kwotaGr, termin: TERMIN, wejscia: {}, wejsciaHash: 'a'.repeat(64), ...(rodzaj === 'zus_spoleczne' ? { spoleczneBezFpGr: kwotaGr } : {}), ...z,
 });
-const dane = (...pozycje: PozycjaZeSkrotem[]) => ({ ok: true, wynik: WYNIK_RYCZALTU, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [] }) as unknown as DaneMiesiaca;
+const dane = (...pozycje: PozycjaZeSkrotem[]) => ({ ok: true, wynik: WYNIK_RYCZALTU, pozycje, parametryWersja: 'w', rozliczenia: [], zaplatyReczne: [], przychodOdStycznia: { stan: 'znany' } }) as unknown as DaneMiesiaca;
 const znajdz = (lista: PozycjaKlienta[], rodzaj: PozycjaKlienta['rodzaj']) => lista.find((p) => p.rodzaj === rodzaj);
 
 const SKLADKI = [pozycja('zus_spoleczne', 42_086), pozycja('zdrowotna', 49_835)];

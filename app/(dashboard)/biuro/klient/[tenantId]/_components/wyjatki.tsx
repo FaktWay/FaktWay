@@ -14,6 +14,8 @@ import type { Wyjatek } from '@/lib/biuro/wyjatki';
 const PO_ZAPISIE = 600;
 const terazMs = () => Date.now();
 
+const otworz = (link: string) => (link === '/bank' ? 'Otwórz bank' : link.startsWith('/reports/ewidencja') ? 'Otwórz ewidencję' : 'Otwórz dokument');
+
 /**
  * Wyjątki miesiąca do obejrzenia. Wyjątek znika dopiero po odpowiedzi serwera i nie wraca:
  * klucz ma w sobie kwotę, więc zmieniony koszt to nowy wyjątek.
@@ -73,9 +75,9 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy }: {
                   organizationId={tenantId}
                   nazwa={nazwa}
                   // Sam miesiąc: powrót z dokumentu układa serwer (`lib/biuro/powrot.ts`).
-                  cel={`${w.link}?${PARAMETR_MIESIACA}=${miesiac}`}
-                  tekst={w.link === '/bank' ? 'Otwórz bank' : 'Otwórz dokument'}
-                  etykieta={`${w.link === '/bank' ? 'Otwórz bank' : 'Otwórz dokument'}: ${w.tytul}`}
+                  cel={`${w.link}${w.link.includes('?') ? '&' : '?'}${PARAMETR_MIESIACA}=${miesiac}`}
+                  tekst={otworz(w.link)}
+                  etykieta={`${otworz(w.link)}: ${w.tytul}`}
                 />
                 {w.czekaNaDecyzje ? null : (
                   <Button

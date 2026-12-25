@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import { uruchom, usunBiuroDemo, zalozBiuroDemo } from '@/scripts/demo/biuro-demo';
-import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID } from '@/scripts/demo/biuro-demo-dane';
+import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID, PROFIL_OD } from '@/scripts/demo/biuro-demo-dane';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -100,6 +100,16 @@ describe.skipIf(!hasDatabase)('biuro demo na prawdziwej bazie', { timeout: 60_00
     const dostep = await wiersze('memberships', 'organization_id, role, status', 'user_id', [KONTO_ID]);
     expect(dostep.map((d) => d.organization_id).sort()).toEqual([...FIRMY].sort());
     expect(dostep.every((d) => d.role === 'accountant' && d.status === 'active')).toBe(true);
+  });
+
+  it('firmy są powiązane z biurem przed rokiem pokazu, także te z biura założonego wcześniej (Z-121)', async () => {
+    const dni = async () => (await wiersze('biuro_klienci', 'created_at', 'biuro_id', [BIURO_ID])).map((k) => new Date(String(k.created_at)).toISOString().slice(0, 10));
+    const dawne = await admin.from('biuro_klienci').update({ created_at: '2026-12-20T10:00:00Z' }).eq('biuro_id', BIURO_ID);
+    expect(dawne.error).toBeNull();
+    await zaloz();
+    const po = await dni();
+    expect(po).toHaveLength(60);
+    expect(po.every((d) => d < PROFIL_OD)).toBe(true);
   });
 
   it('po zalogowaniu konto widzi 60 firm w „Moi klienci”', async () => {

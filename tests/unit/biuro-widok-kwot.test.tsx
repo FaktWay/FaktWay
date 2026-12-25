@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Ewidencja } from '@/lib/ksiegowosc/ewidencja';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 
+import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
+
 /**
  * Z-018: kwoty modułu działalności widzi tylko pracownik biura, a w firmie
  * z biurem klient nie widzi też VAT. Cała droga od danych do wyjścia: push,
@@ -814,7 +816,7 @@ describe('odbiorca „biuro”', () => {
     ['miesiąc z kwotą zdrowotnej', ['zus'], ['(składki ZUS)']],
   ])('%s: biuro czyta, że stawki sprawdza FaktWay, a klient ma zdanie jak dotąd (Z-114)', async (_opis, sekcje, nazwy) => {
     m.bezPodpisu = new Set(sekcje);
-    const powody = kwotyKlienta(await dlaBiura()).flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
+    const powody = kwotyKlienta(zeStanemPrzychodu(await dlaBiura())).flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
     expect(powody).toEqual(nazwy.map((nazwa) => expect.stringContaining(`${nazwa} sprawdza jeszcze FaktWay`)));
     expect(powody.join()).not.toMatch(/księgow/i);
     expect(await strona()).toContain('(składki ZUS) czekają na sprawdzenie przez księgową');

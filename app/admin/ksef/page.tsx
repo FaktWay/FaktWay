@@ -88,7 +88,7 @@ export default async function AdminKsefPage(props: { searchParams: Promise<Searc
     listLifecycleViolations(),
     listFailedInvoices({ code, limit: 100 }),
   ]);
-  const { violations, clientPending } = splitClientDecisionPending(allViolations);
+  const { violations, clientPending, awaitingUpo } = splitClientDecisionPending(allViolations);
   const summary = summarizeViolations(violations);
   const waiting = clientDecisionRows(clientPending, configuredKsefEnvironment());
   const tenantOf = new Map(clientPending.map((v) => [v.invoiceId, v.tenantId]));
@@ -115,6 +115,11 @@ export default async function AdminKsefPage(props: { searchParams: Promise<Searc
           )}
           Naruszenia inwariantów: {violations.length}
         </h2>
+        {awaitingUpo.length > 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Przyjęte krócej niż 24 h temu, jeszcze bez wpisu UPO (I3W): {awaitingUpo.length}. Po 24 h automat zleca pobranie sam.
+          </p>
+        ) : null}
         {violations.length === 0 ? (
           <p className="text-sm text-muted-foreground">Brak naruszeń I1–I5 i I9. Strażnik przechodzi czysto.</p>
         ) : (

@@ -126,6 +126,7 @@
         "lib/ksiegowosc/najem-powiazani.ts",
         "lib/ksiegowosc/najem-powiazani-dane.ts",
         "supabase/migrations/00265_*.sql",
+        "supabase/migrations/00283_*.sql",
         "supabase/migrations/00167_*.sql"
       ]
     },
@@ -188,6 +189,7 @@
         "lib/biuro/zatwierdzenie.ts",
         "lib/biuro/{stan-klienta,stany-klientow,partiami}.ts",
         "lib/biuro/kwota-biura.ts",
+        "lib/biuro/przychod-od-stycznia.ts",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/pole-kwoty-biura.tsx",
         "lib/biuro/wysylka.ts",
         "app/actions/biuro-wysylka.ts",
@@ -1183,6 +1185,7 @@
       "poziom": "R1",
       "opis": "SQL: cykl wysyłki do KSeF i decyzje o duplikatach.",
       "sciezki": [
+        "supabase/migrations/00286_upo_po_limicie.sql",
         "supabase/migrations/{00124,00131,00141,00142,00143,00147,00148,00151,00156}_*.sql"
       ]
     },
