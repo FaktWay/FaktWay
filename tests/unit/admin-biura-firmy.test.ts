@@ -394,7 +394,7 @@ describe('lista firm na stronie biura', () => {
     try {
       const html = await strona();
       // Prawda przy włączonym i przy wyłączonym module: strona VAT zostaje tylko przy włączonym (Z-018 jej nie zmienia).
-      expect(html.replace(/\s+/g, ' ')).toContain('Kwoty VAT nie widzi na „Ten miesiąc” i „Odłóż na podatek”, a przy włączonym module składek dalej widzi ją na stronie VAT.');
+      expect(html.replace(/\s+/g, ' ')).toContain('nie widzi kwoty VAT na „Ten miesiąc” i „Odłóż na podatek”, a przy włączonym module składek dalej widzi ją na stronie VAT.');
       expect(html).toContain('Podpięcie nie włącza ani nie wyłącza modułu składek');
       expect(html).toContain('od miesiąca: listopad 2026');
       expect(html).toContain('Odpięcie nie wyłącza modułu');

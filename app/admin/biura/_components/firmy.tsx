@@ -113,11 +113,11 @@ export function PodepnijFirme({ biuroId, odMiesiaca }: { biuroId: string; odMies
         <p>Co zmieni podpięcie:</p>
         <ul className="list-disc space-y-1 pl-5">
           <li>
-            Kwoty składek działalności klient dostaje od biura. Kwoty VAT nie widzi na „Ten miesiąc” i „Odłóż na podatek”, a przy włączonym
-            module składek dalej widzi ją na stronie VAT. Działa to przy włączonym panelu biura.
+            Kwoty składek działalności klient dostaje od biura. Za miesiące, które prowadzi biuro, nie widzi kwoty VAT na „Ten miesiąc”
+            i „Odłóż na podatek”, a przy włączonym module składek dalej widzi ją na stronie VAT. Działa to przy włączonym panelu biura.
           </li>
           <li>Biuro prowadzi firmę od miesiąca: {odMiesiaca}. Decyduje dzień podpięcia, także ponownego.</li>
-          <li>Podpięcie nie włącza ani nie wyłącza modułu składek. Gdy jest wyłączony, biuro wpisuje kwoty samo.</li>
+          <li>Podpięcie nie włącza ani nie wyłącza modułu składek. Gdy działalność ma go wyłączony, biuro wpisuje kwoty samo.</li>
         </ul>
       </div>
     </div>
@@ -157,7 +157,7 @@ export function PrzelacznikModulu({ biuroId, firma }: { biuroId: string; firma: 
   };
   const przelacz = (wlacz: boolean) => {
     if (wlacz) return setPyta(true);
-    if (!window.confirm(`Wyłączyć liczenie składek firmie ${firma.nazwa}? Klient straci ekrany księgowości, a biuro będzie wpisywać kwoty samo.`)) return;
+    if (!window.confirm(`Wyłączyć liczenie składek firmie ${firma.nazwa}? Klient straci ekrany „Ten miesiąc”, „Ewidencja”, „VAT” i „Ustawienia podatkowe”, a biuro będzie wpisywać kwoty samo.`)) return;
     uruchom(() => przelaczModulAction(biuroId, firma.tenantId, false, false));
   };
 
