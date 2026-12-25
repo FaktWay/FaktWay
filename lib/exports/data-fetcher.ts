@@ -501,16 +501,19 @@ async function fetchSalesByIds(supabase: ReturnType<typeof createAdminClient>, t
   const unique = [...new Set(ids)];
   const rows: InvoiceRow[] = [];
   for (let from = 0; from < unique.length; from += 100) {
-    const { data, error } = await supabase
-      .from('invoices')
-      .select('*')
-      .eq('tenant_id', tenantId)
-      .eq('direction', 'outgoing')
-      .eq('ksef_status', 'accepted')
-      .eq('ksef_environment', environment)
-      .in('id', unique.slice(from, from + 100));
-    if (error) throw new Error(`Nie udało się odczytać korekt do VAT: ${error.message}`);
-    rows.push(...(data ?? []));
+    const batch = unique.slice(from, from + 100);
+    rows.push(...(await readCompletePagesByKey('invoices', ({ afterId, limit, count, head }) => {
+      let query = supabase
+        .from('invoices')
+        .select('*', count ? { count: 'exact', head } : undefined)
+        .eq('tenant_id', tenantId)
+        .eq('direction', 'outgoing')
+        .eq('ksef_status', 'accepted')
+        .eq('ksef_environment', environment)
+        .in('id', batch);
+      if (afterId !== null) query = query.gt('id', afterId);
+      return query.order('id', { ascending: true }).limit(limit);
+    })));
   }
   return rows;
 }

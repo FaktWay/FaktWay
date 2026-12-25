@@ -530,9 +530,15 @@ async function fakturyZBrzegowRoku(client: SupabaseClient, tenantId: string, sro
 async function korektyPoId(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, id: readonly string[]): Promise<WierszFaktury[]> {
   const wynik: WierszFaktury[] = [];
   for (const paczka of paczki(id)) {
-    const { data, error } = await przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY), tenantId).eq('ksef_environment', srodowisko).in('id', paczka);
-    if (error) throw new Error(`Nie udało się odczytać korekt: ${error.message}`);
-    wynik.push(...((data ?? []) as unknown as WierszFaktury[]).filter(czyKorekta));
+    const wiersze = await readCompletePagesByKey<WierszFaktury>('ewidencja: korekty z odpowiedzią', async ({ afterId, limit, count, head }) => {
+      let q = przyjeteFaktury(client.from('invoices').select(KOLUMNY_FAKTURY, count ? { count: 'exact', head } : undefined), tenantId)
+        .eq('ksef_environment', srodowisko)
+        .in('id', paczka);
+      if (afterId !== null) q = q.gt('id', afterId);
+      const w = await q.order('id', { ascending: true }).limit(limit);
+      return { data: w.data as WierszFaktury[] | null, count: w.count, error: w.error };
+    });
+    wynik.push(...wiersze.filter(czyKorekta));
   }
   return wynik;
 }
