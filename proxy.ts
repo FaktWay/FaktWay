@@ -43,6 +43,9 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
+  // Poza proxy są pliki z `public/` (w katalogu głównym oraz w `brand/`, `icons/` i `marketing/`),
+  // pliki Nexta (`_next`) i trasy wgrywania wymienione niżej. Reszta tras aplikacji idzie przez
+  // proxy. Nowy katalog w `public/` dopisz w matcherze (`tests/unit/wgrywanie-proxy-matcher.test.ts`).
   // Lista rozszerzeń musi obejmować KAŻDY typ pliku serwowany z `public/`.
   // Czego tu nie ma, to leci przez bramkę auth i kończy przekierowaniem na
   // `/login` — dla obrazka widać to od razu, dla wideo objawia się tylko
@@ -59,7 +62,7 @@ export const config = {
   // `authenticateMobileRequest`). Nowa trasa wgrywania: dopisz ją tu i w
   // `tests/unit/wgrywanie-proxy-matcher.test.ts`, który pilnuje bramki.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|icons/|api/uploads/(?:expense|import|logo|faktura-pdf|jpk-v7m)/?$|api/mobile/v1/wydatki/zdjecie/?$|share-target/?$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|mp4|webm|mov|woff|woff2)$).*)',
+    '/((?!_next/static|_next/image|api/uploads/(?:expense|import|logo|faktura-pdf|jpk-v7m)/?$|api/mobile/v1/wydatki/zdjecie/?$|share-target/?$|(?:(?:brand|icons|marketing)/)?[^/]+\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|mp4|webm|mov|woff|woff2)$).*)',
     // Tunel PostHog w całości, także pliki z rozszerzeniem z listy wyżej
     // i każdy zapis wielkości liter (Next przepisuje `/Ingest/…` tak samo):
     // tylko proxy zdejmuje z niego ciasteczka (`lib/telemetry-tunnel.ts`).
