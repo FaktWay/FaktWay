@@ -5,7 +5,7 @@
 -- Potrzebuje 00271. Aplikacja sprzed tej zmiany działa dalej: woła biuro_zatwierdz_miesiac, której nie ruszamy.
 --
 -- Kwota wpisana przez biuro sama się nie zmieni, gdy po zatwierdzeniu dojdzie koszt albo faktura. Dlatego razem
--- z zatwierdzeniem zapisujemy, które dokumenty i z jaką kwotą biuro miało na ekranie, a aplikacja porównuje je z dzisiejszymi
+-- z zatwierdzeniem zapisujemy, które dokumenty i z jaką kwotą biuro miało na ekranie, a aplikacja porówna je z dzisiejszymi
 -- (lib/biuro/dokumenty-po-zatwierdzeniu.ts). Listę podaje aplikacja, więc dokument, który wpadł w trakcie zapisu, też wyjdzie na jaw.
 --
 -- W liście jest czas zatwierdzenia. Gdy miesiąc zatwierdzi potem poprzednie wydanie aplikacji, czas w liście jest

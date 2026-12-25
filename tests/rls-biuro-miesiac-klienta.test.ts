@@ -604,6 +604,17 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
         expect(przed!.every((k) => k.wersja === 1 && k.wyslano_o !== null)).toBe(true);
       });
 
+      it('lista z ekranu zapisuje się razem z kwotami, z czasem tego zatwierdzenia', async () => {
+        const kosztId = await koszt({ is_reviewed: true, gross_amount: 599.92 });
+        const fakturaId = await faktura();
+        expect(await zatwierdzEkran()).toEqual({ success: true });
+        const { zatwierdzone_dokumenty: lista, zatwierdzono_o } = await miesiacWBazie();
+        expect(lista.koszty).toHaveLength(2);
+        expect(lista.koszty).toContainEqual({ id: kosztId, kwota_gr: 59_992, waluta: 'PLN' });
+        expect(lista.sprzedaz).toEqual([{ id: fakturaId, kwota_gr: 10_000 }]);
+        expect(Date.parse(lista.zatwierdzono_o)).toBe(Date.parse(zatwierdzono_o));
+      });
+
       it('zła lista cofa całe zatwierdzenie', async () => {
         const pracownik = await jako('pracownik');
         for (const lista of [null, {}, [], { koszty: [] }, { koszty: {}, sprzedaz: [] }]) {
@@ -641,6 +652,18 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
         expect((await dawna()).error).toBeNull();
         expect((await miesiacWBazie()).zatwierdzone_dokumenty).not.toBeNull();
         expect(powodPonowienia(await czytaj())).toBeNull();
+      });
+
+      it('dotychczasowa funkcja dalej zatwierdza i nie rusza listy, więc czas w liście jest wtedy inny niż w wierszu', async () => {
+        const dawna = async () => (await jako('pracownik')).rpc('biuro_zatwierdz_miesiac', { p_tenant: A1, p_miesiac: '2026-11-01', p_kwoty: KWOTY });
+        expect((await dawna()).error).toBeNull();
+        expect((await miesiacWBazie()).zatwierdzone_dokumenty).toBeNull();
+        expect(await zatwierdzEkran()).toEqual({ success: true });
+        const { zatwierdzone_dokumenty: lista } = await miesiacWBazie();
+        expect((await dawna()).error).toBeNull();
+        const po = await miesiacWBazie();
+        expect(po.zatwierdzone_dokumenty).toEqual(lista);
+        expect(Date.parse(po.zatwierdzono_o)).toBeGreaterThan(Date.parse(lista.zatwierdzono_o));
       });
     });
 

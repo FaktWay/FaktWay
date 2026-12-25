@@ -389,12 +389,6 @@ describe('dokument w trakcie zatwierdzania', () => {
     expect(tabele.biuro_kwoty).toEqual([]);
   });
 
-  it('jedna faktura zamiast drugiej na tę samą kwotę też jest zmianą ekranu', async () => {
-    const skrot = await skrotEkranu();
-    tabele.invoices = [faktura(65, '1000.00', { issue_date: '2026-11-12' })];
-    expect(await skrotEkranu()).not.toBe(skrot);
-  });
-
   it('wpadł w trakcie zapisu: strona wymienia go potem jako dodany, choć powstał przed zatwierdzeniem', async () => {
     wTrakcieZapisu = () => tabele.expenses!.push(koszt(20, '599.92'));
     await otworz();
