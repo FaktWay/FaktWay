@@ -43,6 +43,23 @@ ORDER BY table_name;
 -- z tej listy izolacja opiera się WYŁĄCZNIE na polityce RLS z pliku 02.
 
 \echo ''
+\echo '═══ 3.2a Widoki zmaterializowane ═══'
+-- `role_table_grants` ich nie wymienia, więc pytamy katalog wprost.
+
+SELECT
+  c.relname                                               AS widok,
+  has_table_privilege('anon', c.oid, 'SELECT')            AS anon_czyta,
+  has_table_privilege('authenticated', c.oid, 'SELECT')   AS authenticated_czyta,
+  has_table_privilege('service_role', c.oid, 'SELECT')    AS service_role_czyta
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND c.relkind = 'm'
+ORDER BY c.relname;
+
+-- OCZEKIWANIE: `anon_czyta` i `authenticated_czyta` mają `f` w każdym wierszu.
+
+\echo ''
 \echo '═══ 3.3 Uprawnienia do funkcji ═══'
 -- Funkcja `SECURITY DEFINER` wykonuje się z uprawnieniami swojego właściciela.
 -- Jeśli `anon` może ją wywołać, to `anon` działa z uprawnieniami właściciela.

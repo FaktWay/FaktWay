@@ -11,6 +11,7 @@ import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supaba
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
+import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import { partiami } from '@/lib/biuro/partiami';
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
@@ -139,7 +140,7 @@ export interface DaneKlienta {
   pytania: Odczyt<PytanieKlienta[]>;
   nieWiem: Odczyt<NieWiem[]>;
   bank: Odczyt<WplatyMiesiaca>;
-  /** `null` dla spółki: składek właściciela działalności jej nie liczymy. */
+  /** `null` dla spółki: składek właściciela działalności jej nie liczymy. Wyłączony moduł to udany odczyt z „brakiem” `BEZ_WYLICZENIA`. */
   wyliczenie: Odczyt<DaneMiesiaca | null>;
   /** Składki wpisane przez to biuro z jego programu (Z-103); u spółki puste. */
   kwotyBiura: Odczyt<KwotaBiura[]>;
@@ -658,8 +659,13 @@ async function czytajWyliczenie(
     const { wlaczony } = await czyKsiegowoscWlaczona(client, tenantId, 'ten_miesiac');
     return wlaczony ? czytajTenMiesiac(client, tenantId, miesiac, { odbiorca: { biuro: userId } }) : null;
   });
-  if (odczyt.ok && odczyt.dane === null) {
-    return { ok: false, komunikat: 'Składek nie liczymy: moduł księgowości jest wyłączony dla tej firmy.' };
-  }
+  // Tu trafia też błąd odczytu wyłącznika: `czyKsiegowoscWlaczona` rzuca, gdy nie odczyta flagi firmy albo globalnego stopu (RP-WYL-01).
+  if (!odczyt.ok) return odczyt;
+  // Wyłączony moduł (także globalnym stopem) to stan, a nie błąd (Z-133): „brak” przy obu składkach, a kwoty wpisuje biuro.
+  // Terminu to nie zmienia: `zKwotamiBiura` bierze go z kalendarza (`terminDla`) samego miesiąca, nigdy z profilu ani z modułu. Firma jest tu
+  // osobą fizyczną, więc ma 20. dzień także przy zgłoszonych pracownikach (art. 47 ust. 1 pkt 4 ustawy o systemie ubezpieczeń społecznych,
+  // t.j. Dz.U. 2026 poz. 1474); 15. dzień (pkt 3) mają płatnicy z osobowością prawną, a spółka wyszła wyżej.
+  if (odczyt.dane === null) return { ok: true, dane: { ok: false, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [] } };
+  // Awarię, którą moduł zgłasza sam (`bladOdczytu`), oddajemy bez zmian: to „brak” z jego powodem. Kwoty biura od niej nie zależą (Z-117, `awariaOdczytu`).
   return odczyt;
 }
