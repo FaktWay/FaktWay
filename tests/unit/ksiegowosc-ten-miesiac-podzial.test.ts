@@ -211,9 +211,7 @@ afterEach(() => {
 async function pelny(miesiac: string, opcje: Opcje = {}) {
   const dane = await czytajTenMiesiac(baza('klient'), FIRMA, miesiac, opcje);
   // Odpowiedzi z Z-099 i Z-111 są nowsze niż migawka. Wycięte tylko przy „nie”, więc reszta zgadza się z nią co do znaku.
-  const slad = m.slad.join('\n').replaceAll(/, zus_inne_osoby, zus_wylaczenie_ulg(, zus_wyzsza_podstawa, zus_najnizsza_pensja)?/g, '')
-    // Kolumna z Z-141 (kto wpisał nadwyżkę VAT) też jest nowsza niż migawka.
-    .replaceAll(', zrodlo_nadwyzki:migawka->szczegoly->>zrodloNadwyzki', '');
+  const slad = m.slad.join('\n').replaceAll(/, zus_inne_osoby, zus_wylaczenie_ulg(, zus_wyzsza_podstawa, zus_najnizsza_pensja)?/g, '');
   const json = JSON.stringify(dane, (_k, v) => (v === undefined ? '(undefined)' : v));
   if (dane.ok) expect(dane.wynik.profil).toMatchObject({ inneOsoby: 'nie', wylaczenieUlg: 'nie', wyzszaPodstawa: 'nie', najnizszaPensja: null });
   return { dane, slad, json: json.replaceAll('"inneOsoby":"nie","wylaczenieUlg":"nie","wyzszaPodstawa":"nie","najnizszaPensja":null,', '') };

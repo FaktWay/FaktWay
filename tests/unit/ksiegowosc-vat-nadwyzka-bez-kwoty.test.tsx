@@ -53,7 +53,7 @@ vi.mock('@/components/ksiegowosc/vat-akcje', () => ({
 const { default: VatPage } = await import('@/app/(dashboard)/reports/vat/page');
 const { monthForMobile } = await import('@/lib/api/mobile/ksiegowosc');
 const { vatForMobile } = await import('@/lib/api/mobile/ksiegowosc-vat');
-const { czytajTenMiesiac, doZatwierdzenia } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
+const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { zatwierdzMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-zapis');
 const { BLAD_ODCZYTU_VAT, czytajVat } = await import('@/lib/ksiegowosc/vat-dane');
 const { pobierzJpkV7m } = await import('@/lib/ksiegowosc/vat-plik');
@@ -198,7 +198,7 @@ describe('grudzień zatwierdzony z nadwyżką 1 200 zł, a potem bez kwoty VAT',
     expect(await vat()).toMatchObject({ nadwyzka: { zl: 900, zrodlo: 'ten_miesiac' } });
   });
 
-  it('wpisana kwota równa dawnej nadwyżce daje się zatwierdzić i program już o nią nie pyta', async () => {
+  it('inna kwota wpisana w styczniu i zatwierdzona: ani styczeń, ani luty już nie pytają', async () => {
     const zatwierdz = async (nadwyzkaVat: number | null) => {
       const dane = await tenMiesiac(nadwyzkaVat);
       const skroty = Object.fromEntries(dane.pozycje.flatMap((p) => (p.ok ? [[p.rodzaj, p.wejsciaHash]] : [])));
@@ -208,17 +208,13 @@ describe('grudzień zatwierdzony z nadwyżką 1 200 zł, a potem bez kwoty VAT',
       Object.assign(wiersz, { zatwierdzone_o: `2027-02-0${String(wiersz.wersja)}T10:00:00Z`, status: 'zatwierdzone' });
       return wynik;
     };
-    const vatDoZatwierdzenia = async (zl: number | null) => doZatwierdzenia(await tenMiesiac(zl)).some((p) => p.rodzaj === 'vat');
-
     expect(await zatwierdz(null)).toMatchObject({ success: true });
     dodajSamochod();
     expect(await vat()).toMatchObject({ nadwyzka: null });
     expect(await vat('2027-02')).toMatchObject({ nadwyzka: null, powodNadwyzki: { miesiac: '2026-12' } });
-    expect(await vatDoZatwierdzenia(1200)).toBe(true);
-    expect(await zatwierdz(1200)).toMatchObject({ success: true, nowe: 1 });
-    expect(await vat()).toMatchObject({ nadwyzka: { zl: 1200, zrodlo: 'ten_miesiac' }, wynik: { ok: true } });
-    expect(await vat('2027-02')).toMatchObject({ nadwyzka: { zl: 1200, zrodlo: 'zatwierdzone' }, wynik: { ok: true } });
-    expect([await vatDoZatwierdzenia(1200), await vatDoZatwierdzenia(null)]).toEqual([false, false]);
+    expect(await zatwierdz(900)).toMatchObject({ success: true, nowe: 1 });
+    expect(await vat()).toMatchObject({ nadwyzka: { zl: 900, zrodlo: 'ten_miesiac' }, wynik: { ok: true } });
+    expect(await vat('2027-02')).toMatchObject({ nadwyzka: { zl: 900, zrodlo: 'zatwierdzone' }, wynik: { ok: true } });
   });
 
   it('plik za grudzień przyjęty przez MF: nadwyżka z deklaracji, a grudnia nie czytamy', async () => {
@@ -279,5 +275,17 @@ describe('grudzień zatwierdzony z nadwyżką 1 200 zł, a potem bez kwoty VAT',
     dodajSamochod('2026-11-20');
     expect(await vat()).toMatchObject({ nadwyzka: null, wynik: null, powodNadwyzki: { miesiac: '2026-11', tresc: expect.stringContaining('RE-2026-28') } });
     expect(await strona()).toContain('Nadwyżki z zatwierdzonego rozliczenia za grudzień 2026 nie odejmujemy, bo za listopad 2026 nie ma teraz kwoty VAT.');
+  });
+
+  it('rok zatwierdzonych miesięcy z rzędu: każdy czytamy raz, a łańcuch kończy się na kwocie od klienta', async () => {
+    const miesiace = Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`);
+    m.tables.tax_settlements = miesiace.map((mies, i) => rozliczenie(mies, 1200, 1200, i === 0 ? 'klient' : 'zatwierdzone', `${mies}-28T10:00:00Z`));
+    expect(await vat()).toMatchObject({ nadwyzka: { zl: 1200, zrodlo: 'zatwierdzone' }, wynik: { ok: true } });
+    expect(m.odczytane).toEqual(['2027-01', ...[...miesiace].reverse()]);
+  });
+
+  it('zatwierdzony grudzień bez P_39 w zapisie sam nie ma kwoty, więc styczeń pyta, a nie zgaduje', async () => {
+    m.tables.tax_settlements = [{ ...GRUDZIEN, migawka: { wejscia: { nadwyzkaNaNastepnyGr: 120_000 } } }];
+    expect(await vat()).toMatchObject({ ok: true, nadwyzka: null, wynik: null, powodNadwyzki: { miesiac: '2026-12' } });
   });
 });

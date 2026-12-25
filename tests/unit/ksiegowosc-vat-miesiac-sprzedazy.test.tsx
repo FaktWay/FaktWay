@@ -328,7 +328,7 @@ describe('„Ten miesiąc” zatwierdzony przed wystawieniem faktury', () => {
     const p = await pozycjaVat('2027-01');
     m.tables.tax_settlements = [{
       id: 'r1', tenant_id: T, okres: '2027-01-01', rodzaj: 'vat', wersja: 1, kwota_gr: p.kwotaGr, termin: '2027-02-25', status: 'zaplacone',
-      wejscia_hash: p.wejsciaHash, zatwierdzone_o: '2027-02-02T10:00:00Z', zaplacone_o: '2027-02-02', migawka: { wejscia: p.wejscia, szczegoly: p.szczegoly },
+      wejscia_hash: p.wejsciaHash, zatwierdzone_o: '2027-02-02T10:00:00Z', zaplacone_o: '2027-02-02', migawka: { wejscia: p.wejscia },
     }];
     return p;
   }

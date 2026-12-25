@@ -60,8 +60,6 @@ export interface Rozliczenie {
   spoleczneBezFpGr: number;
   /** Zapłata spoza wyliczenia (K7.2, `migawka.reczna`): kwota z PUE ZUS, nie z modułu. */
   reczna: boolean;
-  /** Pozycja VAT: P_39 tej wersji wpisał klient (Z-141). */
-  nadwyzkaKlienta?: true;
   /**
    * Z-018: podatek albo składka wyliczone przez moduł, gdy sekcja parametrów ma podpis: kwotę widzi tylko biuro. Ekrany
    * klienta pomijają taką wersję (`rozliczeniaDlaKlienta`); zadania w tle i zatwierdzanie czytają z niej stan zapłaty.
@@ -123,7 +121,7 @@ export type DaneMiesiaca = {
 );
 
 export const KOLUMNY_ROZLICZENIA =
-  'id, okres, rodzaj, wersja, kwota_gr, termin, status, wejscia_hash, zatwierdzone_o, zaplacone_o, spoleczne_bez_fp:migawka->spoleczneBezFpGr, reczna:migawka->reczna, zrodlo_nadwyzki:migawka->szczegoly->>zrodloNadwyzki';
+  'id, okres, rodzaj, wersja, kwota_gr, termin, status, wejscia_hash, zatwierdzone_o, zaplacone_o, spoleczne_bez_fp:migawka->spoleczneBezFpGr, reczna:migawka->reczna';
 
 interface WierszRozliczenia {
   id: string;
@@ -138,7 +136,6 @@ interface WierszRozliczenia {
   zaplacone_o: string | null;
   spoleczne_bez_fp: number | string | null;
   reczna?: boolean | null;
-  zrodlo_nadwyzki?: string | null;
 }
 
 export function zWierszaRozliczenia(w: WierszRozliczenia): Rozliczenie {
@@ -155,7 +152,6 @@ export function zWierszaRozliczenia(w: WierszRozliczenia): Rozliczenie {
     zaplaconeO: w.zaplacone_o,
     spoleczneBezFpGr: Number(w.spoleczne_bez_fp ?? 0),
     reczna: w.reczna === true,
-    ...(w.rodzaj === 'vat' && w.zrodlo_nadwyzki === 'klient' ? { nadwyzkaKlienta: true as const } : {}),
   };
 }
 
@@ -575,19 +571,10 @@ export const PO_KONCU_MIESIACA = 'Miesiąc zatwierdza się po jego zakończeniu,
 /** Czy miesiąc już się skończył (zatwierdza się dopiero wtedy). */
 export const miesiacZakonczony = (miesiac: string, dzis: string) => monthRange(miesiac).to < dzis;
 
-/**
- * Rozliczenia do zatwierdzenia: policzone pozycje ze skrótem innym niż ostatnia wersja. Z-141: także VAT z nadwyżką
- * wpisaną przez klienta równą tej, którą ostatnia wersja wzięła z zatwierdzenia. Kwoty są te same, więc skrót też, ale bez
- * nowej wersji wpis by przepadł, a program pytałby o tę samą nadwyżkę przy każdym otwarciu i w kolejnym miesiącu.
- */
+/** Rozliczenia do zatwierdzenia: policzone pozycje ze skrótem innym niż ostatnia wersja. */
 export function doZatwierdzenia(dane: Extract<DaneMiesiaca, { ok: true }>): PozycjaPoliczona[] {
   const ostatnie = aktualne(dane.rozliczenia);
-  return dane.pozycje.filter((p): p is PozycjaPoliczona => {
-    if (!p.ok) return false;
-    const ostatnia = ostatnie.get(p.rodzaj);
-    const nowyWpis = p.rodzaj === 'vat' && p.szczegoly?.zrodloNadwyzki === 'klient' && !ostatnia?.nadwyzkaKlienta;
-    return ostatnia?.wejsciaHash !== p.wejsciaHash || nowyWpis;
-  });
+  return dane.pozycje.filter((p): p is PozycjaPoliczona => p.ok && ostatnie.get(p.rodzaj)?.wejsciaHash !== p.wejsciaHash);
 }
 
 /**
