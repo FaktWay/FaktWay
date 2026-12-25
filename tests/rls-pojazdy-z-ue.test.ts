@@ -367,6 +367,24 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
       expect(await wpisyUsuniecia(k)).toHaveLength(1);
     });
 
+    it('klient z inną aktywną firmą nie trafia w koszt: koszt i sprawa zostają', async () => {
+      const k = await zeZdjecia();
+      const { error, count } = await (await jako('wlasciciel', SAMA)).from('expenses').delete({ count: 'exact' }).eq('id', k);
+      expect([error, count]).toEqual([null, 0]);
+      expect(await stan(k)).toEqual({ stan: 'czeka', zmienil: null });
+    });
+
+    it('zamknięcie przez biuro i usunięcie przez klienta naraz: odmowa albo wpis z osobą, która zamknęła', async () => {
+      for (let i = 0; i < 5; i++) {
+        const k = await zeZdjecia();
+        const [zamkniecie, usuniecie] = await Promise.all([zmien('biuro_a', k, 'zalatwione'), usun('wlasciciel', k)]);
+        expect(zamkniecie).toBe('zapisano');
+        const wpisy = (await wpisyUsuniecia(k)).map((w) => [w.metadata.stan, w.metadata.zamknal]);
+        expect(wpisy).toEqual(usuniecie === 'usunięto' ? [['zalatwione', id.biuro_a]] : []);
+        expect(await jestKoszt(k)).toBe(usuniecie !== 'usunięto');
+      }
+    });
+
     it('pracownik biura usuwa także czekającą sprawę: wpis mówi, że nikt jej nie zamknął', async () => {
       const k = await zeZdjecia();
       expect(await usun('biuro_a', k)).toBe('usunięto');

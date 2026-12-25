@@ -32,7 +32,8 @@ BEGIN
   -- Bez zalogowanej osoby (zadania w tle, operator, usunięcie konta) nie ma kogo zatrzymać: zostaje wpis.
   IF v_sprawa.stan = 'czeka' AND auth.uid() IS NOT NULL THEN
     -- Te same prawa co przy zamykaniu sprawy (00258). Firma bez biura i biuro bez dostępu
-    -- do firmy mają ma_biuro = false. Brak wiersza to koszt z KSeF: zatrzymuje go 00127.
+    -- do firmy mają ma_biuro = false. Brak wiersza to koszt z KSeF: zatrzymuje go 00127. Z inną aktywną
+    -- firmą RLS (00034, to samo get_current_tenant_id) nie pokazuje kosztu, więc wyzwalacz nie rusza.
     SELECT s.* INTO v_prawo FROM public.pojazd_z_ue_stan(OLD.id) AS s;
     IF v_prawo.ma_biuro AND NOT v_prawo.moze_zamknac THEN
       RAISE EXCEPTION 'Ten koszt to samochód z innego kraju UE, a jego sprawa czeka na biuro rachunkowe. Najpierw sprawę zamyka biuro, potem koszt da się usunąć.'
@@ -59,7 +60,7 @@ CREATE TRIGGER trg_expenses_pojazd_z_ue_usuniecie
 
 -- ─── Usunięcie konta osoby, która zamknęła sprawę ───────────────
 
--- Ciało z 00052 i jedna zmiana: „zamknal” we wpisie wyżej to identyfikator osoby w metadata
+-- Pierwszy UPDATE, flaga i wynik jak w 00052, prawa jak w 00069. Dochodzi drugi UPDATE: „zamknal” we wpisie wyżej to identyfikator osoby w metadata
 -- cudzego wpisu, więc samo wyczyszczenie user_id by go zostawiło. Dokument i stan zostają.
 CREATE OR REPLACE FUNCTION public.anonymize_user_audit_logs(p_user_id uuid)
 RETURNS jsonb
