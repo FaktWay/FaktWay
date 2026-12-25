@@ -30,7 +30,10 @@ vi.mock('next/navigation', () => ({
 import BiuroPage from '@/app/admin/biura/[id]/page';
 import { odepnijFirmeAction, podepnijFirmeAction, przelaczModulAction, szukajFirmyAction } from '@/app/admin/biura/actions';
 import { ACTION_LABELS } from '@/lib/audit/labels';
+import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
+import { RODZAJE_KWOT } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { kwotyDoZapisu, skladkiMiesiaca } from '@/lib/biuro/zatwierdzenie';
 
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const OPERATOR = { userId: id(900), email: 'operator@example.test' };
@@ -258,14 +261,24 @@ describe('moduł składek', () => {
     expect(wpisy().map((w) => w.action)).toEqual(['admin.biuro.client_attached']);
   });
 
+  it('zdanie „biuro wpisuje kwoty samo” jest prawdą: po podpięciu bez modułu obie wpisane kwoty idą do zatwierdzenia (Z-133)', async () => {
+    await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc');
+    expect(await wierszFirmy('Pracownia Testowa')).toContain('wyłączony: biuro wpisuje kwoty samo');
+    const dane = await miesiacKlienta(NOWA);
+    expect(skladkiMiesiaca(dane)).toEqual(RODZAJE_KWOT.map((rodzaj) => ({ rodzaj, stan: 'brak', powod: BEZ_WYLICZENIA })));
+
+    const wpisane = RODZAJE_KWOT.map((rodzaj, i) => ({ rodzaj, kwotaGr: 100 + i, kto: 'Anna', kiedy: '2026-12-09T10:00:00Z' }));
+    expect(kwotyDoZapisu({ ...dane, kwotyBiura: { ok: true, dane: wpisane } })).toEqual(
+      wpisane.map(({ rodzaj, kwotaGr }) => ({ rodzaj, kwota_gr: kwotaGr, termin: '2026-12-21', zrodlo: 'biuro' })),
+    );
+  });
+
   it('włączenie bez zaznaczonej bramy to odmowa bez zapisu, a z zaznaczoną włącza tylko tej firmie, z jednym wpisem', async () => {
     powiazania().push(powiazanie(33, BIURO, NOWA, 'dzialalnosc'), powiazanie(34, BIURO, BLIZNIACZA, 'dzialalnosc'));
     await expectOdmowa(() => przelaczModulAction(BIURO, NOWA, true, false), /zaznacz, że brama z sekcji 11/i);
     // Akcję można wywołać z dowolną wartością.
     await expectOdmowa(() => przelaczModulAction(BIURO, NOWA, true, 'tak' as unknown as boolean), /zaznacz, że brama/i);
     await expectOdmowa(() => przelaczModulAction(BIURO, NOWA, undefined as unknown as boolean, false), /zaznacz, że brama/i);
-    expect((await miesiacKlienta(NOWA)).wyliczenie).toEqual({ ok: false, komunikat: expect.stringContaining('moduł księgowości jest wyłączony') });
-
     expect(await przelaczModulAction(BIURO, NOWA, true, true)).toMatchObject({ success: true });
     expect([modul(NOWA), modul(BLIZNIACZA)]).toEqual([true, false]);
     expect(m.cache.mock.calls).toEqual([[NOWA]]);

@@ -96,7 +96,7 @@ it('okno odpięcia mówi, co zostaje, a rezygnacja niczego nie wywołuje', async
   await act(async () => root.render(<FirmaAkcje biuroId={BIURO} firma={podpieta} />));
   await kliknij(przycisk('Odepnij'));
   const tekst = String(okno.mock.calls[0]![0]);
-  for (const zdanie of ['Odpiąć firmę Pierwsza', 'miesiące i kwoty zostają', 'Moduł składek zostaje', 'dalej mają dostęp']) expect(tekst).toContain(zdanie);
+  for (const zdanie of ['Odpiąć firmę Pierwsza', 'tylko do odczytu', 'miesiące i kwoty zostają', 'Moduł składek zostaje', 'dalej mają dostęp']) expect(tekst).toContain(zdanie);
   expect(m.odepnij).not.toHaveBeenCalled();
 
   okno.mockReturnValue(true);
