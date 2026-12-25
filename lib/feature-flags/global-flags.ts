@@ -44,6 +44,7 @@ export const GLOBAL_FLAGS: readonly GlobalFlag[] = [
   'expenseMailboxEnabled',
   'readOnlyAfterCancelEnabled',
   'biuroEnabled',
+  'pytaniaKlientaEnabled',
 ] as const;
 
 /** Kill-switch musi reagować szybko, ale nie kosztem zapytania na każdy request. */

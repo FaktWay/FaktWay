@@ -92,6 +92,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -379,6 +380,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -680,6 +682,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -902,6 +905,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -1191,6 +1195,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -1503,6 +1508,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -1756,6 +1762,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -1975,6 +1982,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -2212,6 +2220,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -2455,6 +2464,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -2699,6 +2709,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "parsed": {
@@ -2969,6 +2980,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -3270,6 +3282,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "jpk_fa",
           },
           "ksefLineFields": [
@@ -3472,6 +3485,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "jpk_fa",
           },
           "ksefLineFields": [
@@ -3826,6 +3840,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -4048,6 +4063,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -4237,6 +4253,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -4428,6 +4445,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -4617,6 +4635,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -4807,6 +4826,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -5059,6 +5079,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "parsed": {
@@ -5268,6 +5289,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -5565,6 +5587,11 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "fa3_data->annotations",
           null,
         ],
+        [
+          "eq",
+          "updated_at",
+          undefined,
+        ],
       ],
       "op": "update",
       "payload": {
@@ -5580,6 +5607,7 @@ exports[`C0: processImportedInvoices — zapisy do bazy i ostrzeżenia bez zmian
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -5790,6 +5818,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -6086,6 +6115,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -6405,6 +6435,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -6738,6 +6769,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -7060,6 +7092,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -7380,6 +7413,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -7712,6 +7746,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "parsed": {
@@ -8014,6 +8049,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -8337,6 +8373,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -8663,6 +8700,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -8989,6 +9027,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "parsed": {
@@ -9311,6 +9350,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_inbox",
           },
           "ksefLineFields": [
@@ -9591,6 +9631,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -9816,6 +9857,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ksef_history",
           },
           "ksefLineFields": [
@@ -10066,6 +10108,7 @@ exports[`C0: przypadki brzegowe wiersza i kolejność kluczy (dodane po sprawdze
           "import": {
             "importJobId": "22222222-2222-4222-8222-222222222222",
             "importedAt": "2026-10-08T10:00:00.000Z",
+            "numerRozkodowany": true,
             "source": "ocr_photo",
           },
           "ksefLineFields": [

@@ -21,11 +21,16 @@
  *   i dokumenty z importu bez pełnych danych: miesiąc wystawienia (korekta
  *   ma własną regułę D35 w generatorze).
  *
+ * Miesiąc odliczenia VAT z kosztu z KSeF (Z-078) wybiera `okresOdliczenia` na końcu pliku.
+ *
  * Okres VAT nie zastępuje dat w KPiR (PIT: art. 14 ust. 1c, inna reguła).
  * Czysta funkcja, bez bazy.
  */
 
+import { monthRange, shiftMonth } from '@/lib/expenses/month';
+import { addDaysToIsoDate } from '@/lib/format/warsaw-date';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
+import { czyDzienRoboczy } from '@/lib/ksiegowosc/kalendarz';
 
 import { JPK_DOCUMENT_REFUSAL_PREFIX, JpkDocumentNotSupportedError, isPlainReceiptInvoice, type JpkInvoice } from './jpk-fa-generator';
 
@@ -127,4 +132,125 @@ export class JpkV7mOkresVatError extends JpkDocumentNotSupportedError {
     this.message = `${JPK_DOCUMENT_REFUSAL_PREFIX} ${opis[powod]} Plik nie powstał, żeby faktura nie trafiła do złego okresu. ${WYJSCIE} (KPiR i CSV z FaktWay działają).`;
     this.name = 'JpkV7mOkresVatError';
   }
+}
+
+// ─── Miesiąc odliczenia VAT z kosztu z KSeF (Z-078) ──────────────────────────
+
+/**
+ * Reguły R-0069-v4, R-0071-v4 i R-0087-v4; ustawa o VAT, Dz.U. 2026 poz. 1263:
+ * - art. 86 ust. 10: prawo do odliczenia powstaje w okresie, w którym u sprzedawcy powstał obowiązek podatkowy;
+ *   przy metodzie kasowej to dzień otrzymania zapłaty (art. 21 ust. 1 pkt 1), a inaczej miesiąc wystawienia, jak dotąd;
+ * - art. 86 ust. 10b pkt 1: nie wcześniej niż w okresie otrzymania faktury, a tę uznaje się za otrzymaną w dniu
+ *   nadania numeru KSeF (art. 106na ust. 3, w trybie offline art. 106nda ust. 11). Wcześniejszy dzień liczy się tylko,
+ *   gdy sprzedawca dał samą fakturę poza KSeF, np. w czasie awarii (art. 106nf ust. 10); wydruk i podgląd się nie liczą;
+ * - art. 86 ust. 11: albo w jednym z trzech następnych okresów. Dlatego miesiąc numeru jest dobry także wtedy, gdy
+ *   klient miał fakturę wcześniej, dopóki numer nie jest późniejszy niż trzeci miesiąc po powstaniu prawa;
+ * - art. 86 ust. 13: potem zostaje korekta deklaracji za okres, w którym prawo powstało;
+ * - art. 86 ust. 19a: korekta zmniejszająca idzie do okresu otrzymania, bez wyboru następnych, więc przy numerze
+ *   z późniejszego miesiąca program zawsze pyta, czy nie dotarła wcześniej.
+ * Koszt w KPiR zostaje w miesiącu wystawienia.
+ */
+const NASTEPNE_OKRESY = 3;
+
+/** Odpowiedź klienta: faktury przed numerem KSeF nie było (`ksef`) albo dzień, w którym sprzedawca dał ją poza KSeF. */
+export type OtrzymanieFaktury = 'ksef' | { dzien: string };
+
+export interface KosztKsefWejscie {
+  /** Data wystawienia, RRRR-MM-DD. */
+  wystawienie: string;
+  /** Polski dzień nadania numeru KSeF; `null`: nie wiadomo. */
+  dzienNumeru: string | null;
+  /** P_16; `null`: oryginału nie ma albo jest nieczytelny. */
+  metodaKasowa: boolean | null;
+  /** Dzień przelewu (`expenses.paid_at`). */
+  zaplacono: string | null;
+  /** Korekta zmniejszająca VAT do odliczenia. */
+  zmniejsza: boolean;
+  /** Odpowiedzi klienta; spoza dozwolonych dni nie liczą się. */
+  wplyw: string | null;
+  otrzymanie: OtrzymanieFaktury | null;
+}
+
+export type PytanieOOdliczenie = 'otrzymanie' | 'wplyw';
+
+export type OkresOdliczenia =
+  /** `wymagaKorekty`: numer przyszedł po trzech następnych okresach, więc VAT zostaje w miesiącu, w którym powstało prawo. */
+  | { stan: 'miesiac'; miesiac: string; wymagaKorekty: boolean }
+  /** Metoda kasowa bez zapłaty: odliczenia nie ma w żadnym miesiącu; `miesiac`: gdzie to powiedzieć. */
+  | { stan: 'bez_zaplaty'; miesiac: string }
+  /** `miesiace`: wszystkie, do których VAT może należeć; bez pytań klient sam tego nie rozstrzygnie. */
+  | { stan: 'brak'; powod: 'pytanie' | 'metoda_nieznana' | 'dzien_numeru' | 'korekta_kasowa'; pytania: PytanieOOdliczenie[]; miesiace: string[] };
+
+const miesiacDnia = (dzien: string) => dzien.slice(0, 7);
+const pozniejszy = (a: string, b: string) => (a > b ? a : b);
+
+/** Przelew z tego dnia może dojść w następnym miesiącu: do końca miesiąca nie ma już dnia roboczego. */
+export function wplywMozeBycPozniej(zaplacono: string): boolean {
+  for (let d = addDaysToIsoDate(zaplacono, 1); d && miesiacDnia(d) === miesiacDnia(zaplacono); d = addDaysToIsoDate(d, 1)) {
+    if (czyDzienRoboczy(new Date(`${d}T00:00:00Z`))) return false;
+  }
+  return true;
+}
+
+/** Dni, które może mieć odpowiedź; ta sama granica przy zapisie i przy odczycie. `null`: pytania nie ma. */
+export function dniOdpowiedzi(k: Pick<KosztKsefWejscie, 'wystawienie' | 'dzienNumeru' | 'zaplacono'>, pytanie: PytanieOOdliczenie): { od: string; doDnia: string } | null {
+  if (pytanie === 'otrzymanie') return k.dzienNumeru ? { od: k.wystawienie, doDnia: k.dzienNumeru } : null;
+  return k.zaplacono ? { od: k.zaplacono, doDnia: monthRange(shiftMonth(miesiacDnia(k.zaplacono), 1)).to } : null;
+}
+
+export function dzienDozwolony(k: Pick<KosztKsefWejscie, 'wystawienie' | 'dzienNumeru' | 'zaplacono'>, pytanie: PytanieOOdliczenie, dzien: string): boolean {
+  const dni = dniOdpowiedzi(k, pytanie);
+  return dni !== null && dzien >= dni.od && dzien <= dni.doDnia;
+}
+
+/** Miesiąc odliczenia, gdy obowiązek podatkowy sprzedawcy powstał w `obowiazek`; kilka miesięcy: bez odpowiedzi nie wiadomo. */
+function odObowiazku(obowiazek: string, numer: string, k: KosztKsefWejscie): { miesiace: string[]; wymagaKorekty: boolean } {
+  const jeden = (miesiac: string, wymagaKorekty = false) => ({ miesiace: [miesiac], wymagaKorekty });
+  if (numer <= obowiazek) return jeden(obowiazek);
+  if (!k.zmniejsza && numer <= shiftMonth(obowiazek, NASTEPNE_OKRESY)) return jeden(numer);
+  /** Prawo powstało w `prawo`; numer w jednym z trzech następnych okresów wystarcza. */
+  const wedlugPrawa = (prawo: string) =>
+    prawo !== numer && (k.zmniejsza || numer > shiftMonth(prawo, NASTEPNE_OKRESY)) ? jeden(prawo, true) : jeden(numer);
+  if (k.otrzymanie === 'ksef') return jeden(numer);
+  if (k.otrzymanie && dzienDozwolony(k, 'otrzymanie', k.otrzymanie.dzien)) return wedlugPrawa(pozniejszy(obowiazek, miesiacDnia(k.otrzymanie.dzien)));
+  const miesiace = new Set([numer]);
+  for (let m = obowiazek; m < numer; m = shiftMonth(m, 1)) miesiace.add(wedlugPrawa(m).miesiace[0]!);
+  return { miesiace: [...miesiace].sort(), wymagaKorekty: false };
+}
+
+export function okresOdliczenia(k: KosztKsefWejscie): OkresOdliczenia {
+  const wystawienie = miesiacDnia(k.wystawienie);
+  // Miesiące, w których sprzedawca mógł dostać pieniądze.
+  let zaplata: string[] = [];
+  if (k.zaplacono) {
+    const przelew = miesiacDnia(k.zaplacono);
+    zaplata = !wplywMozeBycPozniej(k.zaplacono)
+      ? [przelew]
+      : k.wplyw && dzienDozwolony(k, 'wplyw', k.wplyw)
+        ? [miesiacDnia(k.wplyw)]
+        : [przelew, shiftMonth(przelew, 1)];
+  }
+  if (!k.dzienNumeru) {
+    return { stan: 'brak', powod: 'dzien_numeru', pytania: [], miesiace: [...new Set([wystawienie, ...zaplata.map((m) => pozniejszy(wystawienie, m))])].sort() };
+  }
+  const numer = miesiacDnia(k.dzienNumeru);
+  const kasowe = zaplata.map((m) => odObowiazku(pozniejszy(wystawienie, m), numer, k));
+  const lacznie = (wyniki: { miesiace: string[] }[]) => [...new Set(wyniki.flatMap((w) => w.miesiace))].sort();
+
+  if (k.metodaKasowa === null) {
+    return { stan: 'brak', powod: 'metoda_nieznana', pytania: [], miesiace: lacznie([odObowiazku(wystawienie, numer, k), ...kasowe]) };
+  }
+  // Zmniejszenie zależy tu od tego, czy VAT z poprawianej faktury był już odliczony (art. 86 ust. 19a zdanie drugie).
+  if (k.metodaKasowa && k.zmniejsza) {
+    return { stan: 'brak', powod: 'korekta_kasowa', pytania: [], miesiace: lacznie([odObowiazku(wystawienie, numer, k), ...kasowe]) };
+  }
+  if (k.metodaKasowa && kasowe.length === 0) return { stan: 'bez_zaplaty', miesiac: pozniejszy(wystawienie, numer) };
+
+  const wyniki = k.metodaKasowa ? kasowe : [odObowiazku(wystawienie, numer, k)];
+  const miesiace = lacznie(wyniki);
+  if (miesiace.length === 1) return { stan: 'miesiac', miesiac: miesiace[0]!, wymagaKorekty: wyniki.some((w) => w.wymagaKorekty) };
+  const pytania: PytanieOOdliczenie[] = [];
+  if (new Set(wyniki.map((w) => w.miesiace.join())).size > 1) pytania.push('wplyw');
+  if (wyniki.some((w) => w.miesiace.length > 1)) pytania.push('otrzymanie');
+  return { stan: 'brak', powod: 'pytanie', pytania, miesiace };
 }

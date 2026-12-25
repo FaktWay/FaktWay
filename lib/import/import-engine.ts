@@ -14,7 +14,7 @@ import type { Json } from '@/types/database';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { InvoiceOrigin } from '@/lib/flo/functions/import-history';
 import type { ParsedInvoice } from './fa3-parser';
-import { dawnyNumerZImportu, NUMER_Z_ORYGINALU } from './numer-z-importu';
+import { dawnyNumerZImportu, NUMER_ROZKODOWANY, NUMER_Z_ORYGINALU } from './numer-z-importu';
 import { isTenantStoragePath } from '@/lib/storage/tenant-path';
 import { recordXmlDocument } from '@/lib/storage/xml-documents';
 import type { ArchivedKsefXml } from './ksef-xml-archive';
@@ -743,7 +743,7 @@ async function insertInvoices(
       ksefNumber: ksefNorm ?? null,
       xmlStoragePath: inv.xmlArchive?.storagePath,
       notes: `[import] ${source} job=${importJobId}`,
-      provenance: { source, importJobId, importedAt: new Date().toISOString() },
+      provenance: { source, importJobId, importedAt: new Date().toISOString(), [NUMER_ROZKODOWANY]: true },
     }, content, amounts);
 
     const { data: inserted, error: invErr } = await supabase
@@ -857,7 +857,7 @@ async function backfillImportedContent(
   try {
     const { data: row, error: readErr } = await supabase
       .from('invoices')
-      .select('internal_number, origin, notes, fa3_data, sale_date')
+      .select('internal_number, origin, notes, fa3_data, sale_date, updated_at')
       .eq('id', invoiceId)
       .eq('tenant_id', tenantId)
       .single();
@@ -877,8 +877,11 @@ async function backfillImportedContent(
       .eq('id', invoiceId)
       .eq('tenant_id', tenantId)
       .is('fa3_data->annotations', null)
+      // Z-108: zapis całego `fa3_data` nie może skasować śladu, który inne zadanie dopisało po odczycie.
+      .eq('updated_at', row.updated_at)
       .select('id');
     if (error) throw new Error(error.message);
+    if (!data?.length && stored.annotations == null) throw new Error('faktura zmieniła się w międzyczasie');
     if (data?.length) warnings.push(`${num}: uzupełniono datę sprzedaży i adnotacje z oryginału KSeF (faktura z wcześniejszego importu)`);
     return true;
   } catch (e) {

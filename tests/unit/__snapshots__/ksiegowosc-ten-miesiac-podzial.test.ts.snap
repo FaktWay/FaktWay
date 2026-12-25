@@ -220,11 +220,11 @@ exports[`migawka > podpisy: żadna sekcja, klient z biurem, przypomnienie, VAT z
 
 exports[`migawka > podpisy: żadna sekcja, klient z biurem, przypomnienie, VAT zwolniona 1`] = `"ślad 2e7ccb9398c2bbd3, odpowiedź bebbe8062e146c1c: braki: 3"`;
 
-exports[`migawka > przypomnienie, składki 0 zł: etat_obok, bez podpisu: [] 1`] = `"ślad 627d69468c0b52ad, odpowiedź fce23cc984d51b80: brak, brak, brak, brak"`;
+exports[`migawka > przypomnienie, składki 0 zł: etat_obok, bez podpisu: [] 1`] = `"ślad 627d69468c0b52ad, odpowiedź a4c58ea0842ccb91: brak, brak, brak, brak"`;
 
 exports[`migawka > przypomnienie, składki 0 zł: ulga_na_start, bez podpisu: ["zus"] 1`] = `"ślad 627d69468c0b52ad, odpowiedź 2289c5496c17dfd5: brak, brak, brak, brak"`;
 
-exports[`migawka > przypomnienie, składki 0 zł: ulga_na_start, bez podpisu: [] 1`] = `"ślad 627d69468c0b52ad, odpowiedź 9574eda29dc56616: brak, brak, brak, brak"`;
+exports[`migawka > przypomnienie, składki 0 zł: ulga_na_start, bez podpisu: [] 1`] = `"ślad 627d69468c0b52ad, odpowiedź 84d1c8d92c29715f: brak, brak, brak, brak"`;
 
 exports[`migawka > w całości: ryczałt, biuro 1`] = `
 "> vat ["firma-1","2026-10",null]
