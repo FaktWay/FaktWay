@@ -66,36 +66,30 @@ function zaliczka(w: Wiersz): ZaliczkaZamowienia {
   return { id: w.id, nazwa: `${numer(w)} z ${formatIsoDatePl(otrzymana)}`, bruttoGr: toGrosze(Number(w.gross_total ?? 0)), otrzymana };
 }
 
-/** `null`: to nie przyjęta zaliczka albo zaliczka do paragonu (jej przychód jest w raporcie kasy). */
-async function stan(client: SupabaseClient, tenantId: string, invoiceId: string): Promise<StanWykonania | null> {
-  const wiersze = await readCompletePagesByKey<Wiersz>('dzień wykonania: zaliczki firmy', async ({ afterId, limit, count, head }) => {
+/** Przyjęte faktury zaliczkowe albo rozliczające firmy. */
+function przyjete<T extends { id: string }>(client: SupabaseClient, tenantId: string, rodzaj: 'advance' | 'final', kolumny: string): Promise<T[]> {
+  return readCompletePagesByKey<T>(`dzień wykonania: faktury ${rodzaj}`, async ({ afterId, limit, count, head }) => {
     let q = client
       .from('invoices')
-      .select(KOLUMNY, count ? { count: 'exact', head } : undefined)
+      .select(kolumny, count ? { count: 'exact', head } : undefined)
       .eq('tenant_id', tenantId)
       .eq('direction', 'outgoing')
-      .eq('invoice_kind', 'advance')
+      .eq('invoice_kind', rodzaj)
       .eq('ksef_status', 'accepted');
     if (afterId !== null) q = q.gt('id', afterId);
     const w = await q.order('id', { ascending: true }).limit(limit);
-    return { data: w.data as Wiersz[] | null, count: w.count, error: w.error };
+    return { data: w.data as T[] | null, count: w.count, error: w.error };
   });
+}
+
+/** `null`: to nie przyjęta zaliczka albo zaliczka do paragonu (jej przychód jest w raporcie kasy). */
+async function stan(client: SupabaseClient, tenantId: string, invoiceId: string): Promise<StanWykonania | null> {
+  const wiersze = await przyjete<Wiersz>(client, tenantId, 'advance', KOLUMNY);
   const ta = wiersze.find((w) => w.id === invoiceId);
   if (!ta || isReceiptInvoiceColumns(ta.fp_paragon, ta.fp)) return null;
 
   type Rozliczajaca = Pick<Wiersz, 'id' | 'internal_number' | 'ksef_number'> & { advance_invoice_ids: string[] | null };
-  const rozliczenia = await readCompletePagesByKey<Rozliczajaca>('dzień wykonania: faktury rozliczające', async ({ afterId, limit, count, head }) => {
-    let q = client
-      .from('invoices')
-      .select('id, internal_number, ksef_number, advance_invoice_ids', count ? { count: 'exact', head } : undefined)
-      .eq('tenant_id', tenantId)
-      .eq('direction', 'outgoing')
-      .eq('invoice_kind', 'final')
-      .eq('ksef_status', 'accepted');
-    if (afterId !== null) q = q.gt('id', afterId);
-    const w = await q.order('id', { ascending: true }).limit(limit);
-    return { data: w.data as Rozliczajaca[] | null, count: w.count, error: w.error };
-  });
+  const rozliczenia = await przyjete<Rozliczajaca>(client, tenantId, 'final', 'id, internal_number, ksef_number, advance_invoice_ids');
   const dni = await czytajDniWykonania(client, tenantId);
   const zapisany = dni.get(invoiceId);
   const zamowienie = zapisany ? wiersze.filter((w) => dni.get(w.id)?.zamowienie === zapisany.zamowienie) : [ta];

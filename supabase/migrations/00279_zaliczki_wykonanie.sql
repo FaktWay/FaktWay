@@ -1,23 +1,16 @@
--- ═══════════════════════════════════════════════════════════════
--- 00279: dzień wykonania zamówienia opłaconego w całości zaliczkami
--- (Z-107; reguły R-0032-v4 i R-0076-v4, decyzja D36)
+-- 00279: dzień wykonania zamówienia opłaconego w całości zaliczkami (Z-107; R-0032-v4, R-0076-v4, D36)
 --
--- KIEDY WGRAĆ: PRZED wdrożeniem. Nowa tabela, indeks, polityka RLS
--- i jedna funkcja; bez DROP tabel i kolumn, bez zmiany istniejących danych.
--- Aplikacja z tego samego wydania czyta tę tabelę przy każdej księdze, więc bez migracji księga pokazuje błąd odczytu.
+-- KIEDY WGRAĆ: PRZED wdrożeniem. Nowa tabela, indeks, polityka RLS i jedna funkcja,
+-- bez zmiany istniejących danych. Aplikacja z tego wydania czyta tabelę przy każdej
+-- księdze, więc bez migracji księga pokazuje błąd odczytu.
 --
--- Zaliczka jest przychodem dopiero w dniu wykonania zamówienia. Zwykle podaje go
--- faktura rozliczająca, ale przy zaliczkach na całą cenę jej się nie wystawia
--- (art. 106f ust. 3 i 4 ustawy o VAT), a przyjętej faktury nikt już nie zmienia.
--- Dzień stoi więc osobno: jeden wiersz na zaliczkę, wspólne zamowienie_id dla
--- zaliczek, które razem obejmują całą cenę. Przyjęta faktura rozliczająca ma
--- pierwszeństwo przy liczeniu (lib/ksiegowosc/zaliczki.ts), wiersz zostaje.
+-- Zaliczki na całą cenę nie mają faktury rozliczającej (art. 106f ust. 3 i 4 ustawy
+-- o VAT), a przyjętej faktury nikt nie zmienia, więc dzień stoi osobno: wiersz na
+-- zaliczkę, wspólne zamowienie_id dla zaliczek dających razem całą cenę. Przyjęta
+-- faktura rozliczająca ma pierwszeństwo przy liczeniu (lib/ksiegowosc/zaliczki.ts).
 --
--- Czytają członkowie aktywnej firmy, zapis tylko przez funkcję: owner, admin
--- i accountant (tę rolę ma pracownik biura, 00243). p_firma to firma karty.
--- p_dzien NULL czyści dzień całego zamówienia. Powtórzony zapis zwraca
--- unchanged, bez audytu.
--- ═══════════════════════════════════════════════════════════════
+-- Czytają członkowie firmy, zapis tylko przez funkcję: owner, admin, accountant.
+-- p_firma to firma karty, p_dzien NULL czyści dzień całego zamówienia.
 
 CREATE TABLE IF NOT EXISTS public.zaliczki_wykonanie (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
