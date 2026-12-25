@@ -35,11 +35,11 @@ preferencyjne). Konto `klient-demo@ksef-saas.test` jest jej właścicielem.
 2. Po odpowiedziach biuro ma w tej firmie dwa wyjątki do obejrzenia: koszt od nowego dostawcy i koszt o nietypowej kwocie.
    Odpowiedź „Nie wiem, zapytaj biuro” dokłada następny.
 3. Po ich sprawdzeniu biuro zatwierdza miesiąc i wysyła kwoty, a klient je widzi. Kwoty składek są tylko wtedy,
-   gdy sekcje składek w parametrach roku mają podpis księgowej. Bez podpisu stoi tam „brak” z powodem,
-   a biuro nie ma czego zatwierdzić ani wysłać.
+   gdy sekcje składek w parametrach roku mają podpis księgowej albo kwotę wpisało biuro. Inaczej stoi tam „brak”
+   z powodem, a biuro nie ma czego zatwierdzić ani wysłać.
 
-Ta droga zadziała na ekranach dopiero po zadaniach panelu i aplikacji z `docs/budowa/zadania.json` (między innymi
-Z-030, Z-031 i Z-035). Do tego czasu przechodzi ją test `tests/rls-biuro-demo-pytania.test.ts`.
+Kwotę, której program nie poda, biuro może wpisać ze swojego programu i wtedy zatwierdza miesiąc bez czekania na podpis.
+Tę drogę w panelu opisuje „Pokaz w panelu krok po kroku”, a przechodzi ją test `e2e/tests/10-biuro-demo.spec.ts`.
 
 Zapłacone faktury tej firmy mają wpływy z wyciągu na ekranie „Bank”. Przelewu z pytania na nim nie ma: wypływu
 bez dokumentu aplikacja nie zapisuje.
@@ -48,7 +48,7 @@ Powiadomienie o pytaniach dostaje tylko ta firma i tylko wtedy, gdy przed urucho
 
 ## Pliki JPK_V7M do kontroli
 
-Ekran kontroli doda zadanie Z-032. Skrypt zapisuje dwa pliki za miesiąc demo. Zgadzają się z dokumentami z tego samego uruchomienia:
+Do ekranu „Kontrola JPK”. Skrypt zapisuje dwa pliki za miesiąc demo. Zgadzają się z dokumentami z tego samego uruchomienia:
 
 | Opcja | Firma | Co pokaże kontrola |
 |---|---|---|
@@ -114,6 +114,67 @@ pnpm tsx scripts/demo/biuro-demo.ts --reset
 Gdy ktoś dopisał do biura demo inne firmy, reset odmawia i podaje ich nazwy. Z `--takze-dopisane`
 usuwa też je, razem z ich danymi. Reset idzie w jednej transakcji: przy błędzie nic nie znika.
 
+## Pokaz w panelu krok po kroku
+
+Kolejność jest ta sama co w teście `e2e/tests/10-biuro-demo.spec.ts`. Kroki klienta są tu tylko nazwane: w aplikacji
+na telefon opisze je zadanie Z-048.
+
+### Przygotowanie
+
+1. Aplikacja, worker i Redis działają na bazie testowej (lokalnie `pnpm dev` i `pnpm worker:dev`). Bez workera nie działa
+   reset z ekranu, a bez Redisa klient nie zaloguje się w telefonie.
+2. Włącz obie flagi globalne w bazie testowej (ekran `/admin/flags` ich nie ma). Panel widzi zmianę do minuty później:
+
+   ```sql
+   UPDATE public.global_feature_flags SET enabled = true WHERE flag IN ('biuroEnabled', 'pytaniaKlientaEnabled');
+   ```
+
+   Po pokazie to samo z `enabled = false`.
+3. Ustaw hasła kont (sekcja „Zmienne”) i załóż dane razem z plikiem JPK:
+
+   ```bash
+   pnpm tsx scripts/demo/biuro-demo.ts --miesiac 2026-11 --plik-jpk ./spolka.xml
+   ```
+
+4. Zaloguj się w przeglądarce na `biuro-demo@ksef-saas.test`. Gdy panel otworzy się na innym miesiącu, wybierz
+   listopad 2026: kwoty niżej są za ten miesiąc.
+
+### Kolejność ekranów
+
+| Krok | Ekran | Co zrobić i co widać |
+|---|---|---|
+| 1 | telefon klienta | klient „Remonty Gipsoria” loguje się i odpowiada na dwa pytania |
+| 2 | „Dziś” | 8 działalności czeka na odpowiedź, a 6 jest do decyzji biura (przed odpowiedziami: 9 i 5) |
+| 3 | „Klienci”, „Remonty Gipsoria” | w „Odpowiedzi klienta” są obie odpowiedzi. W „Do obejrzenia” kliknij „Sprawdzone” przy nowym dostawcy i przy nietypowej kwocie |
+| 4 | ta sama strona, „Kwoty” | składki społeczne mają „Brak kwoty”, a „Zatwierdź miesiąc” jest nieaktywne, dopóki stawki ZUS nie mają podpisu księgowej. Wpisz 420,86 jako kwotę z programu biura i kliknij „Zapisz” |
+| 5 | ta sama strona, „Zatwierdzenie miesiąca” | na każde pytanie odpowiedz „Nie” i kliknij „Zatwierdź miesiąc” |
+| 6 | „Klienci”, „Auto Serwis Gaźnikowo” | nie ma nic do obejrzenia, są obie kwoty: 420,86 zł i 858,94 zł (zdrowotna z programu biura). Kliknij „Zatwierdź miesiąc”; gdy nad przyciskiem są pytania, najpierw odpowiedz „Nie” |
+| 7 | „Klienci”, „Meblorytm sp. z o.o.”, link „Porównaj plik JPK_V7M z fakturami z KSeF” | wgraj `spolka.xml` i zaznacz trzy potwierdzenia: „86 z 87 zgodne; jednej faktury z KSeF nie ma w pliku”. „Zapisz wynik” wpisuje to na listę kontrolną |
+| 8 | „Klienci”, „Wyślij klientom” | okno wymienia obie działalności z kwotami i terminem 21.12.2026. „Wyślij kwoty” wysyła. Konto klienta ma tylko pierwsza, więc przy drugiej okno pisze, że nikt ich jeszcze nie zobaczy |
+| 9 | telefon klienta | klient widzi 420,86 zł i 498,35 zł z terminem i oznacza je jako zapłacone |
+| 10 | „Statystyki” | napis „Liczby przykładowe” stoi nad liczbami |
+| 11 | „Dane demo”, „Zresetuj dane demo” | wybierz miesiąc i potwierdź. Po „Dane przywrócone…” klient ma znowu dwa pytania i żadnych kwot |
+
+### Gdy krok się nie uda
+
+- **Nie ma linku „Panel biura”:** flaga `biuroEnabled` jest wyłączona (krok 2 przygotowania) albo serwer pamięta jeszcze poprzednią wartość. Odczekaj minutę i odśwież stronę.
+- **Klient nie ma pytań w telefonie:** sprawdź flagę `pytaniaKlientaEnabled`. Gdy jest włączona, ktoś już na nie odpowiedział: zrób reset.
+- **Telefon odmawia logowania:** „chwilowo niedostępne” znaczy brak Redisa, „zbyt wiele prób” mija po 15 minutach bez następnej próby.
+- **„Zatwierdź miesiąc” jest nieaktywne:** powody stoją nad przyciskiem, w „Nie można jeszcze zatwierdzić”. Gdy ich nie ma, brakuje odpowiedzi „Nie” na któreś pytanie.
+- **Kontrola JPK pokazuje inne liczby:** plik jest z innego uruchomienia skryptu albo z innego miesiąca. Załóż dane i plik jeszcze raz poleceniem z przygotowania.
+- **Okno wysyłki nie wymienia firmy albo podaje powód:** jej miesiąc nie jest zatwierdzony albo dane zmieniły się po zatwierdzeniu. Wróć do kroku 5 albo 6.
+- **Reset trwa kilka minut albo kończy się błędem:** patrz „Reset w tle” niżej. Bez workera przywraca dane polecenie z przygotowania.
+- **Cokolwiek innego:** reset i pokaz od kroku 1. Zaczyna się wtedy zawsze od tego samego stanu.
+
+### Ten sam pokaz jako test
+
+Test korzysta z działającej już aplikacji, workera i Redisa. Biuro demo nie może być wtedy założone: test zakłada je sam,
+a potem usuwa i przywraca flagi.
+
+```bash
+E2E_SKIP_WEBSERVER=1 E2E_BASE_URL=http://localhost:3000 pnpm exec playwright test e2e/tests/10-biuro-demo.spec.ts --project=chromium --retries=0
+```
+
 ## Reset w tle
 
 To samo przywracanie działa też jako zadanie workera (kolejka `biuro.demo-reset.requested`), bez terminala i bez
@@ -130,7 +191,7 @@ biura oraz konta zostają, więc osoba prowadząca pokaz nie jest wylogowana. Bi
 - **„Trwa” od kilku minut** znaczy zwykle, że worker nie działa albo właśnie wstaje. Zadanie przerwane razem
   z workerem wraca samo po 1 do 4 minut i zaczyna od zera.
 - **„Moduł zatrzymany globalnie (killKsiegowosc)”**: przy zatrzymanej księgowości stany firm byłyby inne. Reset odmawia
-  i niczego nie usuwa. Wyłącz stop na bazie testowej (`/admin/flags`) i uruchom go jeszcze raz.
+  i niczego nie usuwa. Wyłącz stop w tabeli `global_feature_flags` bazy testowej i uruchom go jeszcze raz.
 - **Błąd** ma powód z listy niżej, a inny tekst to błąd techniczny. Po błędzie w trakcie część dokumentów może zniknąć: uruchom reset jeszcze raz.
 
 ## Kiedy skrypt odmawia

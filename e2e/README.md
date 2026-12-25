@@ -79,6 +79,10 @@ flaga `biuroEnabled`. Po teście, także nieudanym, usuwa dane i przywraca flag�
 - Dwa przebiegi na jednej bazie czekają na siebie, więc `--repeat-each` działa
   przy każdej liczbie workerów.
 
+`tests/10-biuro-demo.spec.ts` przechodzi cały pokaz z `docs/runbooks/biuro-demo.md`: klient przez trasy
+`app/api/mobile/v1`, biuro w przeglądarce. Nie ma tagu `@dymny`, bo potrzebuje workera (`pnpm worker:dev`)
+i Redisa (bez niego logowanie z telefonu odmawia). Biegnie w nocnym pełnym zestawie.
+
 Nowy scenariusz dymny: dopisz tag `@dymny` do testu, który ma pilnować
 podstawowej ścieżki, i trzymaj cały zestaw krótki (job ma limit 25 minut).
 Logowanie w buildzie produkcyjnym omija Turnstile nagłówkiem
