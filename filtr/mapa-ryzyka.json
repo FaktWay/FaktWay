@@ -1211,7 +1211,7 @@
         "app/actions/pojazd-z-ue.ts",
         "supabase/migrations/00261_biuro_pojazdy_z_ue.sql",
         "supabase/migrations/00271_biuro_kwota_z_programu.sql",
-        "supabase/migrations/00275_pojazdy_z_ue_usuniecie_kosztu.sql",
+        "supabase/migrations/00282_pojazdy_z_ue_usuniecie_kosztu.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
         "app/api/mobile/v1/biuro/**",
         "app/api/biuro/dane-demo/logo/route.ts",

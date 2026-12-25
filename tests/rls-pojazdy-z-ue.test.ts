@@ -336,7 +336,7 @@ describe.skipIf(!hasDatabase)('samochód z innego kraju UE na prawdziwej bazie',
     });
   });
 
-  describe('usunięcie kosztu ze sprawą (00275, Z-128)', () => {
+  describe('usunięcie kosztu ze sprawą (00282, Z-128)', () => {
     it.each(['wlasciciel', 'administrator', 'ksiegowa', 'pracownik'] as const)('w firmie z biurem %s nie usunie kosztu, gdy sprawa czeka', async (osoba) => {
       const k = await zeZdjecia();
       expect(await usun(osoba, k)).toBe(

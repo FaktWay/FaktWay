@@ -1,7 +1,7 @@
 # Samochód z innego kraju UE (Z-093 i Z-095, reguła R-0095-v7)
 
 Kod: `lib/expenses/pojazd-z-ue.ts`, tabela `pojazdy_z_ue` i funkcje z migracji 00258. Fakty i terminy:
-`lib/ksiegowosc/pojazd-z-ue-{fakty,terminy}.ts`, migracja 00264. Usunięcie kosztu: migracja 00275 (Z-128).
+`lib/ksiegowosc/pojazd-z-ue-{fakty,terminy}.ts`, migracja 00264. Usunięcie kosztu: migracja 00282 (Z-128).
 
 ## Co widzi klient
 
@@ -26,7 +26,7 @@ wyszedłby za niski. To samo dotyczy miesiąca przed fakturą, bo przy wcześnie
 VAT należy do tamtego miesiąca. Rozlicza się go poza FaktWay.
 „Zgadza się”, opis kosztu i „Uwzględnij w KPiR” sprawy nie zmieniają.
 
-## Usunięcie kosztu (migracja 00275)
+## Usunięcie kosztu (migracja 00282)
 
 W firmie z biurem klient nie usunie kosztu, przy którym sprawa czeka: baza odmawia i mówi, że najpierw sprawę
 zamyka biuro. Pracownik biura zamyka ją albo wyłącza przełącznik przy koszcie i wtedy koszt da się usunąć.
