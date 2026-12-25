@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JobContext } from '@/lib/jobs/registry';
 
 import { memoryClient, type Row } from './helpers/baza-w-pamieci';
-import { korygowana, plikFa3, type PlikFa3 } from './helpers/fa3-plik';
+import { korygowana, plikFa3, wierszKorekty, type PlikFa3 } from './helpers/fa3-plik';
 
 /**
  * Z-090: dane z oryginału KSeF (dzień dostawy, stawki, metoda kasowa, poprawiane faktury) przy fakturze ze
@@ -104,6 +104,11 @@ describe('zapis oryginału faktury otrzymanej', () => {
     expect(reszta).toEqual({ ...przed.fa3_data as Row, _pendingFullFetch: true, _backfillAttempts: 1 });
     const { fa3_data: _przed, ...kolumny } = przed;
     expect(bezTresci()).toEqual([kolumny]);
+  });
+
+  it('kwoty pozycji netto i brutto są zapisane tak, jak w pliku (próg 10 000 zł, Z-106)', async () => {
+    const dane = await odbierz({ kwoty: ['15000.00', '3450.00'], wiersze: wierszKorekty('Maszyna', '7500.00') + wierszKorekty('Druga maszyna', '9225.00', { pole: 'P_11A' }) });
+    expect(dane.inboxContent!.lines).toEqual([{ position: 1, vatRate: '23', net: '7500.00' }, { position: 1, vatRate: '23', gross: '9225.00' }]);
   });
 
   it.each<[string, PlikFa3, unknown]>([

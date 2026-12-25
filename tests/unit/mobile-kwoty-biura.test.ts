@@ -104,8 +104,10 @@ describe('wysłane kwoty', () => {
 
   it('kto zatwierdził: nazwa biura i dzień w Polsce; poprzedniego biura nie nazywa obecnym', () => {
     expect(kwoty(wyslane()).zatwierdzenie).toBe('Kwoty zatwierdziło Biuro Rachunkowe Testowe, 11 grudnia 2026.');
-    const inne = kwoty(wyslane(undefined, { zatwierdzono: { o: '2026-12-10T09:00:00Z', przezObecneBiuro: false } })).zatwierdzenie;
-    expect(inne).toBe('Kwoty zatwierdziło poprzednie biuro firmy, 10 grudnia 2026.');
+    const poprzednie = kwoty(wyslane(undefined, { zatwierdzono: { o: '2026-12-10T09:00:00Z', przezObecneBiuro: false } }));
+    // Znak biura (Z-047) stoi tylko pod kwotami biura, które prowadzi firmę teraz.
+    expect([kwoty(wyslane()).odBiura, poprzednie.odBiura, kwoty(DAWNE).odBiura]).toEqual(['Rachunkowe Testowe', null, null]);
+    expect(poprzednie.zatwierdzenie).toBe('Kwoty zatwierdziło poprzednie biuro firmy, 10 grudnia 2026.');
     expect([nazwaZBiurem('Biuro Testowe'), nazwaZBiurem('Biurowiec')]).toEqual(['Biuro Testowe', 'Biuro Biurowiec']);
   });
 

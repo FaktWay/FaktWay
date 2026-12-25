@@ -17,12 +17,15 @@ export function EkranOdczytu<T>({
   tytulBledu,
   szkielet,
   ikona = 'error-warning-line',
+  nadTrescia,
   children,
 }: {
   odczyt: StanOdczytu<T>;
   tytulBledu: string;
   szkielet: string;
   ikona?: NazwaIkony;
+  /** Nagłówek ekranu nad treścią, np. znak biura (Z-047). */
+  nadTrescia?: ReactNode;
   children: (dane: T) => ReactNode;
 }) {
   const { dane } = odczyt;
@@ -39,6 +42,7 @@ export function EkranOdczytu<T>({
   }
   return (
     <EkranListy onOdswiez={odczyt.odswiez}>
+      {nadTrescia}
       {odczyt.blad ? <Sekcja stopka={`Nie udało się odświeżyć: ${odczyt.blad}`} /> : null}
       {children(dane)}
     </EkranListy>
