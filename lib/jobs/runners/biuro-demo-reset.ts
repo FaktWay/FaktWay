@@ -36,6 +36,7 @@ export async function runBiuroDemoReset(dane: { miesiac?: string }): Promise<Wyn
 
   // Transakcja trzyma tylko blokadę, a dane idą osobnym klientem. Kolejka puszcza jedno zadanie naraz, ale zadanie
   // uznane za porzucone pg-boss daje drugi raz, choć pierwszy przebieg może jeszcze pisać. Blokada znika razem z połączeniem.
+  // Zerwane połączenie to najwyżej błąd na ekranie przy pełnym zestawie: następny reset i tak zaczyna od zera.
   return withJobsTransaction(async (tx) => {
     const { rows } = await tx.executeSql("SELECT pg_try_advisory_xact_lock(hashtext('biuro-demo-reset:przebieg')) AS wolne");
     if ((rows as Array<{ wolne: boolean }>)[0]?.wolne !== true) {
@@ -57,6 +58,7 @@ export async function runBiuroDemoReset(dane: { miesiac?: string }): Promise<Wyn
       throw new NonRetriableError(`${ksiegowosc.notatka} Stany firm demo byłyby wtedy inne niż na pokazie. Niczego nie usuwam.`);
     }
 
+    // Firmy mają stałe, zmyślone identyfikatory (`FIRMY_DEMO`), więc prawdziwa firma nie może się wśród nich znaleźć.
     await przywrocFirmy(admin);
     return { miesiac, ...(await zapiszDokumenty(admin, miesiac, srodowisko)) };
   });

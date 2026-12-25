@@ -8,6 +8,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
  * Atrapy: sesja serwera (logowanie hasłem zamiast ciasteczka) i flagi globalne, wspólne w bazie testowej.
  */
 const m = vi.hoisted(() => ({ admin: null as unknown, klient: null as unknown as (org: string) => Promise<unknown> }));
+// Runner bierze klienta z `admin`, a ten tylko przekazuje go z `server`. Atrapa w obu, żeby błąd wstawiony niżej na pewno trafił do zadania.
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.admin }));
 vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: (org: string) => m.klient(org), createAdminClient: () => m.admin }));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({

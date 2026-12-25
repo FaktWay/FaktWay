@@ -165,8 +165,8 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
   it('do silnika prowadzi tylko odczyt, który podaje brak odpowiedzi wprost', async () => {
     const pliki = ['app', 'lib', 'components'].flatMap((k) => readdirSync(k, { recursive: true, encoding: 'utf8' }).map((p) => `${k}/${p}`)).filter((p) => /\.tsx?$/.test(p));
     const zawiera = (wzor: RegExp) => pliki.filter((p) => wzor.test(readFileSync(p, 'utf8'))).sort();
-    // Zapis w akcji czyta wiersz z powrotem przez `zWiersza`.
-    expect(zawiera(/from\('tax_profiles'\)/)).toEqual(['app/actions/ksiegowosc-profil.ts', 'lib/ksiegowosc/profil.ts']);
+    // Zapis w akcji czyta wiersz z powrotem przez `zWiersza`. Biuro demo (Z-041) tylko zapisuje profile zmyślonych firm, z odpowiedzią na każde pytanie.
+    expect(zawiera(/from\('tax_profiles'\)/)).toEqual(['app/actions/ksiegowosc-profil.ts', 'lib/demo/biuro/dokumenty.ts', 'lib/ksiegowosc/profil.ts']);
     expect(zawiera(/import [^;]*\bskladkiSpoleczne\b[^;]*from/)).toEqual(['lib/ksiegowosc/ten-miesiac.ts']);
     expect(zawiera(/import [^;]*\btenMiesiac\b[^;]*from/)).toEqual(['lib/ksiegowosc/ten-miesiac-dane.ts']);
     expect(zawiera(/import [^;]*\bniezaplacone\b[^;]*from/)).toEqual(['lib/jobs/runners/ksiegowosc-terminy.ts']);

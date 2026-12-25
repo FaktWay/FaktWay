@@ -100,10 +100,11 @@ export const profilZus = (miesiac: string) => ({
 
 /**
  * Społeczne z programu biura, od miesiąca do miesiąca: te same kwoty, które po podpisie stawek poda FaktWay (test liczy
- * je silnikiem). Miesiąc bez kwoty zatrzymuje skrypt i reset przed usuwaniem. Od kwietnia 2027 r. brakuje stawki wypadkowej.
+ * je silnikiem). Wcześniejszych miesięcy `miesiacDemo` nie przyjmuje.
+ * Miesiąc bez kwoty zatrzymuje skrypt i reset przed usuwaniem. Od kwietnia 2027 r. brakuje stawki wypadkowej.
  */
 export const SPOLECZNE_DEMO: ReadonlyArray<{ od: string; do: string; kwotaGr: number }> = [
-  { od: '2026-04', do: '2026-12', kwotaGr: 42_086 },
+  { od: PIERWSZY_MIESIAC, do: '2026-12', kwotaGr: 42_086 },
   { od: '2027-01', do: '2027-03', kwotaGr: 43_347 },
 ];
 
