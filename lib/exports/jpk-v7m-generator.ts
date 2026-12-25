@@ -19,10 +19,9 @@ import { correctionLinePairs, renamedAfter } from '@/lib/ksef/fa3-correction-gen
 import type { GtuCode } from '@/types/invoice';
 
 import type { ExportExpense } from './data-fetcher';
-import { JpkV7mOkresVatError, kilkaDniWMiesiacu, okresVatSprzedazy } from './okres-vat';
+import { fakturaDoParagonu, JpkV7mOkresVatError, kilkaDniWMiesiacu, okresVatSprzedazy } from './okres-vat';
 import {
   amountsOf,
-  isPlainReceiptInvoice,
   JPK_DOCUMENT_REFUSAL_PREFIX,
   JpkDocumentNotSupportedError,
   type JpkInvoice,
@@ -224,8 +223,6 @@ export class JpkV7mGtuCorrectionNotSupportedError extends JpkDocumentNotSupporte
   }
 }
 
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-
 /**
  * Czy faktura idzie do pliku jako wiersz FP (krok 1.2). Wiersz FP ma typ
  * dokumentu FP i pełne kwoty faktury (MF: FP „w pełnych wartościach”), ale nie
@@ -238,11 +235,9 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
  * odmowa (`JpkV7mReceiptSaleInPeriodError`).
  */
 function receiptInvoiceRow(inv: JpkInvoice): boolean {
-  if (!isPlainReceiptInvoice(inv)) return false;
-  const saleDate = inv.saleDate?.trim() ?? '';
-  const sale = ISO_DAY.test(saleDate) ? saleDate : inv.issueDate;
-  if (sale.slice(0, 7) >= inv.issueDate.slice(0, 7)) throw new JpkV7mReceiptSaleInPeriodError(inv.invoiceNumber, inv.ksefNumber, sale);
-  return true;
+  const fp = fakturaDoParagonu(inv);
+  if (fp && !fp.bezPodatku) throw new JpkV7mReceiptSaleInPeriodError(inv.invoiceNumber, inv.ksefNumber, fp.sprzedaz);
+  return fp !== null;
 }
 
 /**
