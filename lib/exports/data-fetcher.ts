@@ -11,8 +11,7 @@ import { isReceiptInvoiceFa3 } from '@/lib/invoices/receipt-invoice';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
 import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
 import { parseVatUe } from '@/lib/invoices/vat-ue';
-import { przyczynaKorekty } from '@/lib/ksiegowosc/korekty';
-import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
+import { czytajInnePrzyczyny } from '@/lib/ksiegowosc/korekty-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
@@ -474,13 +473,8 @@ async function correctionsWithOtherAnswer(
   const corrections = rows.filter((row) => row.invoice_kind === 'correction');
   if (corrections.length === 0) return new Map();
   const { wlaczony } = await czyKsiegowoscWlaczona(supabase, tenantId, 'ewidencja');
-  const answers = await czytajOdpowiedziKorekt(supabase, tenantId);
-  return new Map(
-    corrections.flatMap((row) => {
-      const answered = answers.get(row.id)?.przyczyna;
-      return answered && answered !== przyczynaKorekty(row.correction_cause) ? [[row.id, { correctionCauseConflict: wlaczony ? 'widoczna' : 'ukryta' }] as const] : [];
-    }),
-  );
+  const other = await czytajInnePrzyczyny(supabase, tenantId, corrections);
+  return new Map([...other.keys()].map((id) => [id, { correctionCauseConflict: wlaczony ? 'widoczna' : 'ukryta' }]));
 }
 
 /** Faktura korygowana: numer i oznaczenia GTU jej pozycji (krok 2.6, część 2b-2). */

@@ -50,7 +50,8 @@ import {
   type RodzajFaktury,
   type WpisReczny,
 } from '@/lib/ksiegowosc/ewidencja';
-import { przyczynaKorekty } from '@/lib/ksiegowosc/korekty';
+import { brakPrzyInnejPrzyczynie, przyczynaKorekty } from '@/lib/ksiegowosc/korekty';
+import { czytajInnePrzyczyny } from '@/lib/ksiegowosc/korekty-dane';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
@@ -430,7 +431,7 @@ export async function kursy(
   const potrzebne = new Map<string, { waluta: string; dzien: string }>();
   for (const f of faktury) {
     const dzien = dzienPrzychodu(f);
-    if (f.waluta === 'PLN' || dzien.slice(0, 4) !== String(rok)) continue;
+    if (f.waluta === 'PLN' || f.korekta?.stan === 'brak' || dzien.slice(0, 4) !== String(rok)) continue;
     potrzebne.set(kluczKursu(f.waluta, dzien), { waluta: f.waluta, dzien });
   }
   const mapa = new Map<string, KursPrzychodu>();
@@ -689,7 +690,16 @@ export async function czytajFakturyRoku(
     }
     const dolaczone = zBrzegow.filter((w) => wRokuOkresu(okresy.get(w.id), rok));
     if (dolaczone.some((w) => !w.ksef_environment)) return { ok: false, komunikat: KOMUNIKAT_SRODOWISKO };
-    const doFaktury = (w: WierszFaktury) => zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne, okresy.get(w.id) ?? null);
+    // Z-076: odpowiedź o przyczynie inna niż na korekcie to brak w każdym miesiącu, do którego korekta może należeć, a nie kwota z samej korekty.
+    const innePrzyczyny = await czytajInnePrzyczyny(client, tenantId, [...wiersze, ...dolaczone].filter(czyKorekta));
+    const korekta = (w: WierszFaktury): Pick<FakturaEwidencji, 'korekta'> => {
+      if (!innePrzyczyny.has(w.id)) return {};
+      const pierwotna = poprawiane.get(w.id);
+      const okres = okresy.get(w.id);
+      const dni = [w.issue_date, ...(pierwotna ? [dzienFaktury(pierwotna)] : []), ...(okres?.stan === 'dzien' ? [okres.dzien] : [])];
+      return { korekta: brakPrzyInnejPrzyczynie({ numer: numerFaktury(w), dataWystawienia: w.issue_date }, dni) };
+    };
+    const doFaktury = (w: WierszFaktury): FakturaEwidencji => ({ ...zWierszaFaktury(w, zaliczki, zeStawkami, pierwotne, okresy.get(w.id) ?? null), ...korekta(w) });
     // Zbiory się nie nakładają (wystawione od początku roku albo przed nim), a klucz po `id` pilnuje, żeby tak zostało.
     const bezPowtorzen = (lista: WierszFaktury[]) => [...new Map(lista.map((w) => [w.id, w])).values()];
     const faktury = bezPowtorzen([...wiersze, ...dolaczone, ...wykonaneWRoku]).map(doFaktury);

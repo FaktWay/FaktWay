@@ -220,6 +220,23 @@ const GDZIE_PYTANIE = 'Pytanie o tę korektę jest na jej stronie w FaktWay w pr
 const DO_KSIEGOWEJ = 'Miesiąc przychodu z takiej korekty ustala biuro rachunkowe albo księgowa, a FaktWay policzy go ręcznie po zgłoszeniu w Pomocy.';
 const ZMIANA = 'Odpowiedź można zmienić na stronie tej korekty.';
 
+/**
+ * Odpowiedź podaje inną przyczynę niż sama korekta: miesiąc przychodu jest niepewny, więc brak stoi w każdym możliwym (`dni`),
+ * tak jak JPK_V7M odmawia wtedy pliku (D35: jedna przyczyna dla VAT i podatku dochodowego).
+ */
+export function brakPrzyInnejPrzyczynie(k: { numer: string; dataWystawienia: string }, dni: readonly string[]): RozstrzygnietaKorekta {
+  const poMiesiacu = new Map([...dni].reverse().map((d) => [miesiac(d), d]));
+  return {
+    stan: 'brak',
+    braki: [...poMiesiacu].sort().map(([m, dzien]) => ({
+      dzien,
+      komunikat:
+        `Korekta ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ma w Księgowości zapisaną przyczynę, która nie zgadza się z samą korektą (jest tam inna albo nie ma żadnej). ` +
+        `Tego miesiąca (${monthLabel(m)}) FaktWay nie liczy, żeby przychód nie wszedł do złego miesiąca. ${DO_KSIEGOWEJ}`,
+    })),
+  };
+}
+
 export function ocenKorekte(k: DaneKorekty): OcenaKorekty {
   const p = k.pierwotna;
   const cofa = cofaPoprzednia(k);

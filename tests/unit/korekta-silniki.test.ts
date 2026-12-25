@@ -67,8 +67,21 @@ describe('rozstrzygnięcie reguły korekt w ewidencji i KPiR', () => {
     }
   });
 
-  it('bez rozstrzygnięcia zostaje dzień z przyczyny i dat', () => {
-    for (const [przyczynaKorekty, dzien] of [['blad_rachunkowy', '2027-01-15'], ['nowa_okolicznosc', '2027-04-17'], [null, '2027-04-17']] as const) {
+  it('rozstrzygnięcie ma pierwszeństwo przed pytaniem o okres usługi: dokument poza przychodem nie zostawia braku', () => {
+    const okres: FakturaEwidencji['okres'] = { stan: 'pytanie', powod: 'cykliczna', numer: 'FV/2', miesiace: ['2027-03', '2027-04'] };
+    const w = ksiegi([faktura('FV/2', '2027-04-17', 5_000_00, { okres, korekta: { stan: 'poza', powod: 'Błędny NIP nabywcy' } })]);
+    for (const x of [w.ewidencja, w.kpir]) expect(x).toEqual({ wiersze: [], braki: [], pominiete: [['FV/2', '2027-04-17', 'Błędny NIP nabywcy']] });
+    const bez = ksiegi([faktura('FV/2', '2027-04-17', 5_000_00, { okres })]);
+    for (const x of [bez.ewidencja, bez.kpir]) expect(x.braki).toHaveLength(2);
+  });
+
+  it('brak w miesiącu sprzed ustawień podatkowych stoi w obu księgach, żeby nie zniknął z żadnej', () => {
+    const w = ksiegi([korekta(BRAK)], 2027, [profil('ryczalt', '2027-03-01')]);
+    expect([w.ewidencja.braki.map((b) => b[1]), w.kpir.braki.map((b) => b[1])]).toEqual([['2027-02-10', '2027-04-17'], ['2027-02-10']]);
+  });
+
+  it('bez rozstrzygnięcia zostaje dzień z przyczyny i dat, także przy dwóch nowych przyczynach', () => {
+    for (const [przyczynaKorekty, dzien] of [['blad_rachunkowy', '2027-01-15'], ['nowa_okolicznosc', '2027-04-17'], ['bledny_nip', '2027-04-17'], ['cofniecie_korekty', '2027-04-17'], [null, '2027-04-17']] as const) {
       const w = ksiegi([korekta(null, { przyczynaKorekty, dzienPierwotny: '2027-01-15' })]);
       expect([w.ewidencja.wiersze[0][1], w.kpir.wiersze[0][1]]).toEqual([dzien, dzien]);
     }

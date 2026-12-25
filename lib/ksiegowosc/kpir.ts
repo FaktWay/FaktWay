@@ -361,7 +361,8 @@ export function zbudujKpir(wejscie: WejscieKpir): Kpir {
 
   for (const f of wejscie.faktury) {
     const dzienZDat = dzienPrzychodu({ ...f, okres: null });
-    const okresNieznany = brakiOkresuFaktury(f, dzienZDat);
+    // Dokument, który przychodu nie zmienia, i korekta z ustalonym dniem nie czekają na okres usługi.
+    const okresNieznany = f.korekta?.stan === 'poza' || f.korekta?.stan === 'dzien' ? null : brakiOkresuFaktury(f, dzienZDat);
     if (okresNieznany) {
       const doKsiegi = okresNieznany.filter((b) => wRoku(b.dzien, rok) && wersjaNa(wersje, b.dzien)?.forma !== 'ryczalt');
       braki.push(...doKsiegi.map((b) => ({ ...b, dokument: f.numer })));

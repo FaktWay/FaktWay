@@ -11,7 +11,7 @@ import { klucz as kluczNumeruKsef } from '@/lib/biuro/kontrola-jpk';
 import { monthRange } from '@/lib/expenses/month';
 import { correctionStateAmounts } from '@/lib/invoices/calculator';
 import { correctionLinePairs, renamedAfter } from '@/lib/ksef/fa3-correction-generator';
-import { ocenKorekte, odczytajOdpowiedzKorekta, type DaneKorekty, type Kwoty, type OcenaKorekty, type OdpowiedzKorekta, type PierwotnaKorekty, type PrzyczynaKorekty } from '@/lib/ksiegowosc/korekty';
+import { ocenKorekte, odczytajOdpowiedzKorekta, przyczynaKorekty, type DaneKorekty, type Kwoty, type OcenaKorekty, type OdpowiedzKorekta, type PierwotnaKorekty, type PrzyczynaKorekty } from '@/lib/ksiegowosc/korekty';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajOznaczenia } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
@@ -32,6 +32,18 @@ export async function czytajOdpowiedziKorekt(client: SupabaseClient, tenantId: s
     wiersze.flatMap((w) => {
       const o = odczytajOdpowiedzKorekta(w.dotyczy, w.odpowiedz);
       return o.ok ? [[w.dotyczy_id, o.odpowiedz] as const] : [];
+    }),
+  );
+}
+
+/** Korekty, przy których odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta), z tą odpowiedzią. Bez korekt nie pyta bazy. */
+export async function czytajInnePrzyczyny(client: SupabaseClient, tenantId: string, korekty: readonly { id: string; correction_cause?: string | null }[]): Promise<Map<string, PrzyczynaKorekty>> {
+  if (korekty.length === 0) return new Map();
+  const odpowiedzi = await czytajOdpowiedziKorekt(client, tenantId);
+  return new Map(
+    korekty.flatMap((k) => {
+      const o = odpowiedzi.get(k.id)?.przyczyna;
+      return o && o !== przyczynaKorekty(k.correction_cause) ? [[k.id, o] as const] : [];
     }),
   );
 }

@@ -523,7 +523,8 @@ export function zbudujEwidencje(wejscie: WejscieEwidencji): Ewidencja {
   );
 
   for (const f of wejscie.faktury) {
-    const okresNieznany = brakiOkresuFaktury(f, dzienZDat(f));
+    // Dokument, który przychodu nie zmienia, i korekta z ustalonym dniem nie czekają na okres usługi.
+    const okresNieznany = f.korekta?.stan === 'poza' || f.korekta?.stan === 'dzien' ? null : brakiOkresuFaktury(f, dzienZDat(f));
     if (okresNieznany) {
       const doEwidencji = okresNieznany.filter((b) => wRoku(b.dzien, rok) && (wersjaNa(wersje, b.dzien)?.forma ?? 'ryczalt') === 'ryczalt');
       braki.push(...doEwidencji.map((b) => ({ ...b, dokument: f.numer })));
