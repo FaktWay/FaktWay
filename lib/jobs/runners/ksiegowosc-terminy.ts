@@ -44,8 +44,8 @@ import type { JobContext } from '@/lib/jobs/registry';
 import { firmyWPilotazu, wlasciciel, zajmij, zamknij } from '@/lib/ksiegowosc/powiadomienia';
 import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
-import { grupyFormy, niezaplacone, niezaplaconeOdBiura, RODZAJE_GRUPY, terminyNaDzis, trescTerminu, type Grupa, type KwotyOdBiura, type PozycjaPrzypomnienia, type TerminNaDzis } from '@/lib/ksiegowosc/przypomnienia';
-import { BLAD_ODCZYTU_ROZLICZEN, czytajRozliczenia, czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
+import { grupyFormy, niezaplacone, RODZAJE_GRUPY, terminyNaDzis, trescTerminu, type Grupa, type KwotyOdBiura, type PozycjaPrzypomnienia, type TerminNaDzis } from '@/lib/ksiegowosc/przypomnienia';
+import { BLAD_ODCZYTU_ROZLICZEN, czytajRozliczenia, czytajTenMiesiac, type Rozliczenie } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
 import { czytajWysylki, nadwyzkaPrzyjetej } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
@@ -128,12 +128,13 @@ async function przypomnijOKwotachBiura(
     if (!zBiurem) return 'pominiete';
     const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
     if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);
-    pozycje = niezaplaconeOdBiura({ wyslane: wynik.kwoty }, []);
+    const doZaplaty = (rozliczenia: readonly Rozliczenie[]) =>
+      niezaplacone({ grupy: ['zus'], rozliczenia, pozycje: null, profil: null, biuro: { wyslane: wynik.kwoty } });
+    pozycje = doZaplaty([]);
     // Zapłata wpisana ręcznie w „Ten miesiąc” liczy się jak w Z-112; przy wyłączonym module jego danych się nie czyta (NZ-WYL-01).
     if (modul && pozycje.length > 0) {
       // Odczyt oddaje też zapłaty za wcześniejsze miesiące, a te nie spłacają bieżącej składki.
-      const reczne = (await czytajRozliczenia(admin, tenantId, t.miesiac)).filter((r) => r.reczna && r.miesiac === t.miesiac);
-      pozycje = niezaplaconeOdBiura({ wyslane: wynik.kwoty }, reczne);
+      pozycje = doZaplaty((await czytajRozliczenia(admin, tenantId, t.miesiac)).filter((r) => r.miesiac === t.miesiac));
     }
   } catch (e) {
     if (!ostatniaProba) throw e;

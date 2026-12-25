@@ -22,7 +22,7 @@
  *   ma w treści nigdy, a adresem jest Pulpit, bo kwot biura nie ma w „Ten
  *   miesiąc” (Z-138).
  * - Klient biura bez wyliczenia modułu (Z-138): same składki z ostatniej
- *   wysłanej wersji (`niezaplaconeOdBiura`), a przed wysłaniem nic.
+ *   wysłanej wersji (`profil: null`), a przed wysłaniem nic.
  * - Teksty bez trybu rozkazującego i bez porad (D8); kwoty z podpisem „według
  *   Twoich danych i stawek na {rok}”, jak na stronie (NZ-TRESC-02).
  */
@@ -127,18 +127,6 @@ export interface PozycjaPrzypomnienia {
 export type KwotyOdBiura = { wyslane: readonly Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'zaplacono_o'>[] };
 
 /**
- * Nowa wersja z tą samą kwotą ma przeniesioną zapłatę (`biuro_wyslij_kwoty`, 00245), więc puste pole to naprawdę brak zapłaty.
- * `zaplacono` bierze najwyższą zapłaconą wersję, nie sumę: ponowiony zapis zapłaty ręcznej dopisuje wersję.
- */
-const zaplaconaOdBiura = (k: KwotyOdBiura['wyslane'][number], reczne: readonly Rozliczenie[]) =>
-  k.zaplacono_o !== null || zaplacono(reczne, k.rodzaj) >= k.kwota_gr;
-
-/** Z-138: składki z wysłanej wersji, które zostają do zapłaty; bez kwot, a składki 0 zł nie ma. `reczne`: zapłaty wpisane ręcznie w module. */
-export function niezaplaconeOdBiura({ wyslane }: KwotyOdBiura, reczne: readonly Rozliczenie[]): PozycjaPrzypomnienia[] {
-  return wyslane.filter((k) => !zaplaconaOdBiura(k, reczne)).map(({ rodzaj }) => ({ rodzaj, kwotaGr: null }));
-}
-
-/**
  * Rozliczenia grup bez oznaczonej zapłaty, a z zapłatą przy D32 (`poZaplacie`). Etap ZUS bez składek społecznych
  * (ulga na start, etat obok) pomija składki społeczne, chyba że silnik mówi
  * (`brakSkladekSpolecznych`), że są należne: ulga się skończyła (6 miesięcy),
@@ -153,7 +141,8 @@ export function niezaplacone(w: {
   rozliczenia: readonly Rozliczenie[];
   /** Szkic z „Ten miesiąc”, gdy moduł liczy kwoty (`null`, gdy nie liczy). */
   pozycje: readonly PozycjaZeSkrotem[] | null;
-  profil: WersjaProfilu;
+  /** `null` (Z-138): moduł nic nie liczy (wyłączony albo bez ustawień), więc zostają same niezapłacone składki wysłane przez biuro. */
+  profil: WersjaProfilu | null;
   /** Czy MF przyjął już JPK_V7M za ten miesiąc wysłany z FaktWay (tego środowiska); tylko VAT 0 zł. */
   jpkPrzyjete?: boolean;
   /** Mimo etapu bez składek społecznych z końca miesiąca są albo mogą być należne, np. ulga na start minęła (Z-071, Z-113). */
@@ -174,12 +163,19 @@ export function niezaplacone(w: {
     return w.grupy.flatMap((grupa): PozycjaPrzypomnienia[] => {
       const odModulu = niezaplacone({ ...bezBiura, grupy: [grupa], ...(grupa === 'zus' ? { rozliczenia: reczne } : {}) });
       return RODZAJE_GRUPY[grupa].flatMap((rodzaj): PozycjaPrzypomnienia[] => {
+        // Nowa wersja z tą samą kwotą ma przeniesioną zapłatę (`biuro_wyslij_kwoty`, 00245), więc puste pole to naprawdę brak zapłaty.
         const kwota = biuro.wyslane.find((k) => k.rodzaj === rodzaj);
-        if (kwota) return niezaplaconeOdBiura({ wyslane: [kwota] }, reczne);
+        if (kwota) {
+          // `zaplacono` bierze najwyższą zapłaconą wersję, nie sumę: ponowiony zapis zapłaty ręcznej dopisuje wersję.
+          const zaplacona = kwota.zaplacono_o !== null || zaplacono(reczne, rodzaj) >= kwota.kwota_gr;
+          return zaplacona ? [] : [{ rodzaj, kwotaGr: null }];
+        }
         return odModulu.filter((p) => p.rodzaj === rodzaj).map((p) => ({ ...p, kwotaGr: null, zdanie: 'biuro' }));
       });
     });
   }
+  const { profil } = w;
+  if (profil === null) return [];
   const { vatBiura, ...reszta } = w;
   if (vatBiura !== undefined && w.grupy.includes('vat')) {
     const najnowsza = aktualne(w.rozliczenia).get('vat');
@@ -190,7 +186,7 @@ export function niezaplacone(w: {
   }
   const wynik: PozycjaPrzypomnienia[] = [];
   for (const rodzaj of w.grupy.flatMap((g) => RODZAJE_GRUPY[g])) {
-    const etapBezSkladek = (w.profil.zusEtap === 'ulga_na_start' || w.profil.zusEtap === 'etat_obok') && !skladkiBezKwoty(w.profil);
+    const etapBezSkladek = (profil.zusEtap === 'ulga_na_start' || profil.zusEtap === 'etat_obok') && !skladkiBezKwoty(profil);
     if (rodzaj === 'zus_spoleczne' && etapBezSkladek && !w.brakSkladekSpolecznych) continue;
     const ostatnia = aktualne(w.rozliczenia).get(rodzaj) ?? null;
     const szkic = w.pozycje?.find((p) => p.rodzaj === rodzaj && p.ok);
