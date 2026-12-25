@@ -43,6 +43,8 @@ let padaPowiadomienie: Set<string>;
 /** Firmy, w których są tylko pracownicy biura (`biuro_firmy_z_odbiorca`, 00273). */
 let bezOdbiorcy: Set<string>;
 let padaRpc: Set<string>;
+/** Pada tylko odczyt wersji wysłanych wcześniej (`czyPoprawka`). */
+let padaWczesniejsza: boolean;
 /** Raz, tuż przed wysłaniem w bazie: tu test zmienia coś między planem a wysłaniem. */
 let przedWyslaniem: (() => void) | null;
 
@@ -116,6 +118,11 @@ function rpc(nazwa: string, a: Row) {
   throw new Error(`nieznana funkcja ${nazwa}`);
 }
 
+/** Zapytanie, które kończy się błędem bazy bez względu na dalsze warunki. */
+const padnij = (): unknown => {
+  const q: unknown = new Proxy({}, { get: (_c, k) => (k === 'then' ? (tak: (w: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak) : () => q) });
+  return q;
+};
 const podsumuj = async (miesiac = MIESIAC) => {
   const wynik = await podsumujWysylkeAction({ miesiac });
   if (!wynik.success) throw new Error(wynik.error);
@@ -139,6 +146,7 @@ beforeEach(() => {
   padaPowiadomienie = new Set();
   bezOdbiorcy = new Set();
   padaRpc = new Set();
+  padaWczesniejsza = false;
   przedWyslaniem = null;
   wywolania.mockReset();
   m.revalidate.mockReset();
@@ -149,6 +157,8 @@ beforeEach(() => {
     from: (tabela: string) => {
       const q = memoryClient(tabele, { maxRows: 1000 }).from(tabela) as unknown as Record<string, unknown>;
       q.returns = () => q;
+      const lt = q.lt as (kolumna: string, wartosc: unknown) => unknown;
+      q.lt = (kolumna: string, wartosc: unknown) => (padaWczesniejsza ? padnij() : lt(kolumna, wartosc));
       return q;
     },
   };
@@ -316,6 +326,34 @@ describe('co idzie i czy ktoś to zobaczy (Z-145)', () => {
     padaPowiadomienie.clear();
     expect(await wyslij((await podsumuj()).skrot)).toMatchObject({ success: true, ponowione: 1 });
     expect(tabele.app_notifications!.map((w) => w.title)).toEqual([`Biuro Wzorcowe: ${poprawka ? 'poprawione kwoty' : 'kwoty do zapłaty'} za listopad`]);
+  });
+});
+
+describe('nie wiadomo, co klient dostał wcześniej (Z-145)', () => {
+  beforeEach(() => {
+    zatwierdz(A, { zdrowotna: 60_000 });
+    wyslijWBazie([A]);
+    zatwierdz(A);
+  });
+
+  it('przed wysłaniem: firma czeka z powodem i nic nie wychodzi', async () => {
+    const { skrot } = await podsumuj();
+    padaWczesniejsza = true;
+    expect(await podsumuj()).toMatchObject({
+      doWyslania: [], pominieci: expect.arrayContaining([{ powod: 'Nie udało się sprawdzić, jakie kwoty klient dostał wcześniej. Spróbuj ponownie za chwilę.', firmy: ['Firma A'] }]),
+    });
+    expect(await wyslij(skrot)).toMatchObject({ success: false });
+    expect(wyslaneWersje()).toEqual([[A, 1]]);
+  });
+
+  it('po wysłaniu: wpisu nie ma, a następne kliknięcie dodaje go jako poprawkę', async () => {
+    const { skrot } = await podsumuj();
+    przedWyslaniem = () => void (padaWczesniejsza = true);
+    expect(await wyslij(skrot)).toMatchObject({ success: true, wyslane: [{ tenantId: A }], bezPowiadomienia: [{ tenantId: A }] });
+    expect(wpisy()).toEqual([]);
+    padaWczesniejsza = false;
+    expect(await wyslij((await podsumuj()).skrot)).toMatchObject({ success: true, ponowione: 1 });
+    expect(tabele.app_notifications!.map((w) => w.title)).toEqual(['Biuro Wzorcowe: poprawione kwoty za listopad']);
   });
 });
 

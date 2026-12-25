@@ -86,6 +86,7 @@ export const BRAK_DOSTEPU = 'Nie masz już dostępu do tej firmy.';
 export const DO_OBEJRZENIA = 'Po zatwierdzeniu doszła faktura sprzedaży do sprawdzenia, od której może zależeć składka. Obejrzyj ją na stronie klienta.';
 const ZMIENIONE_ZATWIERDZENIE = 'Zatwierdzenie zmieniło się tuż przed wysłaniem. Sprawdź miesiąc na stronie klienta.';
 export const NIE_SPRAWDZONO = 'Nie udało się sprawdzić, czy zatwierdzone kwoty są aktualne. Spróbuj ponownie za chwilę.';
+export const NIE_WIADOMO_CO_MA = 'Nie udało się sprawdzić, jakie kwoty klient dostał wcześniej. Spróbuj ponownie za chwilę.';
 
 type Ocena = { powod: string } | { kwoty: BiuroKwotaRow[]; wersja: number; wyslana: boolean };
 
@@ -121,7 +122,7 @@ export async function ulozPlan(client: SupabaseClient, miesiac: string): Promise
     const ocena = await ocen(w, miesiac);
     // Przy kwotach już wysłanych „poprawka” jest potrzebna dopiero w powiadomieniu.
     const poprawka = 'powod' in ocena || ocena.wyslana ? false : await czyPoprawka(client, ocena.kwoty);
-    return { firma: { tenantId: w.tenant_id, nazwa: w.nazwa }, poprawka, ocena: poprawka === null ? { powod: NIE_SPRAWDZONO } : ocena };
+    return { firma: { tenantId: w.tenant_id, nazwa: w.nazwa }, poprawka, ocena: poprawka === null ? { powod: NIE_WIADOMO_CO_MA } : ocena };
   });
 
   const doWyslania: Omit<DoWyslania, 'maKonto'>[] = [];

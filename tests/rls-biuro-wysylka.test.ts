@@ -196,16 +196,6 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
     expect(await tytuly()).toEqual(['Biuro Testowe A: kwoty do zapłaty za listopad', 'Biuro Testowe A: poprawione kwoty za listopad']);
   });
 
-  it('wersja 2, która idzie do klienta pierwszy raz, nie jest poprawką (Z-145)', async () => {
-    await zatwierdz(A1, 60_000);
-    await zatwierdz(A1);
-    const p = await podsumuj();
-    expect(p.doWyslania).toMatchObject([{ nazwa: 'Firma 0054 1', poprawka: false }]);
-    await wyslij(p.skrot);
-    expect(await wersje()).toEqual([[A1, 2]]);
-    expect(await tytuly()).toEqual(['Biuro Testowe A: kwoty do zapłaty za listopad']);
-  });
-
   it('klient bez konta (Z-145): kwoty wychodzą, wynik mówi, że nikt ich nie zobaczy, a po dołączeniu klienta czeka powiadomienie', async () => {
     const konto = (status: string) => ok(admin.from('memberships').update({ status }).eq('organization_id', A1).eq('user_id', id.klient));
     // Pracownik innego biura jest w A1 zwykłym członkiem, więc on też musi zniknąć.

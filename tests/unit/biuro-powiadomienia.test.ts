@@ -234,7 +234,7 @@ describe('powiadomienie o kwotach', () => {
       { ...wpis, p_object_key: '2026-11:1', p_title: 'Biuro Wzorcowe: kwoty do zapłaty za listopad', p_body: 'Kwoty i terminy są w aplikacji FaktWay na telefonie.' },
       {
         ...wpis, p_object_key: '2026-11:2', p_title: 'Biuro Wzorcowe: poprawione kwoty za listopad',
-        p_body: 'Kwoty wysłane wcześniej się zmieniły. Aktualne kwoty i terminy są w aplikacji FaktWay na telefonie.',
+        p_body: 'Zmieniły się kwoty albo terminy wysłane wcześniej. Aktualne są w aplikacji FaktWay na telefonie.',
       },
     ]);
   });

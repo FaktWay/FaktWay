@@ -211,7 +211,7 @@ export function biuroKwotyNotification(input: {
     objectKey: kluczKwotBiura(input.miesiac, input.wersja),
     title: `${biuroLabel(input.nazwaBiura)}: ${input.poprawka ? 'poprawione kwoty' : 'kwoty do zapłaty'} za ${miesiac}`,
     body: input.poprawka
-      ? 'Kwoty wysłane wcześniej się zmieniły. Aktualne kwoty i terminy są w aplikacji FaktWay na telefonie.'
+      ? 'Zmieniły się kwoty albo terminy wysłane wcześniej. Aktualne są w aplikacji FaktWay na telefonie.'
       : 'Kwoty i terminy są w aplikacji FaktWay na telefonie.',
     link: null,
   };
