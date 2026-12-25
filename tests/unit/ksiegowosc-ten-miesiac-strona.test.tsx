@@ -406,7 +406,7 @@ describe('odczyt „Ten miesiąc”', () => {
     expect(!w.ok && w.braki).toEqual([
       expect.stringContaining('(ryczałt) czekają na sprawdzenie przez księgową'),
       expect.stringContaining('(składki ZUS) czekają na sprawdzenie przez księgową'),
-      expect.stringMatching(/\(składka zdrowotna\) pokazujemy tylko biuru rachunkowemu/),
+      expect.stringContaining('(składka zdrowotna) tutaj nie pokazujemy'),
     ]);
   });
 

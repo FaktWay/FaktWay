@@ -34,11 +34,11 @@ vi.mock('@/lib/ksiegowosc/parametry', async (orig) => {
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
   ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
   widziKwotyBiura: async () => true,
-  firmaMaBiuro: async () => false,
+  firmaMaBiuro: async () => strona.zBiurem,
 }));
 
 // Strona i plik JPK_EWP (Z-018): obszar włączony, a baza strony to ta sama atrapa co w odczycie.
-const strona = vi.hoisted(() => ({ supabase: null as unknown, audyt: vi.fn(), rola: 'owner' }));
+const strona = vi.hoisted(() => ({ supabase: null as unknown, audyt: vi.fn(), rola: 'owner', zBiurem: false }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/wylacznik')>()),
   czyKsiegowoscWlaczona: async () => ({ wlaczony: true }),
@@ -330,7 +330,8 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
     try {
       const dane = { faktury: [faktura()], wersje: [{ ...PROFIL, stawka_domyslna: 850, najem: true }] };
       const klient = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn() });
-      expect(klient.ok && klient.ewidencja.braki.map((b) => b.komunikat)).toEqual([expect.stringContaining('pokazujemy tylko biuru rachunkowemu')]);
+      // `zasloniety`: ekrany pomijają ten komunikat i piszą `zdanieZaslonietych` (test niżej).
+      expect(klient.ok && klient.ewidencja.braki).toEqual([expect.objectContaining({ zasloniety: true, komunikat: expect.stringContaining('(ryczałt) tutaj nie pokazujemy') })]);
       const biuro = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn(), kwotyDlaBiura: true });
       expect(biuro.ok && [biuro.ewidencja.braki, biuro.ewidencja.wiersze.map((w) => w.stawkaPb)]).toEqual([[], [850]]);
     } finally {
@@ -375,6 +376,17 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
         plik: { mozna: true, opis: expect.stringContaining('obejmuje też przychody z najmu') },
       });
       expect(telefon.wiersze.map((w: { dowod: string }) => w.dowod)).toEqual(['FV/0/2026']);
+      // Z-131: zdanie ewidencji sprzed zmiany zostaje co do słowa, z biurem i bez biura; komunikatu braku nie widać nigdzie.
+      const zdanie = 'Stawek przychodów z najmu (FV/1/2026) nie pokazujemy na ekranie firmy, więc nie ma ich w tej ewidencji, a sum za ten miesiąc nie podajemy.';
+      expect(html).toContain(zdanie);
+      expect(telefon.uwaga).toBe(zdanie);
+      expect(html + JSON.stringify(telefon)).not.toMatch(/biur|z tej części/i);
+      strona.zBiurem = true;
+      strona.supabase = atrapa(dane).client;
+      expect(renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never))).toBe(html);
+      const zBiurem = { ...(wywolujacy as object), db: atrapa(dane).client } as never;
+      expect(await (await ledgerForMobile(zBiurem, new Request('https://x.test/api/mobile/v1/ksiegowosc/ewidencja?miesiac=2026-03'))).json()).toEqual({ ...telefon, pytania: [] }); // pytań o fakturę firma z biurem nie dostaje
+      strona.zBiurem = false;
 
       // Prawdziwy brak (przychód z dnia bez ustawień) obok zasłoniętego wiersza dalej zabiera plik, na ekranie i przy pobraniu.
       const zBrakiem = { ...dane, wersje: [{ ...dane.wersje[0], valid_from: '2026-03-05' }] };

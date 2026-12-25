@@ -126,6 +126,7 @@
         "lib/ksiegowosc/najem-powiazani.ts",
         "lib/ksiegowosc/najem-powiazani-dane.ts",
         "supabase/migrations/00265_*.sql",
+        "supabase/migrations/00283_*.sql",
         "supabase/migrations/00167_*.sql"
       ]
     },
@@ -185,6 +186,7 @@
         "lib/biuro/kwoty-miesiaca.ts",
         "lib/biuro/{miesiac-klienta-dane,lista-kontrolna,wyjatki}.ts",
         "lib/biuro/zatwierdzenie.ts",
+        "lib/biuro/dokumenty-po-zatwierdzeniu.ts",
         "lib/biuro/{stan-klienta,stany-klientow,partiami}.ts",
         "lib/biuro/kwota-biura.ts",
         "lib/biuro/przychod-od-stycznia.ts",
@@ -1244,6 +1246,7 @@
         "supabase/migrations/00274_biuro_kontrole_jpk.sql",
         "supabase/migrations/00277_biuro_drugi_krok.sql",
         "supabase/migrations/00281_widoki_zbiorcze_uprawnienia.sql",
+        "supabase/migrations/00287_biuro_dokumenty_zatwierdzenia.sql",
         "lib/api/mobile/{biuro,kontrakt-biuro}.ts",
         "lib/api/mobile/{pytania,kontrakt-pytania}.ts",
         "lib/api/mobile/pytania-odpowiedz.ts",

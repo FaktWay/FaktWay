@@ -24,6 +24,11 @@ export interface ImportSaleDates {
   lines?: Array<{ ordinal: number; date: string }>;
   /** Pozycje mają różne daty albo daty nie dało się odczytać — JPK odmawia. */
   unclear?: true;
+  /**
+   * Z-131: niejasność to tylko kilka różnych dni: każda data z pliku jest odczytana, a faktura jest w złotych (w walucie obcej
+   * każda dostawa może mieć inny kurs). Brak pola znaczy „nie wiadomo”, także w zapisach sprzed niego.
+   */
+  onlySeveralDays?: true;
 }
 
 export interface ImportContent {
@@ -65,6 +70,7 @@ export function fa3ImportContent(inv: ParsedInvoice): ImportContent {
     ...(inv.salePeriod ? { period: inv.salePeriod } : {}),
     ...(lineDates.length ? { lines: lineDates } : {}),
     ...(unclear ? { unclear: true as const } : {}),
+    ...(unclear && !inv.saleDateProblems?.length && !inv.foreignCurrency && (inv.currency ?? 'PLN') === 'PLN' ? { onlySeveralDays: true as const } : {}),
   };
 
   const special = inv.invoiceType === 'advance' || inv.invoiceType === 'correction';
