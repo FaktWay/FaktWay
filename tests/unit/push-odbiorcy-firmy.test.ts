@@ -20,7 +20,9 @@ const m = vi.hoisted(() => ({
   bledy: new Set<string>(),
   odczyty: [] as string[],
   wyslane: [] as { endpoint: string; payload: { title: string; body: string; url: string; tag: string } }[],
+  /** Maile, które wyszły; `probyMaila`: każde wywołanie z kluczem idempotencji. */
   maile: [] as { subject: string; html: string }[],
+  probyMaila: [] as string[],
 }));
 
 function zapytanie(tabela: string) {
@@ -75,7 +77,14 @@ vi.mock('web-push', () => ({
 }));
 vi.mock('resend', () => ({
   Resend: class {
-    emails = { send: async (mail: { subject: string; html: string }) => (m.maile.push(mail), { data: { id: 'm1' }, error: null }) };
+    // Jak Resend: powtórzony klucz idempotencji nie wysyła drugiego maila.
+    emails = {
+      send: async (mail: { subject: string; html: string }, opcje: { idempotencyKey: string }) => {
+        if (!m.probyMaila.includes(opcje.idempotencyKey)) m.maile.push(mail);
+        m.probyMaila.push(opcje.idempotencyKey);
+        return { data: { id: 'm1' }, error: null };
+      },
+    };
   },
 }));
 vi.mock('@/lib/email/preferences', () => ({ canSendTo: async () => ({ ok: true }) }));
@@ -142,6 +151,7 @@ beforeEach(() => {
   m.odczyty = [];
   m.wyslane = [];
   m.maile = [];
+  m.probyMaila = [];
   m.tabele = {
     global_feature_flags: [{ flag: 'biuroEnabled', enabled: true }],
     biuro_klienci: [{ biuro_id: 'biuro-A', tenant_id: FIRMA, created_at: '2026-11-10T08:00:00Z' }],
@@ -290,5 +300,19 @@ describe('Z-129: błąd odczytu ponawia zadanie i nikogo nie zawiadamia dwa razy
     expect(odbiorcy()).toEqual(['administrator', 'wlasciciel']);
     expect(await wyslijWyliczenie(FIRMA)).toBe('duplikaty');
     expect(m.wyslane).toHaveLength(2);
+  });
+
+  it('przypomnienie o terminie, awaria biuro_pracownicy po wysłanym mailu: ponowienie wysyła każdemu jeden push i nie wysyła drugiego maila', async () => {
+    m.bledy.add('biuro_pracownicy');
+    await expect(wyslijTermin(FIRMA)).rejects.toThrow('awaria biuro_pracownicy');
+    expect([m.wyslane.length, m.maile.length]).toEqual([0, 1]);
+    expect(m.tabele.tax_notifications).toMatchObject([{ status: 'failed' }]);
+    m.bledy.clear();
+    expect(await wyslijTermin(FIRMA)).toBe('wyslane');
+    expect(odbiorcy()).toEqual(['administrator', 'wlasciciel']);
+    expect(m.maile).toHaveLength(1);
+    expect(m.probyMaila).toHaveLength(2);
+    expect(await wyslijTermin(FIRMA)).toBe('duplikaty');
+    expect([m.wyslane.length, m.probyMaila.length]).toEqual([2, 2]);
   });
 });
