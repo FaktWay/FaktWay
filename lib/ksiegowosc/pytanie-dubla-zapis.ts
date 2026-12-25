@@ -22,7 +22,8 @@ import type { KontekstZapisu, OdpowiedzWejscie, WynikWpisu } from '@/lib/ksiegow
  * Klient biura też odpowiada: to jego koszt i jego wiedza o dokumencie, a biuro widzi wynik w swoim odczycie.
  *
  * Ponowienie: gdy koszt jest już wyłączony tak, jak chce odpowiedź, kończy się sukcesem bez zapisu, a powtórzone
- * „dwa różne dokumenty” baza zwraca jako `unchanged`.
+ * „dwa różne dokumenty” baza zwraca jako `unchanged`. Koszt wyłączony wcześniej ręcznie idzie tą samą drogą, bo pytania już
+ * nie ma, a ślad w audycie zostawiła tamta zmiana (zapis kosztu w `lib/expenses/review.ts`, ta sama transakcja).
  */
 
 const NIE_MA_PYTANIA = 'Tego pytania już nie ma, bo koszty się zmieniły. Po odświeżeniu widać aktualne pytania.';

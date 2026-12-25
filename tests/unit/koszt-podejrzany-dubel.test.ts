@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+
 import type { SupabaseClient } from '@supabase/supabase-js';
+import ts from 'typescript';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
@@ -157,9 +160,28 @@ describe('R-0029-v4: numer odczytany ze zdjęcia inaczej niż w KSeF', () => {
     m.forma = 'ryczalt';
     baza(koszt(1), zKsef(2));
     expect(await ksiega()).toMatchObject({ rodzaj: 'ewidencja', braki: [], pytania: [] });
-    const [p] = (await ekranVat()).pytania!;
-    expect((await odpowiedz(p!, 'ten_sam')).status).toBe(201);
+    const v = await ekranVat();
+    expect(v).toMatchObject({ kwoty: null, komunikat: BRAK, pytania: [{ rodzaj: 'dubel_kosztu', odpowiedz: null }] });
+    expect((await odpowiedz(v.pytania![0]!, 'ten_sam')).status).toBe(201);
     expect((await ekranVat()).pytania).toEqual([]);
+  });
+
+  it('ekran VAT w telefonie rysuje pytania bez warunku, także pod zdaniem odmowy, więc na ryczałcie jest gdzie odpowiedzieć', () => {
+    // Ekrany telefonu nie uruchamiają się w vitest, więc sprawdzamy drzewo źródła: co stoi nad `<PytaniaKsiegi>` aż do funkcji ekranu.
+    const plik = ts.createSourceFile('vat.tsx', readFileSync('mobile/src/app/(zakladki)/ksiegowosc/vat.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const pytania: ts.JsxSelfClosingElement[] = [];
+    const wyjsciaPrzyKomunikacie: string[] = [];
+    const przejdz = (n: ts.Node): void => {
+      if (ts.isJsxSelfClosingElement(n) && n.tagName.getText() === 'PytaniaKsiegi') pytania.push(n);
+      if (ts.isIfStatement(n) && /\bd\.komunikat\b/.test(n.expression.getText())) wyjsciaPrzyKomunikacie.push(n.expression.getText());
+      n.forEachChild(przejdz);
+    };
+    przejdz(plik);
+    expect(pytania.map((p) => p.attributes.properties[0]!.getText())).toEqual(['pytania={d.pytania}']);
+    expect(wyjsciaPrzyKomunikacie).toEqual([]);
+    const nad: string[] = [];
+    for (let n: ts.Node = pytania[0]!.parent; !ts.isFunctionLike(n); n = n.parent) nad.push(ts.isJsxElement(n) ? n.openingElement.tagName.getText() : ts.SyntaxKind[n.kind]!);
+    expect(nad).toEqual(['EkranListy', 'JsxFragment', 'ParenthesizedExpression', 'ReturnStatement', 'Block']);
   });
 
   it('firma zwolniona z VAT dostaje przy VAT zdanie o zwolnieniu, nie o koszcie', async () => {

@@ -187,6 +187,7 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
 
   // Jak strona: termin i przelew tylko przy odczytanym VAT (firma zwolniona nie składa JPK_V7M, więc nie dostaje jego terminu).
   if (!dane.ok) {
+    // Z-077: inaczej niż ekran księgi, ekran VAT rysuje pytania także pod `komunikat` (pilnuje tego koszt-podejrzany-dubel.test.ts).
     return mobileJson({ ...wspolne, termin: null, przelew: '', komunikat: dane.komunikat, pytania: pytaniaDubla(dane.paryKosztow, miesiac), zwolniona: dane.zwolniona === true } satisfies VatTelefonuOdpowiedz & PytaniaTelefonu, 200, headers);
   }
 

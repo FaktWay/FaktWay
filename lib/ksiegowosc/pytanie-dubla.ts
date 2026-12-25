@@ -64,6 +64,7 @@ export function pytaniaDubla(pary: readonly ParaKosztow[] | undefined, miesiac: 
           (p.paragony
             ? 'Czy na obu paragonach jest ten sam numer kasy (numer unikatowy)? Ta sama kasa to jeden paragon odczytany dwa razy.'
             : 'Czy to ten sam dokument, tylko z numerem zapisanym inaczej?') +
+          // Warunkowo, bo KPiR nie czyta wysyłek JPK. Czy plik był wysłany, mówi po odpowiedzi ekran VAT (`zmianaPoWyslaniu`).
           ' Gdy JPK_V7M za miesiąc tych kosztów jest już wysłany, a odpowiedź zmieni kwoty, następny plik będzie korektą.',
         pola: [{ klucz: 'dokument', rodzaj: 'wybor', etykieta: p.paragony ? 'Numer kasy' : 'Dokument', opcje }],
         odpowiedz: p.rozne ? { dokument: 'rozne' } : null,
