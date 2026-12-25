@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 
 import { normalizujNip } from '@/lib/accountant/uprawnienia-ksef';
 import { UUID, awaria, odmowa, przeszkodaZapisu, type KlientAdmina, type Odmowa, type Slad } from '@/lib/admin/biura';
+import { stanPytan, wpisyPytan, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { hasConfiguredKsefProof } from '@/lib/ksef/claim-environment';
@@ -64,6 +65,8 @@ export interface FirmaBiura {
   /** Ilu pracowników biura ma w firmie aktywne członkostwo, z dowolną rolą, bo dostęp daje każda. Zero: firmy nie ma w panelu biura (`moi_klienci_biura`, 00244). */
   zDostepem: number;
   modul: boolean;
+  /** Pięć rodzajów pytań do klienta razem (Z-127). */
+  pytania: StanPytan;
   usunieta: boolean;
 }
 
@@ -87,13 +90,14 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
   if (powiazania.length === 0) return [];
   const ids = powiazania.map((p) => p.tenant_id);
 
-  const [firmy, flagi, czlonkostwa] = await Promise.all([
+  const [firmy, flagi, pytania, czlonkostwa] = await Promise.all([
     porcjami<{ id: string; name: string; nip: string; deleted_at: string | null }>('tenants', ids, (porcja) =>
       klient.from('tenants').select('id, name, nip, deleted_at').in('id', porcja),
     ),
     porcjami<{ tenant_id: string; ksiegowosc_enabled: boolean }>('tenant_feature_flags', ids, (porcja) =>
       klient.from('tenant_feature_flags').select('tenant_id, ksiegowosc_enabled').in('tenant_id', porcja),
     ),
+    porcjami<WpisRodzaju>('flo_kind_flags', ids, (porcja) => wpisyPytan(klient, porcja)),
     czlonkostwaOsob(klient, osoby.map((o) => o.user_id)),
   ]);
 
@@ -117,6 +121,7 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
         podpietaOd: dzien(p.created_at),
         zDostepem: zDostepem.get(p.tenant_id)?.size ?? 0,
         modul: zModulem.has(p.tenant_id),
+        pytania: stanPytan(pytania.filter((w) => w.tenant_id === p.tenant_id)),
         usunieta: firma.deleted_at !== null,
       };
     })
@@ -249,13 +254,25 @@ export async function odepnijFirme(klient: KlientAdmina, biuroId: string, tenant
   return { ok: true, slad: { biuroId, firmaId: tenantId, dane: { rodzaj: wiersz.rodzaj, podpieta_od: wiersz.created_at } } };
 }
 
-/** Odmowa, gdy tej firmie w tym biurze nie wolno przełączyć modułu składek; `null`, gdy wolno. */
-export async function przeszkodaModulu(klient: KlientAdmina, biuroId: string, tenantId: unknown): Promise<Odmowa | null> {
+/** Rodzaj firmy, gdy jest ona w tym biurze, a biuro wolno zmieniać. */
+async function firmaWBiurze(klient: KlientAdmina, biuroId: string, tenantId: unknown): Promise<{ ok: true; id: string; rodzaj: RodzajFirmy } | Odmowa> {
   const przeszkoda = await przeszkodaZapisu(klient, biuroId);
   if (przeszkoda) return przeszkoda;
   if (!jestId(tenantId)) return odmowa('niepodpieta');
   const { data, error } = await powiazanieFirmy(klient, tenantId);
   if (error) return awaria('odczyt powiązania', error);
-  if (!data || data.biuro_id !== biuroId) return odmowa('niepodpieta');
-  return data.rodzaj === 'spolka' ? odmowa('modulSpolki') : przeszkodaFirmy(klient, tenantId);
+  return data?.biuro_id === biuroId ? { ok: true, id: tenantId, rodzaj: data.rodzaj } : odmowa('niepodpieta');
+}
+
+/** Odmowa, gdy tej firmie w tym biurze nie wolno przełączyć modułu składek; `null`, gdy wolno. */
+export async function przeszkodaModulu(klient: KlientAdmina, biuroId: string, tenantId: unknown): Promise<Odmowa | null> {
+  const firma = await firmaWBiurze(klient, biuroId, tenantId);
+  if (!firma.ok) return firma;
+  return firma.rodzaj === 'spolka' ? odmowa('modulSpolki') : przeszkodaFirmy(klient, firma.id);
+}
+
+/** Jak wyżej dla pytań do klienta: odpowiada na nie także spółka. */
+export async function przeszkodaPytan(klient: KlientAdmina, biuroId: string, tenantId: unknown): Promise<Odmowa | null> {
+  const firma = await firmaWBiurze(klient, biuroId, tenantId);
+  return firma.ok ? przeszkodaFirmy(klient, firma.id) : firma;
 }
