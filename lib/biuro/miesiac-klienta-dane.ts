@@ -628,7 +628,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
   }
 }
 
-type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'executed_at'>;
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'approved_at' | 'executed_at'>;
 type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
@@ -651,7 +651,7 @@ async function czytajKarty(client: SupabaseClient, tenantId: string, status: 'op
   const karty = await readAllById<Karta>(`karty ${status}`, (afterId, limit) => {
     let q = client
       .from('flo_proposals')
-      .select('id, kind, status, expires_at, payload, title, created_at, executed_at')
+      .select('id, kind, status, expires_at, payload, title, created_at, approved_at, executed_at')
       .eq('tenant_id', tenantId)
       .eq('status', status)
       .in('kind', [...rodzaje]);

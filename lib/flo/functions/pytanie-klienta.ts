@@ -14,6 +14,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { ID_ODPOWIEDZI } from '@/lib/api/mobile/kontrakt-pytania';
 import { powiadomOPytaniach } from '@/lib/biuro/powiadomienia';
+import { APPROVAL_TTL_MINUTES } from '@/lib/flo/approval';
 import { renderCopy } from '@/lib/flo/copy';
 import { FLO_DAILY_NEW_CARDS_CAP } from '@/lib/flo/daily-cap';
 import { floDb, type FloApprovalRow, type FloProposalRow } from '@/lib/flo/db-types';
@@ -65,13 +66,14 @@ export interface KosztPytania {
   polaczonaKopia: boolean;
 }
 
-/** Chwila ostatniego przejęcia karty przez wykonawcę. */
-type ChwilaZgody = { approved_at?: string | null };
-export type ZgodaKarty = Pick<FloApprovalRow, 'created_at' | 'consumed_at' | 'snapshot'>;
+export type ZgodaKarty = Pick<FloApprovalRow, 'expires_at' | 'consumed_at' | 'snapshot'>;
 
 /** Zgoda zużyta dokładnie w tej chwili: wykonawca wpisuje ją do zgody i do karty, więc zgoda z innej próby nie pasuje. */
-export const zgodaZChwili = (zgody: readonly ZgodaKarty[], chwila: string | null | undefined): ZgodaKarty | undefined =>
+export const zgodaZChwili = (zgody: readonly ZgodaKarty[], chwila: string | null): ZgodaKarty | undefined =>
   zgody.find((z) => z.consumed_at !== null && Date.parse(z.consumed_at) === Date.parse(chwila ?? ''));
+
+/** Chwila wystawienia zgody według zegara aplikacji, tego samego co `approved_at`; `created_at` nadaje baza i może się różnić o milisekundy. */
+const wystawiona = (zgoda: ZgodaKarty): number => Date.parse(zgoda.expires_at) - APPROVAL_TTL_MINUTES * 60_000;
 
 /** Co klient wpisał w zgodzie. `{}`: zwykłe „tak” bez danych. */
 export const daneZgody = (zgoda: ZgodaKarty): FloApproveInput => (zgoda.snapshot.input as FloApproveInput | null | undefined) ?? {};
@@ -87,13 +89,13 @@ export const daneZgody = (zgoda: ZgodaKarty): FloApproveInput => (zgoda.snapshot
  * na karcie chwilę bez pary, a obok niezużytą zgodę (Z-124). Kartę tłumaczy ostatnia zużyta, a bez niej niezużyta sprzed
  * przejęcia; młodsza jest z innego żądania. Pasować musi ona i każda niezużyta. Karty bez takiej zgody telefon nie rusza.
  */
-export function domykaZgode(karta: Pick<FloProposalRow, 'kind'> & ChwilaZgody, zgody: readonly ZgodaKarty[], odpowiedz: string): boolean {
+export function domykaZgode(karta: Pick<FloProposalRow, 'kind' | 'approved_at'>, zgody: readonly ZgodaKarty[], odpowiedz: string): boolean {
   const koszt = karta.kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
   const regula = karta.kind === 'expense.rule' && odpowiedz === ID_ODPOWIEDZI.zawszeTak;
   if (!koszt && !regula) return false;
   const [ostatnia] = zgody.filter((z) => z.consumed_at !== null).sort((a, b) => Date.parse(b.consumed_at!) - Date.parse(a.consumed_at!));
   const niezuzyte = zgody.filter((z) => z.consumed_at === null);
-  const powod = zgodaZChwili(zgody, karta.approved_at) ?? ostatnia ?? niezuzyte.find((z) => Date.parse(z.created_at) <= Date.parse(karta.approved_at ?? ''));
+  const powod = zgodaZChwili(zgody, karta.approved_at) ?? ostatnia ?? niezuzyte.find((z) => wystawiona(z) <= Date.parse(karta.approved_at ?? ''));
   return powod !== undefined && [powod, ...niezuzyte].every((zgoda) => {
     const { value, ...inne } = daneZgody(zgoda);
     return Object.keys(inne).length === 0 && (value === odpowiedz || (koszt && value === undefined));
@@ -104,7 +106,7 @@ export function domykaZgode(karta: Pick<FloProposalRow, 'kind'> & ChwilaZgody, z
 export async function czytajZgodyPrzerwanych(client: SupabaseClient, tenantId: string, karty: readonly Pick<FloProposalRow, 'id' | 'status'>[]): Promise<Map<string, ZgodaKarty[]>> {
   const przerwane = karty.flatMap((k) => (k.status === 'approved' ? [k.id] : []));
   const zgody = await readAllByIdInList<ZgodaKarty & Pick<FloApprovalRow, 'id' | 'proposal_id'>>('zgody przerwanych pytań', przerwane, (ids, afterId, limit) => {
-    let q = client.from('flo_approvals').select('id, proposal_id, created_at, consumed_at, snapshot').eq('tenant_id', tenantId).in('proposal_id', ids);
+    let q = client.from('flo_approvals').select('id, proposal_id, expires_at, consumed_at, snapshot').eq('tenant_id', tenantId).in('proposal_id', ids);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
@@ -118,12 +120,13 @@ export async function czytajZgodyPrzerwanych(client: SupabaseClient, tenantId: s
  * karta czeka na klienta, gdy ma on odpowiedź, która ją domknie. Bez takiej koszt jest do opisania przez biuro.
  */
 export function czyPytanieDoKlienta(
-  karta: Pick<FloProposalRow, 'kind' | 'status' | 'expires_at' | 'payload'> & ChwilaZgody,
+  karta: Pick<FloProposalRow, 'kind' | 'status' | 'expires_at' | 'payload' | 'approved_at'>,
   koszt: KosztPytania | null,
   teraz: Date,
   zgody: readonly ZgodaKarty[] = [],
 ): boolean {
   if (!czeka(karta, teraz)) return false;
+  // Tylko koszt i stały opis bywają `approved`: przelew i auto wracają po awarii do `open` (`losOdpowiedzi`, `flo.tick`), a brakujący dokument nie ma zgody.
   if (karta.status === 'approved' && ![ID_ODPOWIEDZI.zgadzaSie, ID_ODPOWIEDZI.zawszeTak].some((o) => domykaZgode(karta, zgody, o))) return false;
   if (!(RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(karta.kind)) return false;
   if (karta.kind !== 'expense.review') return true;

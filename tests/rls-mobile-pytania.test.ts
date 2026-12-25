@@ -204,7 +204,7 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     await przerwana(null);
     const { pytania } = await lista('klient', FIRMA);
     expect(pytania.map((p) => [p.id, p.odpowiedzi.map((o) => o.id)])).toEqual([[zTelefonu, ['zawsze_tak']]]);
-    // Ta sama reguła u biura i w powiadomieniu, przy obu kartach. Licznika `pytania_otwarte` z 00254 nie czyta od Z-117 żaden ekran.
+    // Powiadomienie liczy te same karty. Licznik biura w bazie (`pytania_otwarte`, 00254) zna tylko `open`, ale od Z-117 nie czyta go żaden ekran.
     expect((await otwartePytania(FIRMA, new Date())).map((k) => k.id)).toEqual([zTelefonu]);
   });
 
