@@ -2,7 +2,8 @@ import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
-import { AuthServiceUnavailableError, isAuthServiceFailure, logAuthServiceFailure } from '@/lib/auth/gotrue-errors';
+import { AuthServiceUnavailableError, isAuthServiceFailure, isAuthServiceUnavailable, logAuthServiceFailure } from '@/lib/auth/gotrue-errors';
+import { getRequestPanelMfaState } from '@/lib/auth/panel-mfa-request';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import { czyWPaneluBiura, NAGLOWEK_SCIEZKI, PANEL_BIURA } from '@/lib/biuro/nawigacja';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
@@ -46,6 +47,10 @@ type MembershipTenantRow = {
  * `null` tylko przy odmowie (brak albo nieważna sesja). Awaria albo limit
  * GoTrue rzuca `AuthServiceUnavailableError`: strona trafia na ekran błędu
  * z „spróbuj ponownie”, a nie na logowanie (plan skalowania 3000, sesja 7).
+ *
+ * Konto z drugim krokiem logowania przechodzi tu tę samą kontrolę co w proxy
+ * i w akcjach, zanim ramka albo strona przeczytają firmy klientem administracyjnym.
+ * Konto bez drugiego kroku nie płaci za to dodatkowym pytaniem do GoTrue.
  */
 export const getDashboardSessionUser = cache(async () => {
   const supabase = await createClient();
@@ -57,8 +62,21 @@ export const getDashboardSessionUser = cache(async () => {
     logAuthServiceFailure('panel', error);
     throw new AuthServiceUnavailableError(error);
   }
+  if (user?.factors?.some((factor) => factor.status === 'verified')) await wymagajDrugiegoKroku(supabase);
   return user;
 });
+
+/** Bez podanego kodu odsyła na ekran kodu i z powrotem; błąd kontroli rzuca, czyli nic nie pokazuje. */
+async function wymagajDrugiegoKroku(supabase: Awaited<ReturnType<typeof createClient>>): Promise<void> {
+  const stan = await getRequestPanelMfaState(supabase).catch((error: unknown) => {
+    if (isAuthServiceUnavailable(error)) logAuthServiceFailure('panel', error);
+    throw error;
+  });
+  if (stan.status === 'unauthenticated') redirect('/login');
+  if (stan.status !== 'challenge_required') return;
+  const powrot = (await headers()).get(NAGLOWEK_SCIEZKI) ?? '/dashboard';
+  redirect(`/login/two-factor?redirect=${encodeURIComponent(powrot)}`);
+}
 
 async function fetchMembershipRowsWithTenantsFromAdmin(
   userId: string,

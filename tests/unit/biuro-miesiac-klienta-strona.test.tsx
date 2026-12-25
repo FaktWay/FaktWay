@@ -3,13 +3,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { terminyNa } from '@/lib/ksiegowosc/parametry';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { dane, id, ok, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
+import { dane, id, ok, SKLADKI, WYNIK_RYCZALTU, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-031: „Miesiąc klienta” od wierszy bazy do ekranu. Atrapą jest baza, wynik modułu
@@ -386,6 +387,110 @@ describe('kwoty', () => {
     const wiersze = [...sekcja('Kwoty')!.querySelectorAll('li')].map((w) => w.textContent!);
     expect(wiersze.filter((w) => w.includes('Nie udało się odczytać wyliczenia składek.'))).toHaveLength(2);
     expect(wiersze.filter((w) => w.includes('liczy Twój program'))).toHaveLength(2);
+  });
+});
+
+describe('co ma teraz klient (Z-126)', () => {
+  /** Wiersz `biuro_kwoty`; `id(3)` to obecne biuro z `moi_klienci_biura`. Chwile wieczorem w UTC, w Polsce jest już następny dzień. */
+  const wyslana = (rodzaj: string, kwota_gr: number, o: Row = {}): Row => ({
+    id: id(rodzaj === 'zdrowotna' ? 71 : 70), biuro_id: id(3), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr, termin: '2026-12-21', zrodlo: 'program',
+    zatwierdzil: id(4), zatwierdzono_o: '2026-12-04T10:00:00Z', wyslano_o: '2026-12-04T23:30:00Z', zaplacono_o: null, zaplacil: null, ...o,
+  });
+  const ZAPLACONO = { zaplacono_o: '2026-12-06T23:30:00Z', zaplacil: id(5) };
+  const uKlienta = () => [...sekcja('Kwoty')!.querySelectorAll('[data-u-klienta]')].map((p) => p.textContent!.replace(/\u00a0/g, ' '));
+  const otworzZ = (...biuro_kwoty: Row[]) => otworz({ tabele: { biuro_kwoty } });
+  const skladki = (zusGr: number, zdrowotnaGr: number) =>
+    m.tenMiesiac.mockResolvedValue(wyliczenie([{ ...SKLADKI[0], kwotaGr: zusGr, spoleczneBezFpGr: zusGr }, { ...SKLADKI[1], kwotaGr: zdrowotnaGr }]));
+
+  it('kwota wysłana i zapłacona, a po nowej sprzedaży program liczy inną: widać obie', async () => {
+    skladki(42_086, 83_058);
+    await otworzZ(wyslana('zus_spoleczne', 42_086), wyslana('zdrowotna', 49_835, ZAPLACONO));
+    const zdrowotna = [...sekcja('Kwoty')!.querySelectorAll('li')][1]!.textContent!.replace(/\u00a0/g, ' ');
+    expect(zdrowotna).toContain('830,58 zł, termin 21.12.2026');
+    expect(uKlienta()).toEqual([
+      'U klienta jest ta sama kwota: 420,86 zł, wysłana 5 grudnia 2026, bez oznaczonej zapłaty.',
+      'U klienta jest inna kwota: 498,35 zł, wysłana 5 grudnia 2026, zapłata oznaczona 7 grudnia 2026.',
+    ]);
+  });
+
+  it.each<[string, Row[]]>([
+    ['nic nie zatwierdzono', []],
+    ['zatwierdzone i niewysłane', [wyslana('zus_spoleczne', 42_086, { wyslano_o: null }), wyslana('zdrowotna', 49_835, { wyslano_o: null })]],
+  ])('przed wysłaniem (%s) klient nie ma jeszcze kwot', async (_opis, wiersze) => {
+    await otworzZ(...wiersze);
+    expect(uKlienta()).toEqual(['Klient nie ma jeszcze tej kwoty.', 'Klient nie ma jeszcze tej kwoty.']);
+  });
+
+  it('nowsza wersja czeka na wysłanie: klient ma dalej poprzednią', async () => {
+    skladki(42_086, 83_058);
+    await otworzZ(
+      wyslana('zus_spoleczne', 42_086), wyslana('zdrowotna', 49_835),
+      wyslana('zus_spoleczne', 42_086, { id: id(72), wersja: 2, wyslano_o: null }), wyslana('zdrowotna', 83_058, { id: id(73), wersja: 2, wyslano_o: null }),
+    );
+    expect(uKlienta()[1]).toBe('U klienta jest inna kwota: 498,35 zł, wysłana 5 grudnia 2026, bez oznaczonej zapłaty.');
+  });
+
+  it.each([
+    ['w dniu terminu w Polsce', '2026-12-21T22:59:00Z', 'bez oznaczonej zapłaty.'],
+    ['dzień po terminie w Polsce', '2026-12-21T23:01:00Z', 'bez oznaczonej zapłaty, termin minął 21.12.2026.'],
+  ])('%s', async (_opis, teraz, koniec) => {
+    vi.setSystemTime(new Date(teraz));
+    await otworzZ(wyslana('zus_spoleczne', 42_086, ZAPLACONO), wyslana('zdrowotna', 49_835));
+    expect(uKlienta()[0]).toMatch(/zapłata oznaczona 7 grudnia 2026\.$/);
+    expect(uKlienta()[1]!.endsWith(koniec)).toBe(true);
+  });
+
+  it('0 zł: nie ma czego płacić, także po terminie', async () => {
+    vi.setSystemTime(new Date('2027-01-10T12:00:00Z'));
+    skladki(0, 49_835);
+    await otworzZ(wyslana('zus_spoleczne', 0), wyslana('zdrowotna', 49_835));
+    expect(uKlienta()[0]).toBe('U klienta jest ta sama kwota: 0,00 zł, wysłana 5 grudnia 2026, nic do zapłaty.');
+  });
+
+  it('gdy program nie ma teraz kwoty, zdanie dalej mówi, co ma klient i do kiedy', async () => {
+    m.tenMiesiac.mockResolvedValue(wyliczenie([SKLADKI[0], { ok: false, rodzaj: 'zdrowotna', brak: 'Brakuje przychodu.' }]));
+    await otworzZ(wyslana('zus_spoleczne', 42_086), wyslana('zdrowotna', 49_835));
+    expect(uKlienta()[1]).toBe('U klienta jest kwota: 498,35 zł, termin 21.12.2026, wysłana 5 grudnia 2026, bez oznaczonej zapłaty.');
+  });
+
+  it.each([['inne biuro', id(9)], ['biuro, którego już nie ma', null]])('kwoty wysłane przez poprzednie biuro (%s) mają podpis', async (_opis, biuro_id) => {
+    await otworzZ(wyslana('zus_spoleczne', 42_086, { biuro_id }), wyslana('zdrowotna', 49_835, { biuro_id }));
+    expect(uKlienta()[0]).toContain('wysłana 5 grudnia 2026 przez poprzednie biuro, bez oznaczonej zapłaty.');
+  });
+
+  it('nieudany odczyt: nie wiadomo, co ma klient, a nie że nic', async () => {
+    await otworz({ pada: ['biuro_kwoty'] });
+    expect(uKlienta()).toEqual(Array(2).fill('Nie wiadomo, jaką kwotę ma klient, bo nie udało się jej odczytać.'));
+    expect(tekst()).not.toContain('Klient nie ma jeszcze');
+  });
+});
+
+describe('zastrzeżenia przy kwocie (Z-126)', () => {
+  it.each([
+    ['składki społeczne', 0, 42_086, 'standard', UWAGA_ZUS, 'Składki społeczne ZUS'],
+    ['zero przy etacie', 0, 0, 'etat_obok', UWAGA_ZERO_PRZY_ETACIE, 'Składki społeczne ZUS'],
+    ['zdrowotna', 1, 42_086, 'standard', UWAGA_ZDROWOTNEJ, 'Składka zdrowotna'],
+  ])('%s: jedno zdanie, a po rozwinięciu cała treść słowo w słowo', async (_opis, nr, zusGr, zusEtap, uwaga, nazwa) => {
+    const wynik = { ...WYNIK_RYCZALTU, przychodGr: 100_000_000, profil: { forma: 'ryczalt', zusEtap } };
+    m.tenMiesiac.mockResolvedValue(wyliczenie([{ ...SKLADKI[0], kwotaGr: zusGr, spoleczneBezFpGr: zusGr }, SKLADKI[1]], wynik));
+    await otworz();
+    const wiersz = sekcja('Kwoty')!.querySelectorAll('li')[nr]!;
+    const szczegoly = wiersz.querySelector('details')!;
+    expect(szczegoly.open).toBe(false);
+    expect(szczegoly.querySelector('p')!.textContent).toBe(uwaga);
+    // Poza rozwinięciem zostaje jedno zdanie, bez żadnej części zastrzeżeń.
+    const kopia = wiersz.cloneNode(true) as HTMLElement;
+    kopia.querySelector('details')!.remove();
+    expect(kopia.textContent).toContain('FaktWay nie zna wszystkiego, od czego zależy ta kwota.');
+    expect(kopia.textContent).not.toContain(uwaga.slice(0, 30));
+
+    // <summary> jako pierwsze dziecko <details> przeglądarka sama obsługuje z klawiatury i ogłasza jako przycisk ze stanem.
+    const naglowek = szczegoly.firstElementChild as HTMLElement;
+    expect(naglowek.tagName).toBe('SUMMARY');
+    expect(naglowek.hasAttribute('tabindex')).toBe(false);
+    expect(naglowek.textContent).toBe(`Czego nie wiemy: ${nazwa}`);
+    await kliknij(naglowek);
+    expect(szczegoly.open).toBe(true);
   });
 });
 

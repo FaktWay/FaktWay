@@ -34,6 +34,9 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected network call in UI test'); }));
   mocks.client.mockResolvedValue({ auth: {
     getUser: mocks.getUser, mfa: { listFactors: mocks.listFactors },
+    // Sesja po kodzie: `getDashboardSessionUser` sprawdza ją na koncie z drugim krokiem.
+    getSession: async () => ({ data: { session: { access_token: 'token-po-kodzie' } }, error: null }),
+    getClaims: async () => ({ data: { claims: { sub: 'user-fixture', aal: 'aal2', session_id: 'sesja' } }, error: null }),
   } });
   mocks.getUser.mockResolvedValue({ data: { user: { id: 'user-fixture' } }, error: null });
   mocks.listFactors.mockResolvedValue({ data: { all: [], totp: [] }, error: null });

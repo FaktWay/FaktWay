@@ -169,6 +169,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'invoice.ksef_original_imported': 'Zapisano oryginał faktury z KSeF',
   'invoice.ksef_original_review_released': 'Oddano decyzję o oryginale z KSeF klientowi',
   'invoice.ksef_original_recheck_flagged': 'Oznaczono oryginał z KSeF do ponownego sprawdzenia',
+  'invoice.import_number_corrected': 'Poprawiono zapis numeru faktury z importu',
+  'invoice.import_number_left': 'Numer faktury z importu do sprawdzenia przez FaktWay',
   'invoice.operator_requeue': 'Operator FaktWay ponowił wysyłkę faktury do KSeF',
   'invoice.operator_reconcile': 'Operator FaktWay sprawdził status faktury w KSeF',
   'invoice.operator_reset': 'Operator FaktWay przywrócił fakturę do szkicu',

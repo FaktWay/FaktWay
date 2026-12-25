@@ -169,16 +169,26 @@ function markedRequest(path: string, marker: string) {
     headers: { cookie: `${ACTIVE_ORG_COOKIE}=${org}; ksef.passkey_session=${marker}` },
   });
 }
-function withSessionClaims() {
+/** `biuro`: co baza odpowiada na `biuro_czeka_na_kod` (00277). */
+function withSessionClaims(biuro = false) {
   vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', SERVICE_ROLE);
   mocks.create.mockImplementation(() => {
     mocks.getClaims.mockResolvedValue({ data: { claims: { sub: userId, aal: 'aal1', session_id: SESSION_ID } }, error: null });
     return { auth: {
       getSession: mocks.getSession, getUser: mocks.getUser, getClaims: mocks.getClaims,
       mfa: { getAuthenticatorAssuranceLevel: mocks.localAal },
-    }, from: mocks.from };
+    }, from: mocks.from, rpc: async () => ({ data: biuro, error: null }) };
   });
 }
+
+it('pracownik biura z drugim krokiem po logowaniu biometrią dostaje prośbę o kod i wraca tam, dokąd szedł (Z-130)', async () => {
+  withSessionClaims(true);
+  const page = await updateSession(markedRequest('/biuro/klienci', passkeyMarker()));
+  expect(page.headers.get('location')).toBe('https://app.example.test/login/two-factor?redirect=%2Fbiuro%2Fklienci');
+  const api = await updateSession(markedRequest('/api/invoices/fixture/pdf', passkeyMarker()));
+  expect(api.status).toBe(403);
+  expect(await api.json()).toEqual({ error: 'mfa_required' });
+});
 
 it.each(['/invoices', '/api/invoices/fixture/pdf'])('valid passkey marker of this session passes the panel gate at %s', async (path) => {
   withSessionClaims();

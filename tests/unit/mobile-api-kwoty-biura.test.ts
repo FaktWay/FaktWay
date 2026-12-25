@@ -108,7 +108,11 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       pytanieOPoprzednie = await request.json();
       return Response.json(poprzednie);
     case 'tenant_feature_flags': return Response.json(jeden ? { ksiegowosc_enabled: modulFirmy } : [{ ksiegowosc_enabled: modulFirmy }]);
-    case 'tax_profiles': return Response.json(profile);
+    case 'tax_profiles': {
+      // Jak PostgREST: kolejność z zapytania, a nie z tablicy.
+      const [pole, kierunek] = (url.searchParams.get('order') ?? '').split('.');
+      return Response.json(pole ? [...profile].sort((a, b) => String(a[pole]).localeCompare(String(b[pole])) * (kierunek === 'desc' ? -1 : 1)) : profile);
+    }
     case 'biuro_kwoty': {
       const wiersze = widoczne(kto, request.headers.get('x-active-org'))
         .filter((k) => k.tenant_id === eq('tenant_id'))
@@ -238,6 +242,17 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect(((await wyslane()).pozycje[0] as KwotaOdBiura).przelew).toContain('83 1010');
   });
 
+  it('dwa różne rachunki ZUS w ustawieniach: w danych do przelewu jest nowszy, także przy kwotach za miesiąc starszej wersji (Z-119)', async () => {
+    const nowsza = { ...profile[0], id: 'p2', valid_from: '2026-12-01', nrs_zus: '78101010230000261395200000' };
+    // Kwoty są za listopad, więc na ich miesiąc przypada starsza wersja. Kolejność wierszy w bazie nie ma znaczenia.
+    for (const wBazie of [[profile[0], nowsza], [nowsza, profile[0]]]) {
+      profile = wBazie;
+      const o = await wyslane();
+      expect(o.miesiac).toBe('2026-11');
+      for (const p of o.pozycje.slice(0, 2)) expect((p as KwotaOdBiura).przelew).toBe('Rachunek składkowy ZUS 78 1010 1023 0000 2613 9520 0000.');
+    }
+  });
+
   it.each(['globalny stop', 'firma poza modułem'])('%s księgowości: kwoty biura zostają, a ustawień podatkowych trasa nie czyta', async (powod) => {
     if (powod === 'globalny stop') flagi.killKsiegowosc = true;
     else modulFirmy = false;
@@ -282,14 +297,72 @@ describe('GET /api/mobile/v1/biuro/kwoty', () => {
     expect((await wyslane()).zatwierdzono.przezObecneBiuro).toBe(false);
   });
 
-  it('firma bez biura i wyłączona flaga: biuro null i nic więcej', async () => {
+  it('firma, która nigdy nie miała biura, i wyłączona flaga: biuro null i nic więcej', async () => {
+    const zBiura = kwoty;
+    kwoty = kwoty.filter((k) => k.tenant_id !== ORG_A);
     biura = [];
     rodzaj = 'spolka';
-    expect(await (await pobierz()).json()).toEqual({ biuro: null });
-    biura = [{ biuro_id: BIURO, nazwa: 'Biuro testowe', logo_storage_key: null }];
+    for (const zapytanie of ['', '?miesiac=2026-11']) expect(await (await pobierz('owner', zapytanie)).text()).toBe('{"biuro":null}');
+    // Wyłączony panel biura: kwot nie widać, choć są w bazie, tak jak w firmie z biurem.
+    kwoty = zBiura;
     flagi.biuroEnabled = false;
-    expect(await (await pobierz()).json()).toEqual({ biuro: null });
+    wywolania = [];
+    for (const firmy of [[], [{ biuro_id: BIURO, nazwa: 'Biuro testowe', logo_storage_key: null }]]) {
+      biura = firmy;
+      expect(await (await pobierz()).text()).toBe('{"biuro":null}');
+    }
     expect(wywolania).not.toContain('biuro_kwoty');
+  });
+
+  describe('po odejściu biura (Z-119)', () => {
+    const ZAPLACONO = '2026-12-15T08:00:00+00:00';
+    beforeEach(() => {
+      biura = [];
+      // Po usunięciu biura 00245 zostawia kwoty z pustym `biuro_id`.
+      kwoty = kwoty.map((k) => ({ ...k, biuro_id: null as unknown as string, ...(k.id === ZUS_V1 && { zaplacono_o: ZAPLACONO }) }));
+    });
+
+    it('wysłane kwoty zostają do odczytu: kwoty, terminy, dzień zatwierdzenia i zapłaty, bez biura, podatków i prawa do oznaczania', async () => {
+      const wspolne = { stan: 'kwota', termin: '2026-12-21', przelew: 'Rachunek składkowy ZUS 83 1010 1023 0000 2613 9510 0000.', poprzednia: null };
+      for (const zapytanie of ['', '?miesiac=2026-11']) {
+        expect(await (await pobierz('owner', zapytanie)).json()).toEqual({
+          biuro: null,
+          wyslane: {
+            miesiac: '2026-11', zatwierdzonoO: '2026-12-10T09:00:00+00:00',
+            pozycje: [
+              { ...wspolne, id: ZUS_V1, rodzaj: 'zus_spoleczne', nazwa: 'Składki społeczne', kwotaGr: 120_000, zaplaconoO: ZAPLACONO },
+              { ...wspolne, id: ZDROWOTNA_V1, rodzaj: 'zdrowotna', nazwa: 'Składka zdrowotna', kwotaGr: 43_258, zaplaconoO: null },
+            ],
+          },
+        });
+      }
+    });
+
+    it('kwota zmieniona po zapłacie dalej ma obok poprzednią', async () => {
+      kwoty.push(skladka({ id: ZUS_V2, wersja: 2, kwota_gr: 90_000 }));
+      poprzednie = [{ rodzaj: 'zus_spoleczne', kwota_gr: 120_000, zaplacono_o: ZAPLACONO }];
+      expect((await (await pobierz()).json()).wyslane.pozycje).toEqual([
+        expect.objectContaining({ id: ZUS_V2, kwotaGr: 90_000, zaplaconoO: null, poprzednia: { kwotaGr: 120_000, zaplaconoO: ZAPLACONO } }),
+      ]);
+    });
+
+    it('miesiąc bez wysłanych kwot i kwoty niewysłane: odpowiedź jak w firmie bez biura', async () => {
+      expect(await (await pobierz('owner', '?miesiac=2026-10')).text()).toBe('{"biuro":null}');
+      kwoty = kwoty.map((k) => ({ ...k, wyslano_o: null }));
+      for (const zapytanie of ['', '?miesiac=2026-11']) expect(await (await pobierz('owner', zapytanie)).text()).toBe('{"biuro":null}');
+    });
+
+    it('oznaczenia zapłaty nie zmieni ani nie cofnie: 404 bez zapisu', async () => {
+      for (const [id, zaplacone] of [[ZDROWOTNA_V1, true], [ZUS_V1, false]] as const) {
+        expect(await kodBledu(await zaplata(id, { zaplacone }))).toEqual([404, 'not_found']);
+      }
+      expect(wywolania).not.toContain('rpc/klient_oznacz_zaplacone');
+    });
+
+    it.each(['biuro_kwoty', 'rpc/moje_poprzednio_zaplacone', 'tenant_feature_flags', 'tax_profiles'])('awaria odczytu %s to 503, a nie „kwot nie ma”', async (sciezka) => {
+      awarie = { [sciezka]: awaria };
+      expect(await kodBledu(await pobierz())).toEqual([503, 'service_unavailable']);
+    });
   });
 
   it('błąd flagi albo biura to 503, a nie firma bez biura', async () => {
