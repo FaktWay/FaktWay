@@ -45,6 +45,7 @@ import { monthLabel } from '@/lib/expenses/month';
 import { formatMoneyPlain, formatPlnPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { brakujace, NAZWY_SEKCJI, PARAMETRY, parametryRoku, SEKCJE, type NazwaSekcji, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
+import type { Forma } from '@/lib/ksiegowosc/profil';
 import { pensjaWyzszaNizNajnizsza, zdanieOPensji } from '@/lib/ksiegowosc/skladki-pytania';
 import type { WynikMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
@@ -122,7 +123,10 @@ export type ZaliczkaDoSprawdzenia = ZaliczkaBezDnia & { klucz: string; trwa: boo
 export type ZaliczkiBezDnia = { stan: 'odczytane'; niesprawdzone: readonly ZaliczkaDoSprawdzenia[] } | { stan: 'nieodczytane' };
 
 /** Wynik modułu z tym, czego moduł nie wie o przychodzie. Oba pola są obowiązkowe: bez nich nie wiadomo, czy próg składki zdrowotnej jest dobry. */
-export type WyliczenieKlienta = Extract<DaneMiesiaca, { ok: false }> | (Extract<DaneMiesiaca, { ok: true }> & { przychodOdStycznia: PrzychodOdStycznia; zaliczkiBezDnia: ZaliczkiBezDnia });
+export type WyliczenieKlienta =
+  /** `forma` (Z-136): z ustawień podatkowych miesiąca, `null` przy wyłączonym module i bez ustawień. Bez pola nie wiadomo, jaka jest. */
+  | (Extract<DaneMiesiaca, { ok: false }> & { forma?: Forma | null })
+  | (Extract<DaneMiesiaca, { ok: true }> & { przychodOdStycznia: PrzychodOdStycznia; zaliczkiBezDnia: ZaliczkiBezDnia });
 
 export const BRAK_ODCZYTU_POCZATKU =
   'Kwoty składki zdrowotnej nie pokazujemy, bo nie udało się sprawdzić, od kiedy biuro prowadzi firmę i czy w FaktWay jest cały jej przychód od stycznia. Tę kwotę ma program biura.';
