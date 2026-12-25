@@ -151,6 +151,7 @@
         "lib/expenses/{srodek-trwaly,srodek-trwaly-dane}.ts",
         "app/actions/srodek-trwaly.ts",
         "supabase/migrations/00268_srodek_trwaly.sql",
+        "supabase/migrations/00289_srodek_trwaly_ochrona_decyzji.sql",
         "supabase/migrations/00269_dubel_kosztu_odpowiedz.sql",
         "components/ksiegowosc/spis-z-natury-form.tsx",
         "supabase/migrations/{00171,00173}_*.sql"
@@ -964,6 +965,7 @@
       "opis": "Dane przykładowe (tryb demo): klient nie może wziąć ich za swoje; granicę przykład-prawda pilnuje tests/unit/dane-granica.test.ts.",
       "sciezki": [
         "lib/demo/**",
+        "lib/biuro/dane-demo.ts",
         "lib/jobs/runners/biuro-demo-reset.ts",
         "scripts/demo/**"
       ]

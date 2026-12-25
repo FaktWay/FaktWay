@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { MIESIAC_DEMO_DOMYSLNY } from '@/lib/biuro/dane-demo';
 import type { RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import { domyslnyMiesiacBiura, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import { shiftMonth } from '@/lib/expenses/month';
@@ -26,7 +27,6 @@ import type { KsefEnvironment } from '@/types/ksef';
 import { BIURO_ID, FIRMY_DEMO, KLIENT_ID, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK, PROFIL_OD, pulaNip } from './dane';
 import { PYTANIA_FIRM, zadajPytania, type PytanieDemo } from './pytania';
 
-export const MIESIAC_DOMYSLNY = '2026-11';
 /** Tyle miesięcy przed miesiącem demo ma mniejszą historię. */
 const HISTORIA = 3;
 const PIERWSZY_MIESIAC = shiftMonth(PROFIL_OD.slice(0, 7), HISTORIA);
@@ -41,7 +41,7 @@ export function sprawdz(krok: string, error: { message: string } | null): void {
 
 /** Miesiąc demo z `--miesiac`: zakończony, a razem z historią nie wcześniejszy niż profil podatkowy. */
 export function miesiacDemo(raw: string | undefined, teraz: Date = new Date()): string {
-  const miesiac = raw ?? MIESIAC_DOMYSLNY;
+  const miesiac = raw ?? MIESIAC_DEMO_DOMYSLNY;
   const ostatni = domyslnyMiesiacBiura(teraz);
   if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(miesiac) || miesiac < PIERWSZY_MIESIAC || miesiac > ostatni) {
     throw new Error(`--miesiac przyjmuje zakończony miesiąc w postaci RRRR-MM, od ${PIERWSZY_MIESIAC} do ${ostatni}.`);
