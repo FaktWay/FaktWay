@@ -226,8 +226,8 @@ describe('wysłanie odpowiedzi', () => {
   });
 
   it('drugie dotknięcie w trakcie pierwszego nie startuje, także z inną odpowiedzią; po wyniku znów można', async () => {
-    let odpowiedz: (w: typeof zapisana) => void = () => undefined;
-    const zapytaj = vi.fn(() => new Promise<typeof zapisana>((gotowe) => (odpowiedz = gotowe)));
+    let odpowiedz: (w: Wynik<OdpowiedzNaPytanieOdpowiedz>) => void = () => undefined;
+    const zapytaj = vi.fn(() => new Promise<Wynik<OdpowiedzNaPytanieOdpowiedz>>((gotowe) => (odpowiedz = gotowe)));
     const z = zestaw(zapytaj);
     const pierwsze = z.wyslij();
     expect(await z.wyslij()).toBeNull();
