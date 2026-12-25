@@ -18,7 +18,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => 
 
 import { approveProposal, dismissProposal } from '@/app/actions/flo';
 import { czytajOdpowiedziKlienta, type OdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
-import { renderCopy } from '@/lib/flo/copy';
+import { renderCopy, renderCopyVariant } from '@/lib/flo/copy';
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { NIE_WIEM, zapytajKlienta } from '@/lib/flo/functions/pytanie-klienta';
 import { listOpen } from '@/lib/flo/proposals';
@@ -30,6 +30,7 @@ const T = id(1);
 const [KOSZT_PAZDZIERNIKA, KOSZT_LISTOPADA] = [id(10), id(11)];
 /** To, co o koszcie z listopada widział klient w aplikacji. */
 const O_AUTO = { pytanie: 'Którego auta dotyczy ten wydatek?', szczegoly: '284,60 zł, Stacja Testowa, 12.11.2026' };
+const CZY_SIE_ZGADZA = 'Czy to wydatek Twojej firmy, a sprzedawca, kwota i data się zgadzają?';
 const POJAZDY = ['Skoda WA 12345', 'Bus WB 54321'];
 
 type Row = Record<string, unknown>;
@@ -168,16 +169,20 @@ describe('odpowiedź zapisana przez klienta', () => {
   });
 
   it.each([
-    ['karta w euro bez kursu', 'Stacja Testowa, 120,00 EUR', 'EUR', 'Ile ten wydatek kosztował w złotych?', '120,00 EUR, Stacja Testowa, 12.11.2026'],
-    ['karta w euro, a koszt przeliczono po zgodzie', 'Stacja Testowa, 120,00 EUR', null, 'Czy to wydatek Twojej firmy, a sprzedawca, kwota i data się zgadzają?', '120,00 zł, Stacja Testowa, 12.11.2026'],
-    ['tytuł w innej postaci', 'Koszt do sprawdzenia', null, 'Czy to wydatek Twojej firmy, a sprzedawca, kwota i data się zgadzają?', '120,00 zł, Stacja Testowa, 12.11.2026'],
-  ])('%s: kwota z karty nie udaje złotych, a biuro widzi koszt jak w aplikacji (Z-136)', async (_opis, title, currency, pytanie, szczegoly) => {
-    Object.assign(db.tables.expenses.find((k) => k.id === KOSZT_LISTOPADA)!, { gross_amount: 120, ocr_extracted_data: currency && { currency } });
-    db.tables.flo_proposals.push(
-      przegladKosztu(20, KOSZT_LISTOPADA, { status: 'done', approved_by: 'klient', executed_at: '2026-12-04T10:00:00Z', title, payload: { expenseId: KOSZT_LISTOPADA, facts: { grossTotal: 120 } } }),
-    );
-    const [o] = (await biuro('2026-11')).odpowiedzi;
-    expect([o!.pytanie, o!.szczegoly?.replace(/\u00a0/g, ' ')]).toEqual([pytanie, szczegoly]);
+    ['karta w euro, a koszt potem przeliczono i poprawiono', formatMoneyPlain(120, 'EUR'), 'Ile ten wydatek kosztował w złotych?', '120,00 EUR, Stacja Testowa'],
+    ['karta w złotych, a koszt ma teraz euro', formatMoneyPlain(1_234.5, 'PLN'), CZY_SIE_ZGADZA, '1 234,50 zł, Stacja Testowa'],
+    ['tytuł w innej postaci', null, CZY_SIE_ZGADZA, 'nie wiemy, jakie dane kosztu widział wtedy klient'],
+  ])('%s: biuro czyta to, co było na karcie, a nic z obecnego kosztu (Z-136)', async (_opis, kwota, pytanie, szczegoly) => {
+    const obecny = kwota === null || kwota.includes('EUR') ? {} : { ocr_extracted_data: { currency: 'EUR' } };
+    Object.assign(db.tables.expenses.find((k) => k.id === KOSZT_LISTOPADA)!, { gross_amount: 999, seller_name: 'Inna Firma', issue_date: '2026-11-20', ...obecny });
+    const title = kwota === null ? 'Koszt do sprawdzenia' : renderCopyVariant('expense.review', 'ask', { sprzedawca: 'Stacja Testowa', kwota, powod: 'Powód.' }).title;
+    const zamkniecia = [
+      { status: 'done', approved_by: 'klient', executed_at: '2026-12-04T10:00:00Z' },
+      { status: 'dismissed', dismissed_reason: 'not_now', dismissed_by: 'klient', dismissed_at: '2026-12-03T10:00:00Z' },
+    ];
+    db.tables.flo_proposals.push(...zamkniecia.map((z, i) => przegladKosztu(20 + i, KOSZT_LISTOPADA, { ...z, title })));
+    const { odpowiedzi } = await biuro('2026-11');
+    expect(odpowiedzi.map((o) => [o.pytanie, o.szczegoly?.replace(/\u00a0/g, ' '), o.odpowiedz])).toEqual([[pytanie, szczegoly, 'Zgadza się'], [pytanie, szczegoly, 'Nie teraz']]);
   });
 
   it('karta bez czytelnego ładunku nie znika biuru: zostaje jej tytuł', async () => {

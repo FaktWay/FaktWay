@@ -42,8 +42,6 @@ const ZGADZA_SIE: OdpowiedzDoWyboru = { id: ID_ODPOWIEDZI.zgadzaSie, etykieta: '
 const ZAWSZE_TAK: OdpowiedzDoWyboru = { id: ID_ODPOWIEDZI.zawszeTak, etykieta: 'Zawsze tak' };
 const PYTAJ: OdpowiedzDoWyboru = { id: ID_ODPOWIEDZI.pytajZaKazdymRazem, etykieta: 'Pytaj za każdym razem' };
 
-const kwotaSlownie = (k: { kwotaGr: number; waluta: string }) => formatMoneyPlain(k.kwotaGr / 100, k.waluta);
-
 const tekst = (wartosc: unknown): string | null => (typeof wartosc === 'string' && wartosc.trim() ? wartosc.trim() : null);
 
 /** Kwota zawsze z walutą: jedno bez drugiego to brak kwoty. */
@@ -63,33 +61,33 @@ function kwotaKosztu(koszt: KosztTresci) {
     : kwota(toGrosze(zlote), HOME_CURRENCY);
 }
 
+/** Tytuł karty kosztu: „{sprzedawca}, {kwota z walutą}”, czasem z dopiskiem (`expense.review` w `lib/flo/copy.ts`). */
+const TYTUL_KOSZTU = /^(.+), (-?\d[\d\s]*,\d{2})\s(zł|[A-Z]{3})(?: — .*)?$/;
+
 /**
- * Na co klient się zgodził (karta `done`). Koszt ktoś mógł potem poprawić, a biuro nie może czytać, że klient potwierdził nowe dane.
- * Kwota jest z karty: wykonawca przyjmuje zgodę tylko wtedy, gdy koszt ma jeszcze tę samą (`fingerprint`). Walutę i sprzedawcę mówi
- * tytuł: „{sprzedawca}, {kwota z walutą}” (`expense.review` w `lib/flo/copy.ts`). Bez tej kwoty w złotych w tytule nie wiemy, na co była
- * zgoda, więc zostaje obecny koszt, jak w aplikacji. Dnia karta nie zapisuje, więc go nie podajemy.
+ * Co klient miał przed sobą, gdy zamykał kartę kosztu. Koszt ktoś mógł potem poprawić, a biuro nie może czytać, że klient potwierdził
+ * nowe dane, więc obecnego kosztu tu nie ma. Kwota z tytułu jest tą ze zgody: wykonawca przyjmuje ją tylko wtedy, gdy koszt ma jeszcze
+ * tę samą (`fingerprint`). Dnia karta nie zapisuje, a z nieczytelnego tytułu nie zgadujemy niczego.
  */
-function potwierdzone({ status, title, payload }: Karta) {
-  const zlote = (payload?.facts as { grossTotal?: unknown } | undefined)?.grossTotal;
-  const zgoda = status === 'done' && payload?.primaryIntent !== 'open' && typeof zlote === 'number' ? kwota(toGrosze(zlote), HOME_CURRENCY) : null;
-  if (zgoda === null) return null;
-  const przedKwota = title.lastIndexOf(`, ${kwotaSlownie(zgoda)}`);
-  return przedKwota > 0 ? { ...zgoda, kontrahent: tekst(title.slice(0, przedKwota)), data: null } : null;
+function zZamknietejKarty(title: string): Pick<TrescPytania, 'kwotaGr' | 'waluta' | 'kontrahent' | 'data'> {
+  const [, sprzedawca, liczba, waluta] = TYTUL_KOSZTU.exec(title) ?? [];
+  if (!sprzedawca || !liczba || !waluta) return { kwotaGr: null, waluta: null, kontrahent: null, data: null };
+  return { kwotaGr: Number(liczba.replace(/[\s,]/g, '')), waluta: waluta === 'zł' ? HOME_CURRENCY : waluta, kontrahent: sprzedawca, data: null };
 }
 
+const zamknieta = (karta: Pick<Karta, 'status'>) => karta.status === 'done' || karta.status === 'dismissed';
+
 function pytanieOKoszt(karta: Karta, koszt: KosztTresci): Pola {
+  const stan = zamknieta(karta) ? zZamknietejKarty(karta.title) : { ...PUSTE, ...kwotaKosztu(koszt), kontrahent: tekst(koszt.seller_name), data: koszt.issue_date };
   // Bez złotych „Zgadza się” potwierdziłoby kwotę, której nikt nie zna. Rozstrzyga też obecny
   // koszt, nie sama karta: po jej utworzeniu ktoś mógł zmienić walutę albo kwotę.
-  const zgoda = potwierdzone(karta);
-  const kwotaPytania = zgoda ?? kwotaKosztu(koszt);
-  const bezZlotych = karta.payload?.primaryIntent === 'open' || kwotaPytania?.waluta !== HOME_CURRENCY;
+  const nieznana = zamknieta(karta) && stan.waluta === null;
+  const bezZlotych = karta.payload?.primaryIntent === 'open' || (!nieznana && stan.waluta !== HOME_CURRENCY);
   return {
     pytanie: bezZlotych
       ? 'Ile ten wydatek kosztował w złotych?'
       : 'Czy to wydatek Twojej firmy, a sprzedawca, kwota i data się zgadzają?',
-    kontrahent: tekst(koszt.seller_name),
-    data: koszt.issue_date,
-    ...kwotaPytania,
+    ...stan,
     kosztId: koszt.id,
     odpowiedzi: bezZlotych ? [] : [ZGADZA_SIE],
   };
@@ -173,11 +171,14 @@ export interface OpisPytania {
   szczegoly: string | null;
 }
 
+const kwotaSlownie = (k: { kwotaGr: number; waluta: string }) => formatMoneyPlain(k.kwotaGr / 100, k.waluta);
+
 export function opisPytania(karta: Karta, koszt: KosztTresci | null): OpisPytania {
   const tresc = trescPytania(karta, koszt);
   // Bez czytelnego ładunku zostaje tytuł karty: biuro ma wiedzieć, że sprawa jest.
   if (tresc === null) return { pytanie: karta.title, szczegoly: null };
   const { pytanie, kwotaGr, waluta, kontrahent, data, sprzedawcy } = tresc;
+  if (karta.kind === 'expense.review' && zamknieta(karta) && kwotaGr === null) return { pytanie, szczegoly: 'nie wiemy, jakie dane kosztu widział wtedy klient' };
   const kto =
     karta.kind === 'payment.unknown'
       ? kontrahent === null ? 'wyciąg nie podał odbiorcy' : `odbiorca: ${kontrahent}`
