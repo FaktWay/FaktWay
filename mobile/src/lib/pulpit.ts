@@ -115,24 +115,56 @@ export function terminyPulpitu(d: Rozliczenie | undefined): TerminPulpitu[] {
 }
 
 /**
+ * Dlaczego „Nadchodzące” nie ma terminów, choć może być coś do zapłaty; `null`:
+ * terminy są, nic nie zostało do zapłaty albo moduł jest wyłączony. Powód stoi
+ * w `braki` albo przy pozycjach bez kwoty (Z-018: serwer oddaje wtedy
+ * `braki: null`). Z pozycji pierwszy jest VAT: na jego brak klient może coś
+ * poradzić, a pozostałe czekają na nas albo na biuro.
+ */
+export function brakTerminow(d: Rozliczenie | undefined): string | null {
+  if (!d?.wlaczona) return null;
+  if (d.braki) return bezDlugichMyslnikow(d.braki[0] ?? 'Uzupełnij dane w Księgowości.');
+  const bezKwoty = d.pozycje.filter((p) => p.kwotaGr === null);
+  if (bezKwoty.length === 0 || terminyPulpitu(d).length > 0) return null;
+  const powod = bezKwoty.find((p) => p.rodzaj === 'vat')?.brak ?? bezKwoty.find((p) => p.brak)?.brak;
+  return bezDlugichMyslnikow(powod ?? 'Szczegóły są w Księgowości.');
+}
+
+/**
+ * Zdanie pod terminami, gdy część pozycji nie ma kwoty: bez niego sam VAT wyglądałby na wszystko, co jest do zapłaty.
+ * Dotyczy tylko firmy bez biura: w firmie z biurem serwer nie podaje żadnej kwoty, także VAT (`vatKlienta`, lib/ksiegowosc/ten-miesiac-dane.ts).
+ */
+function resztaBezKwot(d: Rozliczenie | undefined): string | undefined {
+  const nazwy = d?.pozycje.filter((p) => p.kwotaGr === null).map((p) => p.nazwa) ?? [];
+  return nazwy.length === 0 ? undefined : `Kwot pozostałych rozliczeń tu nie pokazujemy: ${nazwy.join(', ')}. Powód jest w „Ten miesiąc”.`;
+}
+
+/** Stopka sekcji z terminami; `undefined`, gdy nie ma nic do powiedzenia (zwykły Pulpit), nigdy pusty napis. */
+export function stopkaTerminow(reszta: string | undefined, nieOdswiezono: string | undefined): string | undefined {
+  return [reszta, nieOdswiezono].filter(Boolean).join(' ') || undefined;
+}
+
+/**
  * Sekcja „Nadchodzące”. Jej brak znaczy „nic do zapłaty”, więc nieudany odczyt
- * (`blad`, także przy starych danych) i braki w rozliczeniu (`brak`) widać.
- * O uzupełnienie danych prosimy tylko firmę bez biura; firmie z biurem mówimy,
- * że kwoty podaje biuro (`odBiura`: jego nazwa). Przy wyłączonym module sekcji
- * nie ma, bo firma nie rozlicza się w FaktWay (opis zadania Z-045).
+ * (`blad`, także przy starych danych), brak wszystkich kwot (`brak`) i części
+ * z nich (`reszta`) widać. Powód braku pokazujemy tylko firmie bez biura;
+ * firmie z biurem mówimy, że kwoty podaje biuro (`odBiura`: jego nazwa). Przy
+ * wyłączonym module sekcji nie ma, bo firma nie rozlicza się w FaktWay (opis
+ * zadania Z-045).
  */
 export function stanTerminow(
   ten: { stan: 'ladowanie' | 'gotowe' | 'blad'; dane?: Rozliczenie; blad?: string } | null,
   biuro: { dane?: BiuroOdpowiedz; blad?: string } | null,
-): { terminy: TerminPulpitu[]; blad?: string; brak?: string; odBiura?: string } {
+): { terminy: TerminPulpitu[]; blad?: string; brak?: string; odBiura?: string; reszta?: string } {
   if (ten?.dane && !ten.dane.wlaczona) return { terminy: [] };
-  const braki = ten?.dane?.braki;
-  if (braki) {
+  const brak = brakTerminow(ten?.dane);
+  if (brak !== null) {
     if (!biuro?.dane) return { terminy: [], blad: biuro?.blad };
-    if (biuro.dane.biuro) return { terminy: [], odBiura: biuro.dane.biuro.nazwa };
-    return { terminy: [], brak: bezDlugichMyslnikow(braki[0] ?? 'Uzupełnij dane w Księgowości.') };
+    if (biuro.dane.biuro) return { terminy: [], odBiura: biuro.dane.biuro.nazwa, blad: ten?.blad };
+    return { terminy: [], brak, blad: ten?.blad };
   }
-  return { terminy: terminyPulpitu(ten?.dane), blad: ten?.blad };
+  const terminy = terminyPulpitu(ten?.dane);
+  return { terminy, blad: ten?.blad, reszta: terminy.length > 0 ? resztaBezKwot(ten?.dane) : undefined };
 }
 
 export type StanDoPrzejrzenia =
