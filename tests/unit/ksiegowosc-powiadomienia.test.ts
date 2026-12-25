@@ -315,7 +315,8 @@ describe('cron.ksiegowosc-miesiac', () => {
       payload: {
         title: 'Rozliczenie za październik 2026 jest wyliczone',
         url: '/reports/ten-miesiac?month=10&year=2026',
-        tag: 'ksiegowosc-2026-10-wyliczone',
+        // Z-129: tag ma firmę, więc powiadomienia dwóch firm stoją obok siebie.
+        tag: 'ksiegowosc-t1-2026-10-wyliczone',
       },
     });
     expect(mocks.wpisy.get('t1|2026-10|wyliczone')).toMatchObject({ status: 'sent', wynik: { push: 1 } });

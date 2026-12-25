@@ -18,7 +18,7 @@
 //
 // Limit prób na wpis (Z-010, `lib/ksef/upo-limits.ts`): najpierw wpisy przed
 // limitem, potem przyjęte faktury bez wpisu, a na końcu, w wolne miejsca, wpisy
-// po limicie (np. po długiej awarii KSeF). Wpisów z błędem trwałym nie bierze.
+// po limicie (np. po długiej awarii KSeF), każdy najwyżej raz na dobę (Z-011). Wpisów z błędem trwałym nie bierze.
 
 import { NonRetriableError } from '../errors';
 import type { JobContext } from '@/lib/jobs/registry';
@@ -27,7 +27,7 @@ import * as Sentry from '@sentry/nextjs';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { ksefPausedUntil } from '@/lib/ksef/rate-limit-pause';
-import { UPO_MAX_DOWNLOAD_ATTEMPTS } from '@/lib/ksef/upo-limits';
+import { exhaustedUpoDueFilter, isExhaustedUpoDue, UPO_MAX_DOWNLOAD_ATTEMPTS } from '@/lib/ksef/upo-limits';
 import { assertJobIdentity } from './tenant-boundary';
 import { assertUpoIdentity, assertUpoReceipt, matchesUpoInvoice, requireAcceptedUpoInvoice, UpoIdentityMismatchError, UPO_IDENTITY_MISMATCH, UPO_RETRYABLE_RECEIPT } from './upo-identity';
 
@@ -51,6 +51,7 @@ interface StaleUpoRow {
   ksef_environment: string | null;
   status: 'pending' | 'failed';
   download_attempts: number;
+  last_attempt_at: string | null;
   invoices: {
     id: string;
     tenant_id: string;
@@ -60,7 +61,7 @@ interface StaleUpoRow {
   } | null;
 }
 
-const RETRY_COLUMNS = 'id, invoice_id, tenant_id, ksef_number, ksef_environment, status, download_attempts, invoices(id, tenant_id, ksef_number, ksef_status, ksef_environment)' as const;
+const RETRY_COLUMNS = 'id, invoice_id, tenant_id, ksef_number, ksef_environment, status, download_attempts, last_attempt_at, invoices(id, tenant_id, ksef_number, ksef_status, ksef_environment)' as const;
 /**
  * Skan zaległych UPO: osadzenie `invoices!inner` z polem wyliczanym
  * `ksef_upo_expected` (00155, decyzja Bartosza 22.10.2026) — UPO istnieje tylko
@@ -69,7 +70,7 @@ const RETRY_COLUMNS = 'id, invoice_id, tenant_id, ksef_number, ksef_environment,
  * PostgREST przyjmuje filtr pola wyliczanego na osadzeniu (dowód:
  * tests/rls-historia-ksef.test.ts).
  */
-const STALE_SCAN_COLUMNS = 'id, invoice_id, tenant_id, ksef_number, ksef_environment, status, download_attempts, invoices!inner(id, tenant_id, ksef_number, ksef_status, ksef_environment)' as const;
+const STALE_SCAN_COLUMNS = 'id, invoice_id, tenant_id, ksef_number, ksef_environment, status, download_attempts, last_attempt_at, invoices!inner(id, tenant_id, ksef_number, ksef_status, ksef_environment)' as const;
 /** Jedno źródło odpowiedzi „ta faktura powinna mieć UPO” (00155). */
 const UPO_EXPECTED = 'ksef_upo_expected';
 
@@ -197,6 +198,8 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
     if (!data) return;
     const row = data as unknown as StaleUpoRow;
     assertUpoReceipt(row, identity, candidate.id);
+    // Między skanem a tym odczytem inne zlecenie mogło zapisać próbę.
+    if (row.download_attempts >= UPO_MAX_DOWNLOAD_ATTEMPTS && !isExhaustedUpoDue(row.last_attempt_at, Date.now())) return;
     const joinedMatches = matchesUpoInvoice(row.invoices, identity);
     let invoice;
     try {
@@ -336,6 +339,7 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
   // a pierwsze idą najniższe, więc każdy wpis doczeka się próby.
   const exhausted = events.length >= MAX_RETRIES_PER_RUN ? [] : await step.run('find-exhausted-upo', async () => {
     const { data, error } = await staleReceipts().gte('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS)
+      .or(exhaustedUpoDueFilter(Date.now()))
       .limit(STALE_SCAN_LIMIT);
     if (error) throw new Error('Nie można sprawdzić UPO po limicie prób');
     return (data ?? []) as unknown as StaleUpoRow[];
@@ -362,6 +366,18 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
     });
   }
   if (events.length) await step.sendEvent('re-request-upo', events);
+  // Z-011: doba po limicie liczy się od zlecenia. Zadanie zapisze swój czas dopiero po pytaniu
+  // do KSeF, a do tego czasu (kolejka, pauza firmy) godzinny cron dokładałby kolejne zlecenia.
+  // Po wysłaniu, nie przed: gdy zlecenie nie wyjdzie, wpis nie traci doby.
+  const exhaustedIds = events.filter((e) => (e.data.attemptsBefore ?? 0) >= UPO_MAX_DOWNLOAD_ATTEMPTS).map((e) => e.data.invoiceId);
+  if (exhaustedIds.length) await step.run('mark-exhausted-dispatched', async () => {
+    const { error } = await createAdminClient().from('upo_receipts')
+      .update({ last_attempt_at: new Date().toISOString() })
+      .in('invoice_id', exhaustedIds).in('status', ['pending', 'failed'])
+      .gte('download_attempts', UPO_MAX_DOWNLOAD_ATTEMPTS);
+    // Bez wyjątku: ponowiony cron zleciłby wszystko drugi raz. Najwyżej wyjdzie jedno zlecenie więcej.
+    if (error) Sentry.captureMessage('UPO retry: brak zapisu czasu próby po limicie', { level: 'warning', extra: { count: exhaustedIds.length } });
+  });
   Sentry.addBreadcrumb({ category: 'ksef.upo', level: 'info', message: 'UPO retry batch dispatched',
     data: { stale: staleScanned, exhausted: exhaustedScanned, missing: missingCount, dispatched: events.length,
       quarantined, missingNipRejected, pausedSkipped, scanTruncated } });
