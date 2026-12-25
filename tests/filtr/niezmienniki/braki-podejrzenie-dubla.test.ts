@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { komunikatPodejrzenia, podejrzanePary, zdublowanyDokument, type KosztZId } from '@/lib/expenses/jeden-koszt-dokumentu';
-import { odpowiedziDubla, pytaniaDubla } from '@/lib/ksiegowosc/pytanie-dubla';
+import { kwotyOdpowiedzi, odpowiedziDubla, pytaniaDubla } from '@/lib/ksiegowosc/pytanie-dubla';
 
 /**
  * Z-077 (R-0029-v4, R-0070-v4): NZ-TRESC-04 dla braku i pytania o dwa podobne koszty (wyrażenia jak
@@ -45,6 +45,16 @@ describe('NZ-TRESC-04: dwa koszty, które wyglądają na ten sam dokument', () =
       expect(p.tresc.includes('numer kasy')).toBe(p.tytul.startsWith('Dwa paragony'));
     }
     expect(PARY.map((pary) => odpowiedziDubla(pary[0]!).length)).toEqual([2, 3, 3]);
+  });
+
+  it('„ten sam dokument” niesie w wartości obie kwoty, które widać w pytaniu, więc baza odrzuci odpowiedź na inną kwotę', () => {
+    expect(PARY.map((pary) => odpowiedziDubla(pary[0]!).map((o) => o.wartosc))).toEqual([
+      ['ten_sam:12300:12300', 'rozne'],
+      ['ten_sam:12300:15000', 'ten_sam_wyzsza:15000:12300', 'rozne'],
+      ['ten_sam:6150:7380', 'ten_sam_wyzsza:7380:6150', 'rozne'],
+    ]);
+    expect(kwotyOdpowiedzi(PARY[1]![0]!, 'ten_sam_wyzsza')).toEqual({ zostaje: 15000, wylaczany: 12300 });
+    expect(kwotyOdpowiedzi(PARY[1]![0]!, 'rozne')).toBeNull();
   });
 });
 

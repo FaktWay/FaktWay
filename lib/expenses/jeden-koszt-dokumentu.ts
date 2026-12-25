@@ -189,9 +189,13 @@ export function komunikatDublaKosztu(d: ZdublowanyDokument): string {
 }
 
 export class ZdublowanyKosztError extends Error {
+  /** Pewny dubel; przy samym podejrzeniu (`PodejrzanyDubelError`) go nie ma. */
+  readonly dokument?: ZdublowanyDokument;
+
   constructor(dokument: ZdublowanyDokument | string) {
     super(typeof dokument === 'string' ? dokument : komunikatDublaKosztu(dokument));
     this.name = 'ZdublowanyKosztError';
+    if (typeof dokument !== 'string') this.dokument = dokument;
   }
 }
 
@@ -329,7 +333,10 @@ export async function sprawdzDubleKosztow(client: SupabaseClient, tenantId: stri
   return sprawdzPodejrzenia(client, tenantId, wiersze);
 }
 
-/** Same podejrzenia, dla kart kosztów: faktura z KSeF bez wiersza kosztu przy pewnym dublu się nie liczy (`purchasesWithExpense`). */
+/**
+ * Same podejrzenia, dla kart kosztów: faktura z KSeF bez wiersza kosztu przy pewnym dublu się nie liczy (`purchasesWithExpense`).
+ * Karty pokazują tylko odmowę z wyjściem. Pytania z odpowiedziami powstają z par KPiR i VAT, a tam są same koszty.
+ */
 export async function sprawdzPodejrzenia(client: SupabaseClient, tenantId: string, wiersze: readonly KosztZId[]): Promise<ParaKosztow[]> {
   if (podejrzanePary(wiersze).length === 0) return [];
   const pary = podejrzanePary(wiersze, await czytajRozne(client, tenantId));

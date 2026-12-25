@@ -45,10 +45,15 @@ async function zaloguj(osoba: Osoba, firma: string): Promise<SupabaseClient> {
   return client;
 }
 
-type Zapis = { a?: string; b?: string; firma?: string; dokument?: string | null; wylacz?: string | null };
+/** Kwoty brutto w groszach, które klient widzi w pytaniu o koszty z `beforeEach`. */
+const BRUTTO: Record<string, number> = { [ZDJECIE]: 123_000, [RECZNY]: 147_600, [ZKSEF]: 123_000, [CUDZY]: 123_000 };
+type Zapis = { a?: string; b?: string; firma?: string; dokument?: string | null; wylacz?: string | null; kwoty?: { zostaje: number | null; wylaczany: number | null } };
 const zapisz = async (osoba: Osoba, z: Zapis = {}) => {
+  const [a, b, wylacz] = [z.a ?? ZDJECIE, z.b ?? RECZNY, z.wylacz ?? null];
+  const kwoty = z.kwoty ?? (wylacz ? { zostaje: BRUTTO[wylacz === a ? b : a] ?? 0, wylaczany: BRUTTO[wylacz] ?? 0 } : { zostaje: null, wylaczany: null });
   const { data, error } = await klienci[osoba].rpc('dubel_kosztu_zapisz', {
-    p_firma: z.firma ?? FIRMA, p_koszt_a: z.a ?? ZDJECIE, p_koszt_b: z.b ?? RECZNY, p_dokument: z.dokument === undefined ? 'rozne' : z.dokument, p_wylacz: z.wylacz ?? null,
+    p_firma: z.firma ?? FIRMA, p_koszt_a: a, p_koszt_b: b, p_dokument: z.dokument === undefined ? 'rozne' : z.dokument, p_wylacz: wylacz,
+    p_brutto_zostaje: kwoty.zostaje, p_brutto_wylaczany: kwoty.wylaczany,
   });
   if (error) throw error;
   return data as { status: string; code?: string };
@@ -154,6 +159,29 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
     expect(await wKpir()).toEqual([RECZNY, ZKSEF]);
   });
 
+  it('kwota zmieniona między pytaniem a zapisem: odmowa i oba koszty zostają, także gdy kolejność kwot jest ta sama', async () => {
+    const przed = (await slady()).length;
+    const zmien = async (idKosztu: string, gross_amount: number) => bezBledu(await admin.from('expenses').update({ gross_amount }).eq('id', idKosztu));
+    const zmieniona = { status: 'refused', code: 'changed' };
+    const wyzsza = { dokument: 'ten_sam_wyzsza', wylacz: ZDJECIE };
+    const nizsza = { dokument: 'ten_sam', wylacz: RECZNY };
+    // Klient potwierdził 1476,00 zł, a koszt ma już 2000,00 zł: wyższy dalej jest wyższy.
+    await zmien(RECZNY, 2000);
+    for (const z of [wyzsza, nizsza]) expect(await zapisz('owner', z)).toEqual(zmieniona);
+    await zmien(RECZNY, 1476);
+    // „Liczy się 1230,00 zł”, a koszt, który zostaje, ma już 1230,01 zł.
+    await zmien(ZDJECIE, 1230.01);
+    for (const z of [wyzsza, nizsza]) expect(await zapisz('owner', z)).toEqual(zmieniona);
+    await zmien(ZDJECIE, 1230);
+    // Koszt z KSeF zostaje zawsze, ale kwoty też muszą się zgadzać.
+    expect(await zapisz('owner', { a: ZKSEF, b: ZDJECIE, dokument: 'ten_sam', wylacz: ZDJECIE, kwoty: { zostaje: 123_000, wylaczany: 99_900 } })).toEqual(zmieniona);
+    expect(await wKpir()).toEqual([ZDJECIE, RECZNY, ZKSEF]);
+    expect(await wBazie()).toEqual([]);
+    expect(await slady()).toHaveLength(przed);
+    expect(await zapisz('owner', wyzsza)).toEqual({ status: 'saved' });
+    expect(await wKpir()).toEqual([RECZNY, ZKSEF]);
+  });
+
   it('odmowy niczego nie zmieniają: rola, inna firma, cudzy koszt, koszt z KSeF i zła odpowiedź', async () => {
     const przed = (await slady()).length;
     for (const [osoba, z, code] of [
@@ -161,6 +189,7 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
       ['obcy', { firma: INNA }, 'changed'], ['owner', { b: CUDZY }, 'changed'], ['owner', { b: uuid('99') }, 'changed'],
       ['owner', { b: ZDJECIE }, 'answer'], ['owner', { dokument: 'nie_wiem' }, 'answer'], ['owner', { dokument: null }, 'answer'], ['owner', { dokument: 'ten_sam' }, 'answer'],
       ['owner', { wylacz: ZDJECIE }, 'answer'], ['owner', { dokument: 'ten_sam', wylacz: CUDZY }, 'answer'], ['owner', { b: ZKSEF, dokument: 'ten_sam', wylacz: ZKSEF }, 'answer'],
+      ['owner', { dokument: 'ten_sam', wylacz: RECZNY, kwoty: { zostaje: null, wylaczany: null } }, 'answer'], ['owner', { dokument: 'ten_sam', wylacz: RECZNY, kwoty: { zostaje: 123_000, wylaczany: null } }, 'answer'],
     ] as [Osoba, Zapis, string][]) expect(await zapisz(osoba, z), JSON.stringify([osoba, z])).toEqual({ status: 'refused', code });
     expect(await wKpir()).toEqual([ZDJECIE, RECZNY, ZKSEF]);
     expect(await wBazie()).toEqual([]);
@@ -189,12 +218,25 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
     expect((await slady()).slice(przed)).toMatchObject([{ user_id: id.owner, metadata: { zrodlo: 'operator', po: { dokument: 'rozne' } } }]);
     expect(uruchom(id.admin, FAKTURA, ZDJECIE)).toBe('Zapisane: dwa różne dokumenty.');
     expect(await wKpir()).toEqual([ZDJECIE, RECZNY, ZKSEF]);
+
+    // Po „ten sam dokument” jeden koszt jest poza KPiR: „liczą się oba” byłoby nieprawdą, więc odmowa i nic się nie zmienia.
+    const para = { a: ZDJECIE, b: RECZNY, dokument: 'ten_sam', wylacz: RECZNY };
+    expect(await zapisz('owner', para)).toEqual({ status: 'saved' });
+    const [stan, sladow] = [await wBazie(), (await slady()).length];
+    for (const [a, b] of [[ZDJECIE, RECZNY], [RECZNY, ZKSEF]] as const) expect(uruchom(id.owner, a, b)).toContain('ODMOWA: przy jednym z tych kosztów „Uwzględnij w KPiR” jest wyłączone');
+    expect(await wBazie()).toEqual(stan);
+    expect(await slady()).toHaveLength(sladow);
+    // Klient włączył koszt z powrotem: zapis przechodzi, a ślad ma poprzednią odpowiedź.
+    bezBledu(await admin.from('expenses').update({ is_deductible: true }).eq('id', RECZNY));
+    expect(uruchom(id.owner, ZDJECIE, RECZNY)).toBe('Zapisane: dwa różne dokumenty.');
+    expect((await slady()).at(-1)).toMatchObject({ metadata: { zrodlo: 'operator', przed: { dokument: 'ten_sam', wylacz: RECZNY }, po: { dokument: 'rozne' } } });
   });
 
   it('tabela nie przyjmie odpowiedzi w innym kształcie', async () => {
     const wiersz = { tenant_id: FIRMA, rodzaj: 'dubel_kosztu', dotyczy: 'koszt', dotyczy_id: kluczPary(ZDJECIE, RECZNY), odpowiedz: { dokument: 'rozne' } };
-    for (const zle of [{ dotyczy: 'faktura' }, { dotyczy_id: ZDJECIE }, { odpowiedz: {} }, { odpowiedz: { dokument: 'ten_sam' } }, { odpowiedz: { dokument: 'rozne', x: 1 } }, { rodzaj: 'inne' }]) {
+    for (const zle of [{ dotyczy: 'faktura' }, { dotyczy_id: ZDJECIE }, { odpowiedz: {} }, { odpowiedz: { dokument: 'ten_sam' } }, { odpowiedz: { dokument: 'ten_sam', wylacz: 'x' } }, { odpowiedz: { dokument: 'ten_sam', wylacz: null } }, { odpowiedz: { dokument: 'ten_sam', wylacz: ZKSEF } }, { odpowiedz: { dokument: 'rozne', x: 1 } }, { rodzaj: 'inne' }]) {
       expect((await admin.from('odpowiedzi_ksiegowe').insert({ ...wiersz, ...zle })).error?.code, JSON.stringify(zle)).toBe('23514');
     }
+    bezBledu(await admin.from('odpowiedzi_ksiegowe').insert({ ...wiersz, odpowiedz: { dokument: 'ten_sam', wylacz: RECZNY } }));
   });
 });
