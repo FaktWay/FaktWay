@@ -609,6 +609,11 @@ export interface UsuniecieKontaOdpowiedz {
   potwierdzenie: 'haslo' | 'swieze_logowanie';
   /** Do kiedy świeże logowanie wystarcza (ISO); `null`, gdy nie wystarcza albo konto ma hasło. */
   swiezeDo: string | null;
+  /**
+   * Biura rachunkowe, które zmieni usunięcie konta, ze zdaniem do pokazania przed potwierdzeniem (Z-047).
+   * Puste, gdy żadnego albo gdy usunięcie jest już zaplanowane; `null`: nie udało się sprawdzić, co nie blokuje usunięcia.
+   */
+  biura: { nazwa: string; skutek: 'zniknie' | 'bez_wlasciciela'; zdanie: string }[] | null;
 }
 
 /** `POST /konto/usuniecie` i `POST /konto/usuniecie/anuluj`: hasło tylko przy koncie z hasłem. */

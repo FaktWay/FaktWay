@@ -285,7 +285,7 @@ describe('moduł składek', () => {
     expect(wpisy()).toEqual([
       expect.objectContaining({ action: 'admin.flag.toggled', tenantId: NOWA, metadata: expect.objectContaining({ flag: 'ksiegowosc_enabled', enabled: true }) }),
     ]);
-    expect((await miesiacKlienta(NOWA)).wyliczenie).toEqual({ ok: true, dane: { ok: true, wynik: { profil: { forma: 'skala' } }, przychodOdStycznia: { stan: 'znany' } } });
+    expect((await miesiacKlienta(NOWA)).wyliczenie).toEqual({ ok: true, dane: { ok: true, wynik: { profil: { forma: 'skala' } }, przychodOdStycznia: { stan: 'znany' }, zaliczkiBezDnia: { stan: 'odczytane', niesprawdzone: [] } } });
   });
 
   it('wyłączenie nie wymaga bramy, zostawia inne funkcje firmy i ma jeden wpis', async () => {
