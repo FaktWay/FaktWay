@@ -20,6 +20,8 @@ describe('nazwaBezAdresu', () => {
     ['Jan Testowy, Polna 3, 00-950 Warszawa', 'Jan Testowy'],
     ['JAN TESTOWY 00-950 WARSZAWA', 'JAN TESTOWY'],
     ['JAN TESTOWY 3 00-950 WARSZAWA', 'JAN TESTOWY'],
+    // Numeru w nazwie firmy nie da się odróżnić od numeru domu: znika sam numer.
+    ['FIRMA USŁUGI 24 00-950 WARSZAWA', 'FIRMA USŁUGI'],
     ['WSPÓLNOTA MIESZKANIOWA UL. POLNA 3 00-950 WARSZAWA', 'WSPÓLNOTA MIESZKANIOWA UL. POLNA 3 00-950 WARSZAWA'],
     // Nazwy bez adresu zostają całe.
     ['Jan Testowy', 'Jan Testowy'],

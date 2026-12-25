@@ -17,7 +17,7 @@ import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia } from '@/lib/biuro/zgod
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import { isSilenced } from '@/lib/flo/decisions';
-import { MAX_OTWARTYCH_Z_WYBOREM, ODPOWIEDZ_PRYWATNE, tematPrzelewu } from '@/lib/flo/functions/pytanie-klienta';
+import { MAX_OTWARTYCH_Z_WYBOREM, ODPOWIEDZ_PRYWATNE, STANY_ZAJMUJACE_MIEJSCE, tematPrzelewu } from '@/lib/flo/functions/pytanie-klienta';
 import { isKindEnabledForTenant } from '@/lib/flo/kind-switch';
 import { RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
 import { todayInWarsaw, warsawMidnightIso } from '@/lib/format/warsaw-date';
@@ -180,16 +180,17 @@ async function czytajPytania(tenantId: string, teraz: Date): Promise<{ przekazan
   const rokTemu = Date.parse(warsawMidnightIso(`${Number(dzis.slice(0, 4)) - 1}${dzis.slice(4)}`));
   const odpowiedziane = przelewy.filter((k) => k.status === 'done' && k.executed_at !== null && Date.parse(k.executed_at) >= rokTemu);
   const zgody = await czytajZgody(db, tenantId, odpowiedziane.map((k) => k.id));
+  // `nazwaOdbiorcy` obcina adres po obu stronach, więc pasuje też karta zapisana z adresem.
   const prywatni = odpowiedziane
     .filter((k) => odpowiedzZeZgody(zgodaZamkniecia(k, zgody))?.id === ODPOWIEDZ_PRYWATNE)
     .map((k) => nazwaOdbiorcy(typeof k.payload?.kontrahent === 'string' ? k.payload.kontrahent : null));
 
-  const otwarte = karty.filter((k) => k.status === 'open' && Date.parse(k.expires_at) > teraz.getTime());
+  const zajmujace = karty.filter((k) => (STANY_ZAJMUJACE_MIEJSCE as readonly string[]).includes(k.status) && Date.parse(k.expires_at) > teraz.getTime());
   const klucze = (lista: readonly Karta[]) => new Set(lista.map((k) => k.topic_key.slice(tematPrzelewu('').length)));
   return {
     przekazane: klucze(przelewy),
-    czekaja: klucze(otwarte.filter((k) => k.kind === 'payment.unknown')),
+    czekaja: klucze(zajmujace.filter((k) => k.kind === 'payment.unknown' && k.status === 'open')),
     prywatni: new Set(prywatni.filter((n): n is string => n !== null)),
-    otwarte: otwarte.length,
+    otwarte: zajmujace.length,
   };
 }
