@@ -16,6 +16,7 @@
  *
  * 429 (pauza firmy, L1a) i kwarantanna `UPO_IDENTITY_MISMATCH` tu nie wchodzą.
  */
+// Po zmianie tej liczby potrzebna jest migracja: ten sam próg ma I3X w `ksef_lifecycle_violations` (00286).
 export const UPO_MAX_DOWNLOAD_ATTEMPTS = 10;
 
 /** Początek `last_error` wpisu po limicie prób. Cron wraca do niego z wolnych miejsc. */

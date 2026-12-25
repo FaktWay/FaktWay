@@ -10,7 +10,7 @@ import { OPERATOR_DUPLICATE_MESSAGES } from '@/lib/admin/ksef-operator-policy';
 
 const m = vi.hoisted(() => ({
   // D-A4-1b-3 PR B: wiersze strażnika niosą `detail` (I5D — środowisko sprawdzenia oryginału).
-  violations: [] as Array<{ invariant: string; detail?: unknown }>,
+  violations: [] as Array<{ invariant: string; invoice_id?: string; detail?: unknown }>,
   counts: {} as Record<string, number>,
   // 00155: przyjęte faktury pobrane z historii KSeF (bez naszej wysyłki, bez UPO).
   acceptedFromHistory: 0,
@@ -449,5 +449,58 @@ describe('D-A4-1b-3 PR C: I5R i I3K w raporcie dziennym', () => {
     expect(text).toContain('ksef_original_review_released 1');
     expect(text).toContain('operator_original_release 1');
     expect(text).toContain('ksef_original_recheck_flagged 1');
+  });
+});
+
+/** Z-011 (00286): I3W to ostrzeżenie (brak UPO przed upływem 24 h), I3X to wpis UPO po limicie prób. */
+describe('Z-011: I3W i I3X w raporcie i w alarmie', () => {
+  const upo = (invariant: 'I3' | 'I3W' | 'I3X', invoiceId = 'f-1') => ({ invariant, invoice_id: invoiceId, detail: {} });
+  const reportText = () => String((m.slack.mock.calls[0]?.[0] as { text?: string } | undefined)?.text);
+
+  it('raport: I3X jest naruszeniem, I3W osobnym wierszem poza liczbą naruszeń', async () => {
+    m.violations = [upo('I3X'), upo('I3X', 'f-2'), upo('I3W', 'f-3')];
+    const result = await runKsefLifecycleReport(ctx);
+    expect(result).toMatchObject({ violations: { I3X: 2 }, awaitingUpo: 1 });
+    expect(result.violations).not.toHaveProperty('I3W');
+    expect(reportText()).toContain('Naruszenia strażnika: I3X 2\n');
+    expect(reportText()).toContain('Przyjęte bez UPO krócej niż 24 h (I3W): 1');
+    expect(m.slack).toHaveBeenCalledWith(expect.objectContaining({ context: expect.objectContaining({ naruszenia: 2 }) }));
+  });
+
+  it('raport bez I3W nie ma wiersza o nich', async () => {
+    m.violations = [upo('I3X')];
+    await runKsefLifecycleReport(ctx);
+    expect(reportText()).not.toContain('I3W');
+  });
+
+  it('alarm: I3X alarmuje i mówi, co ma zrobić operator', async () => {
+    m.violations = [upo('I3X')];
+    await expect(checkKsefLifecycleViolations()).resolves.toEqual({ type: 'ksef_lifecycle_violations', fired: true });
+    expect(m.alertCritical).toHaveBeenCalledWith(
+      expect.stringContaining('Strażnik cyklu życia'),
+      expect.stringContaining('„Pobierz UPO ponownie”'),
+      expect.objectContaining({ fields: [{ label: 'I3X', value: '1' }] }),
+    );
+  });
+
+  it('alarm: samo I3W nie alarmuje, a I3 (po 24 h) tak', async () => {
+    m.violations = [upo('I3W')];
+    await expect(checkKsefLifecycleViolations()).resolves.toEqual({ type: 'ksef_lifecycle_violations', fired: false });
+    expect(m.alertCritical).not.toHaveBeenCalled();
+    m.violations = [upo('I3W'), upo('I3', 'f-2')];
+    await expect(checkKsefLifecycleViolations()).resolves.toMatchObject({ fired: true });
+    expect(m.alertCritical).toHaveBeenCalledWith(expect.anything(), expect.anything(),
+      expect.objectContaining({ fields: [{ label: 'I3', value: '1' }] }));
+  });
+
+  it('alarm: faktura z KSeF bez sesji (I3K no_session) nie alarmuje przez I3X, bo ponowienie nic nie da; inna alarmuje', async () => {
+    const withoutSession = { invariant: 'I3K', invoice_id: 'f-1', detail: { no_session: true, no_date: false } };
+    m.violations = [upo('I3X'), withoutSession];
+    await expect(checkKsefLifecycleViolations()).resolves.toMatchObject({ fired: false });
+    // Sesja jest, brakuje tylko daty: UPO da się pobrać, więc alarm zostaje.
+    m.violations = [upo('I3X'), { ...withoutSession, detail: { no_session: false, no_date: true } }];
+    await expect(checkKsefLifecycleViolations()).resolves.toMatchObject({ fired: true });
+    m.violations = [upo('I3X', 'f-2'), withoutSession];
+    await expect(checkKsefLifecycleViolations()).resolves.toMatchObject({ fired: true });
   });
 });
