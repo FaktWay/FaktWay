@@ -211,8 +211,8 @@ describe.skipIf(!hasDatabase)('Z-100: księgowa zapisuje składki ZUS firmy', ()
           zakres: 'skladki_zus',
           validFrom: '2026-07-01',
           // Poprzednie wartości: wersja, która obowiązywała 1 lipca przed zapisem.
-          przed: { validFrom: '2026-06-01', zusEtap: 'pelny', zusOd: null, chorobowe: false, inneOsoby: 'nie_wiem', wylaczenieUlg: null },
-          po: { validFrom: '2026-07-01', zusEtap: 'preferencyjny', zusOd: '2026-03-15', chorobowe: true, inneOsoby: 'nie', wylaczenieUlg: 'tak' },
+          przed: { validFrom: '2026-06-01', zusEtap: 'pelny', zusOd: null, chorobowe: false, inneOsoby: 'nie_wiem', wylaczenieUlg: null, wyzszaPodstawa: null, najnizszaPensja: null },
+          po: { validFrom: '2026-07-01', zusEtap: 'preferencyjny', zusOd: '2026-03-15', chorobowe: true, inneOsoby: 'nie', wylaczenieUlg: 'tak', wyzszaPodstawa: null, najnizszaPensja: null },
         },
       },
     ]);

@@ -1,3 +1,4 @@
+import { zdanieOKwocieKlienta } from '@/app/(dashboard)/biuro/_components/co-ma-klient';
 import { dzienSlownie } from '@/app/(dashboard)/biuro/_components/dzien-slownie';
 import type { SkladkaMiesiaca } from '@/lib/biuro/kwota-biura';
 import { LICZY_PROGRAM } from '@/lib/biuro/kwoty-miesiaca';
@@ -5,6 +6,7 @@ import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { NAZWY_SKLADEK, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
 
 import { PoleKwotyBiura } from './pole-kwoty-biura';
 
@@ -16,10 +18,12 @@ const doPola = (gr: number) => `${Math.floor(gr / 100)},${String(gr % 100).padSt
  * Kwoty działalności. Składki układa `skladkiZBiurem`, a kwoty podatku dochodowego i VAT
  * tu nie dochodzą. Błąd odczytu to powód przy obu składkach, nie pusta sekcja.
  */
-export function Kwoty({ tenantId, dane }: { tenantId: string; dane: Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'> }) {
+export function Kwoty({ tenantId, dane }: { tenantId: string; dane: Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'wyliczenie' | 'kwotyBiura' | 'wyslane'> }) {
   const skladki = skladkiZBiurem(dane);
   // Pusto jest tylko u spółki, a jej strona tej sekcji nie ma.
   if (skladki.length === 0) return null;
+  const { wyslane } = dane;
+  const dzis = todayInWarsaw();
   return (
     <section aria-labelledby="kwoty" className="flex flex-col gap-2">
       <h2 id="kwoty" className="text-sm font-medium">Kwoty</h2>
@@ -28,7 +32,14 @@ export function Kwoty({ tenantId, dane }: { tenantId: string; dane: Pick<DaneKli
           <li key={s.rodzaj} className="grid gap-x-4 gap-y-1 px-4 py-3 md:grid-cols-[11rem_1fr]">
             <span className="font-medium">{NAZWY_SKLADEK[s.rodzaj]}</span>
             <div className="flex flex-col gap-3">
-              <Skladka skladka={s} />
+              <div className="flex flex-col gap-1">
+                <Skladka skladka={s} />
+                <p data-u-klienta>
+                  {wyslane.ok
+                    ? zdanieOKwocieKlienta(wyslane.dane.find((k) => k.rodzaj === s.rodzaj), s.doZatwierdzenia, dane.biuroId, dzis)
+                    : wyslane.komunikat}
+                </p>
+              </div>
               {/* Klucz z kwotą: po zapisie albo wycofaniu pole pokazuje to, co jest w bazie. Bez odczytu pola nie ma: puste udawałoby, że nic nie wpisano. */}
               {dane.kwotyBiura.ok ? (
                 <PoleKwotyBiura
@@ -66,7 +77,22 @@ function Skladka({ skladka: { program, biuro, doZatwierdzenia: p } }: { skladka:
         <p><span className="tabular-nums">{zl(program.kwotaGr)}</span>, tyle liczy FaktWay.</p>
       ) : null}
       {biuro ? <p className="text-muted-foreground [overflow-wrap:anywhere]">Wpisuje: {biuro.kto}, {dzienSlownie(biuro.kiedy)}.</p> : null}
-      {p.uwaga ? <p className="text-muted-foreground">{p.uwaga}</p> : null}
+      {p.uwaga ? <Zastrzezenia nazwa={NAZWY_SKLADEK[p.rodzaj]} uwaga={p.uwaga} /> : null}
     </div>
+  );
+}
+
+/** Pełna treść zastrzeżeń (`UWAGA_*` z kwoty-miesiaca.ts) bez skracania, zwinięta. `<summary>` działa z klawiatury bez JS. */
+function Zastrzezenia({ nazwa, uwaga }: { nazwa: string; uwaga: string }) {
+  return (
+    <>
+      <p className="text-muted-foreground">FaktWay nie zna wszystkiego, od czego zależy ta kwota.</p>
+      <details className="text-muted-foreground">
+        <summary className="hover:text-foreground w-fit cursor-pointer underline underline-offset-4">
+          Czego nie wiemy<span className="sr-only">: {nazwa}</span>
+        </summary>
+        <p className="mt-1">{uwaga}</p>
+      </details>
+    </>
   );
 }

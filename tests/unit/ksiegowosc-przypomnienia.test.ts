@@ -135,13 +135,16 @@ describe('o czym przypominać', () => {
     expect(niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje, profil: PROFIL })).toEqual([{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
   });
 
-  it('Z-071: brak składek z silnika liczy się tylko w miesiącu bez pozycji; pozycje mają pierwszeństwo', () => {
+  it('Z-071, Z-113: o składkach społecznych po uldze mówi silnik, w miesiącu bez pozycji i z brakiem przy pozycji; policzone 0 zł milczy', () => {
     const w = { grupy: ['zus'] as const, rozliczenia: [], profil: { ...PROFIL, zusEtap: 'ulga_na_start' as const, zusOd: '2026-01-01' } };
     const zdrowotna = { rodzaj: 'zdrowotna', kwotaGr: null };
     expect(niezaplacone({ ...w, pozycje: null, brakSkladekSpolecznych: true })).toEqual([{ rodzaj: 'zus_spoleczne', kwotaGr: null }, zdrowotna]);
     expect(niezaplacone({ ...w, pozycje: null, brakSkladekSpolecznych: false })).toEqual([zdrowotna]);
     const pozycje = [szkic('zus_spoleczne', 0), szkic('zdrowotna', 49_835)];
     expect(niezaplacone({ ...w, pozycje, brakSkladekSpolecznych: true })).toEqual([{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
+    // Sekcja ZUS bez podpisu: brak przy pozycji nie znaczy, że składki są należne.
+    const zBrakiem: PozycjaZeSkrotem[] = [{ ok: false, rodzaj: 'zus_spoleczne', termin: null, brak: 'Sekcja czeka na podpis.' }, szkic('zdrowotna', 49_835)];
+    expect(niezaplacone({ ...w, pozycje: zBrakiem, brakSkladekSpolecznych: false })).toEqual([{ rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
   });
 });
 
@@ -342,6 +345,7 @@ describe('FZ-030: brak w bieżących danych po zatwierdzeniu', () => {
       rozliczenia: [wersja('zus_spoleczne', 0)],
       pozycje: [brak('zus_spoleczne'), szkic('zdrowotna', 49_835)],
       profil: { ...PROFIL, zusEtap: 'ulga_na_start', zusOd: '2026-01-01' },
+      brakSkladekSpolecznych: true,
     });
     expect(wynik).toEqual([{ rodzaj: 'zus_spoleczne', kwotaGr: null }, { rodzaj: 'zdrowotna', kwotaGr: 49_835 }]);
   });
