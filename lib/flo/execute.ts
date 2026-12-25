@@ -276,14 +276,14 @@ export async function executeProposal(
       await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: stateError.slice(0, 500) });
       return { ok: false, reason: 'blocked', message: ANSWER_NOT_SAVED_MESSAGE };
     }
-    // `nieznany`: wpis „executed” niżej zostaje, bo zapis mógł wejść, a biuro czyta odpowiedź z tego wpisu.
+    // `nieznany`: wpis „executed” niżej zostaje, bo zapis mógł wejść.
     if (los !== 'nieznany') {
       closed = los === 'zapisana';
       stateError = null;
     }
   }
 
-  // Pytanie zamknęła inna odpowiedź; biuro czyta ją z wpisu „executed”, więc ta go nie zostawia.
+  // Pytanie zamknęła inna odpowiedź; biuro czyta ją ze zgody, która zamknęła kartę, więc ta nie zostawia wpisu „executed”.
   if (maWyborOdpowiedzi(proposal.kind) && !stateError && !closed) {
     await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: 'pytanie zamknęła inna odpowiedź' });
     return { ok: true };
