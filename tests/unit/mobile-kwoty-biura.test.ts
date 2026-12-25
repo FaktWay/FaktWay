@@ -17,8 +17,10 @@ import {
   nazwaZBiurem,
   poOdmowieZaplaty,
   poprzedniMiesiac,
+  przyciskZaplaty,
   sciezkaKwot,
   skladkaZWidoku,
+  wejscieVat,
   wiadomoscPrzelewu,
   widokKwot,
   zeZmienionaZaplata,
@@ -240,7 +242,35 @@ describe('VAT', () => {
   });
 });
 
+describe('wejście do VAT na liście', () => {
+  it('firma z biurem go nie ma; po odejściu biura miesiąc z jego składkami ma VAT jak firma bez biura, bez kwoty VAT od biura', () => {
+    for (const d of [wyslane(), CZEKA, SPOLKA]) expect(wejscieVat(widok(d), true)).toBe(false);
+    const dawny = kwoty(DAWNE);
+    expect(dawny.podatki).toEqual([]);
+    expect([wejscieVat(dawny, true), wejscieVat(dawny, false)]).toEqual([true, false]);
+    expect(drogaVat(gotowe(DAWNE))).toEqual({ rodzaj: 'vat' });
+  });
+
+  it('błąd odczytu biura nie otwiera ani wejścia, ani własnego wyliczenia', () => {
+    const blad = widokKwot({ stan: 'blad', blad: 'Awaria.', swiezy: true }, null, undefined, DZIS);
+    expect(blad).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
+    expect(wejscieVat(blad, true)).toBe(false);
+  });
+});
+
 describe('arkusz przelewu i zapłata', () => {
+  it.each([
+    ['niezapłacona', {}, true, 'oznacz'],
+    ['zapłacona', { zaplaconoO: '2026-12-14T10:00:00Z' }, true, 'cofnij'],
+    ['0 zł', { kwotaGr: 0 }, true, null],
+    ['zapłacone 0 zł', { kwotaGr: 0, zaplaconoO: '2026-12-14T10:00:00Z' }, true, 'cofnij'],
+    ['niezapłacona, pracownik biura', {}, false, null],
+    ['zapłacona, pracownik biura', { zaplaconoO: '2026-12-14T10:00:00Z' }, false, null],
+  ])('przycisk: %s', (_, z, mozeOznaczycZaplate, przycisk) => {
+    const k = kwoty(wyslane([zus(z)], { mozeOznaczycZaplate }));
+    expect(przyciskZaplaty(k, k.skladki[0]!)).toBe(przycisk);
+  });
+
   it('bierze kwotę, termin i rachunek z tej samej odpowiedzi; pozycji spoza kwot biura nie ma', () => {
     expect(skladkaZWidoku(widok(wyslane()), 'zdrowotna')).toMatchObject({ id: 'zdr-1', kwotaGr: 49_835, termin: '2026-12-21', przelew: PRZELEW });
     for (const id of ['vat', 'pit', 'ryczalt', 'podatek_dochodowy', undefined]) expect(skladkaZWidoku(widok(wyslane()), id)).toBeNull();

@@ -283,13 +283,11 @@ const DOPELNIACZ: Readonly<Record<PodatekZSymbolu, string>> = { ryczalt: 'rycza�
 
 const PO_ZATWIERDZENIU = 'Miesiąc zatwierdza się w Księgowości, w „Ten miesiąc”; do tego czasu przelew czeka tutaj.';
 /**
- * Czy aplikacja ma przycisk zapłaty składek od biura: ma od Z-036 (arkusz „Dane do przelewu”). Przy `false` „Bank” nie
- * zachęca do pominięcia przelewu do ZUS, bo pominięcia nie da się cofnąć. Pilnuje
- * `tests/unit/wyciag-podatki-dane.test.ts`: `true` bez zapisu zapłaty w arkuszu przelewu aplikacji psuje test.
+ * Czy klient może oznaczyć zapłatę składek od biura w aplikacji. Ekran jest od Z-036, ale `true` dopiero, gdy
+ * aplikacja będzie w sklepach (warunki w `docs/budowa/postep/Z-036.md`). Do tego czasu „Bank” nie zachęca do
+ * pominięcia przelewu do ZUS, bo pominięcia nie da się cofnąć. Pilnuje `tests/unit/wyciag-podatki-dane.test.ts`: `true` bez ekranu w `mobile/` psuje test.
  */
-export const ZAPLATA_SKLADEK_W_APLIKACJI: boolean = true;
-/** Czy kwoty firmy podaje biuro; `spolka`: podaje, ale poza FaktWay, więc zapłaty nie ma gdzie oznaczyć; `null`: nie udało się sprawdzić. */
-export type KwotyOdBiura = boolean | 'spolka' | null;
+export const ZAPLATA_SKLADEK_W_APLIKACJI: boolean = false;
 /** Gdzie klient biura oznacza zapłatę. Podatku nie ma gdzie: jego kwotę zna tylko biuro. */
 function zaplataPrzyBiurze(rodzaj: RodzajPrzelewu, wAplikacji: boolean): string {
   if (rodzaj === 'us') return 'Zapłaty podatku nie oznacza się w FaktWay.';
@@ -382,15 +380,15 @@ function powodBezPrzypisaniaUs(odczyt: OdczytTytulu): string | null {
  *  - Do wyboru są rozliczenia z miesięcy do dnia przelewu, z kwotą większą od
  *    zera, bez potwierdzonych innym przelewem (`potwierdzone`: rozliczenie →
  *    operacja). Już zapłacone są na końcu listy (przelew dojdzie jako dowód).
- *  - `maBiuro`: czy kwoty firmy podaje biuro (`KwotyOdBiura`).
+ *  - `maBiuro`: czy kwoty firmy podaje biuro; `null`, gdy nie udało się sprawdzić.
  */
 export function propozycjaZaplaty(
   op: OperacjaPodatkowa,
   rozliczenia: readonly RozliczenieZaplaty[],
   potwierdzone: ReadonlyMap<string, string>,
-  maBiuro: KwotyOdBiura = false,
+  maBiuro: boolean | null = false,
 ): PropozycjaZaplaty {
-  const coDalej = maBiuro === null ? NIE_WIADOMO_CZY_BIURO : maBiuro ? kwotyOdBiura(op.rodzaj, maBiuro !== 'spolka' && ZAPLATA_SKLADEK_W_APLIKACJI) : PO_ZATWIERDZENIU;
+  const coDalej = maBiuro === null ? NIE_WIADOMO_CZY_BIURO : maBiuro ? kwotyOdBiura(op.rodzaj) : PO_ZATWIERDZENIU;
   const kwotaGr = -op.amountGrosze;
   const miesiacPrzelewu = op.bookingDate.slice(0, 7);
   const wolne = (r: RozliczenieZaplaty) => {
@@ -450,7 +448,7 @@ export function propozycjaZaplaty(
 const zl = (grosze: number) => formatPaymentMoney(grosze / 100);
 
 /** Pytanie po „Pomiń”: gdzie oznaczyć zapłatę, gdy przelewu już tu nie będzie. `maBiuro` jak w `propozycjaZaplaty`. */
-export function zaplataPoPominieciu(rodzaj: RodzajPrzelewu, maBiuro: KwotyOdBiura, wAplikacji = maBiuro !== 'spolka' && ZAPLATA_SKLADEK_W_APLIKACJI): string {
+export function zaplataPoPominieciu(rodzaj: RodzajPrzelewu, maBiuro: boolean | null, wAplikacji = ZAPLATA_SKLADEK_W_APLIKACJI): string {
   if (maBiuro === null) return 'Nie udało się sprawdzić, gdzie oznacza się tę zapłatę. Sprawdzimy to jeszcze raz po odświeżeniu strony.';
   return maBiuro ? zaplataPrzyBiurze(rodzaj, wAplikacji) : 'Zapłatę rozliczenia oznacza się wtedy w „Ten miesiąc” przyciskiem „Zapłacone”.';
 }
@@ -645,7 +643,7 @@ export interface RozstrzygniecieNaEkranie extends PrzelewRozstrzygniety {
 }
 
 export type PrzelewyPodatkoweEkranu =
-  | { ok: true; pending: PrzelewNaEkranie[]; pendingTotal: number; decided: RozstrzygniecieNaEkranie[]; bladRozliczen: boolean; maBiuro: KwotyOdBiura }
+  | { ok: true; pending: PrzelewNaEkranie[]; pendingTotal: number; decided: RozstrzygniecieNaEkranie[]; bladRozliczen: boolean; /** Kwoty firmy podaje biuro; `null`: nie udało się sprawdzić. */ maBiuro: boolean | null }
   | { ok: false; error: string };
 
 export const TAX_LOAD_FAILED =

@@ -47,8 +47,8 @@ describe('VAT', () => {
     expect(bramka).toContain("dismissTo('/ksiegowosc')");
     expect(bramka).not.toContain('useOdczyt');
     expect(KOMPONENT.match(/\/ksiegowosc\/vat/g)).toHaveLength(1);
-    expect(KOMPONENT).toMatch(/\{vat && modul \? \(\s*<Wiersz[^>]*VAT i JPK_V7M/);
-    expect(KOMPONENT).toContain("vat={widok.rodzaj === 'kwoty' && widok.dawne}");
+    expect(KOMPONENT).toMatch(/\{vat \? \(\s*<Wiersz[^>]*VAT i JPK_V7M/);
+    expect(KOMPONENT).toContain('vat={wejscieVat(widok, modul.wlaczony)}');
   });
 });
 
@@ -66,7 +66,7 @@ describe('wyłączony moduł księgowości', () => {
 
   it('moduł decyduje tylko o wejściach, które bez niego odmawiają, a nie o kwotach', () => {
     expect(KOMPONENT.match(/useModulKsiegowosci\(\)/g)).toHaveLength(1);
-    expect(KOMPONENT.match(/modul\.wlaczony/g)).toHaveLength(1);
+    expect(KOMPONENT.match(/modul\.wlaczony/g)).toHaveLength(2);
     expect(KOMPONENT).toContain('<RejestryFirmyZBiurem modul={modul.wlaczony} ');
     for (const tytul of ['Ewidencja i księga', 'Ustawienia podatkowe']) expect(KOMPONENT).toContain(`{modul ? <Wiersz tytul="${tytul}"`);
   });
@@ -74,7 +74,7 @@ describe('wyłączony moduł księgowości', () => {
 
 describe('zapłata', () => {
   it('przycisk zapłaty tylko dla osoby z prawem zapisu', () => {
-    expect(KOMPONENT).toContain('const przycisk = widok.mozeOznaczyc && ');
+    expect(KOMPONENT).toContain('const przycisk = przyciskZaplaty(widok, s);');
     expect(KOMPONENT).toMatch(/\{przycisk \? \(\s*<PrzyciskGlowny/);
   });
 
@@ -82,8 +82,8 @@ describe('zapłata', () => {
     // Zapis w magazynie tylko po zgodzie serwera; po odmowie bez nowych kwot starej nie da się udostępnić.
     expect(KOMPONENT.match(/zapiszZaplateKwoty\(/g)).toHaveLength(1);
     expect(KOMPONENT).toMatch(/if \(w\.ok\) \{\s*if \(magazyn\) zapiszZaplateKwoty\(/);
-    expect(KOMPONENT).toMatch(/if \(odmowa\.odNowa\) \{\s*setNieaktualne\(true\);\s*if \(magazyn\) oznaczKwotyNieaktualne\([^)]*\);\s*await odswiez\(\);/);
-    expect(KOMPONENT).toContain('if (nieaktualne && widok.blad) {');
+    expect(KOMPONENT).toMatch(/if \(odmowa\.odNowa\) \{\s*setNieaktualna\(s\.id\);\s*if \(magazyn\) oznaczKwotyNieaktualne\([^)]*\);\s*await odswiez\(\);/);
+    expect(KOMPONENT).toContain('if (nieaktualna === s.id && widok.blad) {');
   });
 });
 

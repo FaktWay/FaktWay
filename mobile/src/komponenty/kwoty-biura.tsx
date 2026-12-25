@@ -18,7 +18,7 @@ import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
 import type { PodatekPoliczyBiuro, ZaplataKwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
 import { dataPelna, kwota } from '@/lib/format';
-import { miesiaceKwot, nadchodzaceBiura, podpisZaplaty, poOdmowieZaplaty, skladkaZWidoku, wiadomoscPrzelewu, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
+import { miesiaceKwot, nadchodzaceBiura, podpisZaplaty, poOdmowieZaplaty, przyciskZaplaty, skladkaZWidoku, wejscieVat, wiadomoscPrzelewu, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
 import { kiedyTermin } from '@/lib/status-faktury';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
@@ -118,7 +118,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac }: PropsEkra
           </>
         )}
         {widok.blad ? <Nota>{`Nie udało się odświeżyć: ${widok.blad}`}</Nota> : null}
-        <RejestryFirmyZBiurem modul={modul.wlaczony} miesiac={otwarty} vat={widok.rodzaj === 'kwoty' && widok.dawne} />
+        <RejestryFirmyZBiurem modul={modul.wlaczony} miesiac={otwarty} vat={wejscieVat(widok, modul.wlaczony)} />
       </EkranListy>
     </>
   );
@@ -215,7 +215,7 @@ function RejestryFirmyZBiurem({ modul, miesiac, vat }: { modul: boolean; miesiac
   const params = miesiac ? { miesiac } : {};
   return (
     <Sekcja naglowek="Rejestry i pliki" stopka={modul ? 'Wpisy ręczne, spis z natury i ustawienia podatkowe prowadzisz na faktway.pl.' : undefined}>
-      {vat && modul ? (
+      {vat ? (
         <Wiersz tytul="VAT i JPK_V7M" podtytul="Deklaracja, termin, przelew i plik" strzalka onPress={() => router.push({ pathname: '/ksiegowosc/vat', params })} />
       ) : null}
       {modul ? <Wiersz tytul="Ewidencja i księga" podtytul="Wpisy, sumy i plik JPK" strzalka onPress={() => router.push({ pathname: '/ksiegowosc/ewidencja', params })} /> : null}
@@ -237,7 +237,8 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
   const [blad, setBlad] = useState<string>();
   const wToku = useRef(false);
   const otwarty = useRef(true);
-  const [nieaktualne, setNieaktualne] = useState(false);
+  // Kwota, o której serwer powiedział, że jest inna; nowa wersja ma inne id, więc późniejszy błąd sieci jej nie zasłoni.
+  const [nieaktualna, setNieaktualna] = useState<string>();
   // Arkusz z linku przy zimnym starcie otwiera się, zanim wiadomo, jaka to firma: zapamiętuje pierwszą znaną.
   const [firmaEkranu, setFirmaEkranu] = useState(konto.firma?.id ?? null);
   if (firmaEkranu === null && konto.firma) setFirmaEkranu(konto.firma.id);
@@ -264,7 +265,7 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
   }
 
   // Serwer powiedział, że te kwoty są inne, a nowych nie ma: starej nie wolno zapłacić ani udostępnić.
-  if (nieaktualne && widok.blad) {
+  if (nieaktualna === s.id && widok.blad) {
     return (
       <EkranListy>
         <BladKwot zdanie={widok.blad} odswiez={odswiez} />
@@ -275,8 +276,7 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
   const zaplacone = s.zaplacono !== null;
   // Klient już coś za tę kwotę zapłacił, więc zamiast terminu stoi to samo zdanie co nad sumą.
   const zmieniona = !zaplacone && s.zmiana !== null && s.kwotaGr > 0;
-  // Przy 0 zł nie ma czego płacić, ale wcześniejsze oznaczenie da się cofnąć.
-  const przycisk = widok.mozeOznaczyc && (zaplacone || s.kwotaGr > 0);
+  const przycisk = przyciskZaplaty(widok, s);
 
   const zapisz = async () => {
     if (wToku.current) return;
@@ -295,7 +295,7 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
       }
       const odmowa = poOdmowieZaplaty(w.blad);
       if (odmowa.odNowa) {
-        setNieaktualne(true);
+        setNieaktualna(s.id);
         if (magazyn) oznaczKwotyNieaktualne(magazyn.konto, magazyn.firma);
         await odswiez();
       }
@@ -333,7 +333,7 @@ export function ArkuszKwotyBiura({ konto, widok, rodzaj, odswiez }: { konto: Kon
         />
         {przycisk ? (
           <PrzyciskGlowny
-            tytul={zaplacone ? 'Cofnij zapłatę' : 'Oznacz jako zapłacone'}
+            tytul={przycisk === 'cofnij' ? 'Cofnij zapłatę' : 'Oznacz jako zapłacone'}
             ikona={zaplacone ? 'arrow-go-back-line' : 'check-line'}
             wariant={zaplacone ? 'drugorzedny' : 'glowny'}
             trwa={trwa}

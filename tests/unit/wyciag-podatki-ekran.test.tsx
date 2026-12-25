@@ -63,7 +63,6 @@ import {
   opisPropozycji,
   opisRozstrzygniecia,
   propozycjaZaplaty,
-  type KwotyOdBiura,
   type PrzelewCzekajacy,
   type PrzelewyPodatkoweEkranu,
   type RozliczenieZaplaty,
@@ -90,7 +89,7 @@ const przelewy: PrzelewCzekajacy[] = [
   { id: OP_US, rodzaj: 'us', account: RACHUNEK, bookingDate: '2026-10-16', amountGrosze: -120000, title: 'RYCZALT ZA WRZESIEN', counterpartyName: null, counterpartyAccount: null },
 ];
 
-function tax(maBiuro: KwotyOdBiura = false): PrzelewyPodatkoweEkranu {
+function tax(maBiuro: boolean | null = false): PrzelewyPodatkoweEkranu {
   const poId = new Map(rozliczenia.map((r) => [r.id, r]));
   const done = { id: OP_DONE, rodzaj: 'us' as const, bookingDate: '2026-09-18', amountGrosze: -110000, state: 'confirmed' as const, decidedAt: '2026-09-19T08:00:00Z', settlementIds: [RY_08], markedIds: [RY_08], title: null };
   return {
@@ -166,8 +165,7 @@ describe('Bank: zapłaty do ZUS i urzędu skarbowego', () => {
   it.each([
     ['ZUS, firma bez biura', 0, false, W_TEN_MIESIAC],
     ['urząd, firma bez biura', 1, false, W_TEN_MIESIAC],
-    ['ZUS, firma z biurem', 0, true, 'Zapłatę składek oznacza się w aplikacji FaktWay na telefonie, w zakładce „Księgowość”.'],
-    ['ZUS, spółka z biurem', 0, 'spolka' as const, 'Zapłaty składek nie da się jeszcze oznaczyć w FaktWay.'],
+    ['ZUS, firma z biurem', 0, true, 'Zapłaty składek nie da się jeszcze oznaczyć w FaktWay.'],
     ['urząd, firma z biurem', 1, true, 'Zapłaty podatku nie oznacza się w FaktWay.'],
     ['ZUS, nie udało się sprawdzić biura', 0, null, NIE_WIADOMO],
     ['urząd, nie udało się sprawdzić biura', 1, null, NIE_WIADOMO],

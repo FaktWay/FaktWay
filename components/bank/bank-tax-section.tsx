@@ -27,7 +27,6 @@ import {
   ODLICZENIE_OD_WYLICZONEJ,
   TAX_ROLE_REFUSAL,
   TAX_SETTLEMENTS_LOAD_FAILED,
-  type KwotyOdBiura,
   type OpcjaZaplaty,
   type PrzelewNaEkranie,
   type PrzelewyPodatkoweEkranu,
@@ -146,7 +145,7 @@ function TaxLists({ data, canWrite }: { data: Extract<PrzelewyPodatkoweEkranu, {
   );
 }
 
-function TaxPendingRow({ op, canWrite, maBiuro }: { op: PrzelewNaEkranie; canWrite: boolean; maBiuro: KwotyOdBiura }) {
+function TaxPendingRow({ op, canWrite, maBiuro }: { op: PrzelewNaEkranie; canWrite: boolean; maBiuro: boolean | null }) {
   const firma = useFirmaKarty();
   const { pending, run } = useDecision();
   const [skipOpen, setSkipOpen] = useState(false);
