@@ -25,6 +25,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { brakVatOdBiura, VAT_POLICZYLO_BIURO } from '@/lib/biuro/widok-kwot';
 import { fetchInvoicesForExport, type FetchedInvoiceData } from '@/lib/exports/data-fetcher';
 import { exportScopeFor } from '@/lib/exports/export-scope';
+import { odmowaPlikuJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { PodejrzanyDubelError, ZdublowanyKosztError, type ParaKosztow } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { KosztBezPotwierdzonychZlotychError } from '@/lib/expenses/ocr-currency-review';
@@ -50,6 +51,8 @@ export type DaneVat =
       /** P_39 w pełnych złotych i skąd jest; null: nieznana, kwot nie ma. */
       nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } | null;
       wynik: VatMiesiaca | null;
+      /** Kwota jest, ale pliku JPK_V7M nie będzie (Z-131): powód z numerem faktury, zamiast formularza pliku i wysyłki. */
+      odmowaPliku?: string;
       /** Wysyłki za ten miesiąc, od najnowszej. */
       wysylki: Wysylka[];
     }
@@ -154,12 +157,15 @@ export async function czytajVat(
         ? { zl: nadwyzkaKlienta, zrodlo: 'klient' }
         : zZatwierdzonych(zatwierdzone);
 
+  const wynik = nadwyzka ? vatMiesiaca({ sprzedaz: dane.issuedInvoices, koszty: dane.expenses }, nadwyzka.zl) : null;
+  const odmowaPliku = wynik?.ok ? odmowaPlikuJpkV7m({ issuedInvoices: dane.issuedInvoices, expenses: dane.expenses }) : null;
   return {
     ok: true,
     miesiac,
     dane,
     nadwyzka,
-    wynik: nadwyzka ? vatMiesiaca({ sprzedaz: dane.issuedInvoices, koszty: dane.expenses }, nadwyzka.zl) : null,
+    wynik,
+    ...(odmowaPliku ? { odmowaPliku } : {}),
     wysylki: wysylki.filter((w) => w.okres === `${miesiac}-01`),
   };
 }

@@ -215,8 +215,8 @@ export async function vatForMobile(caller: MobileCaller, request: Request): Prom
         `Podatek naliczony obejmuje nadwyżkę z poprzedniej deklaracji (${zl(policzony.nadwyzkaPoprzedniaGr)}). Kwoty deklaracji są w pełnych złotych.${poWyslaniu ? ` ${poWyslaniu}` : ''}`
       : null,
     plik: {
-      mozna: mozePobrac && zakonczony && policzony !== null && !przedV7m3,
-      powod: !policzony ? null : przedV7m3 ? PRZED_V7M3 : !mozePobrac ? TYLKO_PLIK : !zakonczony ? `Plik za ${monthLabel(miesiac)} powstaje po zakończeniu miesiąca.` : null,
+      mozna: mozePobrac && zakonczony && policzony !== null && !dane.odmowaPliku && !przedV7m3,
+      powod: !policzony ? null : dane.odmowaPliku ? dane.odmowaPliku : przedV7m3 ? PRZED_V7M3 : !mozePobrac ? TYLKO_PLIK : !zakonczony ? `Plik za ${monthLabel(miesiac)} powstaje po zakończeniu miesiąca.` : null,
       email: caller.user.email,
     },
     wysylki: dane.wysylki.map((w) => ({

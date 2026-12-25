@@ -99,7 +99,7 @@ async function sprzatnij() {
 
 async function zatwierdz(firma: string, zdrowotna = 49_835) {
   const kwoty = [['zus_spoleczne', 42_086], ['zdrowotna', zdrowotna]] as const;
-  const wynik = await zatwierdzMiesiacKlienta(await sesja('pracownik', firma), firma, MIESIAC, kwoty.map(([rodzaj, kwota_gr]) => ({ rodzaj, kwota_gr, termin: '2026-12-21' })));
+  const wynik = await zatwierdzMiesiacKlienta(await sesja('pracownik', firma), firma, MIESIAC, kwoty.map(([rodzaj, kwota_gr]) => ({ rodzaj, kwota_gr, termin: '2026-12-21' })), { koszty: [], sprzedaz: [] });
   if (!wynik.ok) throw new Error(wynik.powod);
 }
 const akcje = () => import('@/app/actions/biuro-wysylka');

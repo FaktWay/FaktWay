@@ -404,6 +404,16 @@ function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
   return isRecordJson(period) && dzien(period.from) && dzien(period.to) ? [...pozycje, { od: period.from, doDnia: period.to }] : pozycje;
 }
 
+/**
+ * Z-131: dni sprzedaży pozycji przy niejasnej dacie. `undefined`, gdy plik ma okres albo import nie potwierdził
+ * (`saleDates.onlySeveralDays`), że odczytał wszystkie daty, a faktura jest w złotych.
+ */
+function dniPozycji(daty: Record<string, unknown>): string[] | undefined {
+  if (daty.unclear !== true || daty.onlySeveralDays !== true || daty.period || !Array.isArray(daty.lines)) return undefined;
+  const dni = daty.lines.map((l: unknown) => (isRecordJson(l) && typeof l.date === 'string' ? l.date : ''));
+  return dni.length > 0 && dni.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) ? dni : undefined;
+}
+
 /** C6: pola wiersza `invoices`, z których `okres-vat.ts` wylicza okres (te same flagi co przy mapowaniu do JpkInvoice). */
 function okresVatWejscieZWiersza(row: WierszOkresuVat): OkresVatWejscie {
   const flags = importedContentFlags(row.origin, row.fa3_data);
@@ -414,6 +424,7 @@ function okresVatWejscieZWiersza(row: WierszOkresuVat): OkresVatWejscie {
     saleDate: row.sale_date ?? undefined,
     annotations: annotationsFromFa3(row.fa3_data),
     importedSaleDateUnclear: flags.importedSaleDateUnclear,
+    importedSaleDays: flags.importedSaleDays,
     ksefMarkers: flags.ksefMarkers,
   };
 }
@@ -823,7 +834,7 @@ export function importedContentFlags(
   origin: string | null | undefined,
   fa3: unknown,
 ): Pick<JpkInvoice,
-  'importedAnnotationsMissing' | 'importedAnnotationProblems' | 'importedSaleDateUnclear' | 'ksefMarkers' |
+  'importedAnnotationsMissing' | 'importedAnnotationProblems' | 'importedSaleDateUnclear' | 'importedSaleDays' | 'ksefMarkers' |
   'importedLineAmountProblems' | 'importedTotalsUnknown'> {
   const o = isRecordJson(fa3) ? fa3 : {};
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string') : []);
@@ -836,10 +847,12 @@ export function importedContentFlags(
   // a JPK_FA i CSV, które nie mają oznaczenia FP, odmawiają.
   const markers = isReceiptInvoiceFa3(o) ? { ...fileMarkers, fp: true as const } : fileMarkers;
   const saleDates = isRecordJson(o.saleDates) ? o.saleDates : undefined;
+  const saleDays = saleDates ? dniPozycji(saleDates) : undefined;
   return {
     ...(origin === 'ksef_import' && !isRecordJson(o.annotations) ? { importedAnnotationsMissing: true } : {}),
     ...(problems.length ? { importedAnnotationProblems: problems } : {}),
     ...(saleDates?.unclear === true ? { importedSaleDateUnclear: true } : {}),
+    ...(saleDays ? { importedSaleDays: saleDays } : {}),
     ...(markers ? { ksefMarkers: markers } : {}),
     // C5c: kwoty pozycji z pliku KSeF nieprzeniesione wiernie (ceny brutto, VAT od sumy stawki).
     ...(lineProblems.length ? { importedLineAmountProblems: lineProblems } : {}),
