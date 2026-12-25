@@ -224,7 +224,8 @@ async function fetchExpensesForExport(
   const doRaportu = obcyVat ? bezPojazdow.filter((k) => !obcyVat.has(String(k.id))) : bezPojazdow;
   const wSrodowisku = await filterExpensesForKsefEnvironment(supabase, params.tenantId, environment, doRaportu);
   // Z-106: środka trwałego nie ma w KPiR, a zakup powyżej 10 000 zł bez decyzji zatrzymuje okres. VAT od niego się odlicza, więc JPK_V7M go ma.
-  const eligible = params.okresVat ? wSrodowisku : await bezSrodkowTrwalych(supabase, params.tenantId, wSrodowisku);
+  // Koszty mają tylko te dwa pliki (export-scope.ts, pilnuje tego test). Bez flagi odmawiamy: pominięta nie może wpisać ceny w koszty.
+  const eligible = params.okresVat === true ? wSrodowisku : await bezSrodkowTrwalych(supabase, params.tenantId, wSrodowisku);
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
   // FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych zatrzymuje

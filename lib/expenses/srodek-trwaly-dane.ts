@@ -88,6 +88,7 @@ function ponadProg(k: KosztDoProgu): boolean {
  * zamykają (kryterium Z-106). `manual` to wpis ręczny albo zapis ze zmianą: formularz pokazuje i zapisuje kategorię razem
  * z kolumną, więc człowiek potwierdza obie. Reguła firmy (`learned`) jest po sprzedawcy, więc zwalnia tylko kolumny 10 i 12:
  * hurtownia nie pyta o każdą dostawę towaru, ale maszyny od sprzedawcy z regułą „towary” program nie złapie.
+ * Kategoria od klienta zwalnia także w firmie z biurem: „usługi obce działają jak dziś” to kryterium Z-106 (pytanie 1 w postępie).
  * Reprezentacji KPiR nie bierze w ogóle. Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
  */
 function czyRzecz(k: KosztDoProgu): boolean {
@@ -177,10 +178,13 @@ export async function srodkiTrwale(
     return q.order('id', { ascending: true }).limit(limit);
   });
   const decyzje = new Map(zapisane.map((d) => [d.expense_id, d]));
-  const drogi = (k: KosztDoProgu) => czyRzecz(k) && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR;
+  // Kategorię zmienia każdy, kto edytuje koszty, a decyzję tylko biuro albo właściciel, więc „środek trwały” od kategorii nie zależy.
+  const rzecz = (k: KosztDoProgu) => decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly' || czyRzecz(k);
+  const drogi = (k: KosztDoProgu) => rzecz(k) && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR;
   const drogie = nowe.filter(drogi);
-  const mozeKorekta = nowe.filter((k) => czyRzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null));
-  const wszystkie = mozeKorekta.length === 0 ? [] : (await drogieZakupyFirmy(client, tenantId)).filter((k) => drogi(k) && (k.is_deductible || decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly'));
+  const mozeKorekta = nowe.filter((k) => rzecz(k) && (ujemny(k) || k.ksef_invoice_id !== null));
+  const odKorekt = new Set(mozeKorekta.flatMap(sprzedawca));
+  const wszystkie = mozeKorekta.length === 0 ? [] : (await drogieZakupyFirmy(client, tenantId)).filter((k) => sprzedawca(k).some((s) => odKorekt.has(s)) && drogi(k) && (k.is_deductible || decyzje.get(k.id)?.srodek_trwaly === 'srodek_trwaly'));
   if (drogie.length === 0 && wszystkie.length === 0) return new Map();
 
   const profil = wersje ?? (await wersjeFirmy(client, tenantId));
@@ -209,7 +213,7 @@ export async function srodkiTrwale(
     const d = decyzje.get(k.id);
     return d && !nieaktualna(k, d) && groszeZBazy(d.srodek_trwaly_brutto) === groszeZBazy(k.gross_amount) ? d.srodek_trwaly : 'czeka';
   };
-  const powyzejProgu = (k: KosztDoProgu) => czyRzecz(k) && ponadProg(k);
+  const powyzejProgu = (k: KosztDoProgu) => rzecz(k) && ponadProg(k);
   /**
    * Bez formy (moduł wyłączony, brak ustawień) nowego kosztu nie wstrzymujemy, ale zapisana decyzja „środek trwały” zostaje:
    * inaczej wyłączenie modułu po cichu wpisałoby cenę z powrotem w koszty. Korekta takiego zakupu bez własnej decyzji idzie za nim.

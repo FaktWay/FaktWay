@@ -6,7 +6,7 @@ Kod: `lib/expenses/srodek-trwaly-dane.ts` (które koszty czekają) i `srodek-trw
 
 Dotyczy skali i podatku liniowego w firmie z włączonym modułem księgowości, kosztów od 1 stycznia 2027 r. Rzecz droższa niż 10 000 zł (netto u czynnego podatnika VAT, brutto u zwolnionego; VAT nieodliczony dolicza się do ceny) nie wchodzi do KPiR, a miesiąc ma brak „Zakup powyżej 10 000 zł: koszt {numer} z {data} czeka na decyzję …”. Tak samo odmawiają raport i eksport KPiR. VAT i JPK_V7M liczą się jak zwykle.
 
-Koszt, który rzeczą nie jest (paliwo, media, usługi obce i finansowe, czynsz, towary, wynagrodzenia), nie czeka, gdy kategorię wybrał człowiek. Kategoria od automatu i „Zgadza się” nie wystarczają, a reguła firmy po sprzedawcy zwalnia tylko towary i wynagrodzenia. Dlatego np. duży rachunek za prąd opisany przez automat czeka na jedno kliknięcie „Zwykły koszt” albo zmianę kategorii.
+Koszt, który rzeczą nie jest (paliwo, media, usługi obce i finansowe, czynsz, towary, wynagrodzenia), nie czeka, gdy kategorię wybrał człowiek. Kategoria od automatu i „Zgadza się” nie wystarczają, a reguła firmy po sprzedawcy zwalnia tylko towary i wynagrodzenia. Dlatego np. duży rachunek za prąd opisany przez automat czeka na jedno kliknięcie „Zwykły koszt” albo zmianę kategorii. Po decyzji „środek trwały” zmiana kategorii nic nie daje, trzeba zmienić decyzję.
 
 Korekta ceny ma własną decyzję: czeka, gdy jest ujemna albo KSeF mówi, że to korekta, a od tego sprzedawcy jest wcześniejszy zakup, który czeka albo jest środkiem trwałym. Późniejsza, inna decyzja przy zakupie unieważnia decyzję przy korekcie.
 

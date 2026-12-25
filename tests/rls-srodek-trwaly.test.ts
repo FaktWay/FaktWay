@@ -202,6 +202,10 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await wpisyPoUsunieciu([])).toEqual([]);
     expect(await wpisyPoUsunieciu(['czeka'])).toEqual(['czeka']);
     expect(await wpisyPoUsunieciu(['czeka', 'zwykly'])).toEqual(['zwykly']);
+    // Sprawa samochodu nie powstaje od razu jako „zwykly”: bez wiersza to już ten stan, więc nic się nie zapisuje.
+    const bezSprawy = await koszt(SAMA, { source: 'ocr_photo' });
+    expect((await u.rpc('pojazd_z_ue_zapisz', { p_expense_id: bezSprawy, p_stan: 'zwykly' })).data).toBe('bez_zmian');
+    expect(await zapisane(bezSprawy)).toBeNull();
   });
 
   it('korekta z KSeF po „środek trwały”: czeka na własną decyzję, także ujemna i podnosząca cenę', async () => {

@@ -206,6 +206,8 @@ describe('zakup powyżej 10 000 zł (Z-106)', () => {
 
   it('zamyka go decyzja, a „Sprawdzone” i opisanie kosztu nie', () => {
     expect(wynik([drogi()], PIEC, sprawdzony).otwarte).toHaveLength(1);
+    // „Zgadza się” klienta to is_reviewed (`lib/expenses/review.ts`), czyli koszt opisany.
+    expect(wynik([drogi({ opisany: true })]).otwarte.map((w) => w.tytul)).toEqual(['Czeka na decyzję: Hurtownia Testowa']);
     expect(wynik([drogi({ opisany: false })]).otwarte.map((w) => w.tytul)).toEqual(['Czeka na decyzję, koszt do opisania: Hurtownia Testowa']);
     for (const stan of ['zwykly_koszt', 'srodek_trwaly'] as const) {
       const srodekTrwaly = { stan, korekta: false };

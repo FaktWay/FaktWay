@@ -4,10 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCosts } from '@/lib/dashboard/costs';
 import { czytajDecyzjePrzyKoszcie } from '@/lib/expenses/srodek-trwaly-dane';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
+import { exportScopeFor } from '@/lib/exports/export-scope';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import type { Forma, WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { czytajVat } from '@/lib/ksiegowosc/vat-dane';
 import { getKpirData } from '@/lib/reports/kpir-data';
+import { Constants } from '@/types/database';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
 
@@ -179,12 +181,30 @@ describe('działa jak dotąd', () => {
 
   it.each([
     ['koszt za 500 zł', zakup(500)],
-    ['towar, kategoria od klienta', zakup(12_000, { kpir_column: 'col_10' })],
     ['ujemny koszt bez zakupu powyżej progu', zakup(-500)],
   ])('decyzja przy koszcie, którego próg nie dotyczy, nic nie zmienia: %s', async (_opis, k) => {
     for (const d of ['srodek_trwaly', 'zwykly_koszt']) {
       tabele.pojazdy_z_ue = [decyzja(d, k.gross_amount as number)];
       expect(await czeka(k)).toBe(false);
+    }
+  });
+
+  it('po „środek trwały” zmiana kategorii nie wpisuje ceny z powrotem w koszty, a po „zwykły koszt” dalej w nich jest', async () => {
+    tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'skala' }];
+    for (const pola of [{ category_label: 'Usługi obce' }, { kpir_column: 'col_10', category_label: 'Zakup towarów' }]) {
+      tabele.expenses = [zakup(12_000, pola)];
+      tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+      expect(await kpir()).toEqual({ koszty: [], braki: [] });
+      // Karta zostaje, więc osoba z prawem dalej może zmienić decyzję.
+      expect(await czytajDecyzjePrzyKoszcie({ ...klient(), rpc: async () => ({ data: [{ ma_biuro: true, moze: true }], error: null }) }, FIRMA, tabele.expenses[0] as never)).toMatchObject({ stan: 'srodek_trwaly', moze: true });
+      m.wlaczony = false;
+      expect((await getCosts(klient() as never, FIRMA, { from: '2027-01-01', toExclusive: '2027-02-01' }))[0]!.cost).toBe(0);
+      m.wlaczony = true;
+      // Kwota zmieniona razem z kategorią: decyzja jej nie obejmuje, więc koszt czeka.
+      tabele.pojazdy_z_ue = [decyzja('srodek_trwaly', 14_000)];
+      expect((await kpir()).braki).toHaveLength(1);
+      tabele.pojazdy_z_ue = [decyzja('zwykly_koszt')];
+      expect((await kpir()).koszty.map((x) => x[0])).toEqual(['FV/serwer']);
     }
   });
 
@@ -402,6 +422,20 @@ describe('raport KPiR, eksport KPiR i Pulpit mówią to samo co księga', () => 
     );
   beforeEach(() => {
     tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'skala' }];
+  });
+
+  it('koszty ma tylko plik KPiR i JPK_V7M, a w JPK_V7M dokument z całym VAT jest przed decyzją i po każdej decyzji', async () => {
+    expect(Constants.public.Enums.export_format_enum.filter((f) => exportScopeFor(f).includeExpenses).sort()).toEqual(['jpk_v7m', 'kpir_excel']);
+    for (const d of [[], [decyzja('zwykly_koszt')], [decyzja('srodek_trwaly')]]) {
+      tabele.pojazdy_z_ue = d;
+      expect((await eksportVat()).expenses.map((e) => [e.documentNumber, e.vatDeductibleAmount])).toEqual([['FV/serwer', 2_760], ['FV/zwykly', 23]]);
+    }
+  });
+
+  it('zakup od innego sprzedawcy bez środowiska KSeF, z innego miesiąca, nie zatrzymuje okresu', async () => {
+    tabele.invoices = [['f1', 'test'], ['f2', null]].map(([id, ksef_environment]) => ({ id, ksef_environment, tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: 'Vat' } }));
+    tabele.expenses = [koszt('zwykly', { source: 'ksef_inbox', ksef_invoice_id: 'f1' }), zakup(12_000, { seller_name: 'Inny', source: 'ksef_inbox', ksef_invoice_id: 'f2', issue_date: '2027-03-10' })];
+    expect((await raport()).expenses.map((e) => e.id)).toEqual(['zwykly']);
   });
 
   it('przed decyzją i po każdej decyzji', async () => {

@@ -27,9 +27,14 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.tenants AS t WHERE t.id = OLD.tenant_id) THEN RETURN OLD; END IF;
 
   -- Zmiana od 00282: wiersz z samą decyzją o środku trwałym nie jest sprawą samochodu, więc jego usunięcie nie dostaje wpisu
-  -- o samochodzie. Zakłada go srodek_trwaly_zapisz (00268) ze stanem „zwykly”, a oba czasy to wtedy DEFAULT now() z 00258.
-  -- Każda zmiana sprawy samochodu (pojazd_z_ue_zapisz, 00261) ustawia zmieniono_o na nowo. Dziennik do tego nie wystarczy: jest czyszczony po 12 miesiącach.
-  IF v_sprawa.srodek_trwaly IS NOT NULL AND v_sprawa.stan = 'zwykly' AND v_sprawa.zmieniono_o = v_sprawa.created_at THEN RETURN OLD; END IF;
+  -- o samochodzie. Zakłada go srodek_trwaly_zapisz (00268) ze stanem „zwykly” i nie podaje zmieniono_o, więc oba czasy to DEFAULT now() z 00258.
+  -- Sprawa samochodu nigdy nie zaczyna się od „zwykly”: wyzwalacz z 00258 wstawia „czeka”, a pojazd_z_ue_zapisz (00261) przy braku wiersza
+  -- oddaje wtedy „bez_zmian”. Każda jej zmiana ustawia zmieniono_o na nowo i pisze eu_vehicle_changed. Potrzebne są oba ślady naraz:
+  -- dziennik jest czyszczony po 12 miesiącach, a czas nie rozróżniłby zmian w jednej transakcji.
+  IF v_sprawa.srodek_trwaly IS NOT NULL AND v_sprawa.stan = 'zwykly' AND v_sprawa.zmieniono_o = v_sprawa.created_at
+     AND NOT EXISTS (SELECT 1 FROM public.audit_logs AS a
+                      WHERE a.entity_type = 'expense' AND a.entity_id = OLD.id AND a.action = 'expense.eu_vehicle_changed')
+  THEN RETURN OLD; END IF;
 
   -- Bez zalogowanej osoby (operator, klucz serwera) nie ma kogo zatrzymać: zostaje wpis. Na prośbę klienta koszt
   -- usuwa tylko deleteExpenseAction, w jego sesji; pilnuje tego tests/unit/koszt-pojazd-z-ue.test.tsx.
