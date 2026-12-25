@@ -124,4 +124,10 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
     const przedDostawa = { issue_date: '2026-12-20', sale_date: '2027-01-15' };
     expect([await plik('2026-12', przedDostawa), await plik('2027-01', przedDostawa)]).toEqual([true, true]);
   });
+
+  it('sporna korekta korekty: dnia sprzedaży plik nie zna, więc odmawia za każdy miesiąc do jej wystawienia', async () => {
+    const pierwszaKorekta = { invoice_kind: 'correction', invoice_type: 'KOR', issue_date: '2027-01-20', sale_date: '2027-01-20' };
+    const spor = async (miesiac: string) => (await luty('nowa_okolicznosc', 'blad_w_dniu_sprzedazy', 100, {}, { miesiac, pierwotna: pierwszaKorekta })).spor !== null;
+    expect([await spor('2026-11'), await spor('2027-01'), await spor('2027-02'), await spor('2027-03')]).toEqual([true, true, true, false]);
+  });
 });

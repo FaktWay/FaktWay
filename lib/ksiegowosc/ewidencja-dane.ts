@@ -718,7 +718,9 @@ export async function czytajFakturyRoku(
     const zOkresu = (o: OkresFaktury | undefined) => (!o ? [] : o.stan === 'dzien' ? [o.dzien.slice(0, 7)] : o.miesiace);
     const korekta = (w: WierszFaktury): Pick<FakturaEwidencji, 'korekta'> => {
       if (!sporna(w)) return {};
-      const p = poprawiane.get(w.id);
+      // `poprawiane` idzie łańcuchem korekt do pierwszej faktury, ale numer z pliku importu może wskazać korektę. Wtedy dnia sprzedaży nie znamy.
+      const znaleziona = poprawiane.get(w.id);
+      const p = znaleziona && !czyKorekta(znaleziona) ? znaleziona : undefined;
       const miesiace = miesiaceSporu({ dataWystawienia: w.issue_date, sprzedaz: p ? dzienFaktury(p) : null }, odpowiedziKorekt.get(w.id)!, `${PIERWSZY_ROK}-01`);
       // Przychód z poprawianej faktury może powstać innego dnia niż sprzedaż z jej dat, np. przy zaliczce w dniu wykonania zamówienia.
       const dniPrzychodu = p ? [dzienPrzychodu(zWierszaFaktury(p, zaliczki, zeStawkami, pierwotne, okresy.get(p.id) ?? null)), zaliczki.rozliczonaDnia.get(p.id)] : [];

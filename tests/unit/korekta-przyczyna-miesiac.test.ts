@@ -165,6 +165,25 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     for (const zKsiegi of [zEwidencji, zKpir]) expect([await zKsiegi(b, '2026-06'), await zKsiegi(b, '2027-01'), await zKsiegi(b, '2027-02'), await zKsiegi(b, '2027-03')]).toEqual(['brak', 'brak', 'brak', 3_000]);
   });
 
+  it('sporna korekta korekty: brak w miesiącu pierwszej faktury, a gdy plik importu wskazuje korektę, w każdym miesiącu do wystawienia', async () => {
+    const kor1 = korekta('kor-1', '2027-02-10', -1_000, 'fv-1', 'nowa_okolicznosc');
+    const lancuch = (kor2: Wiersz, przyczyna: string): Baza => ({
+      faktury: [faktura('fv-1', '2027-01-15', 10_000), faktura('fv-2', '2027-05-05', 3_000), kor1, kor2],
+      odpowiedzi: [odp('kor-1'), { ...odp('kor-2'), odpowiedz: { okolicznosci: 'nie', przyczyna } }],
+    });
+    const miesiaceBraku = async (b: Baza) => Promise.all(
+      [(await ewidencja(b)).ewidencja, (await kpir(b)).kpir].map((k) => [...new Set(k.braki.filter((x) => x.dokument === 'KOR-2').map((x) => x.dzien.slice(0, 7)))].sort()),
+    );
+    const poFakturze = korekta('kor-2', '2027-04-10', 500, 'kor-1', 'nowa_okolicznosc');
+    expect(await miesiaceBraku(lancuch(poFakturze, 'blad_rachunkowy'))).toEqual([['2027-01', '2027-04'], ['2027-01', '2027-04']]);
+    const wszystkie = ['2027-01', '2027-02', '2027-03', '2027-04'];
+    expect(await miesiaceBraku(lancuch(poFakturze, 'cofniecie_korekty'))).toEqual([wszystkie, wszystkie]);
+    const zPliku = faktura('kor-2', '2027-04-10', 500, {
+      invoice_type: 'KOR', origin: 'ksef_import', sale_date: null, fa3_data: { annotations: {}, parsed: { invoiceTypeCode: 'KOR', correctedInvoices: [{ ksefNumber: kor1.ksef_number }] } },
+    });
+    expect(await miesiaceBraku(lancuch(zPliku, 'blad_rachunkowy'))).toEqual([wszystkie, wszystkie]);
+  });
+
   it('korekta zaliczki z wpisanym dniem wykonania: brak stoi też w miesiącu wykonania, w którym jest przychód', async () => {
     const b = dane('nowa_okolicznosc', 'blad_rachunkowy');
     b.faktury[0] = { ...b.faktury[0], invoice_kind: 'advance', invoice_type: 'ZAL' };

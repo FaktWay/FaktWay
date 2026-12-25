@@ -220,7 +220,10 @@ const GDZIE_PYTANIE = 'Pytanie o tę korektę jest na jej stronie w FaktWay w pr
 const DO_KSIEGOWEJ = 'Miesiąc przychodu z takiej korekty ustala biuro rachunkowe albo księgowa, a FaktWay policzy go ręcznie po zgłoszeniu w Pomocy.';
 const ZMIANA = 'Odpowiedź można zmienić na stronie tej korekty.';
 
-/** Odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta): nie wiadomo, która obowiązuje. */
+/**
+ * Odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta): nie wiadomo, która obowiązuje. Aplikacja takiej odpowiedzi jeszcze nie
+ * przyjmuje (`zapiszOdpowiedz` nie ma pytania o korektę), więc to zabezpieczenie na zapis samą funkcją bazy, dopóki VAT i księgi nie liczą z odpowiedzi.
+ */
 export const sporPrzyczyn = (naKorekcie: string | null | undefined, odpowiedz: OdpowiedzKorekta | undefined): boolean =>
   odpowiedz !== undefined && odpowiedz.przyczyna !== przyczynaKorekty(naKorekcie);
 

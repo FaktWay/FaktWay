@@ -477,7 +477,7 @@ async function mapRowsToJpkInvoices(
  * w VAT i w podatku dochodowym (D35), więc VAT odmawia, zamiast wybrać jedną po cichu: za miesiąc wystawienia korekty i za każdy
  * inny, do którego może należeć (`miesiaceSporu`), tak samo jak ewidencja i KPiR dają wtedy brak. Tylko przy sprzedaży do VAT
  * (`okresVat`): inne pliki od przyczyny nie zależą. Po wyłączeniu modułu odpowiedzi w programie nie widać (NZ-WYL-01), więc
- * komunikat to mówi. Błąd odczytu odpowiedzi, a przy sporze także wyłącznika, zatrzymuje VAT.
+ * komunikat to mówi. Odmowę łapią oba miejsca z `okresVat`: `vat-dane.ts` i `exports-generate.ts`. Błąd odczytu odpowiedzi, a przy sporze także wyłącznika, zatrzymuje VAT.
  */
 async function assertNoDisputedCorrections(
   supabase: ReturnType<typeof createAdminClient>,
