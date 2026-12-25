@@ -176,7 +176,7 @@
     "plakietki": 0
   },
   "components/expenses/expense-edit-form.tsx": {
-    "myslniki": 11,
+    "myslniki": 10,
     "plakietki": 0
   },
   "components/expenses/expenses-list.tsx": {

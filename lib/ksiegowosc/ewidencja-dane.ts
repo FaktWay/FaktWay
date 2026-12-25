@@ -54,7 +54,7 @@ import {
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { czytajWersjeProfilu, stawkaRyczaltuPozycji, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
-import { miesiaceMozliwe, type OkresFaktury, type Pytanie } from '@/lib/ksiegowosc/pytania';
+import { miesiaceMozliwe, okresKorekty, type OkresFaktury, type Pytanie } from '@/lib/ksiegowosc/pytania';
 import { czytajPodstawyOkresu, firmaMaUslugiZaOkres, okresyFaktur, zakresFaktur, type DokumentOkresu } from '@/lib/ksiegowosc/pytania-dane';
 import { czytajWpisyReczne } from '@/lib/ksiegowosc/wpisy-reczne';
 import { czytajDniWykonania, firmaMaZaliczki, POWOD_ZALICZKA_CZEKA, rozliczeniePrzedWykonaniem, zaliczkaCzeka, zaliczkaPrzedWykonaniem, zaliczkiOkresowe, type BezPowiazaniaZaliczki, type RozliczoneZaliczki, type ZaliczkiOkresowe } from '@/lib/ksiegowosc/zaliczki';
@@ -676,6 +676,14 @@ export async function czytajFakturyRoku(
       const rozliczenie = rodzajFaktury(w.invoice_kind, w.invoice_type) === 'rozliczenie' || zaliczkaAlboRozliczenieZImportu(w) === 'rozliczenie';
       const okres = rozliczenie ? rozliczeniePrzedWykonaniem(numerFaktury(w), w) : zaliczkaPrzedWykonaniem(zaliczki.przedWykonaniem.get(w.id), w);
       if (okres) okresy.set(w.id, okres);
+    }
+    // Korekta idzie za rozliczeniem, jak za zwykłą fakturą; korekta zaliczki przychodu nie zmienia w żadnym miesiącu.
+    for (const [id, pierwotna] of poprawiane) {
+      const rozliczenie = okresy.get(pierwotna.id);
+      const k = poId.get(id);
+      if (!k || rozliczenie?.stan !== 'przed_wykonaniem' || rozliczenie.dokument !== 'rozliczenie') continue;
+      const okres = okresKorekty({ dataWystawienia: k.issue_date, bladRachunkowy: przyczynaKorekty(k.correction_cause) === 'blad_rachunkowy' }, rozliczenie);
+      if (okres?.stan === 'przed_wykonaniem') okresy.set(id, { ...okres, dokument: 'korekta' });
     }
     const dolaczone = zBrzegow.filter((w) => wRokuOkresu(okresy.get(w.id), rok));
     if (dolaczone.some((w) => !w.ksef_environment)) return { ok: false, komunikat: KOMUNIKAT_SRODOWISKO };

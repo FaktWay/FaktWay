@@ -42,7 +42,7 @@ export const vatOdBiura = (brak: string) => brak === VAT_POLICZY_BIURO || brak =
 export const VAT_Z_FAKTUR_PRZY_BIURZE = 'Kwotę VAT do zapłaty podaje biuro, bo liczy ją w swoim programie.';
 
 /** To samo na stronie VAT za miesiąc, który rozliczyło biuro, a firma nie ma już biura (Z-132). */
-export const VAT_Z_FAKTUR_PO_BIURZE = 'VAT za ten miesiąc policzyło biuro, które prowadziło wtedy firmę. Kwota z faktur może się od tamtej różnić.';
+export const VAT_Z_FAKTUR_PO_BIURZE = 'VAT za ten miesiąc policzyło biuro, które prowadziło wtedy firmę. Kwota z faktur może się od tamtej różnić, a plik JPK_V7M za ten miesiąc biuro mogło już złożyć.';
 
 /** Czy brak wynika z zasady „kwoty widzi biuro”, a nie z danych: nagłówek nie pisze wtedy „nie liczymy”. */
 export const brakZasadyBiura = (brak: string) =>
@@ -78,6 +78,7 @@ async function powiazanie<K extends keyof BiuroKlientRow>(tenantId: string, kolu
   return data as Pick<BiuroKlientRow, K> | null;
 }
 
+/** Wyłączony panel (`undefined`) i firma bez biura (`null`) to tutaj to samo: `null`. Korzystają z tego `firmaMaBiuro` i `widziKwotyBiura`. */
 const biuroFirmy = async (tenantId: string) => (await powiazanie(tenantId, 'biuro_id'))?.biuro_id ?? null;
 
 /** Czy firma ma biuro. Błąd odczytu rzuca: „nie wiem” to nie „firma bez biura”. */
@@ -136,7 +137,8 @@ async function wierszMiesiaca(tenantId: string, miesiac: string) {
 
 /**
  * Czy miesiąc (`RRRR-MM`) firmy bez biura rozliczyło biuro, które odeszło: zatwierdziło go albo wysłało za niego kwoty
- * (Z-132). Wiersz miesiąca zostaje wtedy bez biura (00244, `biuro_id` ON DELETE SET NULL). Sam komplet dokumentów to nie rozliczenie.
+ * (Z-132). Wysłać można tylko zatwierdzone kwoty (`biuro_wyslij_kwoty`, 00245), więc przy obecnym biurze (`miesiacProwadziBiuro`)
+ * wystarcza zatwierdzenie. Wiersz miesiąca zostaje wtedy bez biura (00244, `biuro_id` ON DELETE SET NULL). Sam komplet dokumentów to nie rozliczenie.
  */
 async function rozliczyloDawneBiuro(tenantId: string, miesiac: string): Promise<boolean> {
   const w = await wierszMiesiaca(tenantId, miesiac);
@@ -168,7 +170,7 @@ export async function miesiacProwadziBiuro(tenantId: string, miesiac: string): P
   if (biuro === null) return (await rozliczyloDawneBiuro(tenantId, miesiac)) ? 'dawne-biuro' : false;
   if (miesiac >= domyslnyMiesiacBiura(new Date(biuro.created_at))) return 'biuro';
   const w = await wierszMiesiaca(tenantId, miesiac);
-  return (w?.zatwierdzono_o ?? w?.kwoty_wyslano_o ?? w?.dokumenty_komplet_o) ? 'biuro' : false;
+  return (w?.zatwierdzono_o ?? w?.dokumenty_komplet_o) ? 'biuro' : false;
 }
 
 /**

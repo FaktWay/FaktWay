@@ -219,6 +219,7 @@ const baza = {
 const klientSerwisowy = { ...baza, from: (tabela: string) => (m.odczytySerwisowe.push(tabela), zapytanie(tabela)) };
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => klientSerwisowy }));
 
+const { kwotyKlienta } = await import('@/lib/biuro/kwoty-miesiaca');
 const { firmaMaBiuro, VAT_BEZ_DOSTEPU, VAT_POLICZY_BIURO, VAT_POLICZYLO_BIURO, widziKwotyBiura } = await import('@/lib/biuro/widok-kwot');
 const { progNajmuZParametrow } = await import('@/lib/ksiegowosc/ewidencja-dane');
 const { czytajTenMiesiac, doZatwierdzenia } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
@@ -806,6 +807,17 @@ describe('odbiorca „biuro”', () => {
     expect(dane.pozycje.find((p) => p.rodzaj === 'zus_spoleczne')).toMatchObject({ ok: false, brak: expect.stringContaining('czekają na sprawdzenie przez księgową') });
     expect(dane.pozycje.filter((p) => p.ok).map((p) => p.rodzaj)).toEqual(['ryczalt', 'zdrowotna']);
     expect(dane.wynik.skladki).toBeNull();
+  });
+
+  it.each([
+    ['miesiąc bez żadnej kwoty', ['ryczalt', 'zus', 'zdrowotna'], ['(składki ZUS)', '(składka zdrowotna)']],
+    ['miesiąc z kwotą zdrowotnej', ['zus'], ['(składki ZUS)']],
+  ])('%s: biuro czyta, że stawki sprawdza FaktWay, a klient ma zdanie jak dotąd (Z-114)', async (_opis, sekcje, nazwy) => {
+    m.bezPodpisu = new Set(sekcje);
+    const powody = kwotyKlienta(await dlaBiura()).flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
+    expect(powody).toEqual(nazwy.map((nazwa) => expect.stringContaining(`${nazwa} sprawdza jeszcze FaktWay`)));
+    expect(powody.join()).not.toMatch(/księgow/i);
+    expect(await strona()).toContain('(składki ZUS) czekają na sprawdzenie przez księgową');
   });
 
   it('o biuro pyta tylko wtedy, gdy zmienia to wynik', async () => {
@@ -1570,6 +1582,25 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
       expect(poOdejsciu).toMatchObject({ vat: { kwotaGr: VAT_GR }, doZatwierdzenia: [VAT_GR] });
       expect(poOdejsciu.tresci[0]).toContain(`${BRAK_ZAPLATY}: ryczałt, składki społeczne, składka zdrowotna.`);
       expect(poOdejsciu.tresci.join()).not.toContain('biuro');
+    });
+
+    it('wyłączony panel biura: firma nie ma biura, pracownik nie widzi kwot, a miesiąc rozliczony przez biuro jest jak bez niego', async () => {
+      m.dzis = '2026-12-12';
+      biuroPrzyWylaczonejFladze();
+      expect([await firmaMaBiuro(FIRMA), await widziKwotyBiura(FIRMA, PRACOWNIK)]).toEqual([false, false]);
+      expect(await pozycjaVat(LISTOPAD)).toMatchObject({ kwotaGr: VAT_GR });
+    });
+
+    it('firma bez biura: dochodzi jeden odczyt miesiąca biura, i nic więcej', async () => {
+      const odczytyBiura = async () => {
+        m.odczyty = [];
+        await czytajTenMiesiac(baza, FIRMA, LISTOPAD);
+        return m.odczyty.filter((t) => t.startsWith('biuro_'));
+      };
+      firmaZBiurem();
+      expect(await odczytyBiura()).toEqual(['biuro_klienci']);
+      biuroOdeszlo();
+      expect(await odczytyBiura()).toEqual(['biuro_klienci', 'biuro_miesiace']);
     });
 
     it('błąd odczytu miesięcy biura: VAT bez kwoty, a zadanie ponawia próbę', async () => {

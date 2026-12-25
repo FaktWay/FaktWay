@@ -232,6 +232,28 @@ describe('Z-132 (R-0032-v4, R-0076-v4): faktura rozliczająca wystawiona przed w
     expect(zdanieCzekajacychZaliczek(await ewidencja(2027, faktury), '2027-01-31')).toBeNull();
   });
 
+  it('korekta takiego rozliczenia: do miesiąca wykonania ten sam brak, później własny miesiąc, a błąd rachunkowy zawsze z fakturą', async () => {
+    const roz = rozliczajaca('roz-1', '2027-01-25', 20_000, ['zal-1'], { sale_date: '2027-02-10' });
+    const po = async (dzien: string, przyczyna: string) => {
+      const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), roz, korekta('kor-1', dzien, -1_000, 'roz-1', { correction_cause: przyczyna })];
+      const { wiersze, braki } = await miesiaceBrakow(2027, faktury);
+      return { wiersze, korekta: braki.filter(([numer]) => numer === 'KOR-1').map(([, m]) => m) };
+    };
+    expect(await po('2027-02-05', 'nowa_okolicznosc')).toEqual({ wiersze: [], korekta: ['2027-01', '2027-02'] });
+    expect(await po('2027-04-05', 'nowa_okolicznosc')).toEqual({ wiersze: ['KOR-1'], korekta: [] });
+    expect(await po('2027-04-05', 'blad_rachunkowy')).toEqual({ wiersze: [], korekta: ['2027-01', '2027-02', '2027-04'] });
+    const tekst = (await poza(2027, [roz, korekta('kor-1', '2027-02-05', -1_000, 'roz-1')]))[0]!.braki.find((b) => b.numer === 'KOR-1')!.tekst;
+    expect(tekst).toMatch(/^Faktura KOR-1 to korekta faktury ROZ-1 z dniem wykonania 10\.02\.2027.*Pomocy\.$/);
+  });
+
+  it('dwa rozliczenia tej samej zaliczki: decyduje wcześniejsze wykonanie, bez względu na kolejność z bazy', async () => {
+    const zwykle = (id: string) => rozliczajaca(id, '2027-01-20', 8_000, ['zal-1']);
+    const przed = (id: string) => rozliczajaca(id, '2027-01-25', 20_000, ['zal-1'], { sale_date: '2027-02-10' });
+    for (const rozliczenia of [[zwykle('roz-1'), przed('roz-2')], [przed('roz-1'), zwykle('roz-2')]]) {
+      expect((await miesiaceBrakow(2027, [zaliczka('zal-1', '2027-01-12', 5_000), ...rozliczenia])).braki.map(([numer]) => numer)).not.toContain('ZAL-1');
+    }
+  });
+
   it('wykonanie później w tym samym miesiącu nie zmienia miesiąca, więc przychód jest jak dotąd', async () => {
     const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), rozliczajaca('roz-1', '2027-01-25', 20_000, ['zal-1'], { sale_date: '2027-01-29' })];
     expect(await przychod('2027-01', faktury)).toBe(20_000);
