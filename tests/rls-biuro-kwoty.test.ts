@@ -8,6 +8,7 @@ import { officeAmountPaymentFromMobile, officeAmountsForMobile } from '@/lib/api
 import {
   czyMozeOznaczycZaplate,
   czytajPoprzednioZaplacone,
+  czytajWyslaneKlientow,
   czytajWyslaneKwoty,
   czytajZatwierdzoneKwoty,
   oznaczKwoteZaplacona,
@@ -269,6 +270,35 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
       expect((await rola('admin')).error).toBeNull();
     }
     expect([...(await wBazie(A1)), ...(await wBazie(A2))].every((k) => k.zaplacono_o === null)).toBe(true);
+  });
+
+  it('tablica biura: wysłanie i zapłata tylko swoich klientów, a po cofnięciu zapłaty znów bez niej (Z-126)', async () => {
+    const tablica = async (osoba: Osoba) => {
+      const wynik = await czytajWyslaneKlientow(await jako(osoba), MIESIAC);
+      if (!wynik.ok) throw new Error(wynik.powod);
+      return Object.fromEntries([...wynik.firmy].map(([tenant, k]) => [tenant, k.map((w) => [w.wersja, w.kwota_gr, w.zaplacono_o !== null]).sort((x, y) => Number(x[1]) - Number(y[1]))]));
+    };
+    await zatwierdz(kwoty(100));
+    await zatwierdz(kwoty(200), A2);
+    const biuroB = await jako('pracownik-b');
+    expect(await zatwierdzMiesiacKlienta(biuroB, B1, MIESIAC, kwoty(700))).toMatchObject({ ok: true });
+    expect(await wyslijKwotyKlientom(biuroB, [B1], MIESIAC)).toMatchObject({ ok: true });
+    expect(await tablica('pracownik-a')).toEqual({});
+    await wyslij([A1]);
+    const [zus] = await wBazie();
+    expect(await zaplac('klient-a1', A1, zus.id)).toEqual({ ok: true });
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, true], [1, 43_258, false]] });
+    expect(await tablica('pracownik-b')).toEqual({ [B1]: [[1, 700, false], [1, 43_258, false]] });
+
+    // Biuro nie cofnie ani nie oznaczy zapłaty klienta.
+    for (const zaplacone of [false, true]) expect(await zaplac('pracownik-a', A1, zus.id, zaplacone)).toEqual({ ok: false, powod: 'brak_dostepu' });
+    // Nowsza wersja czeka na wysłanie, więc klient i tablica mają dalej pierwszą.
+    await zatwierdz(kwoty(300));
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, true], [1, 43_258, false]] });
+    expect(await zaplac('klient-a1', A1, zus.id, false)).toEqual({ ok: true });
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, false], [1, 43_258, false]] });
+    await wyslij([A1]);
+    expect(await tablica('pracownik-a')).toEqual({ [A1]: [[2, 300, false], [2, 43_258, false]] });
   });
 
   it('drugie zatwierdzenie to wersja 2: pierwsza bez zmian, klient widzi ją do wysłania drugiej', async () => {

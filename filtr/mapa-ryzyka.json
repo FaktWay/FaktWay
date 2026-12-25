@@ -182,6 +182,7 @@
         "app/actions/biuro-wysylka.ts",
         "app/(dashboard)/biuro/klienci/_components/wyslij-klientom.tsx",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/zatwierdzenie.tsx",
+        "app/(dashboard)/biuro/_components/co-ma-klient.ts",
         "lib/api/mobile/ksiegowosc.ts",
         "app/api/mobile/v1/ksiegowosc/**",
         "lib/api/mobile/{kwoty-biura,kontrakt-kwoty-biura}.ts",
