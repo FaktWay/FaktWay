@@ -49,6 +49,8 @@ export interface ExecuteProposalInput {
   approvalId: string;
   proposalVersion: string;
   input?: FloApproveInput;
+  /** Przejmij kartę tylko z tego stanu: w `approved` może już czekać zgoda na co innego (Z-052). */
+  tylkoZeStanu?: (typeof CLAIMABLE)[number];
   /** Wołane tylko wtedy, gdy kartę zamknęła ta zgoda; samo „ok” dostaje też spóźniona powtórka. */
   poZamknieciu?: () => void;
 }
@@ -174,7 +176,7 @@ export async function executeProposal(
     .eq('id', proposalId)
     .eq('tenant_id', tenantId)
     .eq('fingerprint', proposal.fingerprint)
-    .in('status', [...CLAIMABLE])
+    .in('status', args.tylkoZeStanu ? [args.tylkoZeStanu] : [...CLAIMABLE])
     .select('*');
 
   if (claimed.error) throw new Error(claimed.error.message);

@@ -20,6 +20,7 @@ const m = vi.hoisted(() => ({
   agentWylaczony: false,
   dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
   przedZapisem: null as (() => void) | null,
+  awariaOdczytu: '',
 }));
 
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
@@ -110,7 +111,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
   const wiersze = (db.tables as unknown as Record<string, Wiersz[]>)[tabela];
   if (request.method !== 'GET') throw new Error(`zapis tokenem telefonu: ${tabela}`);
-  if (!wiersze) return Response.json({ message: tabela }, { status: 404 });
+  if (!wiersze || tabela === m.awariaOdczytu) return Response.json({ message: tabela }, { status: 404 });
   return Response.json(filtruj(wiersze.filter((w) => w.tenant_id === request.headers.get('x-active-org')), url));
 }
 
@@ -205,6 +206,7 @@ beforeEach(() => {
   m.agentWylaczony = false;
   m.dziennik = [];
   m.przedZapisem = null;
+  m.awariaOdczytu = '';
   db = createFakeDb({
     flo_kind_flags: ['expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle'].map((kind) => ({
       tenant_id: ORG_A, kind, enabled: true, reason: 'test',
@@ -367,6 +369,22 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     m.przedZapisem = () => void (m.agentWylaczony = true);
     expect(await wynik(await odpowiedz(karta, 'prywatne'))).toEqual([422, 'question_refused']);
     expect(wiersz(karta.id).status).toBe('open');
+  });
+
+  it('strona zatwierdza regułę po odczycie karty przez telefon, a wykonanie pada: telefon jej nie przejmuje', async () => {
+    const karta = structuredClone(dodajKarte(regula()));
+    m.przedZapisem = () => void (wiersz(karta.id).status === 'open' && Object.assign(wiersz(karta.id), { status: 'approved', approved_at: '2026-12-20T09:59:59.000Z' }));
+    expect(await wynik(await odpowiedz(karta, 'zawsze_tak'))).toEqual([409, 'question_closed']);
+    expect(wiersz(karta.id).status).toBe('approved');
+    expect(zatwierdzenia()).toEqual([]);
+  });
+
+  it('awaria odczytu kosztu: 503 do ponowienia i nic się nie zapisuje', async () => {
+    const karta = dodajKarte(przeglad(dodajKoszt()));
+    const przed = stan();
+    m.awariaOdczytu = 'expenses';
+    expect(await wynik(await odpowiedz(karta, 'zgadza_sie'))).toEqual([503, 'service_unavailable']);
+    expect(stan()).toEqual(przed);
   });
 
   it('karta zamknięta po zmianie treści: ta sama odpowiedź do starej wersji to 409, nie potwierdzenie', async () => {

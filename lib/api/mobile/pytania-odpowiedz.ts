@@ -129,7 +129,10 @@ async function zapisz(actor: ApprovalActor, karta: Karta, wersja: string, odpowi
   try {
     const decyzja = BEZ_ZGODY[odpowiedz];
     if (decyzja) return (await dismissFloProposal(actor, karta.id, decyzja, karta)).ok ? 'zapisana' : 'odmowa';
-    const wynik = await approveFloProposal(actor, karta.id, wersja, { value: odpowiedz });
+    const wynik = await approveFloProposal(actor, karta.id, wersja, { value: odpowiedz }, {
+      // Zgoda ze strony mogła wejść po naszym odczycie i czekać na ponowienie.
+      fromStatus: karta.status === 'approved' ? 'approved' : 'open',
+    });
     if (wynik.ok) return 'zapisana';
     if (wynik.message === KIND_DISABLED_MESSAGE) return 'wylaczona';
     return wynik.message === IN_PROGRESS_REFUSAL ? 'w_toku' : 'odmowa';
@@ -184,7 +187,10 @@ export async function answerQuestionFromMobile(caller: MobileCaller, pytanieId: 
 
     if (karta.status === 'open') {
       const teraz = new Date();
-      const [pytanie] = await czytajPytania(caller, org.tenantId, teraz, id);
+      const [pytanie] = await czytajPytania(caller, org.tenantId, teraz, id).catch((error: unknown) => {
+        console.error('[api.mobile.pytania] odczyt pytania:', error instanceof Error ? error.message : 'nieznany błąd');
+        throw new MobileUpstreamError('biuro.pytania');
+      });
       if (!pytanie) {
         if (!(Date.parse(karta.expires_at) > teraz.getTime())) return odmowa(409, 'question_closed', ZAMKNIETE);
         // Zamknięta między dwoma odczytami: rozstrzygnie następny obrót.

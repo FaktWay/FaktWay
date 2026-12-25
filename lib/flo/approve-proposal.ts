@@ -46,6 +46,8 @@ export interface ApprovalOptions {
    * aplikacja nie ma Flo, plan D13). Inny rodzaj odmawia przed żetonem.
    */
   onlyKind?: FloProposalKind;
+  /** Stan, w którym wołający widział kartę; inny w chwili przejęcia to odmowa. */
+  fromStatus?: 'open' | 'approved';
 }
 
 export const APPROVAL_ROLE_REFUSAL = 'Działania FLO zatwierdza właściciel albo administrator firmy.';
@@ -193,6 +195,7 @@ export async function approveFloProposal(
     approvalId,
     proposalVersion: expectedVersion,
     input,
+    tylkoZeStanu: options.fromStatus,
     poZamknieciu: () => {
       zamknela = true;
     },
