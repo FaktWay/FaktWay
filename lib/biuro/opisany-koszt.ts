@@ -17,7 +17,7 @@ import { groszeZBazy } from '@/lib/import/bank/ekran';
 /**
  * `supabase`: klient z sesji osoby, która zapisała opis. O tym, czy prowadzi tę firmę w biurze, decyduje baza
  * (`biuro_sprawdz_wyjatek`, 00244): własna firma pracownika biura to odmowa 42501, a nie błąd. Klient odpada wcześniej,
- * bo nie pracuje w żadnym biurze. Koszt jest już zapisany, więc błąd idzie do Sentry, a pozycja zostaje na liście.
+ * bo nie pracuje w żadnym biurze (przy wyłączonej fladze panelu bez pytania bazy). Koszt jest już zapisany, więc błąd idzie do Sentry, a pozycja zostaje na liście.
  *
  * Kwota i dzień są z tego zapisu, przeliczone tak samo jak na liście (`groszeZBazy` i miesiąc z `issue_date` w `czytajKoszty`):
  * gdy ktoś zmieni potem kwotę, klucz nie pasuje i koszt wraca. Ponowienie nic nie zmienia.

@@ -25,6 +25,8 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.baza }));
 vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireVerifiedUser: m.sesja }));
 
 const { cofnijWyjatekAction } = await import('@/app/actions/biuro-miesiac');
+const { czytajMiesiacDoWysylki } = await import('@/lib/biuro/miesiac-klienta-dane');
+const { sprzedazDoSprawdzenia } = await import('@/lib/biuro/wyjatki');
 const { podsumujWysylkeAction, wyslijKwotyAction } = await import('@/app/actions/biuro-wysylka');
 
 const [BIURO, POPRZEDNIE_BIURO] = [id(901), id(902)];
@@ -365,6 +367,29 @@ describe('nie wiadomo, co klient dostał wcześniej (Z-145)', () => {
 });
 
 describe('kto nie dostanie kwot', () => {
+  it('zaliczka cofnięta w tej samej chwili, w której miesiąc się zatwierdził: kwoty nie wychodzą, także z wcześniejszego podsumowania (Z-147)', async () => {
+    // 30 000 zł przychodu i zamówienie za 40 000 zł: razem ponad progiem 60 000 zł, więc od zaliczki zależy kwota zdrowotnej.
+    tabele.invoices = [{
+      id: id(11), tenant_id: A, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', internal_number: 'ZAL/1', ksef_number: '1', issue_date: '2026-05-10', sale_date: '2026-05-10',
+      net_total: 40_000, gross_total: 49_200, invoice_kind: 'advance', invoice_type: 'ZAL', advance_invoice_ids: null, parent_invoice_id: null, correction_cause: null, currency: 'PLN',
+      buyer_data: { nip: '1234567890' }, origin: null, fa3_data: { advanceEnvelope: { totalContractAmount: 49_200 } }, created_at: '2026-05-10T10:00:00Z',
+    }];
+    klienci = [A];
+    zatwierdz(A);
+    const odczyt = await czytajMiesiacDoWysylki(A, MIESIAC);
+    const [doSprawdzenia] = odczyt.ok ? sprzedazDoSprawdzenia(odczyt.dane) : [];
+    expect(doSprawdzenia!.klucz).toMatch(/^zaliczka:/);
+    const miesiac = tabele.biuro_miesiace![0]!;
+    miesiac.sprawdzone_wyjatki = [doSprawdzenia!.klucz];
+    const { skrot, doWyslania } = await podsumuj();
+    expect(doWyslania).toHaveLength(1);
+
+    miesiac.sprawdzone_wyjatki = [];
+    expect(await podsumuj()).toMatchObject({ doWyslania: [], pominieci: [{ powod: expect.stringContaining('nie wiemy, czy zatwierdzone są nadal aktualne'), firmy: ['Firma A'] }] });
+    expect((await wyslij(skrot)).success).toBe(false);
+    expect(ileRazy('biuro_wyslij_kwoty')).toBe(0);
+  });
+
   it('przychód od stycznia cofnięty w innym miesiącu: zatwierdzony listopad traci podstawę progu, więc jego kwoty nie wychodzą, a strona prosi o ponowne sprawdzenie (Z-147)', async () => {
     // Biuro prowadzi firmę od listopada, więc potwierdziło przychód w październiku; działa ono w całym roku.
     tabele.biuro_klienci = [powiazanie(BIURO, A, '2026-11-04T10:00:00Z')];
