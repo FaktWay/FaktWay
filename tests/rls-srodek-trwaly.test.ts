@@ -265,7 +265,7 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
       await admin.from('tax_profiles').delete().in('tenant_id', FIRMY);
       await admin.from('tenant_feature_flags').delete().in('tenant_id', FIRMY);
     }
-  });
+  }, 30_000);
 
   it('korekta z KSeF po „środek trwały”: czeka na własną decyzję, także ujemna i podnosząca cenę', async () => {
     const serwer = await koszt(SAMA, { source: 'ocr_photo' });
@@ -293,5 +293,5 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await odczyt()).toEqual([0, ['KOR/1', 'KOR/2']]);
     expect(await decyduj('administrator', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('zapisano');
     expect(await odczyt()).toEqual([1, ['KOR/2']]);
-  });
+  }, 30_000);
 });
