@@ -6,8 +6,7 @@ import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-envi
 
 /**
  * 00278: widoki zmaterializowane schematu `public` czyta tylko klucz serwisowy.
- * Polityki RLS na takich widokach nie działają, więc decydują same uprawnienia.
- * Lista idzie z katalogu bazy: nowy widok z uprawnieniem dla roli klienta daje czerwony wynik.
+ * Lista idzie z katalogu bazy, więc obejmuje też widoki dodane później.
  */
 
 const hasDatabase = Boolean(process.env.RLS_TEST_DATABASE_URL?.trim());
@@ -26,7 +25,7 @@ describe.skipIf(!hasDatabase)('00278: uprawnienia widoków zmaterializowanych', 
     uprawnienia = (await db.executeSql(`
       SELECT c.relname AS widok, r.rola,
              has_table_privilege(r.rola, c.oid, 'SELECT') AS czyta,
-             has_table_privilege(r.rola, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE') AS zmienia
+             has_table_privilege(r.rola, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AS zmienia
         FROM pg_catalog.pg_class AS c
         JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
        CROSS JOIN unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r(rola)
