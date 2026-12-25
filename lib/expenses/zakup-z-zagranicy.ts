@@ -201,7 +201,8 @@ async function czytajOkres(client: unknown, tenantId: string, od: string, doDnia
   // Dzień usługi sięga miesiąc wstecz: dostawa z poprzedniego miesiąca może dać VAT w tym (`miesiaceZakupu`).
   const poprzedni = `${shiftMonth(od.slice(0, 7), -1)}-01`;
   // Jeden odczyt po obu datach (Z-122: Pulpit czyta to przy każdym wejściu); bez dnia usługi zostaje sama data wystawienia. Koszt z datami
-  // po dwóch stronach okresu odrzuca `miesiaceZakupu` niżej, a kosztu z KSeF `rozpoznajZakupZZagranicy` nigdy nie uznaje za zakup z zagranicy.
+  // po dwóch stronach okresu odrzuca `miesiaceZakupu` niżej. Kosztu z `ksef_invoice_id` `zKsef` nigdy nie uznaje za zakup z zagranicy, bez względu
+  // na `source`. Dwa `or` PostgREST łączy przez AND, jak `filtryOkresuVat`; na bazie: tests/rls-zakup-z-zagranicy.test.ts (kontrola „RLS isolation”).
   const [zOkresu, zapisy] = await Promise.all([
     czytaj<Wiersz>('expenses', KOLUMNY, (q) => q
       .is('ksef_invoice_id', null)

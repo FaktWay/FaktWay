@@ -6,13 +6,11 @@ import {
 import type { PageContext } from '@/lib/supabase/page-context';
 import {
   VAT_FA3_COLUMNS,
-  czytajZakupyBezVat,
   fetchEarlierVatRows,
   miesiaceBezVat,
   vatMonths,
   type VatBezMiesiaca,
   type VatMonthRow,
-  type ZakupyBezVat,
 } from '@/lib/dashboard/vat-miesiecy';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
@@ -94,8 +92,6 @@ export interface MonthlyFiguresWithVat extends MonthlyFigures {
   vatMonth: { net: number; vat: number; gross: number } | null;
   /** Tylko bez kwoty: numery faktur, przez które jej nie ma. */
   vatBezMiesiaca?: VatBezMiesiaca;
-  /** Tylko bez kwoty: zakupy z zagranicy, przez które jej nie ma (Z-122). */
-  zakupyBezVat?: ZakupyBezVat;
 }
 
 /** Wiersz przyjętej faktury sprzedaży, z którego liczą `buildMonthlyFigures` i `buildSalesSeries`. */
@@ -298,16 +294,11 @@ export async function getMonthlyFiguresWithVat(
   now: Date = new Date(),
 ): Promise<MonthlyFiguresWithVat> {
   const { range, environment, acceptedInvoices, settled, figures } = await readMonthlyFigures(supabase, tenantId, now);
+  const earlier = await fetchEarlierVatRows(supabase, tenantId, environment, range.from, MONTHLY_FIGURES_READ_ERROR);
   const key = range.monthStart.slice(0, 7);
-  const [earlier, zakupy] = await Promise.all([
-    fetchEarlierVatRows(supabase, tenantId, environment, range.from, MONTHLY_FIGURES_READ_ERROR),
-    czytajZakupyBezVat(supabase, tenantId, [key]),
-  ]);
   const months = vatMonths([key], acceptedInvoices, earlier, remainders(settled));
   const vatBezMiesiaca = miesiaceBezVat(months);
-  if (vatBezMiesiaca || zakupy) {
-    return { ...figures, vatMonth: null, ...(vatBezMiesiaca ? { vatBezMiesiaca } : {}), ...(zakupy ? { zakupyBezVat: zakupy } : {}) };
-  }
+  if (vatBezMiesiaca) return { ...figures, vatMonth: null, vatBezMiesiaca };
   const { net, vat, gross } = months.get(key)!;
   const grosze = (kwota: number) => roundToCents(kwota) || 0;
   return { ...figures, vatMonth: { net: grosze(net), vat: grosze(vat), gross: grosze(gross) } };
@@ -419,8 +410,7 @@ export interface SalesSeries {
    * (Z-089); pozostałe serie są po dacie wystawienia. `null`: miesiąc bez
    * kwoty, faktury są w `vatBezMiesiaca`. Pokazują ją tylko karty „Finanse”
    * i „VAT należny”; telefon bierze z Pulpitu samą liczbę faktur. Wszystkie serie są zaokrąglone do
-   * groszy per miesiąc.
-   * Karta zabiera jeszcze kwoty miesiącom z zakupem z zagranicy (`bezVatOdZakupow`, Z-122).
+   * groszy per miesiąc. Karta zabiera jeszcze kwoty miesiącom z zakupem z zagranicy (`bezVatOdZakupow`, Z-122).
    */
   vatSeries: (number | null)[];
   /** Tylko gdy któryś miesiąc `vatSeries` nie ma kwoty: numery faktur, których miesiąca VAT program nie ustala. */

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FinanceCardProps } from '@/components/dashboard/finora/chart-finance';
 import type { StatisticsImpressionCardProps } from '@/components/dashboard/finora/statistics-impression-card';
+import { rozpoznajZakupZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
 import type { PageContext } from '@/lib/supabase/page-context';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
@@ -11,7 +12,7 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
 /**
  * Z-122: miesiąc, za który strona VAT odmawia kwot przez samochód z innego kraju UE albo zakup
  * od firmy z zagranicy, nie ma kwoty VAT także na Pulpicie.
- * Prawdziwe: sloty, odczyty i `czytajVat`. Atrapa: baza w pamięci.
+ * Prawdziwe: sloty, odczyty i `czytajVat`. Atrapa: baza w pamięci, która wykonuje `is` i `or`, a nieznany warunek rzuca.
  */
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
 vi.mock('@/lib/supabase/admin', async () => {
@@ -212,11 +213,11 @@ describe('miesiące bez kwoty na Pulpicie to te, w których odmawia strona VAT',
       tables.zakupy_z_zagranicy!.push({ id: 'z1', tenant_id: T, expense_id: 'IE-77', odpowiedz: 'nie', dzien_uslugi: null });
     }, []],
     ['koszt bez kraju sprzedawcy', () => reklamy('2026-12-12', { seller_country: null }), ['2026-12']],
-    ['koszt z KSeF od sprzedawcy spoza Polski', () => {
+    ...['ksef_inbox', 'import', 'ocr_photo'].map((source): [string, () => void, string[]] => [`koszt z KSeF od sprzedawcy spoza Polski, źródło ${source}`, () => {
       reklamy('2026-12-12');
-      Object.assign(tables.expenses![0]!, { source: 'ksef_inbox', ksef_invoice_id: 'zakup-1' });
+      Object.assign(tables.expenses![0]!, { source, ksef_invoice_id: 'zakup-1' });
       tables.invoices!.push({ ...tables.invoices![0]!, id: 'zakup-1', direction: 'incoming', origin: 'ksef_inbox', issue_date: '2026-12-12', sale_date: '2026-12-12' });
-    }, []],
+    }, []]),
     ['samochód innej firmy', () => { samochod('2026-12-10', 'czeka'); for (const t of ['expenses', 'pojazdy_z_ue']) tables[t]![0]!.tenant_id = 'firma-b'; }, []],
   ])('%s', async (_nazwa, dodaj, miesiace) => {
     dodaj();
@@ -265,4 +266,13 @@ it.each([['samochód', null], ['nieudany odczyt listy', 'zakupy_z_zagranicy']])(
   awaria = tabela;
   const el = (await VatSummarySlotCard({ supabase: klient(), tenantId: T, nowIso: STYCZEN })) as ReactElement<Record<string, unknown>>;
   expect(el.props).toMatchObject({ totalNet: 2_000, totalVat: 460, totalGross: 2_460, vatNote: undefined });
+  expect(odczyty).not.toContain('zakupy_z_zagranicy');
+});
+
+it('koszt z KSeF nigdy nie jest zakupem z zagranicy, więc filtr zapytania niczego nie gubi', () => {
+  const pola = { seller_nip: null, vat_amount: 0, vat_rate: 'np', ocr_extracted_data: { seller_country: 'IE' }, zapis: { odpowiedz: 'tak' as const, dzienUslugi: null } };
+  for (const source of ['ksef_inbox', 'import', 'ocr_photo', 'manual', null]) {
+    expect(rozpoznajZakupZZagranicy({ ...pola, source, ksef_invoice_id: 'zakup-1' })).toBeNull();
+  }
+  expect(rozpoznajZakupZZagranicy({ ...pola, source: 'ocr_photo', ksef_invoice_id: null })).toBe('zakup');
 });

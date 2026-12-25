@@ -1,3 +1,5 @@
+import * as Sentry from '@sentry/nextjs';
+
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { monthLabel, monthRange } from '@/lib/expenses/month';
 import { czytajPojazdyZUe, miesiaceBezVatPojazdow, zamykaBiuro } from '@/lib/expenses/pojazd-z-ue';
@@ -171,6 +173,7 @@ export async function czytajZakupyBezVat(supabase: unknown, tenantId: string, mo
     return Object.keys(miesiace).length > 0 ? { zBiurem: await zamykaBiuro(supabase, tenantId), miesiace } : null;
   } catch (error) {
     console.error('[pulpit] zakupy z zagranicy:', error);
+    Sentry.captureException(error, { tags: { area: 'pulpit.vat' }, extra: { tenantId, krok: 'zakupy-z-zagranicy' } });
     return 'blad';
   }
 }

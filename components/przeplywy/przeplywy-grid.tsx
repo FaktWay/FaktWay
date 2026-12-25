@@ -22,7 +22,7 @@ import {
 import { getCosts } from '@/lib/dashboard/costs';
 import { getInflows } from '@/lib/dashboard/inflows';
 import { getMonthlyFiguresWithVat, getSalesSeries } from '@/lib/dashboard/monthly-figures';
-import { zdaniaBezVat } from '@/lib/dashboard/vat-miesiecy';
+import { czytajZakupyBezVat, zdaniaBezVat } from '@/lib/dashboard/vat-miesiecy';
 import { warsawMonthWindow } from '@/lib/dashboard/rankings';
 import { getReceivables, RECEIVABLES_NOTE } from '@/lib/dashboard/receivables';
 import { getVatLimit } from '@/lib/dashboard/vat-limit';
@@ -317,16 +317,19 @@ export async function VatSummarySlotCard({ supabase, tenantId, nowIso, className
     // Netto, VAT i brutto faktur z miesiącem VAT w tym miesiącu (Z-089), jak na stronie VAT. Firmy zwolnionej
     // podmiotowo strona VAT nie dotyczy, więc jej kwoty są zawsze z faktur wystawionych w miesiącu.
     const zwolniona = isSubjectiveVatExemption(exemption);
-    const vatMonth = zwolniona ? { net: figures.totalNet, vat: figures.totalVat, gross: figures.totalGross } : figures.vatMonth;
+    const zakupy = zwolniona ? null : await czytajZakupyBezVat(supabase, tenantId, [series.currentMonthKey]);
+    const vatMonth = zwolniona
+      ? { net: figures.totalNet, vat: figures.totalVat, gross: figures.totalGross }
+      // Zakup z zagranicy zabiera kwoty jak na stronie VAT (Z-122); firma zwolniona o niego nie pyta.
+      : zakupy ? null : figures.vatMonth;
     return (
       <VatSummaryCard
         monthName={figures.monthName}
         totalNet={vatMonth?.net ?? null}
         totalVat={vatMonth?.vat ?? null}
         totalGross={vatMonth?.gross ?? null}
-        // Firma zwolniona ma wyżej kwoty z faktur wystawionych w miesiącu (`totalNet`), więc zakupy z zagranicy niczego jej nie zabierają.
-        vatNote={zwolniona ? undefined : zdaniaBezVat(figures)}
-        vatMonthBasis={!zwolniona && figures.vatMonth !== null}
+        vatNote={zwolniona ? undefined : zdaniaBezVat({ vatBezMiesiaca: figures.vatBezMiesiaca, zakupyBezVat: zakupy ?? undefined })}
+        vatMonthBasis={!zwolniona && vatMonth !== null}
         vatDueLabel={figures.vatDueLabel}
         daysToVatDue={figures.daysToVatDue}
         acceptedCount={figures.acceptedCount}
