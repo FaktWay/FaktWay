@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { DaneKlienta, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from '@/lib/biuro/miesiac-klienta-dane';
 import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
-import { sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
+import { kluczOpisanegoKosztu, sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
 
 import { blad, dane, id, koszt, ok, SKLADKI, wyliczenie, WYNIK_RYCZALTU, zapis } from './helpers/miesiac-klienta';
 
@@ -232,6 +232,19 @@ describe('wyjatki', () => {
   it('awaria odczytu kosztów nie zmienia „nie wiem” o koszcie w osobny wyjątek z innym kluczem', () => {
     const o = { koszty: blad('Awaria.'), nieWiem: ok([nieWiem({ kosztId: id(1) }), nieWiem({ kartaId: id(71) })]) };
     expect(wyjatki(dane(o)).otwarte.map((w) => w.klucz)).toEqual([`pytanie:${id(71)}`]);
+  });
+
+  it('w kluczach, które idą do dziennika, nie ma nazwy dostawcy, NIP-u, numeru faktury ani treści pytania (Z-147)', () => {
+    const d = zKorekta(korekta(), {
+      koszty: ok({ miesiac: [koszt(1, { opisany: false, nip: '1234567890', bruttoGr: 200_000 })], historia: PIEC }), nieWiem: ok([nieWiem(), nieWiem({ kartaId: id(71), kosztId: id(1) })]),
+    });
+    if (!d.sprzedaz.ok) throw new Error('dane testu');
+    d.sprzedaz.dane.bezPrzyjeciaWRoku = [{ ...korekta({ id: id(81), numer: 'FV/7' }), szkic: null }];
+    const klucze = [...wyjatki(d).otwarte.map((w) => w.klucz), kluczOpisanegoKosztu(koszt(1))];
+    expect(klucze.map((k) => k.split(':')[0])).toEqual(['koszt', 'pytanie', 'nieprzyjeta', 'korekta', 'koszt']);
+    // Rodzaj, identyfikator, kwota dokumentu w groszach i końcówki kart; nic poza tym.
+    for (const k of klucze) expect(k).toMatch(/^(koszt|pytanie|nieprzyjeta|korekta):[0-9a-f-]{36}(:-?\d+)?(:[0-9a-f]{8})*(:opis)?$/);
+    expect(klucze.join(' ')).not.toMatch(/1234567890|Hurtownia|FV|KOR/);
   });
 
   it('klucz mieści się w granicy bazy (200 znaków) także przy wielu odpowiedziach, a sprawdzony znika', () => {
