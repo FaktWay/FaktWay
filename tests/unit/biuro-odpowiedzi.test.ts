@@ -167,6 +167,19 @@ describe('odpowiedź zapisana przez klienta', () => {
     expect(czekaja).toMatchObject([{ szczegoly: '999,00 zł, Inna Firma, 20.11.2026' }]);
   });
 
+  it.each([
+    ['karta w euro bez kursu', 'Stacja Testowa, 120,00 EUR', 'EUR', 'Ile ten wydatek kosztował w złotych?', '120,00 EUR, Stacja Testowa, 12.11.2026'],
+    ['karta w euro, a koszt przeliczono po zgodzie', 'Stacja Testowa, 120,00 EUR', null, 'Czy to wydatek Twojej firmy, a sprzedawca, kwota i data się zgadzają?', '120,00 zł, Stacja Testowa, 12.11.2026'],
+    ['tytuł w innej postaci', 'Koszt do sprawdzenia', null, 'Czy to wydatek Twojej firmy, a sprzedawca, kwota i data się zgadzają?', '120,00 zł, Stacja Testowa, 12.11.2026'],
+  ])('%s: kwota z karty nie udaje złotych, a biuro widzi koszt jak w aplikacji (Z-136)', async (_opis, title, currency, pytanie, szczegoly) => {
+    Object.assign(db.tables.expenses.find((k) => k.id === KOSZT_LISTOPADA)!, { gross_amount: 120, ocr_extracted_data: currency && { currency } });
+    db.tables.flo_proposals.push(
+      przegladKosztu(20, KOSZT_LISTOPADA, { status: 'done', approved_by: 'klient', executed_at: '2026-12-04T10:00:00Z', title, payload: { expenseId: KOSZT_LISTOPADA, facts: { grossTotal: 120 } } }),
+    );
+    const [o] = (await biuro('2026-11')).odpowiedzi;
+    expect([o!.pytanie, o!.szczegoly?.replace(/\u00a0/g, ' ')]).toEqual([pytanie, szczegoly]);
+  });
+
   it('karta bez czytelnego ładunku nie znika biuru: zostaje jej tytuł', async () => {
     db.tables.flo_proposals.push(karta(20, 'expense.rule', { payload: { month: '2026-11' } }));
     expect((await biuro('2026-11')).czekaja).toMatchObject([{ pytanie: 'Pytanie 20', szczegoly: null }]);

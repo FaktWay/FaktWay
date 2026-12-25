@@ -65,15 +65,16 @@ function kwotaKosztu(koszt: KosztTresci) {
 
 /**
  * Na co klient się zgodził (karta `done`). Koszt ktoś mógł potem poprawić, a biuro nie może czytać, że klient potwierdził nowe dane.
- * Kwota jest z karty: wykonawca przyjmuje zgodę tylko wtedy, gdy koszt ma jeszcze tę samą (`fingerprint`). Sprzedawca stoi
- * w tytule karty przed kwotą (`expense.review` w `lib/flo/copy.ts`). Dnia karta nie zapisuje, więc go nie podajemy.
+ * Kwota jest z karty: wykonawca przyjmuje zgodę tylko wtedy, gdy koszt ma jeszcze tę samą (`fingerprint`). Walutę i sprzedawcę mówi
+ * tytuł: „{sprzedawca}, {kwota z walutą}” (`expense.review` w `lib/flo/copy.ts`). Bez tej kwoty w złotych w tytule nie wiemy, na co była
+ * zgoda, więc zostaje obecny koszt, jak w aplikacji. Dnia karta nie zapisuje, więc go nie podajemy.
  */
 function potwierdzone({ status, title, payload }: Karta) {
   const zlote = (payload?.facts as { grossTotal?: unknown } | undefined)?.grossTotal;
   const zgoda = status === 'done' && payload?.primaryIntent !== 'open' && typeof zlote === 'number' ? kwota(toGrosze(zlote), HOME_CURRENCY) : null;
   if (zgoda === null) return null;
   const przedKwota = title.lastIndexOf(`, ${kwotaSlownie(zgoda)}`);
-  return { ...zgoda, kontrahent: przedKwota > 0 ? tekst(title.slice(0, przedKwota)) : null, data: null };
+  return przedKwota > 0 ? { ...zgoda, kontrahent: tekst(title.slice(0, przedKwota)), data: null } : null;
 }
 
 function pytanieOKoszt(karta: Karta, koszt: KosztTresci): Pola {

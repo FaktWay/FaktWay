@@ -264,19 +264,25 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
   it('odpowiedź „nie wiem” jest wyjątkiem bez wpisu w dzienniku, późniejsza inna go zdejmuje, a baza przyjmuje oba klucze i sprawdzone znikają', async () => {
     const expense = await koszt({ is_reviewed: true });
     const oKoszcie = await karta('expense.vehicle', { expenseId: expense }, { status: 'done', executed_at: ODPOWIEDZ });
-    const przelew = () => karta('payment.unknown', { month: '2026-11', data: '2026-11-03' }, { status: 'done', executed_at: ODPOWIEDZ });
+    const przelew = () => karta('payment.unknown', { month: '2026-11', data: '2026-11-03', kwotaGr: 230_000, waluta: 'PLN', kontrahent: 'Jan Testowy' }, { status: 'done', executed_at: ODPOWIEDZ });
     const [oPrzelewie, poprawiona] = [await przelew(), await przelew()];
     for (const proposal_id of [oKoszcie, oPrzelewie]) await zgoda(proposal_id, 'nie_wiem', ODPOWIEDZ);
     await zgoda(poprawiona, 'nie_wiem', '2026-12-01T09:00:00.000Z');
     await zgoda(poprawiona, 'inne', ODPOWIEDZ);
     const dziennik = await admin.from('audit_logs').select('id').in('entity_id', [oKoszcie, oPrzelewie, poprawiona]);
     expect([dziennik.error, dziennik.data]).toEqual([null, []]);
-    const klucze = wyjatki(await czytaj()).otwarte.map((w) => w.klucz);
+    const otwarty = await czytaj();
+    const klucze = wyjatki(otwarty).otwarte.map((w) => w.klucz);
     expect(klucze).toEqual([expect.stringMatching(`^koszt:${expense}:12300:[0-9a-f]{8}$`), `pytanie:${oPrzelewie}`]);
     const sesja = (await m.klient(A1)) as SupabaseClient;
     for (const p_klucz of klucze) {
       expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz })).error).toBeNull();
     }
+    expect(wyjatki(otwarty).otwarte.map((w) => w.powod).join(' ')).toContain('odbiorca: Jan Testowy, 03.11.2026');
+    // Z-136: odbiorca jest na ekranie, a do dziennika idzie sam klucz.
+    const wpisy = await admin.from('audit_logs').select('metadata').eq('tenant_id', A1).eq('action', 'biuro.exception_checked').in('metadata->>klucz', klucze);
+    expect(wpisy.data?.map((w) => w.metadata)).toEqual(expect.arrayContaining(klucze.map((klucz) => ({ miesiac: '2026-11-01', klucz }))));
+    expect(wpisy.data).toHaveLength(klucze.length);
     expect(wyjatki(await czytaj())).toEqual({ otwarte: [], bledy: [] });
   });
 
