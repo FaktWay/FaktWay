@@ -12,7 +12,7 @@ import type {
 } from '@/lib/api/mobile/kontrakt-kwoty-biura';
 import { MobileUpstreamError, mobileError, mobileJson } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
-import { czytajBiuroKlienta, type BiuroKlienta } from '@/lib/biuro/biuro-klienta';
+import { czytajBiuroKlienta, czytajRodzajKlienta, type BiuroKlienta } from '@/lib/biuro/biuro-klienta';
 import {
   czyMozeOznaczycZaplate,
   czytajKwote,
@@ -69,6 +69,17 @@ async function biuroFirmy(caller: MobileCaller): Promise<BiuroKlienta | null> {
   }
 }
 
+/** Spółce biuro kwot nie wysyła (`ulozPlan`), więc „czeka” nigdy by się nie skończyło (Z-109). */
+const ZDANIE_SPOLKI = 'Kwoty do zapłaty za spółkę biuro podaje poza aplikacją.';
+
+async function czySpolka(caller: MobileCaller): Promise<boolean> {
+  try {
+    return (await czytajRodzajKlienta(caller.db, orgOf(caller).tenantId)) === 'spolka';
+  } catch {
+    throw new MobileUpstreamError('biuro.rodzaj');
+  }
+}
+
 /** Moduł księgowości wyłączony: firma nie ma ustawień podatkowych, więc zdanie do nich nie odsyła. */
 const RACHUNEK_BEZ_MODULU = 'Numer rachunku składkowego jest w PUE ZUS.';
 
@@ -102,6 +113,7 @@ export async function officeAmountsForMobile(caller: MobileCaller, request: Requ
   const odpowiedz = (tresc: KwotyBiuraOdpowiedz) => mobileJson(tresc, 200, headers);
   const biuro = await biuroFirmy(caller);
   if (!biuro) return odpowiedz({ biuro: null });
+  if (await czySpolka(caller)) return odpowiedz({ biuro: { nazwa: biuro.nazwa }, stan: 'spolka', zdanie: ZDANIE_SPOLKI });
 
   const [{ kwoty }, { moze }] = await Promise.all([
     czytajWyslaneKwoty(db, tenantId, wybrany ?? undefined).then((w) => udany(w, 'biuro.kwoty')),
@@ -155,8 +167,8 @@ export async function officeAmountPaymentFromMobile(caller: MobileCaller, id: st
   const parsed = zaplataSchema.safeParse(raw.value);
   if (!parsed.success) return mobileError(400, 'invalid_request', 'Treść żądania nie pasuje do kontraktu. Zaktualizuj aplikację FaktWay.', headers);
 
-  // Bez biura GET nie pokazuje żadnej kwoty, więc nie ma też czego oznaczyć.
-  if (!(await biuroFirmy(caller))) return nieMa();
+  // Bez biura i dla spółki GET nie pokazuje żadnej kwoty, więc nie ma też czego oznaczyć.
+  if (!(await biuroFirmy(caller)) || (await czySpolka(caller))) return nieMa();
   // Funkcja bazy przy braku kwoty i przy braku prawa oddaje ten sam kod, więc najpierw odczyt przez RLS.
   const { kwota } = udany(await czytajKwote(db, orgOf(caller).tenantId, id), 'biuro.kwota');
   if (!kwota) return nieMa();

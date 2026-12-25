@@ -120,6 +120,9 @@
         "lib/api/mobile/ksiegowosc-zapisy.ts",
         "components/ksiegowosc/wpis-reczny-form.tsx",
         "supabase/migrations/00260_*.sql",
+        "lib/ksiegowosc/najem-powiazani.ts",
+        "lib/ksiegowosc/najem-powiazani-dane.ts",
+        "supabase/migrations/00265_*.sql",
         "supabase/migrations/00167_*.sql"
       ]
     },
@@ -1226,6 +1229,8 @@
         "app/actions/biuro-miesiac.ts",
         "app/actions/biuro-odpowiedzi.ts",
         "lib/biuro/odpowiedzi.ts",
+        "lib/biuro/zgody-odpowiedzi.ts",
+        "supabase/migrations/00273_biuro_odbiorcy_i_rodzaj.sql",
         "app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty.ts"
       ]
     },
