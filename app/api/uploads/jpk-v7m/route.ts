@@ -1,6 +1,9 @@
 import * as Sentry from '@sentry/nextjs';
+import { z } from 'zod';
 
 import { authorizeBiuroUpload, odczytajPlikJpk, porownajPlikFirmy } from '@/lib/biuro/kontrola-jpk-plik';
+import { zapiszKontroleJpk } from '@/lib/biuro/kontrola-jpk-zapis';
+import { ocenJpk } from '@/lib/biuro/ocena-jpk';
 import { miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import {
   checkUploadHeaders,
@@ -19,6 +22,22 @@ export const dynamic = 'force-dynamic';
 
 const ROUTE = '/api/uploads/jpk-v7m';
 
+/** Pole `zapisz`: odpowiedzi biura. Liczb tu nie ma, a dopisane w żądaniu odpadają. */
+const potwierdzeniaSchema = z.object({
+  spolka: z.boolean(),
+  sprzedaz: z.boolean(),
+  zakupy: z.boolean(),
+  wyjatki: z.array(z.string().max(64)).max(20_000),
+});
+
+function odczytajPotwierdzenia(pole: string) {
+  try {
+    return potwierdzeniaSchema.safeParse(JSON.parse(pole));
+  } catch {
+    return { success: false as const };
+  }
+}
+
 /**
  * POST /api/uploads/jpk-v7m?tenantId=…&miesiac=RRRR-MM: plik JPK_V7M z programu
  * biura w polu `plik` (Z-032). Odpowiedź `{ success: true, dopasowanie }`, z której
@@ -26,6 +45,10 @@ const ROUTE = '/api/uploads/jpk-v7m';
  *
  * Firma i miesiąc są w adresie, więc każda odmowa dostępu zapada przed odczytem
  * ciała. Trasa jest poza proxy i sama pilnuje sesji, 2FA i rozmiaru.
+ *
+ * Z polem `zapisz` (potwierdzenia i wyjątki biura, Z-037) trasa porównuje plik od nowa,
+ * sama liczy ocenę i zapisuje jej liczby ze skrótem pliku. Oddaje też dopasowanie,
+ * z którego je policzyła, więc ekran pokazuje dokładnie to, co jest zapisane.
  *
  * Plik nie wychodzi z pamięci: bez zapisu, bez logu. Komunikat błędu bazy potrafi
  * zacytować numery KSeF z zapytania, a te są z pliku, więc Sentry dostaje tylko
@@ -44,6 +67,7 @@ export async function POST(req: Request): Promise<Response> {
   if (!headers.ok) return refused(headers);
 
   let etap = 'dostęp';
+  let zapis = false;
   try {
     const adres = new URL(req.url).searchParams;
     const auth = await authorizeBiuroUpload(adres.get('tenantId') ?? '');
@@ -64,12 +88,23 @@ export async function POST(req: Request): Promise<Response> {
       if (!body.ok) return refused(body);
       const file = body.form.get('plik');
       if (!(file instanceof File)) return uploadJson({ success: false, error: 'Brak pliku' }, 400);
+      const pole = body.form.get('zapisz');
+      zapis = pole !== null;
+      const potwierdzenia = typeof pole === 'string' ? odczytajPotwierdzenia(pole) : null;
+      if (zapis && !potwierdzenia?.success) return uploadJson({ success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' }, 400);
       const odczyt = await odczytajPlikJpk(file);
       if (!odczyt.ok) return uploadJson({ success: false, error: odczyt.komunikat }, odczyt.status);
 
       etap = 'porównanie z KSeF';
       const wynik = await porownajPlikFirmy(auth.ctx, miesiac, odczyt.plik);
       if (!wynik.ok) return uploadJson({ success: false, error: wynik.komunikat }, wynik.status);
+      if (potwierdzenia?.success) {
+        etap = 'zapis wyniku';
+        const zapisano = await zapiszKontroleJpk(auth.ctx.client, auth.ctx.tenantId, miesiac, {
+          ocena: ocenJpk(wynik.dopasowanie, potwierdzenia.data), fakturMiesiaca: wynik.fakturMiesiaca, plikSha256: odczyt.sha256,
+        });
+        if (zapisano === 'brak_dostepu') return uploadJson({ success: false, error: 'Nie masz już dostępu do tej firmy. Odśwież stronę.' }, 403);
+      }
       return uploadJson({ success: true, dopasowanie: wynik.dopasowanie }, 200);
     } finally {
       slot.release();
@@ -77,6 +112,7 @@ export async function POST(req: Request): Promise<Response> {
   } catch (error) {
     await refund?.();
     Sentry.captureException(new Error(`Kontrola JPK, ${etap}: ${error instanceof Error ? error.name : 'nieznany błąd'}`), { tags: { route: ROUTE } });
-    return uploadJson({ success: false, error: 'Nie udało się porównać pliku z fakturami z KSeF. Spróbuj ponownie za chwilę.' }, 500);
+    const error500 = zapis ? 'Nie udało się zapisać wyniku. Spróbuj ponownie za chwilę.' : 'Nie udało się porównać pliku z fakturami z KSeF. Spróbuj ponownie za chwilę.';
+    return uploadJson({ success: false, error: error500 }, 500);
   }
 }
