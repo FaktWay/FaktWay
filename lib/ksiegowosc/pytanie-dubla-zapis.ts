@@ -14,6 +14,13 @@ import type { KontekstZapisu, OdpowiedzWejscie, WynikWpisu } from '@/lib/ksiegow
  * odczyt, na świeżych kosztach; rolę, firmę, blokadę wierszy, wyłączenie kosztu i ślad w audycie robi jedna
  * transakcja w bazie (`dubel_kosztu_zapisz`, 00269).
  *
+ * Miesiąc już wysłany do urzędu nie zamyka pytania, tak samo jak nie zamyka zwykłego „Uwzględnij w KPiR”. Do odpowiedzi
+ * kwot tego miesiąca nie ma, więc odmowa zabrałaby jedyną drogę do policzenia korekty. Że następny plik będzie korektą,
+ * mówi pytanie, a po zmianie kwot ekran VAT (`zmianaPoWyslaniu`). Okna okresu (`pozaOknem`) tu nie ma, bo odpowiedź nie
+ * podaje okresu: koszt zostaje przy swojej dacie, a miesiąc z żądania to tylko ekran, z którego przyszła.
+ *
+ * Klient biura też odpowiada: to jego koszt i jego wiedza o dokumencie, a biuro widzi wynik w swoim odczycie.
+ *
  * Ponowienie: gdy koszt jest już wyłączony tak, jak chce odpowiedź, kończy się sukcesem bez zapisu, a powtórzone
  * „dwa różne dokumenty” baza zwraca jako `unchanged`.
  */

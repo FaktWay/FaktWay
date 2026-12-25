@@ -311,7 +311,7 @@ async function purchasesWithExpense(
     const rows = await readCompletePages('Nie można odczytać kosztów', (from, to) =>
       supabase
         .from('expenses')
-        .select('id, seller_nip, document_number, issue_date, source, document_type, gross_amount, vat_deductible_amount, kpir_column, ocr_extracted_data, is_deductible', { count: 'exact' })
+        .select('id, seller_nip, document_number, issue_date, source, ksef_invoice_id, document_type, gross_amount, vat_deductible_amount, kpir_column, ocr_extracted_data, is_deductible', { count: 'exact' })
         .eq('tenant_id', tenantId)
         .is('ksef_invoice_id', null)
         .in('seller_nip', chunk)

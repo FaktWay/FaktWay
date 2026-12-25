@@ -265,6 +265,7 @@ const NIE_MA_PYTANIA = 'Tego pytania nie ma już przy tym miesiącu. Po odświe�
 const FIRMA_Z_BIUREM = 'Podatek tej firmy liczy biuro rachunkowe, więc FaktWay nie pyta tu o okres faktury.';
 
 export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie): Promise<WynikWpisu> {
+  // Z-077: bez okna okresu i bez odmowy przy biurze; powody w nagłówku `pytanie-dubla-zapis.ts`.
   if (w.rodzaj === RODZAJ_DUBLA) return zapiszOdpowiedzDubla(ctx, w);
   if (w.rodzaj !== 'okres_uslugi') return { success: false, error: NIE_MA_PYTANIA };
   const odczytana = odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz);

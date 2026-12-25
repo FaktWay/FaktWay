@@ -384,6 +384,7 @@ export async function runExportsGenerate(eventData: Parameters<typeof exportsGen
           throw new NonRetriableError(error.message);
         }
         // FZ-022: ten sam dokument kosztu dwa razy czeka na decyzję klienta w Kosztach.
+        // Z-077: podejrzenie dubla (`PodejrzanyDubelError`) dziedziczy po `ZdublowanyKosztError`.
         // Z-093: samochód z innego kraju UE czeka na biuro albo właściciela.
         // Z-101: VAT od zakupu z zagranicy rozlicza księgowa; ponowienie niczego nie zmieni.
         if (error instanceof ZdublowanyKosztError || error instanceof PojazdZUeError || error instanceof ZakupZZagranicyError) {

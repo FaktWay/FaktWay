@@ -22,6 +22,7 @@ import { ledgerForMobile } from '@/lib/api/mobile/ksiegowosc-ksiegi';
 import { vatForMobile } from '@/lib/api/mobile/ksiegowosc-vat';
 import { answerFromMobile } from '@/lib/api/mobile/ksiegowosc-zapisy';
 import { getCostsWithKsefPurchases } from '@/lib/dashboard/costs';
+import { ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { sumyKpir } from '@/lib/ksiegowosc/kpir';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
@@ -110,7 +111,10 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-03-14T09:00:00Z') });
   Object.assign(m, { biuro: false, forma: 'skala' });
   rpc.mockClear();
-  return () => void vi.useRealTimers();
+  return () => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  };
 });
 
 describe('R-0029-v4: numer odczytany ze zdjęcia inaczej niż w KSeF', () => {
@@ -286,7 +290,41 @@ describe('R-0071-v4: pewny dubel zostaje odmową', () => {
   });
 });
 
+describe('miesiąc, za który JPK_V7M jest już wysłany', () => {
+  const KOREKTA = 'Kwoty VAT za luty 2027 zmieniły się po wysłaniu: różnią się od ostatniej deklaracji przyjętej przez MF, więc następny plik JPK_V7M za ten miesiąc będzie korektą.';
+  const przyjeta = (okres: string, naliczony: number): Row => ({
+    id: okres, tenant_id: FIRMA, rodzaj: 'JPK_V7M', okres, cel: 1, srodowisko: 'produkcja', skrot_pliku: 'x', deklaracja: { P_38: 0, P_39: 0, P_48: naliczony, P_51: 0, P_62: naliczony },
+    stan: 'przyjeta', numer_referencyjny: 'b7', status_kod: 200, status_opis: null, upo_sciezka: null, blad: null, utworzono_o: '2027-03-10T10:00:00Z', wyslano_o: null, zakonczono_o: '2027-03-10T11:00:00Z',
+  });
+  /** Luty przyjęty przed tą zmianą: koszt policzony dwa razy, 460 zł VAT naliczonego. Styczeń daje nadwyżkę 0 zł. */
+  const wyslany = () => {
+    vi.stubEnv('JPK_MF_ENV', 'produkcja');
+    baza(koszt(1), zKsef(2));
+    tabele.jpk_submissions = [przyjeta('2027-01-01', 0), przyjeta('2027-02-01', 460)];
+  };
+
+  it('pytanie uprzedza o korekcie, „ten sam dokument” daje 230 zł i zdanie o korekcie, a „dwa różne dokumenty” zostawia wysłane 460 zł', async () => {
+    for (const [wybor, naliczony, korekta] of [['ten_sam', 23_000, true], ['rozne', 46_000, false]] as const) {
+      wyslany();
+      const przed = await ekranVat();
+      expect(przed).toMatchObject({ kwoty: null, komunikat: BRAK });
+      expect(przed.pytania![0]!.tresc).toContain('jest już wysłany, a odpowiedź zmieni kwoty, następny plik będzie korektą');
+      // Odpowiedź z ekranu innego miesiąca działa tak samo: KPiR stoi cały rok, więc pytanie jest przy każdym miesiącu.
+      const [p] = (await ksiega('2027-03')).pytania!;
+      expect((await odpowiedz(p!, wybor, '2027-03')).status).toBe(201);
+      const po = await ekranVat();
+      expect(po.kwoty).toMatchObject({ naliczonyGr: naliczony });
+      expect(po.podpis!.includes(KOREKTA), wybor).toBe(korekta);
+    }
+  });
+});
+
 describe('wyjścia i zapis', () => {
+  it('eksport: podejrzenie to dla zadania ta sama odmowa bez ponawiania co pewny dubel', async () => {
+    baza(koszt(1), zKsef(2));
+    await expect(eksport()).rejects.toBeInstanceOf(ZdublowanyKosztError);
+  });
+
   it('„Uwzględnij w KPiR” wyłączone przy jednym z dwóch kosztów zdejmuje brak, także w firmie z biurem', async () => {
     for (const biuro of [false, true]) {
       m.biuro = biuro;
