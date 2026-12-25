@@ -17,6 +17,7 @@ import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
 import { BEZ_WYLICZENIA, type WyliczenieKlienta, type ZaliczkiBezDnia } from '@/lib/biuro/kwoty-miesiaca';
 import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import { partiami } from '@/lib/biuro/partiami';
+import { firmyZKontemKlienta } from '@/lib/biuro/powiadomienia';
 import { poczatekPrzychodu, type PrzychodOdStycznia } from '@/lib/biuro/przychod-od-stycznia';
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
@@ -178,10 +179,12 @@ export interface DaneKlienta {
   kontrolaJpk: Odczyt<KontrolaJpkMiesiaca | null>;
   /** Co ma teraz klient: ostatnia wysłana wersja, także poprzedniego biura (Z-126). Pusta: niczego nie dostał. */
   wyslane: Odczyt<BiuroKwotaRow[]>;
+  /** Czy ktoś spoza biura ma konto z dostępem do firmy, czyli zobaczy kwoty (Z-145). */
+  klientMaKonto: Odczyt<boolean>;
 }
 
 /** Z tego wynika stan miesiąca (`stan-klienta.ts`) i to, czy da się go zatwierdzić (`przeszkody`). */
-export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank' | 'kontrolaJpk' | 'wyslane'>;
+export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank' | 'kontrolaJpk' | 'wyslane' | 'klientMaKonto'>;
 
 /** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
 export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'koszty' | 'sprzedaz' | 'wyliczenie' | 'kwotyBiura' | 'zatwierdzone'>;
@@ -234,14 +237,16 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
   const otwarty = await otworzKlienta(tenantId);
   if (!otwarty.ok) return otwarty;
   const { client, rodzaj } = otwarty;
-  const [stan, forma, bank, wyslane, kontrolaJpk] = await Promise.all([
+  const [stan, forma, bank, wyslane, klientMaKonto, kontrolaJpk] = await Promise.all([
     czytajDaneStanu(otwarty, tenantId, miesiac, teraz, () => czytajFirme(client, tenantId, miesiac)),
     czytajForme(client, tenantId, miesiac, rodzaj),
     czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
     czytajWyslane(client, tenantId, miesiac, rodzaj),
+    // Dostęp zalogowanego do tej firmy sprawdził wyżej `otworzKlienta`.
+    czesc('konto klienta', 'Nie udało się sprawdzić, czy klient ma konto w FaktWay.', async () => (await firmyZKontemKlienta([tenantId])).has(tenantId)),
     czesc('kontrola JPK', 'Nie udało się odczytać wyniku kontroli JPK.', () => czytajKontroleJpk(client, tenantId, miesiac)),
   ]);
-  return { ok: true, dane: { ...stan, forma, bank, wyslane, kontrolaJpk } };
+  return { ok: true, dane: { ...stan, forma, bank, wyslane, klientMaKonto, kontrolaJpk } };
 }
 
 /**

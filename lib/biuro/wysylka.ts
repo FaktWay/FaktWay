@@ -12,15 +12,16 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { czytajWyslaneKwoty, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
+import { czyPoprawka, czytajWyslaneKwoty, wyslijKwotyKlientom, type BiuroKwotaRow, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacDoWysylki } from '@/lib/biuro/miesiac-klienta-dane';
 import { partiami } from '@/lib/biuro/partiami';
-import { firmyBezPowiadomieniaOKwotach, powiadomOKwotach } from '@/lib/biuro/powiadomienia';
+import { firmyBezPowiadomieniaOKwotach, firmyZKontemKlienta, powiadomOKwotach } from '@/lib/biuro/powiadomienia';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajKlientowBezDostepu, czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { sprzedazDoSprawdzenia } from '@/lib/biuro/wyjatki';
 import { powodPonowienia } from '@/lib/biuro/zatwierdzenie';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { skrot, stabilnyJson } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 
@@ -29,10 +30,21 @@ export interface FirmaWysylki {
   nazwa: string;
 }
 
+/** Firma, której kwoty idą teraz (Z-145). */
+export interface DoWyslania extends FirmaWysylki {
+  wersja: number;
+  /** Zatwierdzone wiersze tej wersji: dokładnie to, co dostanie klient. */
+  kwoty: BiuroKwotaRow[];
+  /** Klient ma już inne kwoty za ten miesiąc (`czyPoprawka`). */
+  poprawka: boolean;
+  /** Ktoś spoza biura ma dostęp do firmy; bez tego kwot nikt nie zobaczy. */
+  maKonto: boolean;
+}
+
 export interface PlanWysylki {
   miesiac: string;
   /** Zatwierdzone, aktualne i jeszcze niewysłane. */
-  doWyslania: (FirmaWysylki & { wersja: number })[];
+  doWyslania: DoWyslania[];
   /** Kwoty już u klienta, ale powiadomienia o tej wersji nikt nie dostał. */
   bezPowiadomienia: FirmaWysylki[];
   /** Klienci z aktualnymi kwotami, w tym ci z `bezPowiadomienia`. */
@@ -43,15 +55,24 @@ export interface PlanWysylki {
   spolki: number;
 }
 
+/** Firma w oknie „Wyślij klientom”: co dostanie klient i czy to zobaczy. */
+export interface PozycjaPodsumowania extends Pick<DoWyslania, 'nazwa' | 'poprawka' | 'maKonto'> {
+  /** `poTerminie`: termin już minął; w jego dniu jeszcze nie. */
+  skladki: { rodzaj: RodzajKwoty; kwotaGr: number; termin: string; poTerminie: boolean }[];
+}
+
 /** Plan dla przeglądarki: nazwy zamiast identyfikatorów i skrót do potwierdzenia. */
 export interface Podsumowanie extends Pick<PlanWysylki, 'juzWyslane' | 'pominieci' | 'bezDostepu' | 'spolki'> {
   skrot: string;
-  doWyslania: string[];
+  doWyslania: PozycjaPodsumowania[];
   bezPowiadomienia: string[];
 }
 
 export interface WynikWyslania {
+  /** Wszystkie wysłane, także te z `bezKonta` i `bezPowiadomienia`. */
   wyslane: FirmaWysylki[];
+  /** Kwoty są wysłane, ale po stronie klienta nikt nie ma konta, więc nikt ich nie zobaczy. */
+  bezKonta: FirmaWysylki[];
   /** Między podsumowaniem a wysłaniem coś się zmieniło; kwoty tych firm nie poszły. */
   niewyslane: { nazwa: string; powod: string }[];
   /** Kwoty są u klienta, a powiadomienie się nie zapisało. */
@@ -65,8 +86,9 @@ export const BRAK_DOSTEPU = 'Nie masz już dostępu do tej firmy.';
 export const DO_OBEJRZENIA = 'Po zatwierdzeniu doszła faktura sprzedaży do sprawdzenia, od której może zależeć składka. Obejrzyj ją na stronie klienta.';
 const ZMIENIONE_ZATWIERDZENIE = 'Zatwierdzenie zmieniło się tuż przed wysłaniem. Sprawdź miesiąc na stronie klienta.';
 export const NIE_SPRAWDZONO = 'Nie udało się sprawdzić, czy zatwierdzone kwoty są aktualne. Spróbuj ponownie za chwilę.';
+export const NIE_WIADOMO_CO_MA = 'Nie udało się sprawdzić, jakie kwoty klient dostał wcześniej. Spróbuj ponownie za chwilę.';
 
-type Ocena = { powod: string } | { wersja: number; wyslana: boolean };
+type Ocena = { powod: string } | { kwoty: BiuroKwotaRow[]; wersja: number; wyslana: boolean };
 
 /**
  * Ta sama reguła aktualności co na stronie klienta (`powodPonowienia`: kwoty, terminy i biuro), także dla kwot już wysłanych.
@@ -86,36 +108,46 @@ async function ocen(w: BiuroStanMiesiacaRow, miesiac: string): Promise<Ocena> {
   if (powod !== null || pierwsza === undefined) {
     return { powod: `${powod ?? NIEZATWIERDZONY}${wyslana ? ' Klient widzi kwoty wysłane wcześniej.' : ''}` };
   }
-  return { wersja: pierwsza.wersja, wyslana };
+  return { kwoty: zatwierdzone.dane.kwoty, wersja: pierwsza.wersja, wyslana };
 }
 
-/** Klient z sesji. `null`: listy klientów albo powiadomień nie udało się odczytać. */
+/** Klient z sesji. `null`: nie udało się odczytać listy klientów, powiadomień albo tego, kto ma konto. */
 export async function ulozPlan(client: SupabaseClient, miesiac: string): Promise<PlanWysylki | null> {
   const rpc = client as unknown as KlientRpc;
   const [stan, bezDostepu] = await Promise.all([czytajStanMiesiaca(rpc, miesiac), czytajKlientowBezDostepu(rpc)]);
   if (!stan.ok) return null;
   // Spółce kwot się nie wysyła: składek właściciela dla niej nie liczymy.
   const dzialalnosci = stan.wiersze.filter((w) => w.rodzaj === 'dzialalnosc');
-  const oceny = await partiami(dzialalnosci, async (w) => ({ firma: { tenantId: w.tenant_id, nazwa: w.nazwa }, ocena: await ocen(w, miesiac) }));
+  const oceny = await partiami(dzialalnosci, async (w) => {
+    const ocena = await ocen(w, miesiac);
+    // Przy kwotach już wysłanych „poprawka” jest potrzebna dopiero w powiadomieniu.
+    const poprawka = 'powod' in ocena || ocena.wyslana ? false : await czyPoprawka(client, ocena.kwoty);
+    return { firma: { tenantId: w.tenant_id, nazwa: w.nazwa }, poprawka, ocena: poprawka === null ? { powod: NIE_WIADOMO_CO_MA } : ocena };
+  });
 
-  const doWyslania: PlanWysylki['doWyslania'] = [];
+  const doWyslania: Omit<DoWyslania, 'maKonto'>[] = [];
   const pominieci = new Map<string, string[]>();
-  const wyslane: PlanWysylki['doWyslania'] = [];
-  for (const { firma, ocena } of oceny) {
+  const wyslane: (FirmaWysylki & { wersja: number })[] = [];
+  for (const { firma, ocena, poprawka } of oceny) {
     if ('powod' in ocena) pominieci.set(ocena.powod, [...(pominieci.get(ocena.powod) ?? []), firma.nazwa]);
-    else (ocena.wyslana ? wyslane : doWyslania).push({ ...firma, wersja: ocena.wersja });
+    else if (ocena.wyslana) wyslane.push({ ...firma, wersja: ocena.wersja });
+    else doWyslania.push({ ...firma, wersja: ocena.wersja, kwoty: ocena.kwoty, poprawka: poprawka === true });
   }
   // Zaległe powiadomienie tylko o kwotach aktualnych: o nieaktualnych klient dostanie je z poprawioną wersją.
   let bez: Set<string>;
+  let zKontem: Set<string>;
   try {
-    bez = await firmyBezPowiadomieniaOKwotach(miesiac, new Map(wyslane.map((f) => [f.tenantId, f.wersja])));
+    [bez, zKontem] = await Promise.all([
+      firmyBezPowiadomieniaOKwotach(miesiac, new Map(wyslane.map((f) => [f.tenantId, f.wersja]))),
+      firmyZKontemKlienta(doWyslania.map((f) => f.tenantId)),
+    ]);
   } catch (e) {
-    console.error('[biuro] powiadomienia o kwotach:', e instanceof Error ? e.message : e);
+    console.error('[biuro] konta i powiadomienia klientów:', e instanceof Error ? e.message : e);
     return null;
   }
   return {
     miesiac,
-    doWyslania,
+    doWyslania: doWyslania.map((f) => ({ ...f, maKonto: zKontem.has(f.tenantId) })),
     bezPowiadomienia: wyslane.filter((f) => bez.has(f.tenantId)).map(({ tenantId, nazwa }) => ({ tenantId, nazwa })),
     juzWyslane: wyslane.length,
     pominieci: [...pominieci].map(([powod, firmy]) => ({ powod, firmy })),
@@ -131,8 +163,12 @@ export function skrotPlanu({ miesiac, doWyslania }: Pick<PlanWysylki, 'miesiac' 
 
 export function podsumowanie(plan: PlanWysylki): Podsumowanie {
   const { juzWyslane, pominieci, bezDostepu, spolki } = plan;
-  const nazwy = (firmy: readonly FirmaWysylki[]) => firmy.map((f) => f.nazwa);
-  return { skrot: skrotPlanu(plan), doWyslania: nazwy(plan.doWyslania), bezPowiadomienia: nazwy(plan.bezPowiadomienia), juzWyslane, pominieci, bezDostepu, spolki };
+  const dzis = todayInWarsaw();
+  const doWyslania = plan.doWyslania.map(({ nazwa, poprawka, maKonto, kwoty }) => ({
+    nazwa, poprawka, maKonto,
+    skladki: kwoty.map((k) => ({ rodzaj: k.rodzaj, kwotaGr: k.kwota_gr, termin: k.termin, poTerminie: dzis > k.termin })),
+  }));
+  return { skrot: skrotPlanu(plan), doWyslania, bezPowiadomienia: plan.bezPowiadomienia.map((f) => f.nazwa), juzWyslane, pominieci, bezDostepu, spolki };
 }
 
 /**
@@ -168,16 +204,25 @@ export async function wyslijWedlugPlanu(client: SupabaseClient, { miesiac, doWys
     else niewyslane.push({ nazwa, powod: stan === 'brak_dostepu' ? BRAK_DOSTEPU : ZMIENIONE_ZATWIERDZENIE });
   }
 
+  const bezKonta = new Set(doWyslania.filter((f) => !f.maKonto).map((f) => f.tenantId));
   const zawiadom = async (firma: FirmaWysylki) => {
-    const kwoty = await czytajWyslaneKwoty(client, firma.tenantId, miesiac);
-    const wersja = kwoty.ok ? kwoty.kwoty[0]?.wersja : undefined;
-    return { firma, ok: wersja !== undefined && (await powiadomOKwotach(firma.tenantId, miesiac, wersja)).status === 'zapisane' };
+    const wyslaneKwoty = await czytajWyslaneKwoty(client, firma.tenantId, miesiac);
+    const kwoty = wyslaneKwoty.ok ? wyslaneKwoty.kwoty : [];
+    const poprawka = await czyPoprawka(client, kwoty);
+    // Bez pewności, czy to poprawka, wpisu nie ma: zostaje zaległy, a nie z nieprawdziwym tekstem.
+    const wynik = kwoty[0] === undefined || poprawka === null ? null : await powiadomOKwotach(firma.tenantId, miesiac, kwoty[0].wersja, poprawka);
+    const zapisane = wynik?.status === 'zapisane' ? wynik : null;
+    // Firma bez konta nie ma komu ponawiać, także gdy zapis padł. Kto dołączył po ułożeniu planu, dostał wpis (`nowe`) i już się tu nie liczy.
+    // Zero nowych wpisów przy koncie klienta znaczy, że ten sam wpis dodało drugie kliknięcie.
+    const nikt = bezKonta.has(firma.tenantId) && !zapisane?.nowe;
+    return { firma, ok: nikt || zapisane !== null, bezKonta: nikt };
   };
   const nowe = await partiami(wyslane, zawiadom);
   const zalegle = await partiami(bezPowiadomienia, zawiadom);
   return {
     wyslane,
     niewyslane,
+    bezKonta: nowe.filter((z) => z.bezKonta).map((z) => z.firma),
     bezPowiadomienia: [...nowe, ...zalegle].filter((z) => !z.ok).map((z) => z.firma),
     ponowione: zalegle.filter((z) => z.ok).length,
   };
