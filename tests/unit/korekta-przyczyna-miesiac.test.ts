@@ -384,6 +384,27 @@ describe('droga odpowiedzi: pytanie, zapis, księgi i VAT', () => {
     expect([await zEwidencji(przyjeta, '2027-02'), await zKpir(przyjeta, '2027-02'), await zVat(przyjeta, '2027-02')]).toEqual([1_000, 1_000, [['KOR-1', 'nowa_okolicznosc']]]);
   });
 
+  it('nieudany odczyt ksiąg to błąd do ponowienia, a nie odmowa z powodem „brak w Księgowości”', async () => {
+    const b = { ...baza('nowa_okolicznosc'), odpowiedzi: [{ ...odp('kor-1'), odpowiedz: { okolicznosci: 'nie', przyczyna: 'blad_rachunkowy' } }] };
+    const dobry = klient(b) as unknown as { from(t: string): unknown };
+    // Tabela, której VAT sam nie czyta, a odczyt roku tak.
+    const zepsuty = { ...dobry, from: (t: string) => { if (t === 'zaliczki_wykonanie') throw new Error('przerwane połączenie'); return dobry.from(t); } };
+    const odczyt = fetchInvoicesForExport({ tenantId: FIRMA, periodStart: '2027-02-01', periodEnd: '2027-02-28', direction: 'issued', okresVat: true } as never, zepsuty as never);
+    const blad = await odczyt.catch((e: unknown) => e as Error);
+    expect(blad).toBeInstanceOf(Error);
+    expect(blad).not.toBeInstanceOf(SpornaKorektaVatError);
+    expect((blad as Error).message).toContain('Nie udało się sprawdzić korekt w księgach za 2027');
+  });
+
+  it('korekta w euro z odpowiedzią inną niż na niej: reguła jest tylko dla złotych, więc brak w księgach i odmowa VAT', async () => {
+    const b: Baza = { ...baza('nowa_okolicznosc'), odpowiedzi: [{ ...odp('kor-1'), odpowiedz: { okolicznosci: 'nie', przyczyna: 'blad_rachunkowy' } }] };
+    b.faktury = b.faktury.map((f) => (f.id === 'fv-2' ? f : { ...f, currency: 'EUR' }));
+    const e = await czytajEwidencje(klient(b), FIRMA, 2027, { kwotyDlaBiura: true, kurs: async () => ({ found: false, reason: 'no_table_before' }) });
+    if (!e.ok) throw new Error(e.komunikat);
+    expect(e.ewidencja.braki.filter((x) => x.dokument === 'KOR-1').map((x) => [x.dzien.slice(0, 7), x.komunikat.includes('w innej walucie niż złoty')])).toEqual([['2027-01', true], ['2027-02', true]]);
+    expect([await zVat(b, '2027-01'), await zVat(b, '2027-02')]).toEqual(['odmowa', 'odmowa']);
+  });
+
   it('nieznana faktura i błąd rachunkowy w firmie z zaliczkami: brak w każdym możliwym miesiącu obu ksiąg, bez kwoty korekty', async () => {
     const inna = korekta('kor-2', '2027-03-20', -100, 'fv-1', 'nowa_okolicznosc');
     for (const dodatkowe of [[], [inna]]) {

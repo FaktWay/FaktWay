@@ -504,7 +504,8 @@ function zWierszaFaktury(
     dataSprzedazy: w.sale_date,
     rodzaj: rodzajFaktury(w.invoice_kind, w.invoice_type),
     przyczynaKorekty: przyczyna,
-    dzienPierwotny: przyczyna === 'blad_rachunkowy' ? (pierwotna?.dzien ?? null) : null,
+    // Bez odczytanej faktury `dzien` to tylko dzień korekty.
+    dzienPierwotny: przyczyna === 'blad_rachunkowy' && pierwotna?.zaliczka !== 'nieodczytana' && pierwotna?.zaliczka !== 'nieznana' ? (pierwotna?.dzien ?? null) : null,
     korekta,
     nettoGr: doGroszy(w.net_total),
     waluta: walutaFaktury(w),

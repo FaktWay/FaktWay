@@ -5,7 +5,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { czytajFakturyRoku } from '@/lib/ksiegowosc/ewidencja-dane';
+import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
+import { czytajFakturyRoku, KOMUNIKAT_SRODOWISKO } from '@/lib/ksiegowosc/ewidencja-dane';
 
 export async function korektyZBrakiem(client: SupabaseClient, tenantId: string, korekty: readonly { id: string; issue_date: string }[]): Promise<Set<string>> {
   const wynik = new Set<string>();
@@ -15,8 +16,12 @@ export async function korektyZBrakiem(client: SupabaseClient, tenantId: string, 
     const zRoku = korekty.filter((k) => Number(k.issue_date.slice(0, 4)) === rok);
     // Kurs zmienia kwotę w złotych, a nie to, czy korekta ma brak.
     const odczyt = await czytajFakturyRoku(client, tenantId, rok, { kurs: async () => ({ found: false, reason: 'no_table_before' }) });
-    const faktury = new Map(odczyt.ok ? odczyt.faktury.map((f) => [f.id, f]) : []);
-    // Rok nieczytelny albo bez tej korekty: nie wiadomo, czy odpowiedź przyjęto, więc jak brak.
+    // Nieudany odczyt to nie brak: zwykły błąd, żeby zadanie eksportu mogło ponowić, a klient nie szukał braku, którego nie ma.
+    if (!odczyt.ok) {
+      if (odczyt.komunikat === KOMUNIKAT_SRODOWISKO) throw new AcceptedInvoiceEnvironmentIncompleteError();
+      throw new Error(`Nie udało się sprawdzić korekt w księgach za ${rok}: ${odczyt.komunikat}`);
+    }
+    const faktury = new Map(odczyt.faktury.map((f) => [f.id, f]));
     for (const k of zRoku) {
       const f = faktury.get(k.id);
       if (!f || f.korekta?.stan === 'brak' || f.niepewnyImport || f.bezPowiazania) wynik.add(k.id);

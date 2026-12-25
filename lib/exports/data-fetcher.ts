@@ -1,7 +1,7 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
 // lib/exports/data-fetcher.ts
 // Pobieranie danych z DB do eksportów (uniform interface)
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { numerDokumentu, numerZOryginalu } from '@/lib/import/numer-z-importu';
 import { fetchAdvanceSettlementRows } from '@/lib/invoices/advance-settlement';
 import {
@@ -513,6 +513,7 @@ async function answeredCorrectionCauses(
   const [from, to] = [periodStart.slice(0, 7), periodEnd.slice(0, 7)];
   const possible = changed
     .filter((row) => {
+      // `issuedRows` to już wybór okresu (`wierszWOkresieVat`), więc taka korekta jest w pliku.
       if (known.has(row.id)) return true;
       // Poprawiana faktura jest nieznana albo sama jest korektą: dnia sprzedaży nie znamy.
       const parent = row.parent_invoice_id ? parents.get(row.parent_invoice_id) : undefined;

@@ -9,6 +9,7 @@ import { fakePostgrest } from '../helpers/fake-postgrest';
 
 const m = vi.hoisted(() => ({ wylacznik: vi.fn() }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: m.wylacznik }));
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<object>()), firmaMaBiuro: async () => false }));
 beforeEach(() => void m.wylacznik.mockResolvedValue({ wlaczony: true }));
 
 /** Poprawiana faktura: bez niej księgi mają brak, a VAT odmawia. */
