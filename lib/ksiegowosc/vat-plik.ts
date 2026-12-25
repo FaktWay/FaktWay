@@ -112,7 +112,7 @@ export async function plikJpkV7m(ctx: KontekstVat, w: z.infer<typeof plikVatSche
     return { ok: false, error: BLAD_ODCZYTU_VAT };
   }
   const kodUrzedu = urzad.kod;
-  if (!dane.nadwyzka || !dane.wynik) return { ok: false, error: brakNadwyzki(w.miesiac) };
+  if (!dane.nadwyzka || !dane.wynik) return { ok: false, error: brakNadwyzki(w.miesiac, dane.powodNadwyzki) };
   if (!dane.wynik.ok) return { ok: false, error: dane.wynik.brak };
   if (dane.odmowaPliku) return { ok: false, error: dane.odmowaPliku };
 

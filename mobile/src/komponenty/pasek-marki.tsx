@@ -5,7 +5,7 @@
  * niebieskim gradiencie (plan aplikacji, D15): logo w wersji białej, awatar
  * biały na 20% bieli. Gradient przechodzi płynnie w ten pod treścią
  * (`EkranListy gradient="pod-paskiem"`), a przewijana treść chowa się pod
- * paskiem.
+ * paskiem. Firma z biurem ma obok logo FaktWay znak swojego biura (Z-047).
  */
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -14,12 +14,14 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { LogoFaktWay } from '@/komponenty/logo';
 import { Tekst } from '@/komponenty/tekst';
+import { ZnakBiura } from '@/komponenty/znak-biura';
+import type { Znak } from '@/lib/znak-biura';
 import { useKolory } from '@/wyglad/kolory';
-import { CEL_DOTYKU, MARGINES, ODSTEP } from '@/wyglad/odstepy';
+import { CEL_DOTYKU, MARGINES, OBWODKA, ODSTEP } from '@/wyglad/odstepy';
 
-type Props = { inicjaly: string; etykietaAwatara: string; onAwatar: () => void };
+type Props = { inicjaly: string; etykietaAwatara: string; onAwatar: () => void; biuro?: Znak | null };
 
-export function PasekMarki({ inicjaly, etykietaAwatara, onAwatar }: Props) {
+export function PasekMarki({ inicjaly, etykietaAwatara, onAwatar, biuro }: Props) {
   const kolory = useKolory();
   const { top } = useSafeAreaInsets();
   // Wymiary mierzone wprost: SVG z rozmiarem w procentach źle się przeliczał po zmianie motywu (sprawdzone w symulatorze).
@@ -37,7 +39,15 @@ export function PasekMarki({ inicjaly, etykietaAwatara, onAwatar }: Props) {
           <Rect x={0} y={0} width={rozmiar.w} height={rozmiar.h} fill="url(#gradient-paska)" />
         </Svg>
       </View>
-      <LogoFaktWay wysokosc={24} biale />
+      {biuro ? (
+        <View style={styles.zBiurem}>
+          <LogoFaktWay wysokosc={24} biale />
+          <View style={[styles.kreska, { backgroundColor: kolory.naGradiencieDrugorzedny }]} />
+          <ZnakBiura znak={biuro} naGradiencie />
+        </View>
+      ) : (
+        <LogoFaktWay wysokosc={24} biale />
+      )}
       <Pressable
         onPress={onAwatar}
         accessibilityRole="button"
@@ -66,6 +76,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: MARGINES + ODSTEP.xxs,
     paddingBottom: ODSTEP.xs,
   },
+  zBiurem: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: ODSTEP.s, paddingRight: ODSTEP.xs },
+  kreska: { width: OBWODKA, height: ODSTEP.l },
   dotyk: { minWidth: CEL_DOTYKU, minHeight: CEL_DOTYKU, alignItems: 'flex-end', justifyContent: 'center' },
   awatar: { width: AWATAR, height: AWATAR, borderRadius: AWATAR / 2, alignItems: 'center', justifyContent: 'center' },
 });

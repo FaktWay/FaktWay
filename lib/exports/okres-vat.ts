@@ -71,6 +71,19 @@ export function okresVatSprzedazy(inv: OkresVatWejscie): OkresVatSprzedazy {
   return { okres: sprzedaz };
 }
 
+/**
+ * Faktura do paragonu w miesiącu wystawienia (RP-FP-02, art. 109 ust. 3d ustawy o VAT); `null`: inna faktura. Sprzedaż z kasy
+ * weszła raportem z kasy za miesiąc paragonu, więc faktura nie zwiększa sprzedaży ani podatku. FaktWay raportów z kasy nie
+ * liczy, więc paragon z miesiąca faktury (także bez daty sprzedaży) znaczy, że kwota miesiąca byłaby bez tej sprzedaży.
+ * Jeden warunek dla JPK_V7M, strony VAT i Pulpitu (Z-142).
+ */
+export function fakturaDoParagonu(inv: OkresVatWejscie): { bezPodatku: boolean; sprzedaz: string } | null {
+  if (!isPlainReceiptInvoice(inv)) return null;
+  const data = inv.saleDate?.trim() ?? '';
+  const sprzedaz = ISO_DAY.test(data) ? data : inv.issueDate;
+  return { bezPodatku: sprzedaz.slice(0, 7) < inv.issueDate.slice(0, 7), sprzedaz };
+}
+
 /** Dni sprzedaży z pliku KSeF faktury z niejasną datą: pozycje (P_6A) i okres (OkresFa). */
 export type ZakresSprzedazy = { od: string; doDnia: string };
 

@@ -110,7 +110,7 @@ export async function getKpirData(
   const doKpir = (await filterExpensesForKsefEnvironment(
     supabase, tenantId, environment, expenses,
   )).filter((e) => !pojazdyIds.has(e.id));
-  // Z-106: tak samo zakup powyżej 10 000 zł, który czeka na decyzję, i środek trwały.
+  // Z-106: tak samo zakup powyżej 10 000 zł, który czeka na decyzję, i środek trwały. Koszty czyta `select('*')`, więc wiersz ma też `categorization_method`.
   const { koszty: visibleExpenses, braki: [drogiCzeka] } = await kosztyBezSrodkow(supabase, tenantId, doKpir);
   visibleExpenses.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));

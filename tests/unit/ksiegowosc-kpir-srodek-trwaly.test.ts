@@ -513,6 +513,30 @@ describe('raport KPiR, eksport KPiR i Pulpit mówią to samo co księga', () => 
     }
   });
 
+  it('każdy odczyt pobiera kolumny, od których zależy próg: paliwo od automatu czeka wszędzie, a wybrane przez człowieka nigdzie', async () => {
+    // Baza w pamięci oddaje całe wiersze, więc tu koszt traci kolumny progu, których nie ma w `select`.
+    const PROGOWE = ['net_amount', 'vat_amount', 'gross_amount', 'vat_deductible_amount', 'document_type', 'kpir_column', 'category_label', 'categorization_method', 'ksef_invoice_id', 'seller_nip', 'seller_name', 'ocr_extracted_data'];
+    const tylkoWybrane = () => ({
+      ...klient(),
+      from: (t: string) => t !== 'expenses' ? klient().from(t) : {
+        select: (kolumny: string, opcje?: { count: 'exact' }) => {
+          const wybrane = kolumny.split(',').map((x) => x.trim());
+          const expenses = tabele.expenses.map((w) => Object.fromEntries(Object.entries(w).filter(([k]) => kolumny === '*' || !PROGOWE.includes(k) || wybrane.includes(k))));
+          return memoryClient({ expenses }).from(t).select(kolumny, opcje);
+        },
+      },
+    }) as never;
+    for (const [categorization_method, czekaTu] of [['ai_claude', true], ['manual', false]] as const) {
+      tabele.expenses = [zakup(12_000, { category_label: 'Paliwo', categorization_method })];
+      const ksiega = await czytajKpir(tylkoWybrane(), FIRMA, 2027, { wersje: [profil('skala')] });
+      expect(ksiega.ok && ksiega.kpir.braki.length).toBe(czekaTu ? 1 : 0);
+      expect((await getKpirData(tylkoWybrane(), FIRMA, { month: '1', year: '2027' })).currencyBlocked !== null).toBe(czekaTu);
+      expect((await getCosts(tylkoWybrane(), FIRMA, { from: '2027-01-01', toExclusive: '2027-02-01' })).map((k) => k.cost)).toEqual([czekaTu ? 0 : 12_000]);
+      if (czekaTu) await expect(eksport(tylkoWybrane())).rejects.toThrow('Zakup powyżej 10 000 zł: koszt FV/serwer');
+      else expect((await eksport(tylkoWybrane())).expenses.map((e) => e.netAmount)).toEqual([12_000]);
+    }
+  });
+
   it('zakup od innego sprzedawcy bez środowiska KSeF, z innego miesiąca, nie zatrzymuje okresu', async () => {
     tabele.invoices = [['f1', 'test'], ['f2', null]].map(([id, ksef_environment]) => ({ id, ksef_environment, tenant_id: FIRMA, direction: 'incoming', invoice_type: 'VAT', ksef_status: 'accepted', currency: 'PLN', ksef_number: null, fa3_data: { invoiceType: 'Vat' } }));
     tabele.expenses = [koszt('zwykly', { source: 'ksef_inbox', ksef_invoice_id: 'f1' }), zakup(12_000, { seller_name: 'Inny', source: 'ksef_inbox', ksef_invoice_id: 'f2', issue_date: '2027-03-10' })];

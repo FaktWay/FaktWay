@@ -273,7 +273,7 @@ describe('puls agenta', () => {
     expenseMissing: { readRecentExpenses: async () => [] },
     invoiceMissing: { readIssuedInvoices: async () => [] },
     onboarding: { readAccount: async () => null },
-    powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
+    pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }), powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
   };
 
   it('wygasza przeterminowane propozycje', async () => {
