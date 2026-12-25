@@ -11,6 +11,8 @@ import { isReceiptInvoiceFa3 } from '@/lib/invoices/receipt-invoice';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
 import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
 import { parseVatUe } from '@/lib/invoices/vat-ue';
+import { przyczynaKorekty } from '@/lib/ksiegowosc/korekty';
+import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
@@ -444,14 +446,31 @@ async function mapRowsToJpkInvoices(
   // Parents (faktury korygowane: numer i GTU pozycji) i linie pozycji są
   // niezależne — jeden SELECT po `invoices`, drugi po `invoice_line_items`.
   // Promise.all ścina latencję per direction o ~50% przy paczkach miesięcznych.
-  const [parentById, linesByInvoiceId] = await Promise.all([
+  const [parentById, linesByInvoiceId, otherAnswer] = await Promise.all([
     fetchParentInvoices(supabase, rows, tenantId, environment),
     resolveLinesForInvoices(supabase, rows),
+    correctionsWithOtherAnswer(supabase, tenantId, rows),
   ]);
 
-  return rows.map((row) =>
-    mapInvoiceRow(row, linesByInvoiceId.get(row.id) ?? [], parentById),
-  );
+  return rows.map((row) => ({
+    ...mapInvoiceRow(row, linesByInvoiceId.get(row.id) ?? [], parentById),
+    ...(otherAnswer.has(row.id) ? { correctionCauseConflict: true } : {}),
+  }));
+}
+
+/**
+ * Z-076: korekty, przy których odpowiedź w Księgowości podaje inną przyczynę niż sama korekta. Przyczyna to jeden fakt, z którego
+ * wynika miesiąc w VAT i w podatku dochodowym (D35), więc przy dwóch różnych JPK_V7M odmawia, zamiast wybrać jedną po cichu.
+ * Błąd odczytu rzuca i zatrzymuje eksport.
+ */
+async function correctionsWithOtherAnswer(supabase: ReturnType<typeof createAdminClient>, tenantId: string, rows: readonly InvoiceRow[]): Promise<Set<string>> {
+  const corrections = rows.filter((row) => row.invoice_kind === 'correction');
+  if (corrections.length === 0) return new Set();
+  const answers = await czytajOdpowiedziKorekt(supabase, tenantId);
+  return new Set(corrections.flatMap((row) => {
+    const answered = answers.get(row.id)?.przyczyna;
+    return answered && answered !== przyczynaKorekty(row.correction_cause) ? [row.id] : [];
+  }));
 }
 
 /** Faktura korygowana: numer i oznaczenia GTU jej pozycji (krok 2.6, część 2b-2). */
