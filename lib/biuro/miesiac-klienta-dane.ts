@@ -451,10 +451,10 @@ async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, mies
     return dzien >= od && dzien <= doDnia;
   });
   const cofniete = await czytajCofniete(client, tenantId, wOkresie.filter((w) => w.ksef_status === SZKIC).map((w) => w.id));
-  return wOkresie.flatMap((w) => {
+  return wOkresie.flatMap((w): (WierszBezPrzyjecia & Pick<FakturaBezPrzyjecia, 'szkic'>)[] => {
     if (w.ksef_status !== SZKIC) return [{ ...w, szkic: null }];
-    if (cofniete.has(w.id)) return [{ ...w, szkic: 'cofniety' as const }];
-    return teraz.getTime() - Date.parse(w.created_at) > DZIENNIK_PAMIETA_MS ? [{ ...w, szkic: 'dawny' as const }] : [];
+    if (cofniete.has(w.id)) return [{ ...w, szkic: 'cofniety' }];
+    return teraz.getTime() - Date.parse(w.created_at) > DZIENNIK_PAMIETA_MS ? [{ ...w, szkic: 'dawny' }] : [];
   });
 }
 
