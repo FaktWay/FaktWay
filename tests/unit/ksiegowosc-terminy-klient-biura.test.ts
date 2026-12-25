@@ -46,7 +46,7 @@ function zapytanie(tabela: string) {
     select: () => l,
     order: (k: string, o?: { ascending: boolean }) => (kolejnosc.push([k, o?.ascending ?? true]), l),
     limit: (n: number) => ((limit = n), l),
-    // `czytajRozliczenia`: miesiące do rozliczanego i jego warunek na zapłaty; w tych testach jest tylko wiersz, który je spełnia.
+    // `czytajRozliczenia`: miesiące do rozliczanego i jego warunek na zapłaty; w tych testach są tylko wiersze zapłacone, które go spełniają.
     lte: (k: string, v: string) => (filtry.push((w) => (w[k] as string) <= v), l),
     or: () => l,
     range: async () => wykonaj(),
@@ -245,14 +245,24 @@ describe('Z-138 (2): kiedy przypomnienia nie ma', () => {
     expect(pushDo(KLIENT)).toEqual([`${POCZATEK} Bez oznaczonej zapłaty: składka zdrowotna.`]);
   });
 
+  const zaplataReczna = (rodzaj: string, okres: string): Row => ({
+    id: `r-${rodzaj}-${okres}`, tenant_id: KLIENT, okres, rodzaj, wersja: 1, kwota_gr: 49_835, termin: '2026-12-21', status: 'zaplacone',
+    wejscia_hash: 'a'.repeat(64), zatwierdzone_o: '2026-12-11T10:00:00Z', zaplacone_o: '2026-12-11', spoleczne_bez_fp: 0, reczna: true,
+  });
+
   it('moduł włączony bez ustawień: zapłata wpisana ręcznie w „Ten miesiąc” liczy się tak jak w Z-112', async () => {
     m.tabele.tenant_feature_flags = [modul(KLIENT)];
-    m.tabele.tax_settlements = [{
-      id: 'r1', tenant_id: KLIENT, okres: '2026-11-01', rodzaj: 'zdrowotna', wersja: 1, kwota_gr: 49_835, termin: '2026-12-21', status: 'zaplacone',
-      wejscia_hash: 'a'.repeat(64), zatwierdzone_o: '2026-12-11T10:00:00Z', zaplacone_o: '2026-12-11', spoleczne_bez_fp: 0, reczna: true,
-    }];
+    m.tabele.tax_settlements = [zaplataReczna('zdrowotna', '2026-11-01')];
     await uruchom();
     expect(pushDo(KLIENT)).toEqual([`${POCZATEK} Bez oznaczonej zapłaty: składki społeczne.`]);
+  });
+
+  it('ręczna zapłata tej samej składki za październik nie wycisza przypomnienia za listopad', async () => {
+    m.tabele.tenant_feature_flags = [modul(KLIENT)];
+    // `czytajRozliczenia` oddaje też zapłacone wersje z wcześniejszych miesięcy.
+    m.tabele.tax_settlements = [zaplataReczna('zus_spoleczne', '2026-10-01'), zaplataReczna('zdrowotna', '2026-10-01')].map((r) => ({ ...r, kwota_gr: 120_000 }));
+    await uruchom();
+    expect(pushDo(KLIENT)).toEqual([OBIE]);
   });
 
   it('wyłączona zgoda „Księgowość” zatrzymuje push', async () => {

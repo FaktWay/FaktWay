@@ -110,6 +110,9 @@ async function kwotyOdBiura(
  * składki z ostatniej wysłanej wersji, bo bez wyliczenia nie wiadomo, czy firma ma do zapłaty coś jeszcze; przed wysłaniem
  * milczy. Nieudany odczyt rzuca (kolejka ponawia). W ostatniej próbie idzie do Sentry i przypomnienie wychodzi bez zdania
  * o zapłacie, a gdy nie wiadomo nawet, czy to działalność z biurem, nie wychodzi: firma mogłaby nie mieć tych składek.
+ *
+ * O to, czy miesiąc prowadzi biuro, nie pyta: wysłać można tylko kwoty miesiąca, który biuro zatwierdziło. Globalny stop
+ * modułu tej drogi nie zatrzymuje, bo to kwoty biura, a nie wyliczenie; zatrzymuje ją flaga `biuroEnabled`.
  */
 async function przypomnijOKwotachBiura(
   admin: SupabaseClient,
@@ -128,7 +131,9 @@ async function przypomnijOKwotachBiura(
     pozycje = niezaplaconeOdBiura({ wyslane: wynik.kwoty }, []);
     // Zapłata wpisana ręcznie w „Ten miesiąc” liczy się jak w Z-112; przy wyłączonym module jego danych się nie czyta (NZ-WYL-01).
     if (modul && pozycje.length > 0) {
-      pozycje = niezaplaconeOdBiura({ wyslane: wynik.kwoty }, (await czytajRozliczenia(admin, tenantId, t.miesiac)).filter((r) => r.reczna));
+      // Odczyt oddaje też zapłaty za wcześniejsze miesiące, a te nie spłacają bieżącej składki.
+      const reczne = (await czytajRozliczenia(admin, tenantId, t.miesiac)).filter((r) => r.reczna && r.miesiac === t.miesiac);
+      pozycje = niezaplaconeOdBiura({ wyslane: wynik.kwoty }, reczne);
     }
   } catch (e) {
     if (!ostatniaProba) throw e;

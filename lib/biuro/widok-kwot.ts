@@ -85,7 +85,10 @@ export async function dzialalnoscZBiurem(tenantId: string): Promise<boolean> {
   return (await powiazanie(tenantId, 'rodzaj'))?.rodzaj === 'dzialalnosc';
 }
 
-/** Wszystkie takie działalności, dla zadania w tle (Z-138); przy wyłączonym panelu biura żadna. Błąd odczytu rzuca. */
+/**
+ * Wszystkie takie działalności, dla zadania w tle (Z-138); przy wyłączonym panelu biura żadna. Błąd odczytu rzuca.
+ * Bez limitu firm: zadanie sprawdza je po kolei kilkoma krótkimi odczytami, a ma na to 4 godziny (`lib/jobs/boss.ts`).
+ */
 export async function dzialalnosciZBiurem(): Promise<string[]> {
   if (!(await getGlobalFlagForExecution('biuroEnabled'))) return [];
   const admin = createAdminClient() as unknown as SupabaseClient;
