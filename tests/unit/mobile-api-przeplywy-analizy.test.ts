@@ -167,7 +167,7 @@ describe('GET /api/mobile/v1/przeplywy', () => {
     expect(body.wykres.dane.miesiac.kubelki.at(-1)).toMatchObject({ wplywy: 1230, koszty: 492, saldo: 738 });
     expect(body.wykres.dane.miesiac).toMatchObject({ sumaWplywow: 1230, sumaKosztow: 492 });
     expect(body.miesiac.dane.wplywy).toMatchObject({ kwota: 1230, liczba: 1 });
-    expect(body.pierscien.dane).toMatchObject({ tytul: 'Odłóż na podatek', procent: 19, podpis: 'Szacunek: liniowy, bez ZUS' });
+    expect(body.pierscien.dane).toMatchObject({ tytul: 'Odłóż na podatek', procent: 19, podpis: 'Szacunek: liniowy, bez ZUS i VAT' });
     expect(body.zrodla.dane.map((z: { nazwa: string }) => z.nazwa)).toEqual(expect.arrayContaining(['Klient Sp. z o.o.', 'Drukarnia']));
     expect(body.spodziewane.dane).toMatchObject({ liczba: 1, suma: 615, pozycje: [expect.objectContaining({ numer: 'FV/2/11/2026', dniDoTerminu: 10 })] });
     expect(body.operacje.dane[0]).toMatchObject({ kierunek: 'in', kwota: 1230, status: 'paid' });

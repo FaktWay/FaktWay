@@ -46,6 +46,8 @@ describe.skipIf(!hasDatabase)('Z-101: zakupy z zagranicy na prawdziwym PostgREST
     if (error) throw error;
     await koszt('IE-STYCZEN', '2027-01-12');
     await koszt('IE-GRUDZIEN', '2027-01-03', { ocr_extracted_data: { currency: 'EUR', seller_country: 'IE', service_date: '2026-12-31' } });
+    // Z-122: obie daty poza styczniem, po dwóch jego stronach; oba warunki `or` go przepuszczają, a miesiące zakupu nie.
+    await koszt('IE-OBOK', '2026-01-05', { ocr_extracted_data: { currency: 'EUR', seller_country: 'IE', service_date: '2027-03-01' } });
     await koszt('HOTEL', '2027-01-15', { vat_amount: 80, gross_amount: 930 });
     await koszt('ZWYKLY', '2027-01-16', { source: 'manual', vat_rate: null, ocr_extracted_data: null });
     await koszt('CUDZY', '2027-01-12', { tenant_id: INNA });
@@ -56,5 +58,11 @@ describe.skipIf(!hasDatabase)('Z-101: zakupy z zagranicy na prawdziwym PostgREST
     expect(await numery('2027-01-01', '2027-01-31')).toEqual(['IE-GRUDZIEN', 'IE-STYCZEN']);
     expect(await numery('2026-12-01', '2026-12-31')).toEqual(['IE-GRUDZIEN']);
     expect(await numery('2027-02-01', '2027-02-28')).toEqual([]);
+  });
+
+  it('okno 12 miesięcy Pulpitu jednym odczytem: te same zakupy (Z-122)', async () => {
+    expect(await numery('2026-02-01', '2027-01-31')).toEqual(['IE-GRUDZIEN', 'IE-STYCZEN']);
+    expect(await numery('2026-01-01', '2026-01-31')).toEqual(['IE-OBOK']);
+    expect(await numery('2027-03-01', '2027-03-31')).toEqual(['IE-OBOK']);
   });
 });
