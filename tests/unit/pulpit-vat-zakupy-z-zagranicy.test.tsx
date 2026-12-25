@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FinanceCardProps } from '@/components/dashboard/finora/chart-finance';
 import type { StatisticsImpressionCardProps } from '@/components/dashboard/finora/statistics-impression-card';
-import { rozpoznajZakupZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
+import { czytajZakupyZZagranicy, rozpoznajZakupZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
 import type { PageContext } from '@/lib/supabase/page-context';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
@@ -203,6 +203,7 @@ describe('miesiące bez kwoty na Pulpicie to te, w których odmawia strona VAT',
     ['koszt oznaczony jako zwykły', () => { samochod('2026-12-10', 'zwykly', null, {}); tables.expenses![0]!.vat_amount = 500; }, []],
     ['reklamy z Irlandii', () => reklamy('2026-12-12'), ['2026-12']],
     ['reklamy z dniem usługi z innego miesiąca', () => reklamy('2026-12-12', { service_date: '2026-09-30' }), ['2026-09', '2026-10', '2026-12']],
+    ['reklamy wystawione na początku okna z dniem usługi na końcu', () => reklamy('2026-03-12', { service_date: '2026-12-05' }), ['2026-03', '2026-12']],
     ['reklamy sprzed okna z dniem usługi w oknie', () => reklamy('2026-01-12', { service_date: '2026-02-03' }), ['2026-02']],
     ['dzień usługi wpisany przy koszcie sprzed okna', () => {
       reklamy('2026-01-12');
@@ -267,6 +268,13 @@ it.each([['samochód', null], ['nieudany odczyt listy', 'zakupy_z_zagranicy']])(
   const el = (await VatSummarySlotCard({ supabase: klient(), tenantId: T, nowIso: STYCZEN })) as ReactElement<Record<string, unknown>>;
   expect(el.props).toMatchObject({ totalNet: 2_000, totalVat: 460, totalGross: 2_460, vatNote: undefined });
   expect(odczyty).not.toContain('zakupy_z_zagranicy');
+});
+
+it('miesiąc między datą wystawienia a dniem usługi: zapytanie przepuszcza koszt, a odczyt go odrzuca', async () => {
+  reklamy('2026-03-12', { service_date: '2026-12-05' });
+  const numery = async (od: string, doDnia: string) => (await czytajZakupyZZagranicy(klient(), T, od, doDnia)).map((z) => z.dokument);
+  expect(await numery('2026-06-01', '2026-06-30')).toEqual([]);
+  for (const m of ['2026-03', '2026-12']) expect(await numery(`${m}-01`, `${m}-31`)).toEqual(['IE-77']);
 });
 
 it('koszt z KSeF nigdy nie jest zakupem z zagranicy, więc filtr zapytania niczego nie gubi', () => {

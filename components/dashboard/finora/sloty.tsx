@@ -110,7 +110,7 @@ const serieSprzedazy = cache(
 /** Zwolnienie z VAT raz na żądanie: czytają je Finanse, VAT i koszty z faktur zakupu. */
 const zwolnienieFirmy = cache((supabase: PageContext['supabase'], tenantId: string) => readTenantVatExemption(supabase, tenantId));
 
-/** Miesiące serii bez kwoty VAT przez zakupy z zagranicy (Z-122), raz na żądanie dla Finansów i VAT; firma zwolniona o nie nie pyta. */
+/** Miesiące serii bez kwoty VAT przez zakupy z zagranicy (Z-122), raz na żądanie dla Finansów i VAT; firma zwolniona o nie nie pyta, a w trybie przykładowym `supabase` to atrapa bazy. */
 const zakupyBezVat = cache((supabase: PageContext['supabase'], tenantId: string, nowIso: string) =>
   czytajZakupyBezVat(supabase, tenantId, salesSeriesPlan(new Date(nowIso), { months: SERIA_MIESIACE, withPrevYear: false }).months.map((m) => m.key)));
 
@@ -159,6 +159,7 @@ async function FinanseKarta({ supabase, tenantId, nowIso, tryb, kosztyKsefOd, cl
     ]);
     const costs = sumCostsByMonth(koszty, months.map((m) => m.key));
     const series = bezVatOdZakupow(seria, zakupy);
+    // Bez `vatSeriesZwolnionej` każdy miesiąc `vatSeries` ma kwotę (oba pola powstają razem z `vatBezMiesiaca`).
     const vat = (zwolniona && series.vatSeriesZwolnionej) || series.vatSeries;
     const dane = finanseProps({
       months,

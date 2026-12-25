@@ -40,7 +40,8 @@ export function ileOdlozyc(miesiac: string, dane: DaneMiesiaca): Odlozyc {
   if (!dane.ok) return { ok: false, miesiac, braki: dane.braki, ...powodVat };
   const pozycje = dane.pozycje.flatMap((p) => (p.ok ? [{ rodzaj: p.rodzaj, kwotaGr: p.kwotaGr }] : []));
   const braki = dane.pozycje.flatMap((p) => (p.ok ? [] : [p.brak]));
-  if (pozycje.length === 0) return { ok: false, miesiac, braki: [...new Set(braki)], ...powodVat };
+  // Suma bez wstrzymanego VAT byłaby za niska, więc nie ma jej także przy policzonym podatku i składkach.
+  if (pozycje.length === 0 || dane.vatWstrzymany !== undefined) return { ok: false, miesiac, braki: [...new Set(braki)], ...powodVat };
   return {
     ok: true,
     miesiac,

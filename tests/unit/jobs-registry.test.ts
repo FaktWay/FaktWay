@@ -20,6 +20,7 @@ import '@/lib/jobs/handlers/package-c';
 import '@/lib/jobs/handlers/package-d';
 import '@/lib/jobs/handlers/webhooks';
 import '@/lib/jobs/handlers/app-notifications';
+import '@/lib/jobs/handlers/biuro-demo';
 
 const registered = getRegisteredJobs();
 const queues = registered.map((j) => j.queue);
@@ -261,7 +262,8 @@ describe('rejestr jobów', () => {
     // formularza faktury z danymi nabywcy). Worker: 65 kolejek, „34/34 cronów”.
     // +1: od B2b-2 (30.11.2026) z `cron.ksef-unsent-alarm`.
     // 63 → 64: od Z-108 (24.12.2026) z `cron.import-number-repair`.
-    expect(registered.length).toBe(64);
+    // 64 → 65: od Z-041 (25.12.2026) z `biuro.demo-reset.requested`.
+    expect(registered.length).toBe(65);
   });
 
   it('paczka W: 3 joby webhooków publicznego API (krok 7.1, część 3)', () => {

@@ -7,6 +7,7 @@ import { dane, id, koszt, ok, SKLADKI, zapis } from './miesiac-klienta';
 export const kwotyZatwierdzone = (o: { wyslano_o?: string | null; biuro_id?: string; zdrowotna?: number } = {}) => ({
   kto: 'Osoba z biura',
   kiedy: '2026-12-05T10:00:00Z',
+  dokumenty: null,
   kwoty: SKLADKI.map((s, i) => ({
     id: id(800 + i), biuro_id: o.biuro_id ?? id(901), tenant_id: id(1), miesiac: '2026-11-01', wersja: 1, rodzaj: s.rodzaj as 'zus_spoleczne' | 'zdrowotna',
     kwota_gr: s.rodzaj === 'zdrowotna' ? (o.zdrowotna ?? s.kwotaGr) : s.kwotaGr, termin: '2026-12-21', zatwierdzil: null, zatwierdzono_o: '2026-12-05T10:00:00Z',

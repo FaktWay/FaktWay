@@ -163,7 +163,7 @@ export async function czytajZakupyBezVat(supabase: unknown, tenantId: string, mo
     ]);
     const miesiace: Record<string, ZakupBezVat[]> = {};
     for (const key of months) {
-      const zSamochodem = (pojazdy.get(key) ?? []).map(({ pojazd: p }) => ({ id: p.expenseId, dokument: p.dokument, pytanie: false }));
+      const zSamochodem = (pojazdy.get(key) ?? []).map((p) => ({ id: p.expenseId, dokument: p.dokument, pytanie: false }));
       // Samochód bywa na obu listach (dzień odbioru z odczytu) i nigdy nie jest pytaniem: pola o sprzedawcy przy nim nie ma.
       const inne = zakupy
         .filter((z) => miesiaceZakupu(z).includes(key))
