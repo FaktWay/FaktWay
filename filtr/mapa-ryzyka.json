@@ -143,6 +143,7 @@
         "lib/ksiegowosc/{kpir,kpir-dane,spis-z-natury}.ts",
         "lib/expenses/pojazd-z-ue.ts",
         "supabase/migrations/00258_pojazdy_z_ue.sql",
+        "supabase/migrations/00269_dubel_kosztu_odpowiedz.sql",
         "components/ksiegowosc/spis-z-natury-form.tsx",
         "supabase/migrations/{00171,00173}_*.sql"
       ]
@@ -1115,6 +1116,7 @@
         "scripts/ops/{kontrola-faktur-ksef,ksef-historia,pojemnosc-db,faktway-inwentarz}.sh",
         "scripts/ops/kontrola-go-live-ksef.sh",
         "scripts/ops/koszt-dwa-razy.{sh,sql}",
+        "scripts/ops/koszt-dwa-dokumenty.{sh,sql}",
         "scripts/ops/koszt-waluta-bez-zlotych.{sh,sql}",
         "scripts/test-ksef-odswiezanie-sesji.ts"
       ]

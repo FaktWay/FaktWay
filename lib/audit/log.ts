@@ -71,6 +71,8 @@ export type AuditAction =
   | 'expense.needs_changes'
   | 'expense.foreign_currency_reviewed'
   | 'expense.foreign_currency_excluded'
+  // Z-077: koszt wyłączony z KPiR odpowiedzią „ten sam dokument”; zapisuje baza (`dubel_kosztu_zapisz`, 00269).
+  | 'expense.excluded_as_duplicate'
   // Koszty do zapłaty (00177, plan kompletnej aplikacji 3.4): metadane niosą dzień zapłaty, kwotę
   // i termin. Zapisuje baza (RPC `mark_expense_paid` i `undo_expense_paid`) w transakcji ze zmianą.
   | 'expense.marked_paid'
