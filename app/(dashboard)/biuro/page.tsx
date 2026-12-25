@@ -49,7 +49,7 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
     czytajPojazdyBiura(supabase as unknown as KlientRpc),
   ]);
   const wiersze = wynik.ok ? wynik.wiersze : [];
-  // Bez `await`: strona pokazuje firmy, zanim policzą się stany.
+  // Bez `await`: strona pokazuje firmy, zanim policzą się stany. Ta obietnica nigdy się nie odrzuca: cała awaria to `nieznany` przy każdej firmie.
   const firmy: Firmy = { wiersze, stany: czytajStanyKlientow(supabase as unknown as SupabaseClient, wiersze, wybrany, teraz), trwa: miesiacTrwa(wybrany, teraz) };
 
   return (

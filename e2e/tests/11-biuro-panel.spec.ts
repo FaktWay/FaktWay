@@ -151,9 +151,9 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await page.waitForURL((url) => url.pathname === '/biuro' && url.searchParams.get('miesiac') === poprzedni);
     await expect(tresc().getByText(`Sprawy klientów biura, ${monthLabel(poprzedni)}.`)).toBeVisible();
     await expect(tresc().locator('[data-podsumowanie] p')).toHaveText([
-      // Kwoty z programu biura są tylko w miesiącu demo, więc liczba gotowych zależy od podpisów pod stawkami roku.
-      /^45 działalności: \d+ gotow\S+, 0 czeka na odpowiedź, \d+ do Twojej decyzji$/,
-      '15 spółek: żadna nie ma jeszcze kompletu dokumentów',
+      // Ostatni miesiąc historii demo ma u każdej firmy koszt od nowego dostawcy; bez niego jest tylko spółka z plikiem JPK (trzech stałych dostawców).
+      '45 działalności: 0 gotowych, 0 czeka na odpowiedź, 45 do Twojej decyzji',
+      '15 spółek: żadna nie ma jeszcze kompletu dokumentów; 14 do Twojej decyzji, 1 z brakiem dokumentów',
     ]);
   });
 });
