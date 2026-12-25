@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import DAWNE_ZAPISY from '../fixtures/ksef-import/daty-parser-2026-10-06.json';
+
 import { memoryClient, type MemoryTables } from './helpers/baza-w-pamieci';
 
 const db = vi.hoisted(() => ({ tables: {} as MemoryTables, failUpdateOf: [] as string[] }));
@@ -17,7 +19,7 @@ import { exportScopeFor } from '@/lib/exports/export-scope';
 import { jpkFaBlocker } from '@/lib/exports/jpk-fa-readiness';
 import { generateJpkFa } from '@/lib/exports/jpk-fa-generator';
 import { validateJpkFa } from '@/lib/exports/jpk-fa-validator';
-import { generateJpkV7m } from '@/lib/exports/jpk-v7m-generator';
+import { generateJpkV7m, summarizeJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { processImportedInvoices } from '@/lib/import/import-engine';
@@ -215,13 +217,11 @@ describe('C5b: data sprzedaży z pliku KSeF (P_6, OkresFa, P_6A)', () => {
     ['tylko część pozycji z P_6A (reszta = data wystawienia)', (x: string) => lineDates(noP6(x), ['2026-09-05'])],
     ['P_6A poza OkresFa', (x: string) => lineDates(period(x, '2026-09-01', '2026-09-15'), ['2026-09-20'])],
     ['OkresFa odwrócony (P_6_Od po P_6_Do)', (x: string) => period(x, '2026-09-30', '2026-09-01')],
-  ])('%s → data niejasna, ostrzeżenie i odmowa JPK', async (name, change) => {
+  ])('%s → data niejasna, ostrzeżenie i odmowa JPK', async (_name, change) => {
     const two = xmlOf(invoice('FV/DATA/1', [{ rate: '23', net: 1000 }, { rate: '8', net: 100 }]));
     const result = await importXml(change(two));
     expect(result.invoicesImported).toBe(1);
     expect(fa3('FV/DATA/1').saleDates).toMatchObject({ unclear: true });
-    // Z-131: komplet odczytanych dat jest potwierdzony tylko wtedy, gdy żadna nie sprawiła problemu.
-    expect('allRead' in (fa3('FV/DATA/1').saleDates as object)).toBe(!/nieczytelna|odwrócony/.test(name));
     expect(result.warnings[0]).toContain('FV/DATA/1');
     await expectJpkRefusal('FV/DATA/1', /datami sprzedaży|datę sprzedaży/);
   });
@@ -370,6 +370,43 @@ describe('C5b: procedury i oznaczenia, których FaktWay nie wykazuje w JPK → z
     const result = await importXml(flag(xml23('FZ/P23/1'), 'P_23', '1'), { direction: 'incoming' });
     expect(fa3('FZ/P23/1').annotations).toMatchObject({ simplifiedProcedure: 1 });
     expect(result.warnings.join('\n')).not.toMatch(/JPK_FA i JPK_V7M/);
+  });
+});
+
+describe('Z-131: kwota VAT przy kilku dniach dostaw wymaga odczytania wszystkich dat', () => {
+  const kwotaListopada = async () => {
+    const data = await fetchInvoicesForExport({ tenantId: T, periodStart: '2026-11-01', periodEnd: '2026-11-30', direction: 'issued', okresVat: true });
+    try {
+      return summarizeJpkV7m({ issuedInvoices: data.issuedInvoices, expenses: [] }).vatDue;
+    } catch (e) {
+      return (e as Error).name;
+    }
+  };
+
+  // Plik XML z `naglowek` i `dni` idzie przez prawdziwy import. `saleDates` i `saleDateProblems` w danych to wynik parsera
+  // z commita 0bf825c84 (6.10.2026) dla tych samych dat: dzisiejszy zapis ma być taki sam, a dochodzi tylko `allRead`.
+  it.each(DAWNE_ZAPISY)('$nazwa: import dzisiejszy, sprzed `allRead` i uzupełniony później', async ({ naglowek, dni, saleDates, saleDateProblems }) => {
+    const pewny = saleDateProblems.length === 0;
+    const wynik = pewny ? 6_900 : 'JpkV7mOkresVatError';
+    const lines = dni.map(() => ({ rate: '23' as VatRate, net: 10_000 }));
+    const xml = dni.reduce<string>((x, d, i) => (d === null ? x : replaceOnce(x, `<NrWierszaFa>${i + 1}</NrWierszaFa>`, `<NrWierszaFa>${i + 1}</NrWierszaFa><P_6A>${d}</P_6A>`)),
+      xmlOf(invoice('FV/1/11', lines, { issueDate: '2026-11-30' })).replace(/<P_6>[^<]*<\/P_6>/, naglowek));
+    const ksef = ksefNumber();
+    await importXml(xml, { ksef });
+    const row = stored('FV/1/11');
+    const zapis = row.fa3_data as Record<string, unknown> & { parsed: Record<string, unknown> };
+    expect(zapis.saleDates).toEqual({ ...saleDates, ...(pewny ? { allRead: true } : {}) });
+    expect([zapis.parsed.saleDateProblems ?? [], typeof zapis.parsed.ksefAnnotations]).toEqual([saleDateProblems, 'object']);
+    expect(await kwotaListopada()).toBe(wynik);
+
+    row.fa3_data = { ...zapis, saleDates };
+    expect(await kwotaListopada()).toBe(wynik);
+
+    // Import sprzed 6.10.2026 nie zna adnotacji ani problemów z datą; ponowny import dopisuje treść, a `parsed` zostawia.
+    row.fa3_data = { import: zapis.import, parsed: { lines: zapis.parsed.lines } };
+    await importXml(xml, { ksef });
+    expect(fa3('FV/1/11').parsed).toEqual({ lines: zapis.parsed.lines });
+    expect(await kwotaListopada()).toBe(wynik);
   });
 });
 

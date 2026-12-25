@@ -307,15 +307,15 @@ export class JpkDocumentNotSupportedError extends Error {
     readonly invoiceNumber: string,
     readonly ksefNumber: string | undefined,
     reason: string,
-    /** C5c: `false`, gdy KPiR i CSV też nie znają kwot tej faktury (plik bez sum stawek). */
-    kpirCsvWork = true,
+    /** C5c: `false`, gdy KPiR i CSV też nie znają kwot tej faktury (plik bez sum stawek). `null`: bez zdania o nich (Z-131). */
+    kpirCsvWork: boolean | null = true,
   ) {
     super(
       `${JPK_DOCUMENT_REFUSAL_PREFIX} faktura ${invoiceNumber}${ksefNumber ? ` (KSeF ${ksefNumber})` : ''} ${reason} ` +
-        'Plik nie powstał, żeby nie pominąć ani nie pomylić tej sprzedaży — JPK za ten okres trzeba przygotować poza FaktWay ' +
-        (kpirCsvWork
-          ? '(KPiR i CSV z FaktWay działają).'
-          : '— KPiR i CSV też nie pokażą poprawnych kwot tej faktury, wprowadźcie je ręcznie z księgową.'),
+        'Plik nie powstał, żeby nie pominąć ani nie pomylić tej sprzedaży — JPK za ten okres trzeba przygotować poza FaktWay' +
+        (kpirCsvWork === null ? '.' : kpirCsvWork
+          ? ' (KPiR i CSV z FaktWay działają).'
+          : ' — KPiR i CSV też nie pokażą poprawnych kwot tej faktury, wprowadźcie je ręcznie z księgową.'),
     );
     this.name = 'JpkDocumentNotSupportedError';
   }
@@ -592,7 +592,8 @@ export function amountsOf(inv: JpkInvoice, options: AmountsOptions = {}): Invoic
   if (inv.importedDocumentType) throw unsupportedImportedType(inv, inv.importedDocumentType);
   const contentRefusal = importedContentRefusal(inv, options);
   if (contentRefusal === RECEIPT_INVOICE_ONLY) throw new JpkFaReceiptInvoiceNotSupportedError(inv.invoiceNumber, inv.ksefNumber);
-  if (contentRefusal) throw new JpkDocumentNotSupportedError(inv.invoiceNumber, inv.ksefNumber, contentRefusal);
+  // Z-131: przy niejasnej dacie ewidencja przychodów też nie przyjmuje tej faktury, więc bez zapewnienia, że KPiR działa.
+  if (contentRefusal) throw new JpkDocumentNotSupportedError(inv.invoiceNumber, inv.ksefNumber, contentRefusal, inv.importedSaleDateUnclear ? null : true);
   // Stawka przed kwotami (C5c): dokument ze stawką spoza FaktWay dostaje dokładny powód.
   const items = inv.lines.map((line) => toLineItem(line, inv));
   if (inv.importedFromKsef && inv.importedLineAmountProblems?.length) {

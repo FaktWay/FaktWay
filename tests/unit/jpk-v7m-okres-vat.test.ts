@@ -111,17 +111,6 @@ describe('C6: okres VAT sprzedaży w JPK_V7M', () => {
     expect(e!.message).toContain('FV/5/10');
   });
 
-  // Z-131: strona VAT zna miesiąc takiej faktury, ale plik ma jedno pole na datę sprzedaży, więc dalej odmawia.
-  it('dostawy 3, 10 i 17.11 na fakturze z 30.11: odmowa z numerem w listopadzie, a w październiku faktury nie ma', async () => {
-    const lines = ['2026-11-03', '2026-11-10', '2026-11-17'].map((date, i) => ({ ordinal: i + 1, date }));
-    wstaw(faktura('FV/7/11', '2026-11-30', null, { origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { unclear: true, allRead: true, lines } } }));
-    const e = await odmowa(listopad());
-    expect(e).toBeInstanceOf(JpkDocumentNotSupportedError);
-    expect(e!.message).toContain('FV/7/11');
-    expect(e!.message).toContain('jedną datę sprzedaży');
-    expect(await pazdziernik()).not.toContain('FV/7/11');
-  });
-
   it('inne formaty bez okresVat zostają po dacie wystawienia (KPiR, CSV, JPK_FA)', async () => {
     wstaw(faktura('FV/6/11', '2026-11-03', '2026-10-30'));
     const dane = await fetchInvoicesForExport({ tenantId: T, periodStart: '2026-11-01', periodEnd: '2026-11-30', direction: 'issued' });
@@ -184,9 +173,6 @@ describe('C6: okresVatSprzedazy (czysta funkcja)', () => {
   });
   it.each<[string, Row, string[] | undefined]>([
     ['kilka dni', { saleDates: { unclear: true, allRead: true, lines: DWA_DNI } }, ['2026-11-03', '2026-11-10']],
-    ['kilka dni, import sprzed `allRead`', { parsed: { ksefAnnotations: { p16: 2 } }, saleDates: { unclear: true, lines: DWA_DNI } }, ['2026-11-03', '2026-11-10']],
-    ['stary import z treścią uzupełnioną później: nie wiadomo, czy odczytano wszystkie daty', { parsed: { lines: [] }, saleDates: { unclear: true, lines: DWA_DNI } }, undefined],
-    ['nieczytelna data', { parsed: { ksefAnnotations: { p16: 2 }, saleDateProblems: ['OkresFa: P_6_Od 2026-11-30 po P_6_Do 2026-10-01'] }, saleDates: { unclear: true, lines: DWA_DNI } }, undefined],
     ['okres', { saleDates: { unclear: true, allRead: true, period: { from: '2026-11-01', to: '2026-11-30' }, lines: [{ ordinal: 1, date: '2026-11-03' }] } }, undefined],
     ['zły zapis pozycji', { saleDates: { unclear: true, allRead: true, lines: [{ ordinal: 1, date: '2026-11-03' }, { ordinal: 2, date: '3.11.2026' }] } }, undefined],
     ['pusta pozycja', { saleDates: { unclear: true, allRead: true, lines: [{ ordinal: 1, date: '2026-11-03' }, null] } }, undefined],
