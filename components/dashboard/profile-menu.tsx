@@ -170,7 +170,7 @@ export function ProfileMenu({
   memberships: DashboardOrgMembershipPreview[]
   /** „Moje firmy” w panelu biura: firmy spoza listy jego klientów (`firmyPozaBiurem`). */
   wlasneFirmy?: DashboardOrgMembershipPreview[]
-  /** „Moi klienci” (krok 6.2): tylko dla księgowej w co najmniej dwóch firmach (`pokazMoichKlientow`). */
+  /** „Moi klienci” (krok 6.2): tylko dla księgowej w co najmniej dwóch firmach (`pokazMoichKlientow`), bez pracownika biura. */
   clientsLink?: boolean
   /** „Panel biura” (Z-019): tylko dla pracownika biura przy włączonej fladze (`pokazPanelBiura`). */
   biuroLink?: boolean
@@ -282,7 +282,8 @@ export function ProfileMenu({
             </>
           )}
           {/* D1: dopisane na końcu grupy tym samym komponentem; pozycje wyżej się nie przesuwają. */}
-          {clientsLink && !wPanelu ? (
+          {/* Pracownika biura „Moi klienci” prowadziliby tam, gdzie „Panel biura” (Z-114). */}
+          {clientsLink && !biuroLink && !wPanelu ? (
             <DropdownMenuItem render={<Link href='/moi-klienci' />}>
               <RiBriefcase4Line aria-hidden />
               <span>Moi klienci</span>

@@ -19,7 +19,10 @@
  * rodzaju mają samo dopasowanie numerów i kwot, bez ocen i bez potwierdzeń.
  */
 
-import { dzienNumeru, klucz, type DopasowanaFaktura, type DopasowanieJpk, type FakturaKsef, type KwotyGr, type TrescFaktury, type WierszPliku } from '@/lib/biuro/kontrola-jpk';
+import {
+  dzienNumeru, klucz, poczatekOdczytu, porownajZJpk, type DopasowanaFaktura, type DopasowanieJpk, type FakturaKsef, type FakturyFirmy, type KwotyGr, type TrescFaktury,
+  type WierszPliku,
+} from '@/lib/biuro/kontrola-jpk';
 import { shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { plural, type PluralForms } from '@/lib/i18n/plural';
@@ -531,6 +534,30 @@ export function ocenJpk(d: DopasowanieJpk, potwierdzenia: Potwierdzenia = BRAK_P
     brakujePotwierdzen: GRUPY.filter((g) => faktury.some((p) => p.czekaNa.includes(g))),
     podsumowanie: zdanieOceny(liczby),
   };
+}
+
+/**
+ * Ile faktur z KSeF należy do miesiąca, niezależnie od pliku i od odpowiedzi biura. Ta sama liczba z chwili
+ * kontroli i z dziś mówi, ile faktur doszło (`kontrola-jpk-zapis.ts`).
+ *
+ * Miesiąc wyznacza ta sama reguła co na ekranie, jak po wszystkich potwierdzeniach: bez nich faktura z początku
+ * następnego miesiąca bez dnia dostawy też „może należeć” i dawałaby fałszywe „doszły”.
+ * Granice: gdy jedna faktura dojdzie, a inna wypadnie z miesiąca (np. odczytano jej treść), liczba się nie zmieni.
+ * Późniejsza korekta z innego miesiąca też jej nie zmienia, bo nie jest fakturą tego miesiąca.
+ */
+export function liczbaFakturMiesiaca(firma: FakturyFirmy): number {
+  const { miesiac } = firma;
+  const [od, doDnia] = [poczatekOdczytu(miesiac), `${shiftMonth(miesiac, 1)}-15`];
+  // Tylko faktury, które odczyt znajduje sam. Te znalezione po numerze z pliku byłyby w jednej liczbie, a w drugiej nie.
+  // Korekta tylko po miesiącu numeru: jej ocena zależy od poprawianej faktury, a tę odczyt znajduje z plikiem i bez niego w innym miejscu.
+  const faktury = firma.faktury.filter((f) => (f.kierunek === 'zakupy' || (f.dataWystawienia >= od && f.dataWystawienia <= doDnia))
+    && ((f.kierunek === 'sprzedaz' && !f.korekta) || miesiacNumeru(f) === miesiac));
+  const wynik = porownajZJpk({ ...firma, faktury }, {
+    naglowek: { kodSystemowy: 'JPK_V7M (3)', nip: firma.nip ?? '', rok: Number(miesiac.slice(0, 4)), miesiac: Number(miesiac.slice(5, 7)), cel: 'zlozenie' },
+    sprzedaz: [], zakupy: [],
+  });
+  if (!wynik.ok) throw new Error(wynik.komunikat);
+  return ocenJpk(wynik.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, korekty: true, wyjatki: [] }).faktury.length;
 }
 
 const miejsca = (wiersze: readonly WierszPliku[]) => wiersze.map(({ rejestr, lp }) => ({ rejestr, lp }));

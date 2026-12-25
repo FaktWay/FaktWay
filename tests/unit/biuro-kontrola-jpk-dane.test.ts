@@ -2,15 +2,20 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
+import { czytajKontroleJpk } from '@/lib/biuro/kontrola-jpk-zapis';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { buildImportedInvoiceRow, importedInvoiceContent } from '@/lib/import/imported-invoice-row';
 import type { PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
 import { NUMER_Z_ORYGINALU } from '@/lib/import/numer-z-importu';
 import { buildInvoiceFromForm, draftInvoiceRow } from '@/lib/invoices/build-from-form';
+import { saveContentFromOriginal } from '@/lib/ksef/inbox-content';
 import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
 import { generateCorrectionInvoiceXml } from '@/lib/ksef/fa3-correction-generator';
 import { generateFA3Xml } from '@/lib/xml/fa3-generator';
 import type { CorrectionInvoiceData } from '@/types/invoice-types';
+
+import { memoryClient } from './helpers/baza-w-pamieci';
+import { korygowana, plikFa3, wierszKorekty } from './helpers/fa3-plik';
 
 /** Z-024 i Z-088: odczyt faktur firmy do porównania z JPK. Atrapa filtruje wiersze tak, jak każe zapytanie. */
 const T = '00000000-0000-4000-8000-000000000001';
@@ -365,6 +370,19 @@ describe('czytajFakturyFirmy: dane do oceny korekt', () => {
     expect((await czytaj([zImportu]))[0]).toMatchObject({ korekta: true, zmianaPozycji });
   });
 
+  it.each([['<OkresFaKorygowanej>IV kwartał 2026</OkresFaKorygowanej>', true], ['', false]])('opust za okres z importu i ze skrzynki: %s', async (okres, korektaOkresu) => {
+    const xml = plikFa3({ rodzaj: 'KOR', kwoty: ['-500.00', '-115.00'], wiersze: wierszKorekty('Rabat', '-500.00'), korygowane: korygowana('2026-11-10', 'FV/2', nr(2, '20261110')) + okres });
+    const zImportu = { ...wiersz(1, { origin: 'ksef_import', invoice_type: 'KOR', net_total: -500, vat_total: -115, fa3_data: { parsed: parseFa3Xml(xml) } }), prawdziwy: true };
+    expect((await czytaj([zImportu]))[0]).toMatchObject({ korektaOkresu, zmianaPozycji: { wDol: true } });
+
+    // Prawdziwy zapis treści ze skrzynki, a potem odczyt z `fa3_data.inboxContent`.
+    const zeSkrzynki = { ...zakup(3, { origin: 'ksef_inbox', net_total: -500, vat_total: -115, fa3_data: { invoiceType: 'Kor' }, updated_at: 'a' }), prawdziwy: true };
+    const magazyn = memoryClient({ invoices: [zeSkrzynki] });
+    await saveContentFromOriginal(magazyn as unknown as SupabaseClient, { tenantId: T, invoiceId: id(3), bytes: Buffer.from(xml, 'utf8') });
+    const { data } = await magazyn.from('invoices').select('*').eq('id', id(3)).maybeSingle();
+    expect((await czytaj([data as Wiersz]))[0]).toMatchObject({ korektaOkresu, zmianaPozycji: { wDol: true } });
+  });
+
   it('korekta kwotowa z FaktWay ma w dokumencie samą różnicę, a zwykła faktura nie ma zmiany pozycji', async () => {
     const kwotowa = { invoice_kind: 'correction', invoice_type: 'KOR', correction_type: 'amount_change', parent_invoice_id: id(2), net_total: -500, vat_total: -115, fx_lines: [{ name: 'Rabat', vatRate: '23', netAmount: -500, vatAmount: -115 }] };
     expect(await jedna(kwotowa, [wiersz(2)])).toMatchObject({ zmianaPozycji: { stawki: ['23'], wDol: true, innaStawka: false } });
@@ -414,5 +432,34 @@ describe('czytajFakturyFirmy: kwoty', () => {
     expect(await jedna({ margin: 'P_PMarzy_3_1' })).toMatchObject({ nettoGr: null, vatGr: null });
     expect(await jedna({ origin: 'ksef_import', net_total: 0, vat_total: 0, amounts_unknown: 'true' })).toMatchObject({ nettoGr: null, vatGr: null });
     expect(await jedna({ vat_total: null })).toMatchObject({ nettoGr: 10_010, vatGr: null });
+  });
+});
+
+describe('czytajKontroleJpk: faktury, które doszły po kontroli (Z-037)', () => {
+  beforeEach(() => { vi.useFakeTimers({ now: new Date('2027-01-20T12:00:00Z'), toFake: ['Date'] }); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  /** Baza z zapisaną kontrolą, która znała `faktur_miesiaca` faktur. */
+  const zKontrola = (invoices: Wiersz[], faktur_miesiaca: number | null, o: Parameters<typeof baza>[1] = {}) => {
+    const faktury = baza(invoices, o);
+    const q = { select: () => q, eq: () => q, order: () => q, limit: () => q, maybeSingle: async () => ({ data: faktur_miesiaca === null ? null : { faktur_miesiaca }, error: null }) };
+    return { from: (tabela: string) => (tabela === 'biuro_kontrole_jpk' ? q : faktury.from(tabela)) } as unknown as SupabaseClient;
+  };
+  const doszlo = async (...a: Parameters<typeof zKontrola>) => (await czytajKontroleJpk(zKontrola(...a), T, '2026-11'))?.doszlo;
+  const sprzedaz = (n: number, o: Wiersz = {}) => wiersz(n, { ksef_number: nr(n, '20261110'), ...o });
+  // Sprzedaż i zakup z listopada; faktura z grudnia i zakup z numerem z grudnia do miesiąca nie należą.
+  const listopad = [sprzedaz(1), zakup(2), sprzedaz(3, { issue_date: '2026-12-10', sale_date: '2026-12-09', ksef_number: nr(3, '20261210'), fx_lines: [{ vatRate: '23' }] }), zakup(4, { ksef_number: nr(4, '20261202') })];
+
+  it('bez kontroli nie czyta faktur', async () => {
+    expect(await czytajKontroleJpk(zKontrola([], null, { tenants: [] }), T, '2026-11')).toBeNull();
+  });
+
+  it('te same faktury: zero; nowa sprzedaż i zakup z miesiąca: dwie, także gdy KSeF przyjął je przed kontrolą', async () => {
+    expect(await doszlo(listopad, 2)).toBe(0);
+    expect(await doszlo([...listopad, sprzedaz(5, { ksef_accepted_at: '2026-11-10T08:00:00Z' }), zakup(6)], 2)).toBe(2);
+  });
+
+  it('awaria odczytu faktur to „nie wiadomo”, a wynik kontroli zostaje', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await czytajKontroleJpk(zKontrola(listopad, 2, { bladStrony: 1 }), T, '2026-11')).toMatchObject({ wynik: { faktur_miesiaca: 2 }, doszlo: null });
   });
 });

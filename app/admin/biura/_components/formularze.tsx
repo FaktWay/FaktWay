@@ -32,7 +32,7 @@ export function useAkcja() {
   return { trwa, uruchom };
 }
 
-const RAMKA = 'flex flex-wrap items-end gap-3 rounded-2xl border border-glass-border bg-foreground/3 p-4 backdrop-blur-glass';
+export const RAMKA = 'flex flex-wrap items-end gap-3 rounded-2xl border border-glass-border bg-foreground/3 p-4 backdrop-blur-glass';
 
 export function ZalozBiuro() {
   const { trwa, uruchom } = useAkcja();

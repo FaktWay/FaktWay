@@ -3,11 +3,13 @@ import { act, startTransition, useEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { etapy, stanKlienta, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
+import { stanFirmy } from '@/lib/biuro/stan-klienta';
+import type { StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
 import { memoryClient, type Row } from './helpers/baza-w-pamieci';
+import { daneZWiersza } from './helpers/stan-klientow';
 
 /**
  * Z-028: tablica miesiąca od wierszy `biuro_stan_miesiaca` do ekranu.
@@ -22,6 +24,8 @@ window.matchMedia ??= ((query: string) => ({
 
 const mocks = vi.hoisted(() => ({
   flaga: true,
+  /** Stany nie dochodzą: widać, co ekran wie bez nich. */
+  wstrzymaj: false,
   wiersze: [] as unknown[] | null,
   /** Wiersze `biuro_kwoty`; `null`: odczyt się nie udaje. */
   kwoty: [] as Record<string, unknown>[] | null,
@@ -61,6 +65,11 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => useParametryAdresu(),
   useRouter: () => ({ push: mocks.push, prefetch: () => {}, refresh: () => {}, replace: () => {} }),
 }));
+vi.mock('@/lib/biuro/miesiac-klienta-dane', async (orig) => ({
+  ...(await orig<object>()),
+  // Dane firmy z liczb jej wiersza; od wierszy bazy idzie `biuro-stan-z-jednego-miejsca.test.tsx`.
+  czytajDaneKlientow: async (_klient: unknown, wiersze: BiuroStanMiesiacaRow[], miesiac: string) => (mocks.wstrzymaj ? new Promise(() => {}) : wiersze.map((w) => daneZWiersza(w, miesiac))),
+}));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }));
 vi.mock('sonner', () => ({ toast: { error: mocks.toast, success: mocks.sukces } }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => mocks.flaga }));
@@ -90,6 +99,7 @@ const { oznaczDokumentyAction } = await import('@/app/(dashboard)/biuro/klienci/
 const CZAS = '2026-12-05T10:00:00+00:00';
 /** Jeszcze 9 listopada w UTC, w Warszawie już 10. */
 const WYGASL = { ksef_podlaczony: false, ksef_certyfikat_wygasl_o: '2026-11-09T23:30:00+00:00' };
+const BEZ_KSEF = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.';
 const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
 
 function wiersz(i: number, z: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMiesiacaRow {
@@ -144,7 +154,7 @@ async function otworz(wiersze: BiuroStanMiesiacaRow[] | null, search = '?miesiac
 }
 async function odswiez() {
   const strona = await KlienciPage({ searchParams: Promise.resolve(Object.fromEntries(new URLSearchParams(window.location.search))) });
-  act(() => root.render(strona));
+  await act(async () => root.render(strona));
 }
 
 /** Nowy odczyt, w którym serwer zna już zapisany komplet Firmy 01. */
@@ -184,6 +194,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-23T12:00:00Z'), toFake: ['Date'] });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.flaga = true;
+  mocks.wstrzymaj = false;
   mocks.kwoty = [];
   mocks.odczyty = [];
   mocks.pominieci = { data: 0, error: null };
@@ -207,8 +218,10 @@ afterEach(() => {
 
 const NAZWY = { dokumenty: 'Dokumenty', pytania: 'Pytania', przeglad: 'Przegląd', zatwierdzenie: 'Zatwierdzenie', kwoty: 'Kwoty' } as const;
 const STANY = { zrobione: 'zrobione', otwarte: 'do zrobienia' } as const;
+/** Ten sam stan, który strona klienta wyprowadza z danych firmy (`stanFirmy`), 23 grudnia. */
+const policz = (w: BiuroStanMiesiacaRow) => stanFirmy(daneZWiersza(w), new Date('2026-12-23T12:00:00Z'));
 const opisKropek = (w: BiuroStanMiesiacaRow) => {
-  const e = etapy(w);
+  const e = policz(w).etapy!;
   return (Object.keys(NAZWY) as (keyof typeof NAZWY)[]).flatMap((k) => {
     const stan = e[k];
     return stan ? [`${NAZWY[k]}: ${STANY[stan]}`] : [];
@@ -218,7 +231,8 @@ const opisKropek = (w: BiuroStanMiesiacaRow) => {
 describe('tablica 60 firm', () => {
   it('tabela i karty mają każdą firmę, a kropki zgadzają się z etapy() i mają nazwę etapu i stan w tekście', async () => {
     const firmy = szescdziesiat();
-    expect(new Set(firmy.map((f) => stanKlienta(f, false))).size).toBe(6);
+    // gotowy, czeka, do decyzji, do wysłania, zatwierdzony, brak dokumentów
+    expect(new Set(firmy.map((f) => policz(f).stan)).size).toBe(6);
     await otworz(firmy);
     for (const lista of [wierszeTabeli(), karty()]) {
       expect(lista).toHaveLength(60);
@@ -256,13 +270,16 @@ describe('tablica 60 firm', () => {
 
   it.each<[StanKlienta, Partial<BiuroStanMiesiacaRow>, string]>([
     ['gotowy', {}, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
+    ['gotowy', { dokumenty: 0 }, '0 dokumentów w tym miesiącu. Miesiąc czeka na zatwierdzenie.'],
+    ['gotowy', { dokumenty: 0, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
     ['czeka', { pytania_otwarte: 1 }, 'Brakuje: odpowiedzi na 1 pytanie.'],
-    ['czeka', { pytania_otwarte: 2, koszty_do_opisania: 5 }, 'Brakuje: odpowiedzi na 2 pytania, opisu 5 kosztów.'],
-    ['do_decyzji', { koszty_do_opisania: 1 }, 'Brakuje: opisu 1 kosztu.'],
+    ['czeka', { pytania_otwarte: 2, koszty_do_opisania: 5 }, 'Brakuje: odpowiedzi na 2 pytania. I jeszcze 1 powód.'],
+    ['do_decyzji', { koszty_do_opisania: 1 }, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
+    ['do_decyzji', { rodzaj: 'spolka', koszty_do_opisania: 3 }, '3 pozycje z listy „Do obejrzenia” czekają na sprawdzenie.'],
     ['brak_dokumentow', { rodzaj: 'spolka' }, 'Brakuje: kompletu dokumentów.'],
-    ['bez_ksef', { ksef_podlaczony: false }, 'Brakuje: połączenia z KSeF.'],
+    ['do_decyzji', { ksef_podlaczony: false }, BEZ_KSEF],
     ['brak_dokumentow', { rodzaj: 'spolka', ksef_podlaczony: false }, 'Brakuje: kompletu dokumentów, połączenia z KSeF.'],
-    ['bez_ksef', WYGASL, 'Brakuje: ważnego certyfikatu KSeF (wygasł 10 listopada 2026).'],
+    ['do_decyzji', WYGASL, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.'],
     [
       'brak_dokumentow',
       { ...WYGASL, rodzaj: 'spolka' },
@@ -272,11 +289,12 @@ describe('tablica 60 firm', () => {
     ['gotowy', { ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.'],
     ['gotowy', { rodzaj: 'spolka', ksef_podlaczony: false, dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje.'],
     ['gotowy', { rodzaj: 'spolka', dokumenty_komplet_o: CZAS }, 'Niczego nie brakuje.'],
-    ['zatwierdzony', { zatwierdzono_o: CZAS }, 'Niczego nie brakuje, miesiąc jest zatwierdzony.'],
+    ['do_wyslania', { zatwierdzono_o: CZAS }, 'Miesiąc jest zatwierdzony, kwoty czekają na wysłanie.'],
+    ['zatwierdzony', { zatwierdzono_o: CZAS, kwoty_wyslano_o: CZAS }, 'Miesiąc jest zatwierdzony, kwoty są wysłane.'],
     ['czeka', { zatwierdzono_o: CZAS, pytania_otwarte: 5 }, 'Miesiąc jest zatwierdzony, ale brakuje: odpowiedzi na 5 pytań.'],
   ])('czego brakuje, stan %s: %o', async (stan, z, zdanie) => {
     const firma = wiersz(1, z);
-    expect(stanKlienta(firma, false)).toBe(stan);
+    expect(policz(firma).stan).toBe(stan);
     await otworz([firma]);
     expect(braki(wierszeTabeli()[0]!)).toBe(zdanie);
     expect(braki(karty()[0]!)).toBe(zdanie);
@@ -297,7 +315,7 @@ describe('miesiąc, który trwa (Z-080)', () => {
   it.each<[Partial<BiuroStanMiesiacaRow>, string]>([
     [{}, 'Na razie niczego nie brakuje, miesiąc jeszcze trwa.'],
     [{ rodzaj: 'spolka', dokumenty_komplet_o: CZAS }, 'Na razie niczego nie brakuje, miesiąc jeszcze trwa.'],
-    [{ zatwierdzono_o: CZAS }, 'Niczego nie brakuje, miesiąc jest zatwierdzony.'],
+    [{ zatwierdzono_o: CZAS, kwoty_wyslano_o: CZAS }, 'Miesiąc jest zatwierdzony, kwoty są wysłane.'],
     [{ pytania_otwarte: 1 }, 'Brakuje: odpowiedzi na 1 pytanie.'],
     [{ rodzaj: 'spolka' }, 'Brakuje: kompletu dokumentów.'],
   ])('czego brakuje za grudzień: %o', async (z, zdanie) => {
@@ -470,7 +488,7 @@ describe('filtry i wyszukiwanie', () => {
     await otworz(szescdziesiat());
     await wybierz('Rodzaj', 'Spółki');
     expect(nazwy()).toHaveLength(15);
-    await wybierz('Stan', 'Czeka na odpowiedź');
+    await wybierz('Stan', 'Czeka na klienta');
     expect(nazwy()).toEqual(['Firma 46', 'Firma 51', 'Firma 56']);
     for (const nip of ['999-000-00-51', '9990000051']) {
       wpisz(nip);
@@ -483,9 +501,9 @@ describe('filtry i wyszukiwanie', () => {
     });
   });
 
-  it('firmę bez KSeF pokazuje filtr „Bez połączenia z KSeF”, a „Gotowy” nie', async () => {
+  it('firmę bez KSeF pokazuje filtr „Do decyzji”, a „Gotowy” nie', async () => {
     await otworz([wiersz(1), wiersz(2, { ksef_podlaczony: false })]);
-    await wybierz('Stan', 'Bez połączenia z KSeF');
+    await wybierz('Stan', 'Do decyzji');
     expect(nazwy()).toEqual(['Firma 02']);
     await wybierz('Stan', 'Gotowy');
     expect(nazwy()).toEqual(['Firma 01']);
@@ -536,13 +554,17 @@ describe('„Dokumenty kompletne”', () => {
 
   it('działalność bez KSeF: komplet od biura zamyka brak, a cofnięcie go przywraca', async () => {
     await otworz([wiersz(1, { ksef_podlaczony: false })]);
+    expect(braki(wierszeTabeli()[0]!)).toBe(BEZ_KSEF);
     await kliknij(przycisk(wierszeTabeli()[0]!));
     expect(dokumenty()).toEqual(ZROBIONE);
+    // „Gotowy” może powiedzieć tylko serwer: do nowych stanów firma ma „Liczymy”.
+    expect(braki(wierszeTabeli()[0]!)).toBe('Liczymy stan…');
+    await odswiezZeStanem();
     expect(braki(wierszeTabeli()[0]!)).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
     poChwili();
     await kliknij(przycisk(wierszeTabeli()[0]!));
     expect(dokumenty()).toEqual(OTWARTE);
-    expect(braki(wierszeTabeli()[0]!)).toBe('Brakuje: połączenia z KSeF.');
+    expect(braki(wierszeTabeli()[0]!)).toBe('Liczymy stan…');
     // Kto może zapisać i że baza przyjmuje działalność, sprawdza tests/rls-biuro-miesiac.test.ts.
     expect(mocks.zapis.mock.calls).toEqual([true, false].map((p_komplet) => [
       'biuro_oznacz_dokumenty', { p_tenant: uuid(1), p_miesiac: '2026-11-01', p_komplet },
@@ -566,7 +588,7 @@ describe('„Dokumenty kompletne”', () => {
     expect(przycisk(wierszeTabeli()[0]!)!.disabled).toBe(true);
     await act(async () => odpowiedz({ data: null, error: null }));
     expect(dokumenty()).toEqual(ZROBIONE);
-    expect(braki(wierszeTabeli()[0]!)).toBe('Niczego nie brakuje.');
+    expect(braki(wierszeTabeli()[0]!)).toBe('Liczymy stan…');
     expect(mocks.revalidate).toHaveBeenCalledWith('/biuro/klienci');
     expect(mocks.sukces).toHaveBeenCalledExactlyOnceWith('Dokumenty kompletne: Firma 01');
 
@@ -633,6 +655,36 @@ describe('„Dokumenty kompletne”', () => {
       await odswiezZeStanem();
       expect(nazwy()).toEqual(['Firma 02', 'Firma 03']);
     });
+  });
+
+  it('zapis w listopadzie nie przechodzi na październik, choć jego stanów jeszcze nie ma (Z-117)', async () => {
+    await otworz([spolka()]);
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    expect(dokumenty()).toEqual(ZROBIONE);
+    mocks.wstrzymaj = true;
+    await otworz([spolka()], '?miesiac=2026-10');
+    expect(dokumenty()).toEqual(OTWARTE);
+    expect(przycisk(wierszeTabeli()[0]!)!.textContent).toBe('Dokumenty kompletne');
+    expect(braki(wierszeTabeli()[0]!)).toBe('Liczymy stan…');
+  });
+
+  it('zerwane połączenie przed końcem liczenia: „Nie udało się sprawdzić”, a nie wieczne „Liczymy stan…”', async () => {
+    const { TablicaKlientow } = await import('@/app/(dashboard)/biuro/klienci/_components/tablica-klientow');
+    const zerwane = Promise.reject(new Error('Connection closed'));
+    await act(async () => root.render(<TablicaKlientow wiersze={[wiersz(1)]} stany={zerwane} uKlientow={null} miesiac="2026-11" trwa={false} />));
+    expect(braki(wierszeTabeli()[0]!)).toBe('Nie udało się sprawdzić. Odśwież stronę za chwilę.');
+    expect(status()).toBe('Liczba klientów: 1');
+  });
+
+  it('stan policzony w trakcie zapisu nie gubi tego, co zapisano', async () => {
+    let odpowiedz!: (w: unknown) => void;
+    mocks.zapis.mockReturnValueOnce(new Promise((r) => (odpowiedz = r)));
+    await otworz([spolka()]);
+    await kliknij(przycisk(wierszeTabeli()[0]!));
+    await odswiez();
+    await act(async () => odpowiedz({ data: null, error: null }));
+    expect(dokumenty()).toEqual(ZROBIONE);
+    expect(braki(wierszeTabeli()[0]!)).toBe('Liczymy stan…');
   });
 
   it('trwający zapis nie wstrzymuje filtrów', async () => {

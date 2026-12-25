@@ -8,6 +8,7 @@ import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import type { Podsumowanie, WynikWyslania } from '@/lib/biuro/wysylka';
 
 import { memoryClient, type Row } from './helpers/baza-w-pamieci';
+import { daneZWiersza } from './helpers/stan-klientow';
 
 /**
  * Z-054: okno „Wyślij klientom” na prawdziwej stronie „Klienci”. Atrapą jest baza, nawigacja i obie akcje;
@@ -37,6 +38,11 @@ vi.mock('@/lib/supabase/server', () => ({
     from: (tabela: string) => memoryClient({ biuro_kwoty: m.kwoty }).from(tabela),
   }),
 }));
+vi.mock('@/lib/biuro/miesiac-klienta-dane', async (orig) => ({
+  ...(await orig<object>()),
+  // Dane firmy z liczb jej wiersza; od wierszy bazy idzie `biuro-stan-z-jednego-miejsca.test.tsx`.
+  czytajDaneKlientow: async (_klient: unknown, wiersze: BiuroStanMiesiacaRow[], miesiac: string) => wiersze.map((w) => daneZWiersza(w, miesiac)),
+}));
 vi.mock('@/app/actions/biuro-wysylka', () => ({ podsumujWysylkeAction: m.podsumuj, wyslijKwotyAction: m.wyslij }));
 
 const { default: KlienciPage } = await import('@/app/(dashboard)/biuro/klienci/page');
@@ -62,7 +68,7 @@ let root: Root;
 async function otworz(miesiac = MIESIAC) {
   window.history.replaceState(null, '', `/biuro/klienci?miesiac=${miesiac}`);
   const strona = await KlienciPage({ searchParams: Promise.resolve({ miesiac }) });
-  act(() => root.render(strona));
+  await act(async () => root.render(strona));
 }
 const przycisk = (nazwa: string) => [...document.body.querySelectorAll('button')].find((b) => b.textContent === nazwa) ?? null;
 const kliknij = (nazwa: string) => act(async () => przycisk(nazwa)!.click());

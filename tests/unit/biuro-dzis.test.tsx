@@ -215,7 +215,9 @@ describe('podsumowanie', () => {
     expect(Object.values(zListy).reduce((a, b) => a + b) + pozaLista).toBe(64);
     // Każdy stan z reguły da się wybrać w filtrze, więc filtry też sumują się do wszystkich.
     const innyMiesiac = trwa ? 'gotowy' : 'trwa';
-    expect(new Set(firmy.map((f) => stanKlienta(f, trwa)))).toEqual(new Set(STANY.map((s) => s.value).filter((s) => s !== innyMiesiac)));
+    // Tablica ma już stany z danych firmy (Z-117), a „Dziś” do następnego PR liczy je z wiersza listy.
+    const zDanychFirmy: string[] = [innyMiesiac, 'do_ponownego', 'do_wyslania', 'nieznany'];
+    expect(new Set(firmy.map((f) => stanKlienta(f, trwa)))).toEqual(new Set([...STANY.map((s) => s.value).filter((s) => !zDanychFirmy.includes(s)), 'bez_ksef']));
   });
 });
 
@@ -440,6 +442,18 @@ describe('pusto i błąd', () => {
     expect(tekst()).toContain('Nie ma nic do zrobienia');
     expect(tekst()).not.toContain('Biuro nie ma jeszcze klientów');
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('pytanie ze starszego miesiąca: „nie ma nic do zrobienia” dotyczy tylko wybranego (Z-114)', async () => {
+    const starsze = { starsze_pytania: 1, najstarszy_miesiac_pytan: '2026-10-01' };
+    await otworz([wiersz(ZATWIERDZONY), wiersz({ ...ZATWIERDZONY, ...starsze })]);
+    expect(tekst()).toContain('Starsze miesiące: 1 pytanie');
+    expect(tekst()).toContain('Za listopad 2026 nie ma nic do zrobienia');
+    expect(tekst()).not.toContain('Nie ma nic do zrobienia');
+
+    await otworz(ile(2, ZATWIERDZONY));
+    expect(tekst()).toContain('Nie ma nic do zrobienia');
+    expect(tekst()).not.toContain('Za listopad 2026');
   });
 
   it('zatwierdzony miesiąc z nową sprawą jest na liście i w podsumowaniu, a ekran nie mówi, że spraw nie ma', async () => {

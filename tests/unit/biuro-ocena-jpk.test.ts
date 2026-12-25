@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { porownajZJpk, type FakturaKsef, type TrescFaktury } from '@/lib/biuro/kontrola-jpk';
-import { BRAK_POTWIERDZEN, ocenJpk, zdanieOceny, type Potwierdzenia } from '@/lib/biuro/ocena-jpk';
+import { BRAK_POTWIERDZEN, liczbaFakturMiesiaca, ocenJpk, zdanieOceny, type Potwierdzenia } from '@/lib/biuro/ocena-jpk';
 import type { PlikJpkV7m, WierszSprzedazyJpkV7m, WierszZakupuJpkV7m } from '@/lib/import/jpk-v7m-parser';
 
 /** Z-088, reguła R-0092-v8: ocena faktur spółki z plikiem JPK_V7M za styczeń 2027 r. Dane zmyślone. */
@@ -519,5 +519,44 @@ describe('dopasowanie: ta sama faktura dwa razy w bazie', () => {
     for (const kopia of [{ tresc: tresc('2026-12-31') }, { tresc: null, dataWystawienia: '2027-01-11' }]) {
       expect(jedna(f, plik([wS(f)]), [{ ...f, ...kopia }]).po.powody.join()).toMatch(/nie zna treści/);
     }
+  });
+});
+
+describe('liczbaFakturMiesiaca (Z-037)', () => {
+  const ile = (faktury: FakturaKsef[], rodzaj: 'spolka' | 'dzialalnosc' | null = 'spolka') => liczbaFakturMiesiaca({ nip: NIP, miesiac: '2027-01', faktury, rodzaj });
+
+  it('liczy sprzedaż po dniu dostawy, a zakupy po miesiącu numeru KSeF', () => {
+    expect(ile([
+      faktura(1, { wyst: '2027-01-14' }), faktura(2, { wyst: '2027-02-10', dostawa: '2027-01-31' }), faktura(3, { wyst: '2027-01-02', dostawa: '2026-12-30' }),
+      zakup(4, { wyst: '2027-01-30' }), zakup(5, { wyst: '2027-01-31', ksef: '2027-02-01' }),
+    ])).toBe(3);
+  });
+
+  it('faktura z początku następnego miesiąca bez dnia dostawy nie udaje faktury, która doszła', () => {
+    for (const rodzaj of ['spolka', 'dzialalnosc', null] as const) expect(ile([faktura(1, { wyst: '2027-01-14' }), faktura(2, { wyst: '2027-02-05', dostawa: null })], rodzaj)).toBe(1);
+  });
+
+  it('dawna faktura znaleziona tylko po numerze z pliku nie zmienia liczby, więc bez pliku wychodzi tyle samo', () => {
+    const miesiac = [faktura(1, { wyst: '2027-01-14' }), zakup(2, { wyst: '2027-01-14' })];
+    const zPliku = [faktura(3, { wyst: '2026-03-01' }, { tresc: null }), zakup(4, { wyst: '2026-10-05' }), zakup(5, { wyst: '2027-01-10' }, { numerKsef: 'NIECZYTELNY' })];
+    expect(ile([...miesiac, ...zPliku])).toBe(ile(miesiac));
+    expect(ile(miesiac)).toBe(2);
+  });
+
+  it('korekta należy do miesiąca swojego numeru KSeF, bez względu na to, czy odczyt znalazł poprawianą fakturę', () => {
+    const f = faktura(1, { wyst: '2026-10-10' });
+    const korekta = faktura(9, { wyst: '2027-01-31', ksef: '2027-02-01', netto: -50_000, vat: -11_500 }, {
+      korekta: true, tresc: tresc(null, { rodzaj: 'KOR' }), korygowaneNumeryKsef: [f.numerKsef], korygujeNieznana: false, zmianaPozycji: { stawki: ['23'], wDol: true, innaStawka: false },
+    });
+    const wMiesiacu = (miesiac: string, faktury: FakturaKsef[], kontekst: FakturaKsef[]) => liczbaFakturMiesiaca({ nip: NIP, miesiac, faktury, kontekst, rodzaj: 'spolka' });
+    // Z pliku poprawiana faktura trafia do `faktury`, bez pliku do `kontekst`. Liczba ma być ta sama.
+    for (const [faktury, kontekst] of [[[korekta], [f]], [[korekta, f], []], [[korekta], []]]) {
+      expect([wMiesiacu('2027-01', faktury!, kontekst!), wMiesiacu('2027-02', faktury!, kontekst!)]).toEqual([0, 1]);
+    }
+  });
+
+  it('faktura o nieznanej treści z tego miesiąca się liczy, kopia tego samego numeru tylko raz, a firma bez faktur ma zero', () => {
+    expect(ile([faktura(1, { wyst: '2027-01-14' }, { tresc: null }), faktura(1, { wyst: '2027-01-14' }, { tresc: null })])).toBe(1);
+    expect(liczbaFakturMiesiaca({ nip: null, miesiac: '2027-01', faktury: [] })).toBe(0);
   });
 });

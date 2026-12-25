@@ -66,6 +66,8 @@ export async function deleteExpenseAction(expenseId: string) {
   }
   const { supabase, tenantId } = auth;
 
+  // Jedyny zapis tej akcji. Przed nim nic nie znika (ani zdjęcie z magazynu, ani wpisy), więc po odmowie
+  // bazy koszt zostaje cały. Bez drugiego kroku nie ma też czego cofać.
   const { error, count } = await supabase
     .from('expenses')
     .delete({ count: 'exact' })
@@ -77,6 +79,7 @@ export async function deleteExpenseAction(expenseId: string) {
       success: false as const,
       error: error.code === '42501'
         ? 'Koszt powiązany z KSeF pozostaje jako ślad faktury. Możesz wyłączyć go z KPiR.'
+        // M.in. odmowa z 00282 (samochód z UE czeka na biuro): baza daje gotowe zdanie dla klienta.
         : error.message,
     };
   }
