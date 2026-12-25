@@ -42,6 +42,11 @@ function client() {
       select: () => b,
       eq: (k: string, v: unknown) => { predicates.push((r) => r[k] === v); return b; },
       in: (k: string, vs: unknown[]) => { predicates.push((r) => vs.includes(r[k])); return b; },
+      or: (filter: string) => {
+        expect(filter).toBe(`last_error.is.null,last_error.neq.${UPO_IDENTITY_MISMATCH}`);
+        predicates.push((r) => r.last_error !== UPO_IDENTITY_MISMATCH);
+        return b;
+      },
       update: (p: Row) => { patch = p; return b; },
       maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
       then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: run(), error: null }).then(ok),
@@ -115,10 +120,13 @@ describe('operatorRetryUpoAction (Z-011)', () => {
     expect(m.audit).not.toHaveBeenCalled();
   });
 
-  it('zadanie pobrało UPO między odczytem a zapisem: pobrany wpis zostaje bez zmian', async () => {
-    m.beforeUpdate = () => { Object.assign(m.tables.upo_receipts[0], { status: 'downloaded', last_error: null }); };
+  it.each([
+    ['zadanie pobrało UPO', { status: 'downloaded', last_error: null }],
+    ['cron oznaczył wpis jako niezgodny z fakturą', { status: 'failed', last_error: UPO_IDENTITY_MISMATCH }],
+  ])('%s między odczytem a zapisem: wpis zostaje bez zmian', async (_name, change) => {
+    m.beforeUpdate = () => { Object.assign(m.tables.upo_receipts[0], change); };
     await expect(operatorRetryUpoAction(ID)).resolves.toMatchObject({ success: false });
-    expect(m.tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS });
+    expect(m.tables.upo_receipts[0]).toMatchObject({ ...change, download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS });
     expect(m.send).not.toHaveBeenCalled();
   });
 

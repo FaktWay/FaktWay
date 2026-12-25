@@ -853,7 +853,9 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
     expect(await runJob(data)).toBe(6);
     expect(tables.upo_receipts[0]).toMatchObject({ status: 'pending', download_attempts: 1 });
     expect(await cronRun()).toEqual([{ ...event, attemptsBefore: 1 }]);
-    // Po limicie operator widzi kod także przy takim błędzie.
+    // Po limicie operator widzi kod także przy takim błędzie. Licznik wpisu jak w zleceniu:
+    // niższy znaczyłby, że operator go wyzerował (Z-011).
+    tables.upo_receipts[0].download_attempts = UPO_MAX_DOWNLOAD_ATTEMPTS - 1;
     await runJob({ ...event, attemptsBefore: UPO_MAX_DOWNLOAD_ATTEMPTS - 1 } as typeof event);
     expect(tables.upo_receipts[0]).toMatchObject({ download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS,
       last_error: expect.stringContaining(UPO_RETRY_EXHAUSTED) });
@@ -967,6 +969,26 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
       mocks.render.mockRejectedValue(new Error('test-pdf'));
       await runDownloadUpo(event, context).catch(() => undefined);
       expect(tables.upo_receipts[0]).toMatchObject({ status: 'pending', last_attempt_at: hoursAgo(0) });
+    });
+
+    it.each([
+      { nazwa: 'KSeF nie oddaje UPO', arrange: () => mocks.download.mockResolvedValue(failure('HTTP_503', true)) },
+      { nazwa: 'KSeF oddaje UPO, a pada PDF', arrange: () => mocks.render.mockRejectedValue(new Error('test-pdf')) },
+    ])('stare zlecenie, które ponawia się po wyzerowaniu przez operatora, nie przywraca limitu: $nazwa', async ({ arrange }) => {
+      tables.invoices = [oldInvoice()];
+      tables.upo_receipts = [receipt({ status: 'failed', ...exhausted, last_attempt_at: null })];
+      arrange();
+      const [old] = await cronRun();
+      expect(old).toMatchObject({ attemptsBefore: UPO_MAX_DOWNLOAD_ATTEMPTS });
+      await runDownloadUpo(old, context).catch(() => undefined);
+      expect(tables.upo_receipts[0]).toMatchObject({ download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS + 1 });
+
+      Object.assign(tables.upo_receipts[0], { status: 'pending', download_attempts: 0, last_error: null });
+      await runDownloadUpo(old, { ...context, attempt: 1 }).catch(() => undefined);
+      await runDownloadUpo({ ...event, attemptsBefore: 0 } as typeof event, context).catch(() => undefined);
+
+      expect(tables.upo_receipts[0].download_attempts).toBe(1);
+      expect(String(tables.upo_receipts[0].last_error)).not.toContain(UPO_RETRY_EXHAUSTED);
     });
 
     it('zlecenie operatora idzie od razu, choć ostatnia próba była przed godziną', async () => {

@@ -17,6 +17,7 @@ vi.mock('@/lib/jobs/enqueue', () => ({ sendJobEvent: m.send }));
 vi.mock('@/lib/ksef/rate-limit-pause', async (orig) => ({ ...(await orig<object>()), ksefPausedUntil: async () => null }));
 
 import { operatorRetryUpoAction } from '@/app/admin/ksef/actions';
+import { getInvoiceUpo } from '@/lib/admin/invoice-upo';
 import type { JobContext } from '@/lib/jobs/registry';
 import { runUpoRetryStale } from '@/lib/jobs/runners/upo-retry-stale';
 import { UPO_MAX_DOWNLOAD_ATTEMPTS, UPO_PERMANENT_ERROR, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
@@ -77,8 +78,10 @@ async function cronRun(): Promise<string[]> {
     .filter((sent) => sent.data.tenantId === ORG).map((sent) => sent.data.invoiceId).sort();
 }
 async function cleanup() {
-  for (const table of ['upo_receipts', 'ksef_submissions', 'audit_logs', 'invoices']) await admin.from(table).delete().eq('tenant_id', ORG);
-  await admin.from('tenants').delete().eq('id', ORG);
+  for (const table of ['upo_receipts', 'invoices']) {
+    const { error } = await admin.from(table).delete().eq('tenant_id', ORG);
+    if (error) throw new Error(`sprzątanie ${table}: ${error.message}`);
+  }
 }
 
 describe.skipIf(!hasDatabase)('Z-011: ponawianie UPO po limicie prób na prawdziwej bazie', { timeout: 60_000 }, () => {
@@ -86,7 +89,8 @@ describe.skipIf(!hasDatabase)('Z-011: ponawianie UPO po limicie prób na prawdzi
     vi.stubEnv('KSEF_ENV', 'demo');
     m.send.mockReset();
     await cleanup();
-    const { error } = await admin.from('tenants').insert({ id: ORG, nip: NIP, name: 'Firma 00284' });
+    // Wpisów audytu baza nie pozwala usunąć (00052), a z nimi zostaje też firma: dlatego upsert.
+    const { error } = await admin.from('tenants').upsert({ id: ORG, nip: NIP, name: 'Firma 00284' }, { onConflict: 'id' });
     if (error) throw error;
   });
   afterAll(async () => {
@@ -118,6 +122,9 @@ describe.skipIf(!hasDatabase)('Z-011: ponawianie UPO po limicie prób na prawdzi
     const neighbour = await invoice(2);
     await receipt(2, limit);
     const neighbourBefore = await readReceipt(neighbour);
+    const auditRows = async () => (await admin.from('audit_logs').select('id, entity_id')
+      .eq('tenant_id', ORG).eq('action', 'invoice.operator_retry_upo')).data ?? [];
+    const auditBefore = new Set((await auditRows()).map((row) => row.id));
 
     await expect(operatorRetryUpoAction(chosen)).resolves.toMatchObject({ success: true });
 
@@ -125,7 +132,17 @@ describe.skipIf(!hasDatabase)('Z-011: ponawianie UPO po limicie prób na prawdzi
     expect(await readReceipt(neighbour)).toEqual(neighbourBefore);
     expect(m.send).toHaveBeenCalledTimes(1);
     expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ invoiceId: chosen, attemptsBefore: 0 }) }));
-    const { data: audit } = await admin.from('audit_logs').select('action, entity_id').eq('tenant_id', ORG);
-    expect(audit).toEqual([{ action: 'invoice.operator_retry_upo', entity_id: chosen }]);
+    expect((await auditRows()).filter((row) => !auditBefore.has(row.id)).map((row) => row.entity_id)).toEqual([chosen]);
+  });
+
+  it('karta operatora: sekcja UPO tylko dla faktury, która ma dostać UPO', async () => {
+    const sent = await invoice(1);
+    const history = await invoice(2, { origin: 'ksef_import' });
+    const notAccepted = await invoice(3, { ksef_status: 'failed', ksef_number: null, ksef_accepted_at: null, last_error_code: 'INFRA' });
+    expect(await getInvoiceUpo(sent)).toEqual({ expected: true, receipt: null });
+    expect(await getInvoiceUpo(history)).toEqual({ expected: false, receipt: null });
+    expect(await getInvoiceUpo(notAccepted)).toEqual({ expected: false, receipt: null });
+    await receipt(1, { download_attempts: 3, last_error: '503' });
+    expect(await getInvoiceUpo(sent)).toEqual({ expected: true, receipt: { status: 'failed', downloadAttempts: 3, lastAttemptAt: null, lastError: '503' } });
   });
 });

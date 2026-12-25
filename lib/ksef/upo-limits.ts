@@ -72,9 +72,14 @@ interface UpoAttemptCount {
  * Licznik po próbie z tego zlecenia. `attemptsBefore` jest to samo we wszystkich
  * ponowieniach, więc wynik nie zależy od tego, ile razy zadanie wykonało się od zera.
  * Bez `attemptsBefore` (zdarzenie po wysyłce) liczy się pierwsze wykonanie.
+ *
+ * Licznik maleje tylko przez „Pobierz UPO ponownie” operatora. `current < attemptsBefore` znaczy
+ * więc, że zlecenie wyszło przed wyzerowaniem: jego ponowienia nie mogą przywrócić starego licznika.
  */
 export function countUpoAttempt({ current, attemptsBefore, attempt }: UpoAttemptCount): number {
-  if (attemptsBefore !== undefined) return Math.max(current, attemptsBefore + 1);
+  if (attemptsBefore !== undefined) {
+    return current < attemptsBefore ? Math.max(current, 1) : Math.max(current, attemptsBefore + 1);
+  }
   return attempt === 0 ? current + 1 : Math.max(current, 1);
 }
 

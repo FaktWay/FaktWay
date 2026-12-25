@@ -70,6 +70,7 @@ import {
 import type { KsefOriginalImportProjection } from '@/lib/ksef/duplicate-original-projection';
 import { recordSendRefusal, type SendRefusalCode } from '@/lib/ksef/send-attempt-ledger';
 import { isKsefSubmissionPaused } from '@/lib/ksef/submission-holds';
+import { UPO_IDENTITY_MISMATCH } from '@/lib/ksef/upo-limits';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { readTenantOwnerContact } from '@/lib/supabase/admin-queries';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -295,13 +296,13 @@ export async function operatorRetryUpoAction(invoiceId: string): Promise<Operato
   const refusal = operatorUpoRefusal(receipt ? { status: receipt.status, lastError: receipt.last_error } : null);
   if (refusal !== null || !receipt) return { success: false, error: refusal ?? OPERATOR_UPO_MESSAGES.noReceipt };
 
-  // Warunek na status: zadanie mogło w tej chwili pobrać UPO, a pobranego wpisu nie wolno cofnąć.
+  // Warunki powtórzone w zapisie: zadanie mogło w tej chwili pobrać UPO, a cron oznaczyć wpis jako niezgodny.
   const { data: reset, error: resetError } = await supabase.from('upo_receipts')
     .update({ status: 'pending', download_attempts: 0, last_error: null })
     .eq('id', receipt.id).eq('tenant_id', invoice.tenant_id).eq('invoice_id', invoice.id)
-    .in('status', ['pending', 'failed']).select('id');
+    .in('status', ['pending', 'failed']).or(`last_error.is.null,last_error.neq.${UPO_IDENTITY_MISMATCH}`).select('id');
   if (resetError) throw new Error(`upo_receipts: ${resetError.message}`);
-  if (!reset?.length) return { success: false, error: OPERATOR_UPO_MESSAGES.downloaded };
+  if (!reset?.length) return { success: false, error: OPERATOR_UPO_MESSAGES.changed };
 
   let queued = true;
   try {
