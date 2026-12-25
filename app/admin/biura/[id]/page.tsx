@@ -9,7 +9,7 @@ import { requireAdmin } from '@/lib/auth/admin-guard';
 import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { monthLabel } from '@/lib/expenses/month';
 
-import { FirmaAkcje, PodepnijFirme, PrzelacznikModulu } from '../_components/firmy';
+import { FirmaAkcje, PodepnijFirme, PrzelacznikModulu, PrzelacznikPytan } from '../_components/firmy';
 import { DodajPracownika } from '../_components/formularze';
 import { PracownikAkcje } from '../_components/pracownik-akcje';
 
@@ -95,6 +95,13 @@ function opisModulu(f: FirmaBiura): string {
     : 'wyłączony: biuro wpisuje kwoty samo, ze swojego programu';
 }
 
+const OPIS_PYTAN: Record<FirmaBiura['pytania'], string> = {
+  wlaczone: 'włączone',
+  wylaczone: 'wyłączone',
+  niepelne: 'zmiana niepełna: część pytań jest włączona inaczej niż reszta',
+  bez_wpisow: 'nieustawione: decyduje wdrażanie funkcji agenta, więc pytania mogą nie powstać',
+};
+
 function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; firmy: FirmaBiura[] }) {
   return (
     <>
@@ -108,6 +115,7 @@ function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; f
               <th className="px-4 py-2.5 font-medium">Podpięta</th>
               <th className="px-4 py-2.5 font-medium">Osoby z biura z dostępem</th>
               <th className="px-4 py-2.5 font-medium">Moduł składek</th>
+              <th className="px-4 py-2.5 font-medium">Pytania do klienta</th>
               {demo ? null : <th className="px-4 py-2.5 text-right font-medium">Zmiany</th>}
             </tr>
           </thead>
@@ -125,6 +133,10 @@ function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; f
                 <td className="px-4 py-3">
                   {opisModulu(f)}
                   {demo || f.usunieta || f.rodzaj === 'spolka' ? null : <PrzelacznikModulu biuroId={biuroId} firma={f} />}
+                </td>
+                <td className="px-4 py-3">
+                  {OPIS_PYTAN[f.pytania]}
+                  {demo || f.usunieta ? null : <PrzelacznikPytan biuroId={biuroId} firma={f} />}
                 </td>
                 {demo ? null : (
                   <td className="px-4 py-3">
@@ -148,6 +160,13 @@ function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; f
           </Link>
           .
         </p>
+        {demo ? null : (
+          <p>
+            Pytania do klienta też zostają po odpięciu. Wyłącz je wcześniej, bo przełącznik jest tylko przy podpiętej firmie.
+            Żadna firma nie zobaczy ich w aplikacji, dopóki wyłączona jest globalna flaga pytaniaKlientaEnabled, a przy
+            włączonej fladze killFloAgent nowe pytania nie powstają.
+          </p>
+        )}
       </div>
     </>
   );
