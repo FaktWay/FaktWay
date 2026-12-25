@@ -3,7 +3,9 @@ import { redirect } from 'next/navigation';
 import { NotificationsSettings } from '@/components/pwa/notifications-settings';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Separator } from '@/components/ui/separator';
+import { czytajBiuroKlienta } from '@/lib/biuro/biuro-klienta';
 import { readDisabledEmailCategories } from '@/lib/email/settings-toggle';
+import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { getDashboardSessionUser } from '@/lib/dashboard-shell-data';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { getActiveOrgIdFromCookies } from '@/lib/supabase/active-org';
@@ -33,10 +35,16 @@ export default async function NotificationsPage() {
       .order('created_at', { ascending: false }),
     // Przełącznik jest włączony tylko przy zgodzie i bez wypisu, jak wysyłka (`canSendTo`).
     readDisabledEmailCategories(user.id),
-    // Przełącznik „Księgowość” tylko dla firmy w pilotażu (K5); błąd odczytu to „nie”.
-    getActiveOrgIdFromCookies()
-      .then((orgId) => (orgId ? czyKsiegowoscWlaczona(supabase, orgId, 'terminy') : null))
-      .then((w) => w?.wlaczony === true, () => false),
+    // Przełącznik „Księgowość” dla firmy w pilotażu (K5) i dla firmy z biurem, która dostaje przypomnienia
+    // o składkach także bez modułu (Z-138). Błąd odczytu to „nie”, ale nie chowa tego, co wiadomo z drugiego.
+    getActiveOrgIdFromCookies().then(async (orgId) => {
+      if (!orgId) return false;
+      const [modul, biuro] = await Promise.all([
+        czyKsiegowoscWlaczona(supabase, orgId, 'terminy').then((w) => w.wlaczony, () => false),
+        czytajBiuroKlienta(supabase as unknown as KlientRpc, orgId).then((b) => b !== null, () => false),
+      ]);
+      return modul || (biuro && 'biuro');
+    }, () => false as const),
   ]);
 
   return (
