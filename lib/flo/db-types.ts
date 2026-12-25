@@ -92,6 +92,12 @@ export interface FloProposalRow {
   dismissed_at?: string | null;
 }
 
+/** Treść karty, którą odświeżenie może zmienić, z pól objętych `proposalApprovalVersion`. */
+export type FloProposalContent = Pick<
+  FloProposalRow,
+  'title' | 'body' | 'payload' | 'evidence' | 'fingerprint' | 'expires_at' | 'priority'
+>;
+
 /** Odpowiedź, z którą zamyka się karta: `p_decision` funkcji `flo_close_proposal` (00247). */
 export type FloCardDecision =
   | 'accepted'
@@ -367,6 +373,20 @@ export interface FloDbClient {
       p_mute_after: number;
       p_mute_until: string;
       p_payload: Record<string, unknown> | null;
+    },
+  ): PromiseLike<FloResult<boolean | null>>;
+  /** Odrzucenie karty tylko w treści z `p_expected`, w jednej transakcji (00280, Z-052). */
+  rpc(
+    fn: 'flo_dismiss_unchanged_proposal',
+    args: {
+      p_expected: FloProposalContent;
+      p_proposal_id: string;
+      p_tenant_id: string;
+      p_decision: Exclude<FloCardDecision, 'accepted'>;
+      p_user_id: string;
+      p_now: string;
+      p_mute_after: number;
+      p_mute_until: string;
     },
   ): PromiseLike<FloResult<boolean | null>>;
 }

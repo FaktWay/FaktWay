@@ -127,6 +127,17 @@ describe.skipIf(!hasDatabase)('Z-084: ksef-historia.sh odblokuj', () => {
     expect(audyt[0]!.metadata).toMatchObject({ command: 'odblokuj', reason: 'metadata_mismatch', rows: 2 });
   });
 
+  it('Z-108: numer poprawiony już w bazie też wraca jako naprawa, ale tylko równy numerowi z KSeF', async () => {
+    await para(12, { numer: 'FV/12' });
+    await para(13, { numer: 'FV/inny' });
+    for (const n of [12, 13]) {
+      await sql(`UPDATE public.invoices SET fa3_data = '{"import":{"dawnyNumer":{"numer":"FV&#47;${n}","od":"2026-12-24T04:20:00.000Z"}}}' WHERE id = $1`, [fakturaId(n)]);
+    }
+    odblokuj('metadata_mismatch', true);
+    expect(await stan(12)).toMatchObject(NAPRAWA(12));
+    expect(await stan(13)).toMatchObject(OD_NOWA);
+  });
+
   it('każda inna pozycja jest pobierana od nowa', async () => {
     await para(3, { numer: 'FV/3' });
     await para(4, { origin: 'file_import' });

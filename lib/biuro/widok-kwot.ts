@@ -32,6 +32,9 @@ export const brakDlaKlienta = (sekcja: NazwaSekcji) =>
 /** Pozycja VAT u klienta w firmie z biurem. */
 export const VAT_POLICZY_BIURO = 'VAT policzy biuro, więc kwoty VAT tutaj nie pokazujemy.';
 
+/** Strona VAT i karta „VAT należny” w firmie z biurem (Z-119): kwoty z faktur zostają, ale to nie one są do zapłaty. */
+export const VAT_Z_FAKTUR_PRZY_BIURZE = 'Kwotę VAT do zapłaty podaje biuro, bo liczy ją w swoim programie.';
+
 /** Czy brak wynika z zasady „kwoty widzi biuro”, a nie z danych: nagłówek nie pisze wtedy „nie liczymy”. */
 export const brakZasadyBiura = (brak: string) =>
   brak === VAT_POLICZY_BIURO || brak === VAT_BEZ_DOSTEPU || (Object.keys(NAZWY_SEKCJI) as NazwaSekcji[]).some((s) => brak === brakDlaKlienta(s));
@@ -73,6 +76,16 @@ export async function firmaMaBiuro(tenantId: string): Promise<boolean> {
   return (await biuroFirmy(tenantId)) !== null;
 }
 
+/** `VAT_Z_FAKTUR_PRZY_BIURZE` albo `null` w firmie bez biura. Kwoty z faktur nie zależą od biura, więc błąd odczytu ich nie zabiera: idzie do Sentry. */
+export async function zdanieOVatZFaktur(tenantId: string): Promise<string | null> {
+  try {
+    return (await firmaMaBiuro(tenantId)) ? VAT_Z_FAKTUR_PRZY_BIURZE : null;
+  } catch (e) {
+    Sentry.captureException(e, { tags: { area: 'biuro.widok-kwot' }, extra: { tenantId, krok: 'vat-z-faktur' } });
+    return null;
+  }
+}
+
 /**
  * Czy użytkownik pracuje w biurze tej firmy i ma w niej aktywne członkostwo.
  * Fail-closed: błąd odczytu to brak kwot, z wpisem w Sentry.
@@ -97,7 +110,9 @@ export async function widziKwotyBiura(tenantId: string, userId: string): Promise
 
 /**
  * Czy miesiąc (`RRRR-MM`) prowadzi biuro (Z-065): od pierwszego miesiąca, który biuro rozlicza w dniu powiązania
- * (`pierwszyMiesiacBiura`), a wcześniejszy tylko z wierszem w `biuro_miesiace`. Błąd odczytu i zła data rzucają.
+ * (`pierwszyMiesiacBiura`), a wcześniejszy tylko wtedy, gdy biuro go zatwierdziło albo oznaczyło komplet dokumentów.
+ * Sam wiersz w `biuro_miesiace` nie wystarcza (Z-119): zakłada go też „Sprawdzone” przy jednym wyjątku (00244).
+ * Błąd odczytu i zła data rzucają.
  * Flagę i obie tabele czyta klient serwisowy (`createAdminClient`), nie sesja, więc działa też w zadaniu w tle (Z-112).
  */
 export async function miesiacProwadziBiuro(tenantId: string, miesiac: string): Promise<boolean> {
@@ -105,9 +120,9 @@ export async function miesiacProwadziBiuro(tenantId: string, miesiac: string): P
   if (biuro === null) return false;
   if (miesiac >= pierwszyMiesiacBiura(biuro.created_at)) return true;
   const admin = createAdminClient() as unknown as SupabaseClient;
-  const { data, error } = await admin.from('biuro_miesiace').select('id').eq('tenant_id', tenantId).eq('miesiac', `${miesiac}-01`).maybeSingle();
+  const { data, error } = await admin.from('biuro_miesiace').select('zatwierdzono_o, dokumenty_komplet_o').eq('tenant_id', tenantId).eq('miesiac', `${miesiac}-01`).maybeSingle();
   if (error) throw new Error(`Nie udało się sprawdzić miesiąca biura: ${error.message}`);
-  return data !== null;
+  return data !== null && (data.zatwierdzono_o !== null || data.dokumenty_komplet_o !== null);
 }
 
 /**

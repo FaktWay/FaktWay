@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, miesiacPytania, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
@@ -14,7 +15,7 @@ import { id, powiazanie, wyliczenie } from './helpers/miesiac-klienta';
  */
 const m = vi.hoisted(() => ({ client: null as unknown, org: vi.fn(), wlaczony: true, tenMiesiac: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: async (org: string) => { m.org(org); return m.client; } }));
-vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', () => ({ czytajTenMiesiac: m.tenMiesiac }));
+vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({ ...(await orig<object>()), czytajTenMiesiac: m.tenMiesiac }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczony }) }));
 
 const T = id(1);
@@ -124,6 +125,26 @@ describe('dostęp', () => {
     expect(m.org).toHaveBeenCalledWith(T);
     expect(m.tenMiesiac).toHaveBeenCalledWith(m.client, T, '2026-11', { odbiorca: { biuro: KTO } });
   });
+});
+
+it('pytanie ze starszego miesiąca nie zmienia stanu, a z tego miesiąca tak (Z-117)', async () => {
+  const stan = async (month: string) => {
+    const d = await czytaj({ flo_proposals: [karta(20, 'payment.unknown', { month })] }, { stan: { ksef_podlaczony: true } });
+    return stanFirmy(d, new Date('2026-12-23T12:00:00Z'));
+  };
+  expect(await stan('2026-10')).toMatchObject({ stan: 'gotowy', pytania: 0, etapy: { pytania: 'zrobione' } });
+  expect(await stan('2026-11')).toMatchObject({ stan: 'czeka', pytania: 1, etapy: { pytania: 'otwarte' } });
+});
+
+it.each<[string, Parameters<typeof baza>[1], () => void]>([
+  ...['expenses', 'invoices', 'flo_proposals', 'expense_ksef_copies', 'biuro_miesiace', 'biuro_kwoty_wpisane'].map(
+    (padaTabela): [string, Parameters<typeof baza>[1], () => void] => [padaTabela, { padaTabela }, () => {}],
+  ),
+  ['wyliczenie składek', {}, () => m.tenMiesiac.mockRejectedValue(new Error('awaria'))],
+])('nieudany odczyt z bazy to „nieznany”, a nie sprawa do decyzji: %s (Z-117)', async (_opis, o, ustaw) => {
+  ustaw();
+  const d = await czytaj({}, { ...o, stan: { ksef_podlaczony: true } });
+  expect(stanFirmy(d, new Date('2026-12-23T12:00:00Z'))).toMatchObject({ stan: 'nieznany', etapy: null });
 });
 
 it.each([
@@ -315,18 +336,18 @@ describe('sprzedaż, bank, wyliczenie', () => {
 
   it.each([
     ['dokładnie rok, więc dziennik jeszcze by pamiętał', '2025-12-10T12:00:00Z', []],
-    ['ponad rok, więc wpis mógł już zniknąć', '2025-12-10T11:59:59Z', ['Szkic faktury sprzed ponad roku: FV/60']],
-    ['bez daty', null, ['Szkic faktury sprzed ponad roku: FV/60']],
+    ['bez daty', null, ['Stary szkic faktury: FV/60']],
+    ['ponad rok, więc wpis mógł już zniknąć', '2025-12-10T11:59:59Z', ['Stary szkic faktury: FV/60']],
   ])('szkic bez śladu wysyłki, założony %s (Z-121)', async (_opis, created_at, tytulyWyjatkow) => {
     const d = await czytaj({ invoices: [faktura(60, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-01-05', internal_number: 'FV/60', origin: 'app', created_at })] });
     const otwarte = wyjatki(d).otwarte;
     expect(otwarte.map((w) => w.tytul)).toEqual(tytulyWyjatkow);
-    for (const w of otwarte) expect(w.powod).toContain('jest szkicem sprzed ponad roku i nie wiemy, czy była już wysyłana do KSeF, więc program jej nie policzył.');
+    for (const w of otwarte) expect(w.powod).toContain('jest starym szkicem i nie wiemy, czy była już wysyłana do KSeF, więc program jej nie policzył.');
   });
 
   it('nieodczytany dziennik zatrzymuje wiersz sprzedaży tylko wtedy, gdy jest o co pytać (Z-121)', async () => {
     const szkic = faktura(60, { ksef_status: 'draft', ksef_environment: null });
-    expect((await czytaj({ invoices: [szkic] }, { padaTabela: 'audit_logs' })).sprzedaz).toEqual({ ok: false, komunikat: 'Nie udało się odczytać faktur sprzedaży.' });
+    expect((await czytaj({ invoices: [szkic] }, { padaTabela: 'audit_logs' })).sprzedaz).toEqual({ ok: false, komunikat: 'Nie udało się odczytać faktur sprzedaży.', awaria: true });
     expect((await czytaj({ invoices: [faktura(61)] }, { padaTabela: 'audit_logs' })).sprzedaz.ok).toBe(true);
   });
 

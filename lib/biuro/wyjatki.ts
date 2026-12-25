@@ -11,7 +11,7 @@ import { formatMoneyPlain } from '@/lib/flo/money';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
-import type { DaneKlienta, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
+import type { DaneKlienta, DaneStanu, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
@@ -61,7 +61,7 @@ function podwojonaMediana(kwotyGr: readonly number[]): number {
 
 type Powod = { etykieta: string; zdanie: string };
 
-export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
+export function wyjatki(dane: DaneStanu): WynikWyjatkow {
   const sprzedaz = sprzedazDoObejrzenia(dane);
   const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
   const pytamy = new Set(dane.pytania.ok ? dane.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
@@ -180,7 +180,7 @@ function wyjatekPrzychodu({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta,
 const OPIS_BEZ_PRZYJECIA = {
   wyslana: { tytul: 'Faktura bez przyjęcia w KSeF', stan: 'nie jest przyjęta w KSeF' },
   cofniety: { tytul: 'Faktura cofnięta do szkicu', stan: 'wróciła do szkicu po nieudanej wysyłce do KSeF' },
-  dawny: { tytul: 'Szkic faktury sprzed ponad roku', stan: 'jest szkicem sprzed ponad roku i nie wiemy, czy była już wysyłana do KSeF' },
+  dawny: { tytul: 'Stary szkic faktury', stan: 'jest starym szkicem i nie wiemy, czy była już wysyłana do KSeF' },
 } as const;
 
 /** Bez niej przychód od początku roku, a z nim próg składki zdrowotnej przy ryczałcie, może być za niski. Znika po przyjęciu w KSeF i po usunięciu szkicu. */

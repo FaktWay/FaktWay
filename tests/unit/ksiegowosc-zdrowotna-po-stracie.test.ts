@@ -372,6 +372,9 @@ it.each<[string, Forma, string, Dok[], number | string, number | string]>([
   // Zwykła sprzedaż 60 200 zł jest nad progiem; korekty auta (razem -300 zł) nie mogą jej pod niego ściągnąć.
   ['korekta idzie za oznaczoną fakturą, także korekta korekty', 'ryczalt', '2026-06',
     [zwykla('2026-01-10', 60_200), auto, { id: 'kor-1', dzien: '2026-06-10', zl: -200, do: 'auto' }, { id: 'kor-2', dzien: '2026-06-20', zl: -100, do: 'kor-1' }], 83_058, 83_058],
+  // Z-111, kryterium 9: sama druga korekta (-300 zł) zeszłaby pod próg, gdyby ją policzyć jak zwykłą sprzedaż.
+  ['korekta korekty -300 zł sama nie obniża progu', 'ryczalt', '2026-06',
+    [zwykla('2026-01-10', 60_200), auto, { id: 'kor-1', dzien: '2026-06-10', zl: -200, do: 'auto' }, { id: 'kor-2', dzien: '2026-06-20', zl: -300, do: 'kor-1' }], 83_058, 83_058],
   ['R-0042-v2: dochód 10 000 zł, w tym 4 000 zł ze sprzedaży maszyny', 'skala', '2026-05', kwiecien, 90_000, 54_000],
   ['ta sama sprzedaż', 'liniowy', '2026-05', kwiecien, 49_000, 43_254],
   ['koszt niezamortyzowanej części nie obniża dochodu', 'skala', '2026-05', zKosztem, 54_000, 90_000],

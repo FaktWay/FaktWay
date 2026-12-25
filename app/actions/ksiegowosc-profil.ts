@@ -10,6 +10,7 @@ import {
   KOLUMNY_PROFILU,
   profilSchema,
   sprawdzZmianeFormy,
+  wersjaNa,
   zWiersza,
   ZAKRES_V1_ODMOWA,
   type ZapisProfiluWejscie,
@@ -118,7 +119,7 @@ export async function zapiszProfilPodatkowyAction(
   return { success: true, wersja };
 }
 
-/** Odpowiedź `skladki_zus_zapisz` (00255). */
+/** Odpowiedź `skladki_zus_zapisz` (00255, 00272). */
 type OdpowiedzSkladek =
   | { status: 'saved' | 'exists'; wersja: Parameters<typeof zWiersza>[0] }
   | { status: 'refused'; code: 'no_settings' }
@@ -142,19 +143,21 @@ export async function zapiszSkladkiZusAction(
     throw e;
   }
 
-  const parsed = sprawdzSkladkiZus(wejscie);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    return { success: false, error: issue?.message ?? 'Nieprawidłowe składki ZUS.', pole: issue?.path.join('.') };
-  }
-
-  // Ta sama postać wartości co w wierszu właściciela; do bazy idą z niej tylko składki.
-  const skladki = doWiersza(ctx.tenantId, parsed.data);
-
   let odpowiedz: OdpowiedzSkladek;
   try {
     const werdykt = await czyKsiegowoscWlaczona(ctx.supabase, ctx.tenantId, 'ustawienia');
     if (!werdykt.wlaczony) return { success: false, error: NIEDOSTEPNE };
+
+    // Od formy zależy pytanie o pensję (Z-111). Forma z tego odczytu nie idzie do bazy, a bez wersji w tym dniu odmawia baza.
+    const obowiazuje = wersjaNa(await czytajWersjeProfilu(ctx.supabase, ctx.tenantId), wejscie.validFrom);
+    const parsed = sprawdzSkladkiZus(wejscie, obowiazuje?.forma ?? 'skala');
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return { success: false, error: issue?.message ?? 'Nieprawidłowe składki ZUS.', pole: issue?.path.join('.') };
+    }
+    // Ta sama postać wartości co w wierszu właściciela; do bazy idą z niej tylko składki.
+    const skladki = doWiersza(ctx.tenantId, parsed.data);
+
     // `skladki_zus_zapisz` dojdzie do types/database.ts po wgraniu 00255 (typy z produkcji).
     const { data, error } = await (ctx.supabase as unknown as SupabaseClient).rpc('skladki_zus_zapisz', {
       p_od: skladki.valid_from,
@@ -163,6 +166,8 @@ export async function zapiszSkladkiZusAction(
       p_chorobowe: skladki.chorobowe,
       p_inne_osoby: skladki.zus_inne_osoby,
       p_wylaczenie_ulg: skladki.zus_wylaczenie_ulg,
+      p_wyzsza_podstawa: skladki.zus_wyzsza_podstawa,
+      p_najnizsza_pensja: skladki.zus_najnizsza_pensja,
     });
     if (error || !data) return { success: false, error: BLAD_ZAPISU };
     odpowiedz = data as OdpowiedzSkladek;
