@@ -36,8 +36,6 @@ export interface Wyjatek {
   link: string | null;
   /** Zamyka go tylko decyzja przy dokumencie (Z-106): „Sprawdzone” nic by nie zmieniło, a koszt dalej byłby poza KPiR. */
   czekaNaDecyzje?: true;
-  /** Koszt bez opisu: nie zamyka go wcześniejszy opis zapisany przez biuro (Z-147), np. gdy późniejszy zapis znowu wymaga opisania. */
-  doOpisania?: true;
 }
 
 export interface WynikWyjatkow {
@@ -85,8 +83,8 @@ export interface SprawdzonyWyjatek extends Wyjatek {
 export function sprawdzoneWyjatki(dane: DaneStanu): SprawdzonyWyjatek[] {
   const klucze = kluczeSprawdzonych(dane.zapis);
   return [...wszystkie(dane), ...potwierdzonaSprzedaz(dane)].flatMap((w) => {
-    if (w.czekaNaDecyzje || !klucze.some((s) => zamyka(s, w))) return [];
-    return [{ ...w, zapisane: klucze.filter((s) => obejmuje(s, w.klucz)) }];
+    const zapisane = w.czekaNaDecyzje ? [] : klucze.filter((s) => obejmuje(s, w.klucz));
+    return zapisane.length > 0 ? [{ ...w, zapisane }] : [];
   });
 }
 
@@ -143,7 +141,6 @@ function wszystkie(dane: DaneStanu): Wyjatek[] {
       powod: powody.map((p) => p.zdanie).join(' '),
       link: `/expenses/${k.id}`,
       ...(czeka ? { czekaNaDecyzje: true as const } : {}),
-      ...(doOpisania.has(k.id) ? { doOpisania: true as const } : {}),
     });
   }
 
@@ -190,7 +187,7 @@ const kluczeSprawdzonych = (zapis: DaneKlienta['zapis']): string[] => (zapis.ok 
 
 function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis']): Wyjatek[] {
   const sprawdzone = kluczeSprawdzonych(zapis);
-  return lista.filter((w) => w.czekaNaDecyzje || !sprawdzone.some((s) => zamyka(s, w)));
+  return lista.filter((w) => w.czekaNaDecyzje || !sprawdzone.some((s) => obejmuje(s, w.klucz)));
 }
 
 /**
@@ -333,19 +330,8 @@ function zwykleUDostawcy(uDostawcy: readonly number[]): string {
  * Baza przyjmuje do 200 znaków (00244), stąd końcówka id karty i najwyżej 12 kart (w praktyce są jedna albo dwie).
  */
 function kluczKosztu(k: KosztKlienta, odpowiedzi: readonly NieWiem[]): string {
-  return [kluczBezOdpowiedzi(k), ...odpowiedzi.map((n) => n.kartaId.slice(-8)).sort().slice(0, 12)].join(':');
+  return ['koszt', k.id, k.bruttoGr ?? 'brak', ...odpowiedzi.map((n) => n.kartaId.slice(-8)).sort().slice(0, 12)].join(':');
 }
-
-const kluczBezOdpowiedzi = ({ id, bruttoGr }: Pick<KosztKlienta, 'id' | 'bruttoGr'>) => `koszt:${id}:${bruttoGr ?? 'brak'}`;
-
-const OPIS = 'opis';
-/**
- * Klucz, którym opis zapisany przez biuro oznacza koszt jako sprawdzony (Z-147): taki jak z przycisku, z końcówką, po której
- * widać, że nikt nie kliknął „Sprawdzone” przy koszcie bez opisu. Nie ma w nim odpowiedzi „nie wiem”, więc ona zostawia koszt na liście.
- */
-export const kluczOpisanegoKosztu = (k: Pick<KosztKlienta, 'id' | 'bruttoGr'>) => `${kluczBezOdpowiedzi(k)}:${OPIS}`;
-
-const zamyka = (zapisany: string, w: Wyjatek) => obejmuje(zapisany, w.klucz) && !(w.doOpisania && zapisany.split(':').includes(OPIS));
 
 /**
  * Zapisany klucz obejmuje wyjątek o tym samym koszcie i kwocie, gdy ma wszystkie jego odpowiedzi.

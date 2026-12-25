@@ -42,7 +42,6 @@ const m = vi.hoisted(() => ({
   revalidate: vi.fn(),
   tenMiesiac: vi.fn(),
   dziennik: vi.fn(),
-  sentry: vi.fn(),
   podsumuj: vi.fn(),
   wyslij: vi.fn(),
 }));
@@ -79,16 +78,13 @@ vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => {
     return { wlaczony: m.modul };
   } };
 });
-vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireVerifiedUser: m.sesja,
-  requireUserAndActiveOrg: async () => ({ supabase: m.baza, user: { id: id(2) }, tenantId: id(1), role: 'accountant' }) }));
-vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn() }));
+vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireVerifiedUser: m.sesja }));
 
 const { BEZ_KONTA } = await import('@/app/(dashboard)/biuro/_components/co-ma-klient');
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
 const { cofnijWyjatekAction, sprawdzWyjatekAction, wpiszKwoteBiuraAction, wycofajKwoteBiuraAction, zapiszAutaAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
 const { czytajMiesiacKlienta } = await import('@/lib/biuro/miesiac-klienta-dane');
 const { kwotyDoZapisu, przeszkody, skrotMiesiaca } = await import('@/lib/biuro/zatwierdzenie');
-const { reviewExpenseAction } = await import('@/app/actions/expenses');
 const { odpowiedziKlientaAction } = await import('@/app/actions/biuro-odpowiedzi');
 
 const T = id(1);
@@ -182,7 +178,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-10T12:00:00Z'), toFake: ['Date'] });
   vi.stubEnv('KSEF_ENV', 'test');
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  for (const atrapa of [m.ustawCiasteczko, m.przelacz, m.zapisz, m.push, m.blad, m.revalidate, m.sentry]) atrapa.mockReset();
+  for (const atrapa of [m.ustawCiasteczko, m.przelacz, m.zapisz, m.push, m.blad, m.revalidate]) atrapa.mockReset();
   m.flaga = true;
   m.modul = true;
   m.naglowki = [];
@@ -515,118 +511,6 @@ describe('„Sprawdzone” i „Cofnij” (Z-147)', () => {
     }
     await otworz(u('2026-12-01'));
     expect(czesc()).toBeNull();
-  });
-
-  describe('opis zapisany przez biuro', () => {
-    // Pięć zwykłych kosztów od znanego dostawcy: dopiero przy nich jest „nowy dostawca” i „nietypowa kwota”.
-    const historia = [20, 21, 22, 23, 24].map((n) => koszt(n, { issue_date: '2026-10-05', is_reviewed: true }));
-    const zwykly = { net_amount: '4000.00', vat_amount: '920.00', gross_amount: '4920.00', vat_deductible_amount: '920.00', is_deductible: true, document_type: 'invoice', kpir_column: 'col_13', category_label: 'Biuro' };
-    const PRZYPADKI: [string, Row, string][] = [
-      ['nietypowa kwota', { ...zwykly }, 'Nietypowa kwota: Dostawca 10'],
-      ['nowy dostawca', { ...zwykly, net_amount: '100.00', vat_amount: '23.00', gross_amount: '123.00', vat_deductible_amount: '23.00', seller_nip: '1234567890' }, 'Nowy dostawca: Dostawca 10'],
-    ];
-    function przygotuj(pola: Row) {
-      const miesiac = wiersz();
-      const wydatek = koszt(10, pola);
-      zapisujWBazie(miesiac);
-      const u = (o: Partial<Ustawienia> = {}): Ustawienia => ({ tabele: { expenses: [...historia, wydatek], biuro_miesiace: [miesiac] }, ...o });
-      return { miesiac, wydatek, u };
-    }
-
-    it.each(PRZYPADKI)('koszt do opisania, %s: po opisie znika od razu, stoi w „Sprawdzone”, a „Cofnij” go przywraca', async (powod, pola, tytul) => {
-      const { wydatek, u } = przygotuj(pola);
-      await otworz(u());
-      expect(tytuly(wyjatkiNaEkranie())).toEqual([`Koszt do opisania, ${powod}: Dostawca 10`]);
-      expect(await reviewExpenseAction(id(10), { notes: 'Materiały' })).toEqual({ success: true });
-      expect(wydatek.is_reviewed).toBe(true);
-      await otworz(u());
-      expect(wyjatkiNaEkranie()).toHaveLength(0);
-      expect(tytuly(sprawdzone())).toEqual([tytul]);
-      await kliknij(przycisk('Cofnij', czesc()!));
-      await otworz(u());
-      expect(tytuly(wyjatkiNaEkranie())).toEqual([tytul]);
-      expect(m.sentry).not.toHaveBeenCalled();
-    });
-
-    it.each(PRZYPADKI)('ten sam opis od klienta niczego nie oznacza: %s', async (_powod, pola, tytul) => {
-      const { miesiac, u } = przygotuj(pola);
-      ustawBaze(u({ biura: [] }));
-      expect(await reviewExpenseAction(id(10), { notes: 'Materiały' })).toEqual({ success: true });
-      expect(m.zapisz).not.toHaveBeenCalled();
-      expect(miesiac.sprawdzone_wyjatki).toEqual([]);
-      await otworz(u());
-      expect(tytuly(wyjatkiNaEkranie())).toEqual([tytul]);
-    });
-
-    it.each([...PRZYPADKI, ['nietypowa kwota podniesiona w tym samym zapisie', { ...zwykly }, 'Nietypowa kwota: Dostawca 10'] as [string, Row, string]])(
-      'poprawka kosztu, który był już opisany, nie zastępuje „Sprawdzone”: %s', async (powod, pola, tytul) => {
-        const { miesiac, u } = przygotuj({ ...pola, is_reviewed: true });
-        ustawBaze(u());
-        const kwoty = powod.includes('podniesiona') ? { net_amount: 9756.1, vat_amount: 2243.9, gross_amount: 12_000 } : {};
-        expect(await reviewExpenseAction(id(10), { notes: 'Poprawka', ...kwoty })).toEqual({ success: true });
-        expect(miesiac.sprawdzone_wyjatki).toEqual([]);
-        await otworz(u());
-        expect(tytuly(wyjatkiNaEkranie())).toEqual([tytul]);
-      });
-
-    it('kwota zmieniona później przywraca go na listę', async () => {
-      const { wydatek, u } = przygotuj(PRZYPADKI[0]![1]);
-      ustawBaze(u());
-      await reviewExpenseAction(id(10), { notes: 'Materiały' });
-      wydatek.gross_amount = '4921.00';
-      await otworz(u());
-      expect(tytuly(wyjatkiNaEkranie())).toEqual(['Nietypowa kwota: Dostawca 10']);
-    });
-
-    it('koszt, który znowu wymaga opisu, wraca na listę przy tej samej kwocie, a „Sprawdzone” z przycisku zamyka go jak dotąd', async () => {
-      const { wydatek, u } = przygotuj(PRZYPADKI[0]![1]);
-      ustawBaze(u());
-      await reviewExpenseAction(id(10), { notes: 'Materiały' });
-      // Np. koszt walutowy z KSeF zapisany potem bez potwierdzenia kursu (`review.ts`, `is_reviewed: false`).
-      wydatek.is_reviewed = false;
-      await otworz(u());
-      expect(tytuly(wyjatkiNaEkranie())).toEqual(['Koszt do opisania, nietypowa kwota: Dostawca 10']);
-      expect(czesc()).toBeNull();
-      await kliknij(przycisk('Sprawdzone', wyjatkiNaEkranie()[0]));
-      await otworz(u());
-      expect(wyjatkiNaEkranie()).toHaveLength(0);
-      expect(sprawdzone()).toHaveLength(1);
-    });
-
-    it('odpowiedź „Nie wiem” o tym koszcie zostaje na liście, bo opis kosztu jej nie wyjaśnia', async () => {
-      const { u } = przygotuj(PRZYPADKI[0]![1]);
-      const zNieWiem = { tabele: { ...u().tabele, ...odpowiedzNieWiem() } };
-      ustawBaze(zNieWiem);
-      await reviewExpenseAction(id(10), { notes: 'Materiały' });
-      expect(m.zapisz).toHaveBeenCalledWith('biuro_sprawdz_wyjatek', expect.objectContaining({ p_klucz: `koszt:${id(10)}:492000:opis` }));
-      await otworz(zNieWiem);
-      expect(tytuly(wyjatkiNaEkranie())).toEqual(['Nietypowa kwota, klient nie zna odpowiedzi: Dostawca 10']);
-      expect(czesc()).toBeNull();
-    });
-
-    it('opis z kwotą poprawioną w tym samym zapisie oznacza nową kwotę i miesiąc z nowej daty', async () => {
-      const { u } = przygotuj(PRZYPADKI[0]![1]);
-      ustawBaze(u());
-      await reviewExpenseAction(id(10), { net_amount: 5000, vat_amount: 1150, gross_amount: 6150, issue_date: '2026-10-31' });
-      expect(m.zapisz).toHaveBeenCalledExactlyOnceWith('biuro_sprawdz_wyjatek', { p_tenant: T, p_miesiac: '2026-10-01', p_klucz: `koszt:${id(10)}:615000:opis` });
-    });
-
-    it.each<[string, () => void, number]>([
-      ['awaria oznaczenia', () => m.zapisz.mockResolvedValue({ data: null, error: { message: 'awaria' } }), 1],
-      ['własna firma pracownika biura', () => m.zapisz.mockResolvedValue({ data: null, error: { code: '42501', message: 'insufficient_role' } }), 0],
-      ['wyłączony panel biura', () => { m.flaga = false; }, 0],
-    ])('%s: opis zostaje zapisany, a pozycja zostaje na liście', async (_opis, ustaw, wSentry) => {
-      const { miesiac, wydatek, u } = przygotuj(PRZYPADKI[0]![1]);
-      ustawBaze(u());
-      ustaw();
-      expect(await reviewExpenseAction(id(10), { notes: 'Materiały' })).toEqual({ success: true });
-      expect(wydatek.is_reviewed).toBe(true);
-      expect(miesiac.sprawdzone_wyjatki).toEqual([]);
-      expect(m.sentry).toHaveBeenCalledTimes(wSentry);
-      m.flaga = true;
-      await otworz(u());
-      expect(tytuly(wyjatkiNaEkranie())).toEqual(['Nietypowa kwota: Dostawca 10']);
-    });
   });
 });
 
