@@ -45,6 +45,7 @@ function silentSources(): FloTickSources {
       readGlobalKill: async () => false,
     },
     onboarding: { readAccount: async () => null, readGlobalKill: async () => false },
+    powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
   };
 }
 
@@ -56,6 +57,7 @@ function tickResult(overrides: Partial<FloTickResult> = {}): FloTickResult {
     rules: [],
     withheld: 0,
     failedTenants: 0,
+    pytania: { firmy: 0, nieudane: 0 },
     ...overrides,
   };
 }
@@ -265,6 +267,13 @@ describe('Linia do logów operatora', () => {
     );
 
     expect(line).toContain('invoice.draft +0/-0 (awarie 2)');
+  });
+
+  it('powiadomienia o pytaniach od biura: liczba firm, awarie i krok, który padł', () => {
+    const linia = (pytania: FloTickResult['pytania']) => summarizeTick(tickResult({ pytania }));
+    expect(linia({ firmy: 3, nieudane: 1 })).toBe('wygasłe 0 · podniesione 0 · pytania od biura: wpis w 3 firmach (awarie 1)');
+    expect(linia({ firmy: 0, nieudane: 0 })).toBe('wygasłe 0 · podniesione 0');
+    expect(linia(null)).toContain('powiadomienia o pytaniach od biura padły');
   });
 
   it('puls naprawdę zapisuje tę linię do logów workera', async () => {

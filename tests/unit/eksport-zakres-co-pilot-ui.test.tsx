@@ -16,6 +16,7 @@ import { CoPilotSettingsForm, type ExportJobPreviewRow } from '@/components/expo
 const paczka = (o: Partial<ExportJobPreviewRow>): ExportJobPreviewRow => ({
   id: 'job-1', format: 'kpir_excel', status: 'completed', period_start: '2026-09-01', period_end: '2026-09-30',
   created_at: '2026-10-05T06:00:00Z', invoices_count: 0, emailed_at: '2026-10-05T06:05:00Z',
+  error_message: null, export_files: [{ id: 'plik-1' }],
   ...o,
 } as ExportJobPreviewRow);
 
