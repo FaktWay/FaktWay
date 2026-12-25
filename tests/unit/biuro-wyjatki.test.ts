@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { DaneKlienta, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from '@/lib/biuro/miesiac-klienta-dane';
 import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
-import { sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
+import { kluczOpisanegoKosztu, sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
 
 import { blad, dane, id, koszt, ok, SKLADKI, wyliczenie, WYNIK_RYCZALTU, zapis } from './helpers/miesiac-klienta';
 
@@ -128,7 +128,7 @@ describe('wyjatki', () => {
     expect(wynik([koszt(1, { opisany: false })]).otwarte).toEqual([
       {
         klucz: `koszt:${id(1)}:12300`, tytul: 'Koszt do opisania: Hurtownia Testowa',
-        powod: 'Koszt 123,00 zł brutto z 10.11.2026 nie jest opisany.', link: `/expenses/${id(1)}`,
+        powod: 'Koszt 123,00 zł brutto z 10.11.2026 nie jest opisany.', link: `/expenses/${id(1)}`, doOpisania: true,
       },
     ]);
   });
@@ -240,10 +240,10 @@ describe('wyjatki', () => {
     });
     if (!d.sprzedaz.ok) throw new Error('dane testu');
     d.sprzedaz.dane.bezPrzyjeciaWRoku = [{ ...korekta({ id: id(81), numer: 'FV/7' }), szkic: null }];
-    const klucze = wyjatki(d).otwarte.map((w) => w.klucz);
-    expect(klucze.map((k) => k.split(':')[0])).toEqual(['koszt', 'pytanie', 'nieprzyjeta', 'korekta']);
+    const klucze = [...wyjatki(d).otwarte.map((w) => w.klucz), kluczOpisanegoKosztu(koszt(1))];
+    expect(klucze.map((k) => k.split(':')[0])).toEqual(['koszt', 'pytanie', 'nieprzyjeta', 'korekta', 'koszt']);
     // Rodzaj, identyfikator, kwota dokumentu w groszach i końcówki kart; nic poza tym.
-    for (const k of klucze) expect(k).toMatch(/^(koszt|pytanie|nieprzyjeta|korekta):[0-9a-f-]{36}(:-?\d+)?(:[0-9a-f]{8})*$/);
+    for (const k of klucze) expect(k).toMatch(/^(koszt|pytanie|nieprzyjeta|korekta):[0-9a-f-]{36}(:-?\d+)?(:[0-9a-f]{8})*(:opis)?$/);
     expect(klucze.join(' ')).not.toMatch(/1234567890|Hurtownia|FV|KOR/);
   });
 
