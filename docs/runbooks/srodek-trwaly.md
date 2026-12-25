@@ -4,7 +4,7 @@ Kod: `lib/expenses/srodek-trwaly-dane.ts` (które koszty czekają) i `srodek-trw
 
 ## Co widzi klient
 
-Dotyczy skali i podatku liniowego w firmie z włączonym modułem księgowości, kosztów od 1 stycznia 2027 r. Rzecz droższa niż 10 000 zł (netto u czynnego podatnika VAT, brutto u zwolnionego; VAT nieodliczony dolicza się do ceny) nie wchodzi do KPiR, a miesiąc ma brak „Zakup powyżej 10 000 zł: koszt {numer} z {data} czeka na decyzję …”. Tak samo odmawiają raport i eksport KPiR. VAT i JPK_V7M liczą się jak zwykle.
+Dotyczy skali i podatku liniowego w firmie z włączonym modułem księgowości, kosztów od 1 stycznia 2027 r. Rzecz droższa niż 10 000 zł (netto u czynnego podatnika VAT, brutto u zwolnionego; VAT nieodliczony dolicza się do ceny) nie wchodzi do KPiR, a miesiąc ma brak „Zakup powyżej 10 000 zł: koszt {numer} z {data} czeka na decyzję …”. Tak samo odmawiają raport i eksport KPiR. VAT i JPK_V7M liczą się jak zwykle, tak samo przed decyzją i po niej: każdy zakup idzie do pozostałych nabyć (K_42 i K_43), a pola środków trwałych (K_40 i K_41) dołoży Z-171.
 
 Koszt, który rzeczą nie jest (paliwo, media, usługi obce i finansowe, czynsz, towary, wynagrodzenia), nie czeka, gdy kategorię wybrał człowiek. Kategoria od automatu i „Zgadza się” nie wystarczają. Reguła firmy po sprzedawcy zwalnia tylko towary i wynagrodzenia, i to dopiero po decyzji „Zwykły koszt” przy innym zakupie powyżej progu od tego sprzedawcy, więc hurtownia pyta raz. Dlatego np. duży rachunek za prąd opisany przez automat czeka na jedno kliknięcie „Zwykły koszt” albo zmianę kategorii. Po decyzji „środek trwały” zmiana kategorii nic nie daje, trzeba zmienić decyzję.
 

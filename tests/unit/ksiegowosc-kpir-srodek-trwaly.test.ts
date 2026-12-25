@@ -507,8 +507,11 @@ describe('raport KPiR, eksport KPiR i Pulpit mówią to samo co księga', () => 
 
   it('koszty ma tylko plik KPiR i JPK_V7M, a w JPK_V7M dokument z całym VAT jest przed decyzją i po każdej decyzji', async () => {
     expect(Constants.public.Enums.export_format_enum.filter((f) => exportScopeFor(f).includeExpenses).sort()).toEqual(['jpk_v7m', 'kpir_excel']);
+    const przedDecyzja = await eksportVat();
     for (const d of [[], [decyzja('zwykly_koszt')], [decyzja('srodek_trwaly')]]) {
       tabele.pojazdy_z_ue = d;
+      // Cały plik bez zmian; podział na pola środków trwałych (K_40 i K_41) robi Z-171.
+      expect(await eksportVat()).toEqual(przedDecyzja);
       expect((await eksportVat()).expenses.map((e) => [e.documentNumber, e.vatDeductibleAmount])).toEqual([['FV/serwer', 2_760], ['FV/zwykly', 23]]);
     }
   });
