@@ -474,7 +474,8 @@ async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, mies
   return wOkresie.flatMap((w): (WierszBezPrzyjecia & Pick<FakturaBezPrzyjecia, 'szkic'>)[] => {
     if (w.ksef_status !== SZKIC) return [{ ...w, szkic: null }];
     if (cofniete.has(w.id)) return [{ ...w, szkic: 'cofniety' }];
-    return teraz.getTime() - Date.parse(w.created_at) > DZIENNIK_PAMIETA_MS ? [{ ...w, szkic: 'dawny' }] : [];
+    // Bez czytelnej daty wieku nie znamy (`NaN`), więc szkic też jest „dawny”.
+    return teraz.getTime() - Date.parse(w.created_at) <= DZIENNIK_PAMIETA_MS ? [] : [{ ...w, szkic: 'dawny' }];
   });
 }
 

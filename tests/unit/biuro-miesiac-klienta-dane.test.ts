@@ -316,6 +316,7 @@ describe('sprzedaż, bank, wyliczenie', () => {
   it.each([
     ['dokładnie rok, więc dziennik jeszcze by pamiętał', '2025-12-10T12:00:00Z', []],
     ['ponad rok, więc wpis mógł już zniknąć', '2025-12-10T11:59:59Z', ['Szkic faktury sprzed ponad roku: FV/60']],
+    ['bez daty', null, ['Szkic faktury sprzed ponad roku: FV/60']],
   ])('szkic bez śladu wysyłki, założony %s (Z-121)', async (_opis, created_at, tytulyWyjatkow) => {
     const d = await czytaj({ invoices: [faktura(60, { ksef_status: 'draft', ksef_environment: null, issue_date: '2026-01-05', internal_number: 'FV/60', origin: 'app', created_at })] });
     const otwarte = wyjatki(d).otwarte;
