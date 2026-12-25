@@ -105,6 +105,7 @@ export type WidokKwot =
 const jeszczeNie = (miesiac: string) => `Biuro jeszcze nie wysłało kwot za ${nazwaMiesiaca(miesiac)}`;
 const bezRoku = (dzien: string) => dataPelna(dzien).replace(/ \d{4}$/, '');
 const dzienZapisu = (znacznik: string) => dataPelna(dzienZnacznika(znacznik) ?? znacznik.slice(0, 10));
+/** Kwoty od biura nie są ujemne: pilnuje tego baza (`biuro_kwoty.kwota_gr`, 00245) i odczyt serwera. */
 const doZaplaty = (s: Skladka) => (s.zaplacono === null ? s.kwotaGr : 0);
 
 function skladka(k: KwotaOdBiura, dzis: string, dawne: boolean): Skladka {
@@ -193,14 +194,16 @@ function poBiurze(d: NonNullable<FirmaBezBiura['wyslane']>, dzis: string): Kwoty
  */
 export function widokKwot(glowny: Odczyt, dokladny: Odczyt, wybrany: string | undefined, dzis: string): WidokKwot {
   const zrodlo = miesiacDoDopytania(glowny?.dane, wybrany, dzis) === null ? glowny : dokladny;
-  const blad = glowny?.blad ?? zrodlo?.blad;
   const d = zrodlo?.dane;
+  const blad = zrodlo?.blad;
   if (!d) return blad ? { rodzaj: 'blad', zdanie: blad } : zrodlo?.stan === 'blad' ? { rodzaj: 'blad', zdanie: SPROBUJ } : { rodzaj: 'ladowanie' };
   if (d.biuro === null) {
-    // Stare „bez biura” nie wystarcza: firma mogła od tego czasu dostać biuro.
-    if (blad) return { rodzaj: 'blad', zdanie: blad };
-    // Odpowiedzi się wykluczają: ostatni odczyt mówi o biurze, a ten o miesiącu nie. Stara ustąpi nowej, przy nowej pomoże ponowienie.
-    if (glowny?.dane?.biuro) return zrodlo.swiezy ? { rodzaj: 'blad', zdanie: SPROBUJ } : { rodzaj: 'ladowanie' };
+    // „Bez biura” liczy się tylko z odpowiedzi, które przyszły po otwarciu ekranu: firma mogła w tym czasie dostać biuro.
+    if (!glowny?.swiezy || !zrodlo.swiezy) return { rodzaj: 'ladowanie' };
+    const nieudany = glowny.blad ?? blad;
+    if (nieudany) return { rodzaj: 'blad', zdanie: nieudany };
+    // Dwie świeże odpowiedzi się wykluczają: ostatni odczyt mówi o biurze, a ten o miesiącu nie. Pomoże ponowienie.
+    if (glowny.dane?.biuro) return { rodzaj: 'blad', zdanie: SPROBUJ };
     return d.wyslane?.miesiac === (wybrany ?? poprzedniMiesiac(dzis)) ? poBiurze(d.wyslane, dzis) : { rodzaj: 'bez-biura' };
   }
   const biuro = nazwaZBiurem(d.biuro.nazwa);

@@ -42,7 +42,10 @@ const SPOLKA: KwotyBiuraSpolki = { biuro: { nazwa: 'Rachunkowe Testowe' }, stan:
 const BEZ_BIURA: FirmaBezBiura = { biuro: null };
 const DAWNE: FirmaBezBiura = { biuro: null, wyslane: { miesiac: '2026-11', zatwierdzonoO: '2026-12-10T09:00:00Z', pozycje: [zus({ zaplaconoO: '2026-12-14T10:00:00Z' }), zdrowotna()] } };
 
-const gotowe = (dane: KwotyBiuraOdpowiedz, blad?: string) => ({ stan: 'gotowe' as const, dane, blad });
+/** Odczyt, na który odpowiedź przyszła po otwarciu ekranu. */
+const gotowe = (dane: KwotyBiuraOdpowiedz, blad?: string) => ({ stan: 'gotowe' as const, dane, blad, swiezy: true });
+/** Odpowiedź zapamiętana z poprzedniego ekranu, nowa jeszcze nie przyszła. */
+const zapamietane = (dane: KwotyBiuraOdpowiedz, blad?: string) => ({ ...gotowe(dane, blad), swiezy: false });
 const widok = (d: KwotyBiuraOdpowiedz, dzis = DZIS, wybrany?: string) => widokKwot(gotowe(d), null, wybrany, dzis);
 
 function kwoty(d: KwotyBiuraOdpowiedz, dzis = DZIS, wybrany?: string): KwotyMiesiaca {
@@ -150,15 +153,29 @@ describe('własne wyliczenie tylko w firmie bez biura', () => {
     expect(widok(BEZ_BIURA)).toEqual({ rodzaj: 'bez-biura' });
   });
 
+  it('zapamiętane „bez biura” i kwoty dawnego biura czekają na nową odpowiedź, także przy starym błędzie', () => {
+    for (const d of [BEZ_BIURA, DAWNE]) {
+      expect(widokKwot(zapamietane(d), null, undefined, DZIS)).toEqual({ rodzaj: 'ladowanie' });
+      expect(widokKwot(zapamietane(d, 'Awaria.'), null, undefined, DZIS)).toEqual({ rodzaj: 'ladowanie' });
+    }
+    // Miesiąc świeży, ale ostatni odczyt jeszcze nie.
+    expect(widokKwot(zapamietane(DAWNE), gotowe(BEZ_BIURA), '2026-12', DZIS)).toEqual({ rodzaj: 'ladowanie' });
+    // Kwoty obecnego biura widać od razu: to nie jest własne wyliczenie.
+    expect(widokKwot(zapamietane(wyslane()), null, undefined, DZIS)).toMatchObject({ rodzaj: 'kwoty', sumaGr: 214_516 });
+  });
+
   it('stara odpowiedź „bez biura” za inny miesiąc nie włącza własnego wyliczenia, gdy biuro już jest', () => {
-    expect(widokKwot(gotowe(wyslane()), { ...gotowe(BEZ_BIURA), swiezy: false }, '2026-10', DZIS)).toEqual({ rodzaj: 'ladowanie' });
+    expect(widokKwot(gotowe(wyslane()), zapamietane(BEZ_BIURA), '2026-10', DZIS)).toEqual({ rodzaj: 'ladowanie' });
     // Obie świeże, a sprzeczne: ponowienie zamiast wiecznego ładowania.
-    expect(widokKwot(gotowe(wyslane()), { ...gotowe(BEZ_BIURA), swiezy: true }, '2026-10', DZIS)).toMatchObject({ rodzaj: 'blad' });
+    expect(widokKwot(gotowe(wyslane()), gotowe(BEZ_BIURA), '2026-10', DZIS)).toMatchObject({ rodzaj: 'blad' });
   });
 
   it('nieudane odświeżenie zostawia kwoty biura i mówi o tym', () => {
     const w = widokKwot(gotowe(wyslane(), 'Brak sieci.'), null, undefined, DZIS);
     expect(w).toMatchObject({ rodzaj: 'kwoty', sumaGr: 214_516, blad: 'Brak sieci.' });
+    // Błąd odczytu innego miesiąca nie dotyczy świeżych kwot tego miesiąca.
+    const pazdziernik = widokKwot(gotowe(wyslane(), 'Brak sieci.'), gotowe(wyslane(undefined, { miesiac: '2026-10' })), '2026-10', DZIS);
+    expect(pazdziernik).toMatchObject({ rodzaj: 'kwoty', miesiac: '2026-10', blad: undefined });
   });
 
   it('inny miesiąc: do odpowiedzi ładowanie, przy błędzie błąd, nigdy kwoty innego miesiąca', () => {
@@ -198,14 +215,14 @@ describe('VAT', () => {
   it('otwiera się tylko, gdy ostatni odczyt mówi, że firma nie ma biura', () => {
     expect(drogaVat({ stan: 'ladowanie' })).toEqual({ rodzaj: 'ladowanie' });
     // Zapamiętane biuro mogło w tym czasie odejść.
-    expect(drogaVat({ ...gotowe(wyslane()), swiezy: false })).toEqual({ rodzaj: 'ladowanie' });
-    for (const d of [wyslane(), CZEKA, SPOLKA]) expect(drogaVat({ ...gotowe(d), swiezy: true })).toEqual({ rodzaj: 'ten-miesiac' });
+    expect(drogaVat(zapamietane(wyslane()))).toEqual({ rodzaj: 'ladowanie' });
+    for (const d of [wyslane(), CZEKA, SPOLKA]) expect(drogaVat(gotowe(d))).toEqual({ rodzaj: 'ten-miesiac' });
     expect(drogaVat({ stan: 'blad', blad: 'Awaria.', swiezy: true })).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
-    expect(drogaVat({ ...gotowe(BEZ_BIURA, 'Awaria.'), swiezy: true })).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
+    expect(drogaVat(gotowe(BEZ_BIURA, 'Awaria.'))).toEqual({ rodzaj: 'blad', zdanie: 'Awaria.' });
     for (const d of [BEZ_BIURA, DAWNE]) {
-      expect(drogaVat({ ...gotowe(d), swiezy: true })).toEqual({ rodzaj: 'vat' });
+      expect(drogaVat(gotowe(d))).toEqual({ rodzaj: 'vat' });
       // „Bez biura” zapamiętane z poprzedniego ekranu: biuro mogło dojść od tego czasu.
-      expect(drogaVat({ ...gotowe(d), swiezy: false })).toEqual({ rodzaj: 'ladowanie' });
+      expect(drogaVat(zapamietane(d))).toEqual({ rodzaj: 'ladowanie' });
     }
   });
 });
