@@ -1,0 +1,178 @@
+// @vitest-environment jsdom
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { act, useSyncExternalStore, type ReactElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
+import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import type { StanKlienta } from '@/lib/biuro/stan-miesiaca';
+import { kwotyDoZapisu } from '@/lib/biuro/zatwierdzenie';
+import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
+import { FIRMY_DEMO, KONTO_EMAIL } from '@/scripts/demo/biuro-demo-dane';
+import { stanDocelowy } from '@/scripts/demo/biuro-demo-dokumenty';
+
+import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+import { klientFirmyZSesji } from './helpers/stany-biura';
+
+/**
+ * Z-117 na prawdziwej bazie: dla każdego stanu tablica, jej filtr i strona klienta mówią to samo.
+ * Baza, RLS, strony i odczyty są prawdziwe; atrapą jest flaga panelu, nawigacja i ciasteczka.
+ */
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= (() => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+
+const m = vi.hoisted(() => ({
+  sesja: null as unknown, klient: null as unknown as (firma: string) => Promise<unknown>, pada: '', adres: '', sluchacze: new Set<() => void>(),
+}));
+vi.mock('server-only', () => ({}));
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('next/navigation', () => ({
+  notFound: () => { throw new Error('NOT_FOUND'); },
+  usePathname: () => '/biuro/klienci',
+  useSearchParams: () => new URLSearchParams(useSyncExternalStore((s) => (m.sluchacze.add(s), () => m.sluchacze.delete(s)), () => m.adres)),
+  useRouter: () => ({ push: () => {}, refresh: () => {}, replace: () => {}, prefetch: () => {} }),
+}));
+vi.mock('@/lib/supabase/server', async (oryginal) => ({
+  ...(await oryginal<object>()),
+  createClient: async () => m.sesja,
+  createClientForOrg: (firma: string) => (firma === m.pada ? Promise.reject(new Error('awaria')) : m.klient(firma)),
+}));
+vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => {
+  const modul = await oryginal<typeof import('@/lib/feature-flags/global-flags')>();
+  return {
+    ...modul,
+    getGlobalFlag: async (flaga: string) => flaga === 'biuroEnabled',
+    getGlobalFlagForExecution: async (flaga: Parameters<typeof modul.getGlobalFlagForExecution>[0]) => flaga === 'biuroEnabled' || modul.getGlobalFlagForExecution(flaga),
+  };
+});
+
+const hasDatabase = Boolean(
+  process.env.RLS_TEST_SUPABASE_URL?.trim() &&
+    process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() &&
+    process.env.RLS_TEST_SUPABASE_SERVICE_ROLE_KEY?.trim() &&
+    process.env.RLS_TEST_DATABASE_URL?.trim(),
+);
+const environment = hasDatabase ? getRlsTestEnvironment() : null;
+const PASS = 'RlsBiuroStan2026Aa!';
+const MIESIAC = '2026-11';
+const GOTOWE = FIRMY_DEMO.filter((f, nr) => f.rodzaj === 'dzialalnosc' && stanDocelowy(nr) === 'gotowy');
+const [NIEWYSLANA, WYSLANA, ZMIENIONA, AWARIA, GOTOWA] = GOTOWE as [(typeof GOTOWE)[number], (typeof GOTOWE)[number], (typeof GOTOWE)[number], (typeof GOTOWE)[number], (typeof GOTOWE)[number]];
+/** Pierwsza firma demo, która ma w miesiącu ten stan. */
+const demo = (stan: StanKlienta, rodzaj: 'dzialalnosc' | 'spolka' = 'dzialalnosc') => FIRMY_DEMO.find((f, nr) => f.rodzaj === rodzaj && stanDocelowy(nr) === stan)!;
+
+let Klienci: typeof import('@/app/(dashboard)/biuro/klienci/page').default;
+let Klient: typeof import('@/app/(dashboard)/biuro/klient/[tenantId]/page').default;
+let host: HTMLDivElement;
+let root: Root;
+
+async function pokaz(element: ReactElement) {
+  act(() => root?.unmount());
+  document.body.innerHTML = '';
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  await act(async () => root.render(element));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(host.textContent).not.toContain('Liczymy stan');
+  }, { timeout: 30_000, interval: 50 });
+}
+const adres = (miesiac: string) => ({ searchParams: Promise.resolve({ miesiac }) });
+const zmienAdres = (a: string) => act(async () => { m.adres = a; m.sluchacze.forEach((s) => s()); });
+
+/** Zdanie każdej firmy na tablicy i firmy, które zostawia każdy filtr. */
+async function tablica(miesiac: string, stany: readonly StanKlienta[]) {
+  m.adres = `miesiac=${miesiac}`;
+  await pokaz((await Klienci(adres(miesiac))) as ReactElement);
+  const wiersze = () => [...host.querySelectorAll('tbody tr')];
+  const zdania = new Map(wiersze().map((w) => [w.querySelector('a')!.textContent!, w.querySelector('[data-braki]')!.textContent!]));
+  const filtry = new Map<StanKlienta, string[]>();
+  for (const stan of stany) {
+    await zmienAdres(`miesiac=${miesiac}&stan=${stan}`);
+    filtry.set(stan, wiersze().map((w) => w.querySelector('a')!.textContent!));
+  }
+  return { zdania, filtry };
+}
+
+async function strona(firma: string, miesiac: string) {
+  await pokaz((await Klient({ params: Promise.resolve({ tenantId: firma }), ...adres(miesiac) })) as ReactElement);
+  const lista = (id: string) => [...host.querySelectorAll(`section[aria-labelledby="${id}"] li`)].map((li) => li.textContent!);
+  return { powody: lista('zatwierdzenie'), doObejrzenia: lista('wyjatki'), tekst: host.textContent! };
+}
+
+describe.skipIf(!hasDatabase)('stan klienta na ekranach biura, prawdziwa baza', { timeout: 120_000 }, () => {
+  beforeAll(async () => {
+    for (const [k, v] of Object.entries({
+      NEXT_PUBLIC_SUPABASE_URL: environment!.url, SUPABASE_SERVICE_ROLE_KEY: environment!.serviceRoleKey, DATABASE_URL: getRlsTestDatabaseUrl(),
+      KSEF_ENV: 'test', BIURO_DEMO_HASLO: PASS, BIURO_DEMO_HASLO_KLIENTA: PASS,
+    })) vi.stubEnv(k, v);
+    await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
+    await uruchom([]);
+    const sesja = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false } });
+    const { error } = await sesja.auth.signInWithPassword({ email: KONTO_EMAIL, password: PASS });
+    if (error) throw error;
+    m.sesja = sesja;
+    m.klient = await klientFirmyZSesji(sesja, environment!);
+    ({ default: Klienci } = await import('@/app/(dashboard)/biuro/klienci/page'));
+    ({ default: Klient } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page'));
+
+    for (const f of [NIEWYSLANA, WYSLANA, ZMIENIONA]) {
+      const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, new Date('2026-12-10T12:00:00Z'));
+      if (!wynik.ok) throw new Error(wynik.powod);
+      expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane))).toEqual({ ok: true, wersja: 1 });
+    }
+    expect(await wyslijKwotyKlientom(sesja, [WYSLANA.id, ZMIENIONA.id], MIESIAC)).toMatchObject({ ok: true });
+    const zmiana = await sesja.rpc('biuro_wpisz_kwote', { p_tenant: ZMIENIONA.id, p_miesiac: `${MIESIAC}-01`, p_rodzaj: 'zdrowotna', p_kwota_gr: 99_999 });
+    expect(zmiana.error).toBeNull();
+  }, 120_000);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-12-10T12:00:00Z'), toFake: ['Date'] });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    m.pada = '';
+  });
+
+  afterAll(async () => {
+    if (!hasDatabase) return;
+    vi.useRealTimers();
+    act(() => root?.unmount());
+    await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  }, 60_000);
+
+  it('zakończony miesiąc: każdy stan i nieudany odczyt jednej firmy', async () => {
+    const PRZYPADKI: [StanKlienta, { id: string; nazwa: string }][] = [
+      ['gotowy', GOTOWA], ['gotowy', demo('gotowy', 'spolka')], ['zatwierdzony', WYSLANA], ['do_wyslania', NIEWYSLANA],
+      ['do_ponownego', ZMIENIONA], ['do_decyzji', demo('do_decyzji')], ['czeka', demo('czeka')],
+      ['brak_dokumentow', demo('brak_dokumentow', 'spolka')], ['nieznany', AWARIA],
+    ];
+    m.pada = AWARIA.id;
+    const { zdania, filtry } = await tablica(MIESIAC, PRZYPADKI.map(([stan]) => stan));
+    m.pada = '';
+    for (const [stan, firma] of PRZYPADKI) {
+      for (const [filtr, firmy] of filtry) expect(firmy.includes(firma.nazwa), `${firma.nazwa}, filtr ${filtr}`).toBe(filtr === stan);
+      const zdanie = zdania.get(firma.nazwa)!;
+      const naStronie = await strona(firma.id, MIESIAC);
+      if (stan === 'gotowy') expect([naStronie.powody, naStronie.doObejrzenia, zdanie.startsWith('Niczego nie brakuje')], firma.nazwa).toEqual([[], [], true]);
+      if (stan === 'do_decyzji') expect(zdanie.startsWith(naStronie.powody[0]!), zdanie).toBe(true);
+      if (stan === 'czeka') expect([zdanie, naStronie.powody[0]]).toEqual([expect.stringMatching(/^Brakuje: odpowiedzi na \d/), expect.stringContaining('do klienta')]);
+      if (stan === 'do_ponownego') expect(naStronie.tekst).toContain(zdanie);
+      if (stan === 'do_wyslania' || stan === 'zatwierdzony') expect([naStronie.powody, naStronie.tekst.includes('Miesiąc zatwierdzony')]).toEqual([[], true]);
+      if (stan === 'brak_dokumentow') expect(naStronie.tekst).toContain('komplet nieoznaczony');
+      if (stan === 'nieznany') expect(zdanie).toContain('Nie udało się sprawdzić');
+    }
+  });
+
+  it('miesiąc, który trwa: gotowe firmy mają „trwa”, a sprawy zostają', async () => {
+    vi.setSystemTime(new Date('2026-11-29T12:00:00Z'));
+    const { zdania, filtry } = await tablica(MIESIAC, ['trwa', 'gotowy']);
+    expect(filtry.get('gotowy')).toEqual([]);
+    for (const f of [GOTOWA, demo('gotowy', 'spolka')]) {
+      expect(filtry.get('trwa')).toContain(f.nazwa);
+      expect(zdania.get(f.nazwa)).toBe('Na razie niczego nie brakuje, miesiąc jeszcze trwa.');
+    }
+    expect((await strona(GOTOWA.id, MIESIAC)).powody).toEqual(['Miesiąc zatwierdza się po jego zakończeniu, gdy są już wszystkie przychody.']);
+  });
+});

@@ -52,6 +52,9 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  * Z-090: migawka zmieniona ŚWIADOMIE tylko o nowe pole korekty: `parsed.correctedInvoices` (numer, dzień
  * wystawienia i numer KSeF z `DaneFaKorygowanej`). Ma je sama fikstura `korekta`, także w obu partiach.
  *
+ * Z-092: migawka zmieniona ŚWIADOMIE tylko o nowe pole korekty: `parsed.correctionLines` (nazwa, stawka i kwoty pozycji
+ * ze znacznikiem `StanPrzed`). Ma je ta sama fikstura `korekta`, także w obu partiach.
+ *
  * Z-108: migawka zmieniona ŚWIADOMIE tylko o znacznik śladu importu `fa3_data.import.numerRozkodowany: true`
  * w każdym zapisanym nagłówku. Migawka surowego JSON bez zmian: znacznik sprawdza tam osobna asercja.
  * W ponowieniu uzupełnienie sprzed C5b ma dodatkowy warunek zapisu `updated_at` (baza w pamięci go nie nadaje, stąd pusta wartość).

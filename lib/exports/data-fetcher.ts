@@ -798,7 +798,7 @@ function jpkLines(lines: EnvelopeLine[], amounts: ReadonlyArray<{ netAmount: num
  * pozycja bez zmian z tymi samymi kwotami w stanie po. Koperta sprzed zapisu
  * kwot (bez `recordedAmounts`) liczy stan przed od ilości × ceny.
  */
-function correctionStatesOf(rawBefore: unknown, rawAfter: unknown): { before: JpkInvoiceLine[]; after: JpkInvoiceLine[] } | null {
+export function correctionStatesOf(rawBefore: unknown, rawAfter: unknown): { before: JpkInvoiceLine[]; after: JpkInvoiceLine[] } | null {
   const before = envelopeLines(rawBefore);
   const after = envelopeLines(rawAfter);
   if (!before || !after) return null;

@@ -12,7 +12,7 @@ import { nowoscPojazdu, SPRAWY_BIURA, terminyPojazdu, ZDANIE_14_DNI, type Ustale
 const WSPOLNE: FaktyPojazdu = {
   ...czytajFakty({}),
   kraj: 'DE', doPolski: 'tak', sprzedawca: 'firma_vat', numerSprzedawcy: 'DE123456789', jednaFaktura: 'tak', podatekNaFakturze: 'bez_vat', aukcja: 'nie',
-  naKlienta: 'tak', uzywanie: 'mieszane',
+  naKlienta: 'tak', uzywanie: 'mieszane', naSprzedaz: 'nie',
   rodzaj: 'osobowy', pojemnosc: 1998, moc: 110, przebieg: 15, pierwszaRejestracja: '2027-01-11', odbior: '2027-01-18', faktura: '2027-01-18',
 };
 const GRUPA_I: FaktyPojazdu = {
@@ -163,6 +163,8 @@ describe('jeden niespełniony warunek albo „nie wiem”: same fakty i zdanie o
     ['aukcja', { aukcja: 'tak' }], ['aukcja: nie wiem', { aukcja: null }],
     ['nie na klienta', { naKlienta: 'nie' }], ['na kogo: nie wiem', { naKlienta: null }],
     ['tylko prywatnie', { uzywanie: 'prywatne' }], ['używanie: nie wiem', { uzywanie: null }],
+    // R-0095-v7: terminy tylko dla auta do używania w działalności, nie dla towaru na sprzedaż.
+    ['chce sprzedać', { naSprzedaz: 'tak' }], ['na sprzedaż: nie wiem', { naSprzedaz: null }],
     ['inny pojazd', { rodzaj: 'inny' }], ['rodzaj: nie wiem', { rodzaj: null }],
     ['dzień odbioru: nie wiem', { odbior: null }], ['dzień faktury: nie wiem', { faktura: null }],
     ['przebieg i rejestracja: nie wiem', { przebieg: null, pierwszaRejestracja: null }], ['silnik: nie wiem', { pojemnosc: null, moc: null }],
@@ -209,6 +211,7 @@ describe('fakty i treści', () => {
 
   it('każde pytanie jest w formularzu raz', () => {
     expect(GRUPY_PYTAN.flatMap((g) => g.klucze).sort()).toEqual([...KLUCZE_FAKTOW].sort());
+    expect(KLUCZE_FAKTOW).toContain('naSprzedaz');
   });
 
   it('treści bez kwot, trybu rozkazującego i długich myślników (NZ-TRESC-04)', () => {
