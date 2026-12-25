@@ -125,6 +125,8 @@ import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { readTaxpayerEmail } from '@/lib/exports/taxpayer-email';
 import { SpornaKorektaVatError } from '@/lib/exports/okres-vat';
 import { PojazdZUeError, powodPojazduZUe, powodVatPojazduZUe } from '@/lib/expenses/pojazd-z-ue';
+import { powodSrodkaTrwalego } from '@/lib/expenses/srodek-trwaly';
+import { SrodekTrwalyError } from '@/lib/expenses/srodek-trwaly-dane';
 import { Constants } from '@/types/database';
 import { exportScopeFor } from '@/lib/exports/export-scope';
 import { onExportsGenerateExhausted, runExportsGenerate } from '@/lib/jobs/runners/exports-generate';
@@ -171,6 +173,19 @@ describe('job eksportu JPK_V7M(3)', () => {
   it('samochód z innego kraju UE czeka (Z-093): koniec bez ponawiania, a klient widzi powód', async () => {
     const powod = powodPojazduZUe({ data: '2026-08-18', dokument: 'RE-18' }, true);
     db.bladDanych = new PojazdZUeError(powod);
+    try {
+      const blad = await runExportsGenerate({ exportJobId: 'job-1' }, ctx).catch((e: unknown) => e as Error);
+      expect(blad).toMatchObject({ name: 'NonRetriableError', message: powod });
+      await onExportsGenerateExhausted(blad as Error, { exportJobId: 'job-1' });
+      expect(db.zapisy.at(-1)).toMatchObject({ status: 'failed', error_message: powod });
+    } finally {
+      db.bladDanych = null;
+    }
+  });
+
+  it('zakup powyżej 10 000 zł czeka na decyzję (Z-106): koniec bez ponawiania, a klient widzi powód', async () => {
+    const powod = powodSrodkaTrwalego({ data: '2027-01-12', dokument: 'FV/12' }, true);
+    db.bladDanych = new SrodekTrwalyError(powod);
     try {
       const blad = await runExportsGenerate({ exportJobId: 'job-1' }, ctx).catch((e: unknown) => e as Error);
       expect(blad).toMatchObject({ name: 'NonRetriableError', message: powod });

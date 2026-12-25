@@ -4,6 +4,7 @@ import { RiErrorWarningLine } from '@remixicon/react';
 import { buttonVariants } from '@/components/ui/button';
 import { jestOdmowaDubla } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { ODMOWA_POJAZDU_Z_UE } from '@/lib/expenses/pojazd-z-ue';
+import { ODMOWA_SRODKA_TRWALEGO } from '@/lib/expenses/srodek-trwaly';
 import { ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 
@@ -53,6 +54,7 @@ export function KpirBlocked({
     KSEF_COST_CAUSE.test(message) ||
     jestOdmowaDubla(message) ||
     message.startsWith(ODMOWA_POJAZDU_Z_UE) ||
+    message.startsWith(ODMOWA_SRODKA_TRWALEGO) ||
     message.startsWith(ODMOWA_KOSZTU_W_WALUCIE) ||
     blockingInvoices.length === 0;
 

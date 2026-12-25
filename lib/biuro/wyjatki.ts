@@ -33,6 +33,8 @@ export interface Wyjatek {
   tytul: string;
   powod: string;
   link: string;
+  /** Zamyka go tylko decyzja przy dokumencie (Z-106): „Sprawdzone” nic by nie zmieniło, a koszt dalej byłby poza KPiR. */
+  czekaNaDecyzje?: true;
 }
 
 export interface WynikWyjatkow {
@@ -77,13 +79,25 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
   const lista: Wyjatek[] = [];
   for (const k of koszty) {
     const powody: Powod[] = [];
+    const czeka = k.srodekTrwaly?.stan === 'czeka';
+    if (czeka) {
+      powody.push({
+        etykieta: 'czeka na decyzję',
+        zdanie: k.srodekTrwaly?.korekta
+          ? `Korekta ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} może dotyczyć zakupu powyżej 10 000 zł od tego sprzedawcy, który czeka na decyzję albo jest środkiem trwałym. Do decyzji nie ma jej w KPiR, a miesiąc nie ma kwot. Decyzję zapisuje się przy tej korekcie.`
+          : `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} to zakup powyżej 10 000 zł. Do decyzji, czy to środek trwały, nie ma go w KPiR, a miesiąc nie ma kwot. Decyzję zapisuje się przy tym koszcie.`,
+      });
+    }
     if (doOpisania.has(k.id)) {
       powody.push({ etykieta: 'koszt do opisania', zdanie: `Koszt ${kwotaKosztu(k)} brutto z ${formatIsoDatePl(k.dataWystawienia)} nie jest opisany.` });
     }
-    if (znaneNipy !== null && k.nip !== null && !znaneNipy.has(k.nip)) {
+    // Z-106: kto zdecydował o środku trwałym, obejrzał ten dokument, więc dostawca ani kwota nie są już nowe.
+    const rozstrzygniety = k.srodekTrwaly !== undefined && !czeka;
+    if (!rozstrzygniety && znaneNipy !== null && k.nip !== null && !znaneNipy.has(k.nip)) {
       powody.push({ etykieta: 'nowy dostawca', zdanie: `W ${PROGI.miesiaceHistorii} poprzednich miesiącach nie było kosztu od tego dostawcy (NIP ${k.nip}).` });
     }
-    if (mediana2 !== null && nietypowa(k, mediana2)) {
+    // Kwotę powyżej progu ogląda osoba, która decyduje o środku trwałym (Z-106), więc drugi raz o niej nie mówimy.
+    if (mediana2 !== null && k.srodekTrwaly === undefined && nietypowa(k, mediana2)) {
       powody.push({
         etykieta: 'nietypowa kwota',
         zdanie:
@@ -99,6 +113,7 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
       tytul: `${wielka([...new Set(powody.map((p) => p.etykieta))].join(', '))}: ${k.dostawca}`,
       powod: powody.map((p) => p.zdanie).join(' '),
       link: `/expenses/${k.id}`,
+      ...(czeka ? { czekaNaDecyzje: true as const } : {}),
     });
   }
 
@@ -114,8 +129,20 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
     });
   }
 
-  lista.push(...wyjatkiSprzedazy(dane), ...wyjatekPrzychodu(dane), ...wyjatkiZaliczek(dane));
+  if (zdrowotnaZProgramu(dane)) lista.push(...wyjatkiSprzedazy(dane), ...wyjatekPrzychodu(dane), ...wyjatkiZaliczek(dane));
   return { otwarte: bezSprawdzonych(lista, dane.zapis), bledy };
+}
+
+/**
+ * Czy składkę zdrowotną ma podać program (Z-136). Tylko wtedy sprzedaż, przychód od stycznia i zaliczki są do obejrzenia: przy skali,
+ * podatku liniowym, wyłączonym module i kwocie wpisanej przez biuro bierze ją ono ze swojego programu, a składki społeczne
+ * od sprzedaży nie zależą. Gdy nie wiadomo (nieudany odczyt), pozycje zostają.
+ */
+function zdrowotnaZProgramu({ rodzaj, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'rodzaj' | 'wyliczenie' | 'kwotyBiura'>): boolean {
+  if (rodzaj === 'spolka' || (kwotyBiura.ok && kwotyBiura.dane.some((k) => k.rodzaj === 'zdrowotna'))) return false;
+  if (!wyliczenie.ok || wyliczenie.dane === null) return true;
+  const forma = wyliczenie.dane.ok ? wyliczenie.dane.wynik.profil.forma : wyliczenie.dane.forma;
+  return forma === undefined || forma === 'ryczalt';
 }
 
 /** Korekty i faktury spółki nic nie zmieniają: jej miesiąca program nie rozlicza. */
@@ -131,12 +158,12 @@ function wyjatkiSprzedazy(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>): Wyjat
 
 function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis']): Wyjatek[] {
   const sprawdzone = (zapis.ok && zapis.dane?.sprawdzone_wyjatki) || [];
-  return lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz)));
+  return lista.filter((w) => w.czekaNaDecyzje || !sprawdzone.some((s) => obejmuje(s, w.klucz)));
 }
 
 /** Niesprawdzone faktury, przez które policzona składka może być za niska albo za wysoka, choć kwota się nie zmieniła. Nieodczytaną część wykrywa wołający. */
 export function sprzedazDoSprawdzenia(dane: Pick<DaneKlienta, 'miesiac' | 'rodzaj' | 'sprzedaz' | 'zapis' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
-  return bezSprawdzonych([...wyjatkiSprzedazy(dane), ...wyjatkiZaliczek(dane)], dane.zapis);
+  return zdrowotnaZProgramu(dane) ? bezSprawdzonych([...wyjatkiSprzedazy(dane), ...wyjatkiZaliczek(dane)], dane.zapis) : [];
 }
 
 /**
@@ -149,18 +176,15 @@ function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
     klucz: `korekta:${k.id}:${k.nettoGr ?? 'brak'}`,
     tytul: `Korekta bez przyczyny: ${k.numer}`,
     powod:
-      `Korekta sprzedaży ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ${kwotaNetto(k)} nie ma podanej przyczyny, więc program przypisał ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ` +
-      'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, a kwotę składki zdrowotnej weź ze swojego programu.',
+      `Korekta sprzedaży ${k.numer} z ${formatIsoDatePl(k.dataWystawienia)} ${kwotaNetto(k)} nie ma podanej przyczyny, więc program przypisuje ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ` +
+      'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, tylko wpisz przy składce zdrowotnej kwotę ze swojego programu. Ta pozycja wtedy zniknie.',
     link: `/invoices/${k.id}`,
   };
 }
 
-/**
- * Tylko wtedy, gdy potwierdzenie odda kwotę składki zdrowotnej (Z-121). Kwota wpisana przez biuro z jego programu
- * (Z-103) zastępuje kwotę FaktWay, więc nie ma wtedy czego potwierdzać.
- */
-function wyjatekPrzychodu({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
-  if (!wyliczenie.ok || wyliczenie.dane === null || zdrowotnaBiura(kwotyBiura)) return [];
+/** Tylko wtedy, gdy potwierdzenie odda kwotę składki zdrowotnej (Z-121). */
+function wyjatekPrzychodu({ miesiac, wyliczenie }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie'>): Wyjatek[] {
+  if (!wyliczenie.ok || wyliczenie.dane === null) return [];
   return kwotyKlienta(wyliczenie.dane).flatMap((p) =>
     p.stan === 'brak' && p.doPotwierdzenia
       ? [{
@@ -175,14 +199,12 @@ function wyjatekPrzychodu({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta,
   );
 }
 
-const zdrowotnaBiura = (kwotyBiura: DaneKlienta['kwotyBiura']) => kwotyBiura.ok && kwotyBiura.dane.some((k) => k.rodzaj === 'zdrowotna');
-
 /**
  * Zaliczki bez dnia wykonania (Z-125), także te, które progu w tym miesiącu nie zmieniają: w następnym mogą. Nie ma ich, gdy
- * kwotę zdrowotnej wpisało biuro i gdy „brak” ma inny powód, którego sprawdzenie zaliczki nie usunie.
+ * „brak” ma inny powód, którego sprawdzenie zaliczki nie usunie.
  */
-function wyjatkiZaliczek({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
-  if (!wyliczenie.ok || !wyliczenie.dane?.ok || wyliczenie.dane.zaliczkiBezDnia.stan !== 'odczytane' || zdrowotnaBiura(kwotyBiura)) return [];
+function wyjatkiZaliczek({ miesiac, wyliczenie }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie'>): Wyjatek[] {
+  if (!wyliczenie.ok || !wyliczenie.dane?.ok || wyliczenie.dane.zaliczkiBezDnia.stan !== 'odczytane') return [];
   const zdrowotna = kwotyKlienta(wyliczenie.dane).find((p) => p.rodzaj === 'zdrowotna');
   const zalezy = zdrowotna?.stan === 'kwota' || (zdrowotna?.stan === 'brak' && (zdrowotna.zaliczki ?? zdrowotna.doPotwierdzenia) !== undefined);
   return zalezy ? wyliczenie.dane.zaliczkiBezDnia.niesprawdzone.map((z) => wyjatekZaliczki(z, miesiac)) : [];
@@ -226,7 +248,7 @@ function wyjatekBezPrzyjecia(f: FakturaBezPrzyjecia): Wyjatek {
     tytul: `${opis.tytul}: ${f.numer}`,
     powod:
       `Faktura sprzedaży ${f.numer} z ${formatIsoDatePl(f.dataWystawienia)} ${kwotaNetto(f)} ${opis.stan}, więc program jej nie policzył. Od przychodu od początku roku może zależeć składka zdrowotna. ` +
-      'Oznacz ją jako sprawdzoną tylko wtedy, gdy tej sprzedaży nie było albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay. W innym razie nie oznaczaj jej, a kwotę składki zdrowotnej weź ze swojego programu.',
+      'Oznacz ją jako sprawdzoną tylko wtedy, gdy tej sprzedaży nie było albo jest w innej fakturze, przyjętej w KSeF i zapisanej w FaktWay. W innym razie nie oznaczaj jej, tylko wpisz przy składce zdrowotnej kwotę ze swojego programu. Ta pozycja wtedy zniknie.',
     link: `/invoices/${f.id}`,
   };
 }
