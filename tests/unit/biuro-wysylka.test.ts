@@ -39,6 +39,8 @@ let biura: string[];
 let bezDostepu: number | null;
 /** Dla tych firm zapis powiadomienia pada. */
 let padaPowiadomienie: Set<string>;
+/** Firmy, w których są tylko pracownicy biura (`biuro_firmy_z_odbiorca`, 00273). */
+let bezOdbiorcy: Set<string>;
 let padaRpc: Set<string>;
 /** Raz, tuż przed wysłaniem w bazie: tu test zmienia coś między planem a wysłaniem. */
 let przedWyslaniem: (() => void) | null;
@@ -102,6 +104,7 @@ function rpc(nazwa: string, a: Row) {
     przedWyslaniem = null;
     return wynik(wyslijWBazie(a.p_tenants as string[]));
   }
+  if (nazwa === 'biuro_firmy_z_odbiorca') return wynik((a.p_tenants as string[]).filter((f) => !bezOdbiorcy.has(f)));
   if (nazwa === 'app_notification_publish') {
     const firma = a.p_tenant_id as string;
     if (padaPowiadomienie.has(firma)) return Promise.resolve({ data: null, error: { message: 'awaria' } });
@@ -132,6 +135,7 @@ beforeEach(() => {
   biura = [BIURO];
   bezDostepu = 0;
   padaPowiadomienie = new Set();
+  bezOdbiorcy = new Set();
   padaRpc = new Set();
   przedWyslaniem = null;
   wywolania.mockReset();
@@ -229,6 +233,17 @@ describe('wysyłka', () => {
     expect(ileRazy('biuro_wyslij_kwoty')).toBe(0);
     expect(wpisy()).toEqual([[A, '2026-11:1'], [B, '2026-11:1']]);
     expect((await podsumuj()).bezPowiadomienia).toEqual([]);
+  });
+
+  it('firma bez nikogo spoza biura nie jest zaległa, a awaria odczytu odbiorców nie udaje braku zaległości (Z-109)', async () => {
+    zatwierdz(A);
+    zatwierdz(B);
+    padaPowiadomienie = new Set([A, B]);
+    await wyslij((await podsumuj()).skrot);
+    bezOdbiorcy.add(A);
+    expect(await podsumuj()).toMatchObject({ juzWyslane: 2, bezPowiadomienia: ['Firma B'] });
+    padaRpc.add('biuro_firmy_z_odbiorca');
+    expect(await podsumujWysylkeAction({ miesiac: MIESIAC })).toMatchObject({ success: false });
   });
 });
 
