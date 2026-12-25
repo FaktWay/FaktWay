@@ -61,7 +61,8 @@ zapisuje wtedy odpowiedź „dwa różne dokumenty” za klienta, ze śladem w a
 dokumenty. Identyfikatory kosztów są w adresach ich stron. Karty kosztów porównują
 też fakturę z KSeF, która nie ma jeszcze kosztu: zamiast kosztu podaje się wtedy
 identyfikator tej faktury, a gdy koszt z niej powstanie, program zapyta o niego
-osobno. Ponowienie niczego nie zmienia. Pewnego dubla (ten sam NIP, numer i rok)
+osobno. Ponowienie niczego nie zmienia. Gdy przy którymś koszcie „Uwzględnij
+w KPiR” jest wyłączone, skrypt odmawia: najpierw klient włącza go w Kosztach. Pewnego dubla (ten sam NIP, numer i rok)
 ta odpowiedź nie zdejmuje (R-0071-v4). Skrypt operatora niżej (`koszt-dwa-razy.sh`)
 liczy tylko pewne duble.
 
