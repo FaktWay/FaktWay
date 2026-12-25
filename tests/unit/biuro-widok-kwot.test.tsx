@@ -1171,10 +1171,11 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
   it('przypomnienie o VAT wychodzi z datą i bez kwoty, gdy ekran ukrywa dawną wersję i gdy ją pokazuje', async () => {
     m.tabele.tax_settlements = [wiersz(MIESIAC, { status: 'zatwierdzone', zaplacone_o: null })];
     const tresci: string[][] = [];
-    for (const miesiaceBiura of [[], [miesiacBiura(MIESIAC, { zatwierdzono_o: '2026-12-11T10:00:00Z' })]]) {
-      m.tabele.biuro_miesiace = miesiaceBiura;
+    const sprawdzony = miesiacBiura(MIESIAC, { sprawdzone_wyjatki: ['koszt:x:12300'] });
+    for (const [miesiaceBiura, widac] of [[[], 1], [[miesiacBiura(MIESIAC, { zatwierdzono_o: '2026-12-11T10:00:00Z' })], 0], [[sprawdzony], 1]] as const) {
+      m.tabele.biuro_miesiace = [...miesiaceBiura];
       m.dzis = '2026-12-12';
-      expect((await telefon()).historia).toHaveLength(miesiaceBiura.length === 0 ? 1 : 0);
+      expect((await telefon()).historia).toHaveLength(widac);
       wyczyscWysylki();
       expect(await przypomnij(PIEC_DNI_PRZED_VAT)).toBe('wyslane');
       tresci.push(kanaly.map(([, tresc]) => tresc()));
@@ -1183,6 +1184,8 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
     // Mail niesie też znak, że stałego zdania o oznaczaniu zapłaty w nim nie ma.
     expect(tresci[1].map((t) => t.replace(',"bezZdaniaOZaplacie":true', ''))).toEqual(tresci[0].map((t) => t.replace('Bez oznaczonej zapłaty: VAT.', 'Kwotę podaje biuro: VAT.')));
     expect(tresci[1]).not.toEqual(tresci[0]);
+    // Z-119: po samym „Sprawdzone” miesiąc dalej jest klienta, więc przypomnienie też.
+    expect(tresci[2]).toEqual(tresci[0]);
     for (const tresc of tresci.flat()) {
       expect(tresc).toContain('25.11.2026');
       expect(tresc).not.toMatch(/\d zł/);

@@ -338,7 +338,7 @@ describe('miesiąc jak w Z-072, kwota jak dotąd', () => {
 });
 
 describe('Z-119: karta „VAT należny” w firmie z biurem', () => {
-  const ZDANIE = 'Kwotę VAT do zapłaty podaje biuro.';
+  const ZDANIE = 'Kwotę VAT do zapłaty podaje biuro, bo liczy ją w swoim programie.';
   const zBiurem = (flaga = true, tenant = T) => {
     m.biuro = {
       global_feature_flags: [{ flag: 'biuroEnabled', enabled: flaga }],

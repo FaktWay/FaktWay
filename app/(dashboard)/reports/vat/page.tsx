@@ -80,7 +80,8 @@ export default async function VatPage({ searchParams }: { searchParams: Promise<
         </CardContent>
       </Card>
 
-      {zdanieBiura ? (
+      {/* Firma zwolniona nie ma VAT do zapłaty, więc biuro też go nie podaje. */}
+      {zdanieBiura && (dane.ok || !dane.zwolniona) ? (
         <Alert>
           <AlertDescription>{zdanieBiura}</AlertDescription>
         </Alert>

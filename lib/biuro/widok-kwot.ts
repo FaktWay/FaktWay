@@ -33,7 +33,7 @@ export const brakDlaKlienta = (sekcja: NazwaSekcji) =>
 export const VAT_POLICZY_BIURO = 'VAT policzy biuro, więc kwoty VAT tutaj nie pokazujemy.';
 
 /** Strona VAT i karta „VAT należny” w firmie z biurem (Z-119): kwoty z faktur zostają, ale to nie one są do zapłaty. */
-export const VAT_Z_FAKTUR_PRZY_BIURZE = 'Kwotę VAT do zapłaty podaje biuro. Tutaj widać tylko VAT z dokumentów, które są w FaktWay.';
+export const VAT_Z_FAKTUR_PRZY_BIURZE = 'Kwotę VAT do zapłaty podaje biuro, bo liczy ją w swoim programie.';
 
 /** Czy brak wynika z zasady „kwoty widzi biuro”, a nie z danych: nagłówek nie pisze wtedy „nie liczymy”. */
 export const brakZasadyBiura = (brak: string) =>

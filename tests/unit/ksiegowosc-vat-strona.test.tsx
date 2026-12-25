@@ -220,7 +220,7 @@ describe('ekran VAT', () => {
 });
 
 describe('Z-119: firma z biurem, VAT z faktur', () => {
-  const ZDANIE = 'Kwotę VAT do zapłaty podaje biuro.';
+  const ZDANIE = 'Kwotę VAT do zapłaty podaje biuro, bo liczy ją w swoim programie.';
   const zBiurem = (flaga = true, tenant = 'firma-1') => ({
     global_feature_flags: [{ flag: 'biuroEnabled', enabled: flaga }],
     biuro_klienci: [{ tenant_id: tenant, biuro_id: 'biuro-A', created_at: '2026-09-10T08:00:00Z' }],
@@ -237,6 +237,14 @@ describe('Z-119: firma z biurem, VAT z faktur', () => {
     const dom = new DOMParser().parseFromString(html, 'text/html');
     [...dom.querySelectorAll('[role="alert"]')].find((e) => e.textContent?.includes(ZDANIE))!.remove();
     expect(dom.body.innerHTML).toBe(new DOMParser().parseFromString(bezBiura, 'text/html').body.innerHTML);
+  });
+
+  it('firma zwolniona z VAT nie ma czego płacić, więc zdania o kwocie od biura nie ma', async () => {
+    mocks.tabele = zBiurem();
+    mocks.dane = { ok: false, komunikat: 'Firma korzysta ze zwolnienia z VAT (art. 113).', zwolniona: true };
+    const html = await strona();
+    expect(html).toContain('art. 113');
+    expect(html).not.toContain(ZDANIE);
   });
 
   it('wyłączona flaga i nieudany odczyt biura: kwoty są, zdania nie ma, a błąd idzie do Sentry', async () => {
