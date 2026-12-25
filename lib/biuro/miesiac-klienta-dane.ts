@@ -11,6 +11,7 @@ import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supaba
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
+import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import { czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
@@ -136,7 +137,7 @@ export interface DaneKlienta {
   pytania: Odczyt<PytanieKlienta[]>;
   nieWiem: Odczyt<NieWiem[]>;
   bank: Odczyt<WplatyMiesiaca>;
-  /** `null` dla spółki: składek właściciela działalności jej nie liczymy. */
+  /** `null` dla spółki: składek właściciela działalności jej nie liczymy. Wyłączony moduł to udany odczyt z „brakiem” `BEZ_WYLICZENIA`. */
   wyliczenie: Odczyt<DaneMiesiaca | null>;
   /** Składki wpisane przez to biuro z jego programu (Z-103); u spółki puste. */
   kwotyBiura: Odczyt<KwotaBiura[]>;
@@ -618,8 +619,10 @@ async function czytajWyliczenie(
     const { wlaczony } = await czyKsiegowoscWlaczona(client, tenantId, 'ten_miesiac');
     return wlaczony ? czytajTenMiesiac(client, tenantId, miesiac, { odbiorca: { biuro: userId } }) : null;
   });
-  if (odczyt.ok && odczyt.dane === null) {
-    return { ok: false, komunikat: 'Składek nie liczymy: moduł księgowości jest wyłączony dla tej firmy.' };
-  }
+  if (!odczyt.ok) return odczyt;
+  // Wyłączony moduł (także globalnym stopem) to stan, a nie błąd (Z-133): „brak” przy obu składkach, a kwoty wpisuje biuro.
+  if (odczyt.dane === null) return { ok: true, dane: { ok: false, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [] } };
+  // Moduł sam łapie błąd odczytu rozliczeń, ustawień i ksiąg; tu znaczy on to samo co wyjątek: nie wiemy, co liczy program.
+  if (odczyt.dane?.ok === false && odczyt.dane.bladOdczytu) return { ok: false, komunikat: odczyt.dane.braki.join(' ') };
   return odczyt;
 }

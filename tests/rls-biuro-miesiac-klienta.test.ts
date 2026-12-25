@@ -9,7 +9,7 @@ import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klie
 import { etapy } from '@/lib/biuro/stan-miesiaca';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { wyjatki } from '@/lib/biuro/wyjatki';
-import { powodPonowienia, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
+import { powodPonowienia, skladkiZBiurem, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -411,6 +411,37 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       expect(await klientWidzi()).toEqual(wyslane);
       await wyslij();
       expect(await klientWidzi()).toEqual([wyslane[0], ['zdrowotna', 90_000, '2026-12-21']]);
+    });
+
+    it('wyłączony moduł: obie kwoty z programu biura przechodzą od pola do klienta, a włączenie i wyłączenie modułu ich nie rusza (Z-133)', async () => {
+      const { wpiszKwoteBiuraAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
+      const wpisz = (rodzaj: 'zus_spoleczne' | 'zdrowotna', kwota: string) => wpiszKwoteBiuraAction({ tenantId: A1, miesiac: '2026-11', rodzaj, kwota });
+      // Bez pytań o kwotę programu, więc i bez odpowiedzi.
+      const zatwierdzEkran = async () => zatwierdzMiesiacAction({ tenantId: A1, miesiac: '2026-11', skrot: skrotMiesiaca(await czytaj())!, odpowiedzi: {} });
+      const modul = (wlaczony: boolean) => zmien('tenant_feature_flags', { ksiegowosc_enabled: wlaczony }, 'tenant_id', A1);
+      await modul(false);
+      try {
+        expect(await wpisz('zus_spoleczne', '1 200,00')).toEqual({ success: true });
+        expect(await zatwierdzEkran()).toEqual({ success: false, error: expect.stringContaining('Składka zdrowotna: brak kwoty. FaktWay nie liczy składek tej firmy') });
+        expect(await wpisz('zdrowotna', '498,35')).toEqual({ success: true });
+        expect(await zatwierdzEkran()).toEqual({ success: true });
+
+        await modul(true);
+        const poWlaczeniu = await czytaj();
+        expect(skladkiZBiurem(poWlaczeniu).map((s) => [s.program, s.doZatwierdzenia])).toMatchObject([
+          [{ kwotaGr: 42_086 }, { kwotaGr: 120_000 }], [{ kwotaGr: 49_835 }, { kwotaGr: 49_835 }],
+        ]);
+        expect(powodPonowienia(poWlaczeniu)).toBeNull();
+        await modul(false);
+        expect(powodPonowienia(await czytaj())).toBeNull();
+
+        expect(await wyslijKwotyKlientom((await m.klient(A1)) as SupabaseClient, [A1], '2026-11')).toMatchObject({ ok: true });
+        m.osoba = 'wlasciciel';
+        const wynik = await czytajWyslaneKwoty((await m.klient(A1)) as SupabaseClient, A1, '2026-11');
+        expect(wynik.ok && wynik.kwoty.map((k) => [k.rodzaj, k.kwota_gr, k.termin])).toEqual([['zus_spoleczne', 120_000, '2026-12-21'], ['zdrowotna', 49_835, '2026-12-21']]);
+      } finally {
+        await modul(true);
+      }
     });
 
     it('bez danych dostępowych do KSeF i bez kompletu: klient biura pokazowego zatwierdza się, zwykły czeka', async () => {

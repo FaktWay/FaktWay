@@ -21,7 +21,8 @@ import { dane, id, ok, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klie
 
 const m = vi.hoisted(() => ({
   flaga: true,
-  modul: true,
+  /** `null`: odczyt wyłącznika się nie udał. */
+  modul: true as boolean | null,
   baza: null as unknown,
   naglowki: [] as (string | undefined)[],
   ustawCiasteczko: vi.fn(),
@@ -56,7 +57,10 @@ vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: m.p
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => m.flaga }));
 vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({ ...(await orig<object>()), czytajTenMiesiac: m.tenMiesiac }));
 vi.mock('@/lib/audit/log', () => ({ logAuditWithResult: m.dziennik }));
-vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.modul }) }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => {
+  if (m.modul === null) throw new Error('awaria wyłącznika');
+  return { wlaczony: m.modul };
+} }));
 vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<object>()), requireVerifiedUser: m.sesja }));
 
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
@@ -224,7 +228,7 @@ it('wyłączony moduł księgowości: ani formy opodatkowania, ani kwot, tylko p
   await otworz();
   expect(tekst()).toContain('Formy opodatkowania nie pokazujemy, bo moduł księgowości jest wyłączony dla tej firmy, listopad 2026');
   expect(tekst()).not.toContain('Podatek liniowy');
-  expect(sekcja('Kwoty')?.textContent).toContain('Składek nie liczymy: moduł księgowości jest wyłączony dla tej firmy.');
+  expect(sekcja('Kwoty')?.textContent).toContain('Brak kwoty. FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.');
   expect(m.tenMiesiac).not.toHaveBeenCalled();
 });
 
@@ -807,6 +811,88 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       });
     });
 
+    describe('firma z wyłączonym modułem: FaktWay nie liczy jej składek (Z-133)', () => {
+      const NIE_LICZY = 'FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.';
+      // 20.12.2026 to niedziela, więc termin z kalendarza to poniedziałek 21.12.
+      const obie = [wpisana('zus_spoleczne', 120_000), wpisana('zdrowotna', 49_835)];
+      const zapisaneObie = doZapisu([120_000, 'biuro'], [49_835, 'biuro']);
+      const pytanBiura = () => sekcjaZatwierdzenia().querySelectorAll('[role="radiogroup"]').length;
+      beforeEach(() => { m.modul = false; });
+
+      it('z ekranu: „brak” z powodem i pole przy obu składkach, a z obiema kwotami zatwierdza się bez żadnego pytania', async () => {
+        await otworz({ tabele: gotowy() });
+        for (const nr of [0, 1]) expect(wierszeKwot()[nr]).toContain(`Brak kwoty. ${NIE_LICZY}`);
+        expect(sekcja('Kwoty')!.querySelectorAll('input')).toHaveLength(2);
+        expect(sekcja('Lista kontrolna')!.querySelector('[data-wiersz="wyliczenie"]')!.textContent).toContain(`Policzone składki: 0 z 2. ${NIE_LICZY}`);
+        expect([pytanBiura(), zatwierdzPrzycisk()!.disabled]).toEqual([0, true]);
+
+        await otworz({ tabele: zWpisana(...obie) });
+        expect(wierszeKwot()[0]).toContain('1 200,00 zł, termin 21.12.2026. Z programu biura, ta kwota idzie do zatwierdzenia.');
+        expect(pytanBiura()).toBe(0);
+        await kliknij(zatwierdzPrzycisk());
+        expect(m.blad).not.toHaveBeenCalled();
+        expect(zapisaneKwoty()).toEqual([zapisaneObie]);
+        // O nic nie pytaliśmy, więc w dzienniku nie ma wpisu o odpowiedziach. Zatwierdzenie zapisuje sama baza.
+        expect(m.dziennik).not.toHaveBeenCalled();
+        expect(m.tenMiesiac).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, () => MemoryTables, string, string?]>([
+        ['tylko zdrowotna', () => zWpisana(obie[1]!), `Składki społeczne ZUS: brak kwoty. ${NIE_LICZY} Możesz wpisać kwotę z programu biura w części „Kwoty”.`],
+        ['tylko ZUS', () => zWpisana(obie[0]!), `Składka zdrowotna: brak kwoty. ${NIE_LICZY} Możesz wpisać kwotę z programu biura w części „Kwoty”.`],
+        ['otwarte pytanie do klienta', () => ({ ...zWpisana(...obie), flo_proposals: [karta('payment.unknown', { month: '2026-11' })] }), '1 pytanie do klienta czeka na odpowiedź.'],
+        ['pozycja „Do obejrzenia”', () => ({ ...zWpisana(...obie), invoices: [korekta()] }), '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
+        ['miesiąc, który trwa', () => zWpisana(...obie.map((k) => ({ ...k, miesiac: '2026-12-01' }))), 'Miesiąc zatwierdza się po jego zakończeniu, gdy są już wszystkie przychody.', '2026-12'],
+      ])('%s: ta sama odmowa co przy włączonym module', async (_opis, tabele, powod, miesiac = '2026-11') => {
+        const tylkoTen = tabele();
+        if (miesiac === '2026-12') tylkoTen.expenses = [];
+        ustawBaze({ tabele: tylkoTen });
+        expect(await wynikAkcji({ miesiac, odpowiedzi: {} })).toBe(powod);
+        expect(zapisaneKwoty()).toEqual([]);
+      });
+
+      it.each<[string, () => void, string]>([
+        ['odczyt wyłącznika modułu', () => { m.modul = null; }, 'Nie udało się odczytać wyliczenia składek.'],
+        ['odczyt wyliczenia', () => { m.modul = true; m.tenMiesiac.mockRejectedValue(new Error('awaria')); }, 'Nie udało się odczytać wyliczenia składek.'],
+        ['odczyt danych do wyliczenia', () => { m.modul = true; m.tenMiesiac.mockResolvedValue({ ...bezUstawien(), braki: ['Nie udało się odczytać rozliczeń.'], bladOdczytu: true }); }, 'Nie udało się odczytać rozliczeń.'],
+      ])('nieudany %s blokuje także z obiema kwotami i nie wygląda jak wyłączony moduł', async (_opis, ustaw, powod) => {
+        ustaw();
+        await otworz({ tabele: zWpisana(...obie) });
+        expect(zatwierdzPrzycisk()!.disabled).toBe(true);
+        expect(sekcjaZatwierdzenia().textContent).toContain(powod);
+        expect(tekst()).not.toContain('FaktWay nie liczy składek');
+        expect(await wynikAkcji()).toContain(powod);
+        expect(zapisaneKwoty()).toEqual([]);
+        await otworz({ tabele: gotowy() });
+        expect(wierszeKwot().slice(0, 2).every((w) => w.includes(powod))).toBe(true);
+      });
+
+      it('włączony moduł: przy obu kwotach biura nie ma pytań, a przy jednej kwocie programu akcja bez odpowiedzi odmawia', async () => {
+        m.modul = true;
+        ustawBaze({ tabele: zWpisana(...obie) });
+        expect(await wynikAkcji({ odpowiedzi: {} })).toBe('zatwierdzone');
+        expect(zapisaneKwoty()).toEqual([zapisaneObie]);
+        for (const jedna of obie) {
+          await otworz({ tabele: zWpisana(jedna) });
+          expect(pytanBiura()).toBe(2);
+          expect(await wynikAkcji({ odpowiedzi: {} })).toContain('Przed zatwierdzeniem odpowiedz na pytania nad przyciskiem.');
+        }
+        expect(zapisaneKwoty()).toHaveLength(1);
+      });
+
+      it('włączenie modułu po wpisaniu kwot zostawia kwoty biura, a między ekranem a kliknięciem jest zmianą danych', async () => {
+        ustawBaze({ tabele: zWpisana(...obie) });
+        const skrot = await skrotEkranu();
+        m.modul = true;
+        expect(await wynikAkcji({ skrot })).toBe(ZMIANA);
+        await otworz({ tabele: zWpisana(...obie) });
+        expect(wierszeKwot()[0]).toContain('1 200,00 zł, termin 21.12.2026. Z programu biura, ta kwota idzie do zatwierdzenia.');
+        expect(wierszeKwot()[0]).toContain('420,86 zł, tyle liczy FaktWay.');
+        await kliknij(zatwierdzPrzycisk());
+        expect(zapisaneKwoty()).toEqual([zapisaneObie]);
+      });
+    });
+
     describe('ekran', () => {
       it('dwie różne kwoty stoją obok siebie z podpisami, a zatwierdza się kwota biura', async () => {
         await otworz({ tabele: zWpisana(wpisana('zdrowotna', 83_058)) });
@@ -921,6 +1007,12 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(zatwierdzPrzycisk()).toBeNull();
       await otworz({ tabele: { ...zWpisana(wpisana('zdrowotna', 85_894)), ...po } });
       expect(zatwierdzPrzycisk()!.textContent).toBe('Zatwierdź ponownie');
+      // Obie kwoty od biura: wyłączenie modułu po zatwierdzeniu niczego nie zmienia (Z-133), a nowa kwota dalej prosi o ponowne.
+      m.modul = false;
+      await otworz({ tabele: { ...zWpisana(wpisana('zus_spoleczne', 42_086), wpisana('zdrowotna', 49_835)), ...po } });
+      expect(zatwierdzPrzycisk()).toBeNull();
+      await otworz({ tabele: { ...zWpisana(wpisana('zus_spoleczne', 42_086), wpisana('zdrowotna', 85_894)), ...po } });
+      expect([zatwierdzPrzycisk()!.textContent, zatwierdzPrzycisk()!.disabled]).toEqual(['Zatwierdź ponownie', false]);
     });
   });
 });

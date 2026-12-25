@@ -148,14 +148,15 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     if (odmowa !== null) return { success: false, error: odmowa };
 
     // Wpis jest dowodem odpowiedzi, więc bez niego nie ma zatwierdzenia. Bez kwot: dziennik widzi klient.
-    const zapisano = await logAuditWithResult({
+    // Bez pytań (obie kwoty wpisało biuro) nie ma odpowiedzi do zapisania; zatwierdzenie zapisuje w dzienniku baza.
+    const zapisano = pytania.length === 0 || (await logAuditWithResult({
       action: 'biuro.approval_questions_answered',
       tenantId,
       userId: user.id,
       entityType: 'tenant',
       entityId: tenantId,
       metadata: { miesiac: `${miesiac}-01`, odpowiedzi: Object.fromEntries(pytania.map((p) => [p.id, odpowiedzi[p.id]])) },
-    });
+    }));
     if (!zapisano) return { success: false, error: BLAD_ZAPISU };
 
     // Kwoty swoich klientów ustala biuro, więc baza pilnuje tu granicy dostępu (przypisanie klienta i membership, 00245),
