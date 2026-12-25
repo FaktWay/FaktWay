@@ -16,20 +16,27 @@
 // 3 = blokada (migracja albo kolejność), 2 = błąd użycia.
 //
 // Co kontrola ocenia (po usunięciu komentarzy, tekstów w apostrofach i ciał
-// funkcji `$$…$$`, które przy wgraniu się nie wykonują; ciało bloku `DO`
-// wykonuje się od razu, więc je czyta):
+// funkcji, które przy wgraniu się nie wykonują; ciało bloku `DO` wykonuje się
+// od razu, więc czyta je całe, tak samo jak ciało funkcji, którą ta sama
+// migracja zakłada i wywołuje: `SELECT f()`, `PERFORM f()`, `CALL f()`):
 //   - nazwa pliku `NNNNN_nazwa.sql`;
 //   - oznaczenie fazy w nagłówku: `-- KIEDY WGRAĆ: PRZED|PO …` albo `-- Wdrożenie: PRZED|PO`, a starsze
 //     `-- KIEDY WGRAĆ: PRZED|PO …`; brak albo sprzeczność = blokada;
 //   - zakazane bez człowieka: DROP TABLE/SCHEMA/DATABASE/ROLE/TYPE/SEQUENCE/
-//     EXTENSION, DROP COLUMN, TRUNCATE, DELETE FROM, UPDATE na wierszach,
-//     RENAME w ALTER TABLE, zmiana typu kolumny, wyłączenie RLS,
-//     SUPERUSER/BYPASSRLS, ALTER SYSTEM, COPY … PROGRAM;
+//     EXTENSION, DROP COLUMN, TRUNCATE, DELETE FROM i UPDATE na wierszach
+//     (w dowolnym miejscu instrukcji, więc też po `WITH` i w jego środku),
+//     MERGE, który usuwa albo zmienia wiersze, RENAME w ALTER TABLE, zmiana typu kolumny, wyłączenie RLS,
+//     SUPERUSER/BYPASSRLS, ALTER SYSTEM, COPY … PROGRAM, EXECUTE w bloku DO,
+//     polecenia psql (`\gexec`, `\set`);
 //   - kolejność: gdy w zbiorze jest migracja „PO wdrożeniu”, żadna późniejsza
 //     numerem nie może być „PRZED” (nie da się zachować kolejności numerów).
 // Dozwolone (wzorce addytywne i zastępowanie): CREATE …, ALTER TABLE ADD,
 // DROP CONSTRAINT/NOT NULL/DEFAULT/POLICY/TRIGGER/FUNCTION/INDEX/VIEW,
-// GRANT/REVOKE, INSERT, COMMENT.
+// GRANT/REVOKE, INSERT (także ON CONFLICT DO UPDATE), MERGE, który tylko dodaje, COMMENT.
+//
+// Czego kontrola nie widzi (widzi tylko tekst tej jednej migracji): wywołania
+// funkcji założonej wcześniejszą migracją i skutków wyzwalaczy. To ocenia
+// człowiek i Recenzja AI 2 przy PR z migracją.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -38,12 +45,22 @@ import { pathToFileURL } from 'node:url';
 
 const NAZWA_PLIKU = /^(\d{5})_[a-z0-9_]+\.sql$/;
 
+/** Rozdziela instrukcje wewnątrz bloku `DO`, żeby `;` w środku nie dzielił samego bloku. */
+const W_BLOKU = '¶';
+
+const BLOK_DO = /^DO\b/i;
+/** Bieżąca instrukcja zakłada funkcję; grupa 1 to jej nazwa bez schematu. */
+const DEFINICJA_FUNKCJI = /\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\s+(?:[^\s(.]+\s*\.\s*)?([^\s(.]+)\s*\(/i;
+
+const nazwaFunkcji = (tekst) => tekst.replace(/"_?/g, '').toLowerCase();
+
 /**
  * Usuwa to, co przy wgraniu niczego nie robi: komentarze liniowe i blokowe,
- * treść tekstów w apostrofach i cudzysłowach oraz ciała `$tag$…$tag$` poza
- * blokami `DO`. Zwraca tekst do szukania instrukcji.
+ * treść tekstów w apostrofach oraz ciała funkcji. Treść bloku `DO` zostaje,
+ * z `¶` zamiast `;`. Zwraca tekst do szukania instrukcji. Ciała zakładanych
+ * funkcji dopisuje do `funkcje` jako `{nazwa, cialo}`.
  */
-export function oczyscSql(sql) {
+export function oczyscSql(sql, funkcje = []) {
   let wynik = '';
   let i = 0;
   const n = sql.length;
@@ -51,6 +68,17 @@ export function oczyscSql(sql) {
   const poczatekInstrukcji = () => {
     const ost = wynik.lastIndexOf(';');
     return wynik.slice(ost + 1).trimStart();
+  };
+  // Treść w `$$…$$` albo w apostrofach: blok `DO` czytamy, ciało funkcji odkładamy, resztę pomijamy.
+  const tresc = (cialo, zastepstwo) => {
+    const instrukcja = poczatekInstrukcji();
+    if (BLOK_DO.test(instrukcja)) {
+      wynik += ` ${oczyscSql(cialo, funkcje).replaceAll(';', ` ${W_BLOKU} `)} `;
+      return;
+    }
+    const definicja = DEFINICJA_FUNKCJI.exec(instrukcja);
+    if (definicja) funkcje.push({ nazwa: nazwaFunkcji(definicja[1]), cialo });
+    wynik += zastepstwo;
   };
   while (i < n) {
     const c = sql[i];
@@ -79,6 +107,7 @@ export function oczyscSql(sql) {
     if (c === "'") {
       const eskejp = /[eE]$/.test(wynik) && !/[\w]$/.test(wynik.slice(0, -1));
       i += 1;
+      const start = i;
       while (i < n) {
         if (eskejp && sql[i] === '\\') {
           i += 2;
@@ -94,14 +123,16 @@ export function oczyscSql(sql) {
         }
         i += 1;
       }
-      wynik += "''";
+      tresc(sql.slice(start, i - 1).replaceAll("''", "'"), "''");
       continue;
     }
     if (c === '"') {
       i += 1;
+      const start = i;
       while (i < n && !(sql[i] === '"' && sql[i + 1] !== '"')) i += sql[i] === '"' ? 2 : 1;
+      // Nazwa zostaje (potrzebna do wywołań funkcji), ale z `_` na początku i bez spacji, żeby nie udawała słowa SQL.
+      wynik += `"_${sql.slice(start, i).replace(/[^\p{L}\p{N}_]/gu, '_')}"`;
       i += 1;
-      wynik += '"x"';
       continue;
     }
     if (c === '$') {
@@ -110,8 +141,7 @@ export function oczyscSql(sql) {
         const znacznik = m[0];
         const koniec = sql.indexOf(znacznik, i + znacznik.length);
         const cialo = koniec < 0 ? sql.slice(i + znacznik.length) : sql.slice(i + znacznik.length, koniec);
-        const jestDo = /^DO\b/i.test(poczatekInstrukcji());
-        wynik += jestDo ? ` ${oczyscSql(cialo)} ` : ' $$ ';
+        tresc(cialo, ' $$ ');
         i = koniec < 0 ? n : koniec + znacznik.length;
         continue;
       }
@@ -122,9 +152,9 @@ export function oczyscSql(sql) {
   return wynik;
 }
 
-/** Instrukcje po oczyszczeniu: osobno, z ściśniętymi białymi znakami. */
-export function instrukcje(sql) {
-  return oczyscSql(sql)
+/** Instrukcje po oczyszczeniu: osobno, z ściśniętymi białymi znakami. Blok `DO` to jedna instrukcja. */
+export function instrukcje(sql, funkcje = []) {
+  return oczyscSql(sql, funkcje)
     .split(';')
     .map((s) => s.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
@@ -158,31 +188,75 @@ export function faza(sql) {
   return null;
 }
 
-const NAZWA = String.raw`(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?[\w."]+`;
+// `UPDATE tabela … SET` gdziekolwiek w instrukcji. Nie łapie `DO UPDATE SET` (INSERT … ON CONFLICT),
+// `ON UPDATE …` (klucz obcy, wyzwalacz), `FOR UPDATE` (polityka, blokada wiersza) ani `INSERT OR UPDATE`.
+const UPDATE_WIERSZY = /(?<!\b(?:ON|FOR|OR|KEY)\s+)\bUPDATE\s+(?!SET\b(?!\s+SET\b))[^;]*?\bSET\b/i;
+// Słowo COLUMN jest w `ALTER TABLE … DROP|ALTER` nieobowiązkowe.
+const DROP_KOLUMNY = /\bALTER\s+(?:FOREIGN\s+)?TABLE\b.*\bDROP\s+(?:COLUMN\b|(?!CONSTRAINT\b|NOT\b|DEFAULT\b|IDENTITY\b|EXPRESSION\b)[\p{L}_"])/iu;
+const TYP_KOLUMNY = /\bALTER\s+(?:FOREIGN\s+)?TABLE\b.*\bALTER\s+(?:COLUMN\b.*|[^\s]+\s+(?:SET\s+DATA\s+)?)\bTYPE\b/i;
+const DELETE_WIERSZY = /\bDELETE\s+FROM\b/i;
+const MERGE_DELETE = /\bMERGE\s+INTO\b.*\bTHEN\s+DELETE\b/i;
+const MERGE_UPDATE = /\bMERGE\s+INTO\b.*\bTHEN\s+UPDATE\b/i;
 
-/** Reguły: [identyfikator, wyrażenie na instrukcji zaczynającej się od słowa, wyrażenie wewnątrz bloku DO]. */
+/** Reguły: [identyfikator, wyrażenie na instrukcji migracji, wyrażenie na instrukcji w bloku DO albo w ciele wywołanej funkcji]. */
 const REGULY = [
   ['DROP TABLE/SCHEMA/DATABASE/ROLE/TYPE/SEQUENCE/EXTENSION', /^DROP\s+(?:TABLE|SCHEMA|DATABASE|ROLE|USER|TYPE|SEQUENCE|EXTENSION|OWNED)\b/i, /\bDROP\s+(?:TABLE|SCHEMA|DATABASE|ROLE|USER|TYPE|SEQUENCE|EXTENSION|OWNED)\b/i],
-  ['DROP COLUMN', /^ALTER\s+TABLE\b.*\bDROP\s+(?:COLUMN\b|(?!CONSTRAINT\b|NOT\b|DEFAULT\b|IDENTITY\b|EXPRESSION\b)\w)/i, /\bDROP\s+COLUMN\b/i],
+  ['DROP COLUMN', DROP_KOLUMNY, DROP_KOLUMNY],
   ['TRUNCATE', /^TRUNCATE\b/i, /\bTRUNCATE\b/i],
-  ['DELETE FROM', /^DELETE\s+FROM\b/i, /\bDELETE\s+FROM\b/i],
-  ['UPDATE na wierszach', new RegExp(String.raw`^UPDATE\s+${NAZWA}(?:\s+(?:AS\s+)?\w+)?\s+SET\b`, 'i'), new RegExp(String.raw`\bUPDATE\s+${NAZWA}(?:\s+(?:AS\s+)?\w+)?\s+SET\b`, 'i')],
+  ['DELETE FROM', DELETE_WIERSZY, DELETE_WIERSZY],
+  ['UPDATE na wierszach', UPDATE_WIERSZY, UPDATE_WIERSZY],
+  ['DELETE w MERGE', MERGE_DELETE, MERGE_DELETE],
+  ['UPDATE w MERGE', MERGE_UPDATE, MERGE_UPDATE],
   ['RENAME w ALTER TABLE', /^ALTER\s+TABLE\b.*\bRENAME\b/i, /\bALTER\s+TABLE\b.*\bRENAME\b/i],
-  ['zmiana typu kolumny', /^ALTER\s+TABLE\b.*\bALTER\s+COLUMN\b.*\b(?:SET\s+DATA\s+)?TYPE\b/i, /\bALTER\s+COLUMN\b.*\bTYPE\b/i],
+  ['zmiana typu kolumny', TYP_KOLUMNY, TYP_KOLUMNY],
   ['wyłączenie RLS', /^ALTER\s+TABLE\b.*\b(?:DISABLE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY\b/i, /\b(?:DISABLE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY\b/i],
   ['SUPERUSER/BYPASSRLS', /^(?:CREATE|ALTER)\s+(?:ROLE|USER)\b.*\b(?:SUPERUSER|BYPASSRLS)\b/i, /\b(?:SUPERUSER|BYPASSRLS)\b/i],
   ['ALTER SYSTEM', /^ALTER\s+SYSTEM\b/i, /\bALTER\s+SYSTEM\b/i],
   ['EXECUTE w bloku DO (dynamiczny SQL)', /(?!)/, /\bEXECUTE\b/i],
   ['COPY … PROGRAM', /^COPY\b.*\bPROGRAM\b/i, /\bCOPY\b.*\bPROGRAM\b/i],
+  // Migrację wgrywa `psql -f`: `\gexec` wykonuje wynik zapytania, a `\set` bez średnika skleja się z następną instrukcją.
+  ['polecenie psql (linia z ukośnikiem)', /\\/, /\\/],
 ];
+
+const powodyInstrukcji = (tekst, wBloku) => REGULY.filter(([, wMigracji, wewnatrz]) => (wBloku ? wewnatrz : wMigracji).test(tekst)).map(([nazwa]) => nazwa);
+
+/** Instrukcje, które wymieniają funkcję z nawiasem, ale jej teraz nie wykonują. */
+const BEZ_WYWOLANIA = /^(?:GRANT|REVOKE|COMMENT|DROP|ALTER\s+(?:FUNCTION|PROCEDURE|ROUTINE|POLICY)|CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE|(?:CONSTRAINT\s+)?TRIGGER|POLICY|VIEW))\b/i;
+
+/** Nazwy (bez schematu) wszystkiego, co instrukcja wywołuje: `nazwa(`. */
+function wywolania(tekst) {
+  if (BEZ_WYWOLANIA.test(tekst)) return [];
+  // W bloku DO te same instrukcje stoją po BEGIN albo THEN: `FUNCTION f(` to nazwa, nie wywołanie.
+  const bezNazw = tekst.replace(/\b(?:FUNCTION|PROCEDURE|ROUTINE)\s+[^\s(]+\s*\(/gi, ' ');
+  return [...bezNazw.matchAll(/([\p{L}\p{N}_"]+)\s*\(/gu)].map((m) => nazwaFunkcji(m[1]));
+}
 
 /** Powody blokady jednej migracji (puste = przechodzi), bez sprawdzania fazy. */
 export function blokadyZapisu(sql) {
   const powody = new Set();
-  for (const ins of instrukcje(sql)) {
-    const wDo = /^DO\b/i.test(ins);
-    for (const [nazwa, wzorzecPoczatek, wzorzecWewnatrz] of REGULY) {
-      if ((wDo ? wzorzecWewnatrz : wzorzecPoczatek).test(ins)) powody.add(nazwa);
+  const funkcje = [];
+  const wywolane = [];
+  for (const ins of instrukcje(sql, funkcje)) {
+    const wBloku = BLOK_DO.test(ins);
+    for (const czesc of wBloku ? ins.split(W_BLOKU).map((c) => c.trim()) : [ins]) {
+      for (const p of powodyInstrukcji(czesc, wBloku)) powody.add(p);
+      wywolane.push(...wywolania(czesc));
+    }
+  }
+  // Funkcja założona i wywołana w tej samej migracji wykonuje się od razu, razem z tymi, które sama woła.
+  for (const nazwa of new Set(wywolane)) {
+    const doPrzejrzenia = [nazwa];
+    const przejrzane = new Set();
+    while (doPrzejrzenia.length > 0) {
+      const biezaca = doPrzejrzenia.pop();
+      if (przejrzane.has(biezaca)) continue;
+      przejrzane.add(biezaca);
+      for (const f of funkcje.filter((x) => x.nazwa === biezaca)) {
+        for (const ins of instrukcje(f.cialo)) {
+          for (const p of powodyInstrukcji(ins, true)) powody.add(`${p} w wywołanej funkcji ${nazwa}`);
+          doPrzejrzenia.push(...wywolania(ins));
+        }
+      }
     }
   }
   return [...powody];

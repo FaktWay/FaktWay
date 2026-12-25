@@ -107,6 +107,91 @@ describe('blokady zapisu: zakazane bez człowieka', () => {
   });
 });
 
+describe('zapis ukryty w środku instrukcji', () => {
+  it.each([
+    ['WITH x AS (SELECT id FROM t) DELETE FROM faktury USING x WHERE faktury.id = x.id;', 'DELETE FROM'],
+    ['WITH RECURSIVE x AS (SELECT 1 AS id) DELETE FROM faktury;', 'DELETE FROM'],
+    ['WITH d AS (DELETE FROM t RETURNING *) SELECT count(*) FROM d;', 'DELETE FROM'],
+    ['WITH d AS (DELETE FROM t RETURNING *) INSERT INTO archiwum SELECT * FROM d;', 'DELETE FROM'],
+    ['INSERT INTO archiwum WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d;', 'DELETE FROM'],
+    ['CREATE TABLE k AS WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d;', 'DELETE FROM'],
+    ['EXPLAIN ANALYZE DELETE FROM t;', 'DELETE FROM'],
+    ['PREPARE p AS DELETE FROM t; EXECUTE p;', 'DELETE FROM'],
+    ['WITH x AS (SELECT 1 AS id) UPDATE t SET a = 1 FROM x;', 'UPDATE na wierszach'],
+    ['WITH u AS (UPDATE t SET a = 1 RETURNING *) SELECT 1 FROM u;', 'UPDATE na wierszach'],
+    ['WITH u AS (UPDATE public.t AS x SET a = 1 RETURNING *) INSERT INTO a SELECT * FROM u;', 'UPDATE na wierszach'],
+    ['UPDATE t AS "y" SET a = 1;', 'UPDATE na wierszach'],
+    ['UPDATE t * SET a = 1;', 'UPDATE na wierszach'],
+    ['UPDATE ONLY (public.t) SET a = 1;', 'UPDATE na wierszach'],
+    ['UPDATE zażółć SET a = 1;', 'UPDATE na wierszach'],
+    ['MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE;', 'DELETE w MERGE'],
+    ['MERGE INTO t USING s ON t.id = s.id WHEN MATCHED AND s.x THEN DELETE WHEN NOT MATCHED THEN INSERT VALUES (s.id);', 'DELETE w MERGE'],
+    ['WITH s AS (SELECT 1 AS id) MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE;', 'DELETE w MERGE'],
+    ['MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1;', 'UPDATE w MERGE'],
+    ['UPDATE set SET a = 1;', 'UPDATE na wierszach'],
+    ['ALTER TABLE t DROP "a";', 'DROP COLUMN'],
+    ['ALTER TABLE t ALTER a TYPE int;', 'zmiana typu kolumny'],
+    ['ALTER TABLE t ALTER "a" SET DATA TYPE numeric(10, 0);', 'zmiana typu kolumny'],
+    ['\\set ON_ERROR_STOP on\nDROP TABLE t;', 'polecenie psql (linia z ukośnikiem)'],
+    ["SELECT 'DELETE FROM t' \\gexec", 'polecenie psql (linia z ukośnikiem)'],
+  ])('blokuje %s', (sql, powod) => {
+    expect(zablokowane(sql)).toContain(powod);
+  });
+
+  it.each([
+    ['po deklaracji zmiennej', 'DO $$ DECLARE n int; BEGIN DELETE FROM t; END $$;', 'DELETE FROM'],
+    ['po innej instrukcji, w IF', 'DO $$ BEGIN PERFORM 1; IF true THEN DELETE FROM t; END IF; END $$;', 'DELETE FROM'],
+    ['UPDATE w pętli', 'DO $$ DECLARE r record; BEGIN FOR r IN SELECT 1 LOOP UPDATE t SET a = 1; END LOOP; END $$;', 'UPDATE na wierszach'],
+    ['TRUNCATE na końcu', 'DO $$ BEGIN PERFORM 1; PERFORM 2; TRUNCATE t; END $$;', 'TRUNCATE'],
+    ['dynamiczny SQL', "DO $$ BEGIN PERFORM 1; EXECUTE 'DROP TABLE t'; END $$;", 'EXECUTE w bloku DO (dynamiczny SQL)'],
+    ['MERGE', 'DO $$ BEGIN PERFORM 1; MERGE INTO t USING s ON true WHEN MATCHED THEN DELETE; END $$;', 'DELETE w MERGE'],
+    ['krótkie DROP kolumny', 'DO $$ BEGIN PERFORM 1; ALTER TABLE t DROP stara; END $$;', 'DROP COLUMN'],
+    ['krótkie DROP z IF EXISTS', 'DO $$ BEGIN PERFORM 1; ALTER TABLE t DROP IF EXISTS stara; END $$;', 'DROP COLUMN'],
+    ['krótkie DROP po DROP CONSTRAINT', 'DO $$ BEGIN PERFORM 1; ALTER TABLE t DROP CONSTRAINT c, DROP stara; END $$;', 'DROP COLUMN'],
+    ['krótkie DROP w IF', 'DO $$ BEGIN IF true THEN ALTER TABLE t DROP "stara"; END IF; END $$;', 'DROP COLUMN'],
+    ['kolumna tabeli zewnętrznej', 'DO $$ BEGIN ALTER FOREIGN TABLE t DROP COLUMN a; END $$;', 'DROP COLUMN'],
+    ['typ kolumny tabeli zewnętrznej', 'DO $$ BEGIN ALTER FOREIGN TABLE t ALTER COLUMN a TYPE int; END $$;', 'zmiana typu kolumny'],
+    ['krótka zmiana typu', 'DO $$ BEGIN PERFORM 1; ALTER TABLE t ALTER a TYPE int; END $$;', 'zmiana typu kolumny'],
+    ['treść w apostrofach', "DO 'BEGIN DELETE FROM t; END';", 'DELETE FROM'],
+    ['treść w apostrofach, język przed treścią', "DO LANGUAGE plpgsql 'BEGIN PERFORM 1; DELETE FROM t WHERE a = ''b''; END';", 'DELETE FROM'],
+  ])('czyta cały blok DO: %s', (_opis, sql, powod) => {
+    expect(zablokowane(sql)).toContain(powod);
+  });
+});
+
+describe('funkcja, którą migracja zakłada i od razu wywołuje', () => {
+  const funkcja = (cialo: string, nazwa = 'public.f') =>
+    `CREATE OR REPLACE FUNCTION ${nazwa}() RETURNS void LANGUAGE plpgsql AS $f$ BEGIN PERFORM 1; ${cialo} END $f$;\n`;
+
+  it.each([
+    ['SELECT', `${funkcja('TRUNCATE t;')}SELECT public.f();`, 'TRUNCATE w wywołanej funkcji f'],
+    ['SELECT … FROM', `${funkcja('DELETE FROM t;')}SELECT * FROM f();`, 'DELETE FROM w wywołanej funkcji f'],
+    ['PERFORM w bloku DO', `${funkcja('DELETE FROM t;')}DO $$ BEGIN PERFORM 1; PERFORM public.f(); END $$;`, 'DELETE FROM w wywołanej funkcji f'],
+    ['nazwa w cudzysłowie', `${funkcja('TRUNCATE t;', 'public."f"')}SELECT "public"."f"();`, 'TRUNCATE w wywołanej funkcji f'],
+    ['wielkość liter bez znaczenia', `${funkcja('TRUNCATE t;', 'public.Czysc')}SELECT PUBLIC.CZYSC();`, 'TRUNCATE w wywołanej funkcji czysc'],
+    ['wywołanie przed definicją zastępującą', `SELECT f();\n${funkcja('TRUNCATE t;')}`, 'TRUNCATE w wywołanej funkcji f'],
+    ['WITH … DELETE w treści', `${funkcja('WITH x AS (SELECT 1) DELETE FROM t;')}SELECT f();`, 'DELETE FROM w wywołanej funkcji f'],
+    ['CALL', 'CREATE PROCEDURE p() LANGUAGE sql AS $$ DELETE FROM t $$; CALL p();', 'DELETE FROM w wywołanej funkcji p'],
+    ['treść w apostrofach', "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM t'; SELECT f();", 'DELETE FROM w wywołanej funkcji f'],
+    ['dynamiczny SQL w treści', `${funkcja("EXECUTE 'DROP TABLE t';")}SELECT f();`, 'EXECUTE w bloku DO (dynamiczny SQL) w wywołanej funkcji f'],
+    ['przez drugą funkcję', `${funkcja('TRUNCATE t;', 'a')}${funkcja('PERFORM a();', 'b')}SELECT b();`, 'TRUNCATE w wywołanej funkcji b'],
+  ])('blokuje: %s', (_opis, sql, powod) => {
+    expect(zablokowane(sql)).toContain(powod);
+  });
+
+  it.each([
+    ['sama definicja', funkcja('TRUNCATE t;')],
+    ['uprawnienia, komentarz, właściciel', `${funkcja('DELETE FROM t;')}REVOKE ALL ON FUNCTION public.f() FROM PUBLIC; GRANT EXECUTE ON FUNCTION public.f() TO service_role; COMMENT ON FUNCTION public.f() IS 'x'; ALTER FUNCTION public.f() SET search_path = '';`],
+    ['wyzwalacz', `${funkcja('DELETE FROM t;')}DROP TRIGGER IF EXISTS tr ON t; CREATE TRIGGER tr AFTER UPDATE ON t FOR EACH ROW EXECUTE FUNCTION public.f();`],
+    ['zastąpienie funkcji', `DROP FUNCTION IF EXISTS public.f(), public.g();${funkcja('DELETE FROM t;')}`],
+    ['wywołanie funkcji, która nic nie zmienia', `${funkcja('')}SELECT public.f();`],
+    ['dwie funkcje, jedna woła drugą, nikt nie woła ich teraz', `${funkcja('TRUNCATE t;', 'a')}${funkcja('PERFORM a();', 'b')}`],
+    ['funkcje wołające się nawzajem', `${funkcja('PERFORM b();', 'a')}${funkcja('PERFORM a();', 'b')}SELECT a();`],
+  ])('przepuszcza: %s', (_opis, sql) => {
+    expect(zablokowane(sql)).toEqual([]);
+  });
+});
+
 describe('blokady zapisu: dozwolone wzorce addytywne i zastępowanie', () => {
   it.each([
     'CREATE TABLE public.t (id uuid PRIMARY KEY);',
@@ -134,6 +219,17 @@ describe('blokady zapisu: dozwolone wzorce addytywne i zastępowanie', () => {
     "COMMENT ON TABLE t IS 'Zawiera DELETE FROM i DROP TABLE tylko w opisie';",
     'CREATE OR REPLACE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DELETE FROM t; UPDATE t SET a = 1; TRUNCATE t; END $$;',
     "NOTIFY pgrst, 'reload schema';",
+    'ALTER TABLE t ALTER COLUMN "type" SET DEFAULT 1;',
+    'ALTER TABLE t ADD COLUMN "rename" int;',
+    "ALTER TYPE x ADD VALUE 'b';",
+    'DO $$ BEGIN PERFORM 1; ALTER TABLE t DROP CONSTRAINT c; ALTER TABLE t ALTER COLUMN a DROP NOT NULL; END $$;',
+    'WITH s AS (SELECT 1 AS a) INSERT INTO t (a) SELECT a FROM s ON CONFLICT (a) DO UPDATE SET b = 2;',
+    'MERGE INTO t USING s ON t.id = s.id WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);',
+    'ALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES u (id) ON UPDATE CASCADE ON DELETE SET NULL;',
+    'ALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES u (id) ON DELETE CASCADE ON UPDATE SET NULL;',
+    'REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON t FROM anon, authenticated;',
+    'CREATE FUNCTION f() RETURNS void LANGUAGE sql SET search_path = public AS $$ DELETE FROM t $$;',
+    "DO $$ BEGIN PERFORM 1; IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'x') THEN CREATE TYPE x AS ENUM ('a'); END IF; END $$;",
   ])('przepuszcza %s', (sql) => {
     expect(zablokowane(sql)).toEqual([]);
   });
