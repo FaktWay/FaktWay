@@ -251,4 +251,3 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
     pytania: faktury.pytania,
   };
 }
-

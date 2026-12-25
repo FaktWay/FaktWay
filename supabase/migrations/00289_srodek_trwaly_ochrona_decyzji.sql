@@ -1,12 +1,16 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00289: usunięcie kosztu z samą decyzją o środku trwałym (zadanie Z-106).
+-- 00289: ochrona decyzji o środku trwałym przy zmianie i usunięciu kosztu (zadanie Z-106).
 --
--- KIEDY WGRAĆ: PRZED wdrożeniem, po 00268 i 00282. Nowe ciało jednej funkcji wyzwalacza;
--- wyzwalacz, prawa i istniejące wiersze zostają.
+-- KIEDY WGRAĆ: PRZED wdrożeniem, po 00268 i 00282. Jeden nowy wyzwalacz na expenses (tylko UPDATE)
+-- i nowe ciało funkcji wyzwalacza z 00282. Istniejących wierszy nie zmienia.
 --
--- Decyzja stoi w tabeli spraw samochodu z innego kraju UE (00268), a wyzwalacz z 00282 przy usunięciu
--- kosztu wpisuje do dziennika usunięcie takiego samochodu. Serwer za 12 000 zł z decyzją „zwykły koszt”
--- dostałby więc nieprawdziwy wpis. Teraz dostaje własny: dokument, data, decyzja i kwota. Reszta funkcji jest słowo w słowo z 00282.
+-- 1. Usunięcie. Decyzja stoi w tabeli spraw samochodu z innego kraju UE (00268), a wyzwalacz z 00282 przy
+--    usunięciu kosztu wpisuje do dziennika usunięcie takiego samochodu. Serwer za 12 000 zł z decyzją „zwykły
+--    koszt” dostałby więc nieprawdziwy wpis. Teraz dostaje własny: dokument, data, decyzja i kwota. Reszta funkcji
+--    jest słowo w słowo z 00282 (pilnuje tego koszt-srodek-trwaly-kategoria.test.ts).
+-- 2. Zmiana. Kategoria może zwolnić koszt z pytania, więc zapisana wprost przez PostgREST ominęłaby biuro. Prawo
+--    sprawdza program (lib/expenses/review.ts), bo próg zależy od formy opodatkowania, VAT i pozycji.
+-- Poprzednie wydanie działa: do wdrożenia przy takim koszcie pokazuje zdanie niżej, a próg to koszty z 2027 r.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE OR REPLACE FUNCTION public.pojazd_z_ue_przed_usunieciem_kosztu()
@@ -65,3 +69,36 @@ BEGIN
   RETURN OLD;
 END;
 $$;
+
+-- ─── Zmiana kosztu powyżej 10 000 zł ────────────────────────────
+
+-- Jak przy płatnościach (00177): sesja użytkownika nie zapisze tych pól sama, robi to program kluczem serwera.
+-- INSERT kosztów sesja nie ma od 00123, a koszt z KSeF zapisuje tylko review_ksef_expense (00127).
+CREATE OR REPLACE FUNCTION public.guard_fixed_asset_expense()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+BEGIN
+  IF current_user IN ('authenticated', 'anon')
+     AND NEW.gross_amount > 10000 AND NEW.issue_date >= DATE '2027-01-01'
+     AND ROW(NEW.category_label, NEW.kpir_column, NEW.categorization_method, NEW.net_amount, NEW.vat_amount, NEW.gross_amount,
+             NEW.vat_deductible_amount, NEW.document_type, NEW.issue_date, NEW.ocr_extracted_data)
+         IS DISTINCT FROM
+         ROW(OLD.category_label, OLD.kpir_column, OLD.categorization_method, OLD.net_amount, OLD.vat_amount, OLD.gross_amount,
+             OLD.vat_deductible_amount, OLD.document_type, OLD.issue_date, OLD.ocr_extracted_data) THEN
+    RAISE EXCEPTION 'Kategorię i kwoty kosztu powyżej 10 000 zł zapisuje program, gdy sprawdzi, kto decyduje o środku trwałym. Odśwież stronę i zapisz koszt jeszcze raz.'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- Jak `guard_expense_provenance` (00123): funkcji wyzwalacza nikt nie woła wprost.
+REVOKE ALL ON FUNCTION public.guard_fixed_asset_expense() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS b_guard_fixed_asset_expense ON public.expenses;
+CREATE TRIGGER b_guard_fixed_asset_expense
+  BEFORE UPDATE ON public.expenses
+  FOR EACH ROW EXECUTE FUNCTION public.guard_fixed_asset_expense();

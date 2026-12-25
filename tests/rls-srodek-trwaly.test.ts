@@ -4,7 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
-import { kosztyBezSrodkow, zmianaKategoriiOmijaDecyzje, type KosztDoProgu } from '@/lib/expenses/srodek-trwaly-dane';
+import { kosztyBezSrodkow, type KosztDoProgu, zwolnienieBezDecyzji } from '@/lib/expenses/srodek-trwaly-dane';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -205,7 +205,8 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     const u = await jako('wlasciciel', SAMA);
     const wpisyPoUsunieciu = async (sprawa: readonly string[]) => {
       const k = await koszt(SAMA, { source: 'ocr_photo' });
-      expect(await decyduj('wlasciciel', SAMA, k, 'zwykly_koszt')).toBe('zapisano');
+      // Druga decyzja nie rusza czasu sprawy samochodu, po którym rozpoznaje ją 00289.
+      for (const d of ['srodek_trwaly', 'zwykly_koszt']) expect(await decyduj('wlasciciel', SAMA, k, d)).toBe('zapisano');
       for (const p_stan of sprawa) expect((await u.rpc('pojazd_z_ue_zapisz', { p_expense_id: k, p_stan })).data).toBe('zapisano');
       const { error, count } = await u.from('expenses').delete({ count: 'exact' }).eq('id', k);
       expect([error, count]).toEqual([null, 1]);
@@ -221,13 +222,30 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await zapisane(bezSprawy)).toBeNull();
   });
 
-  it('kategorię czekającego kosztu, która by go zwolniła, zmienia tylko osoba z prawem do decyzji', async () => {
+  it('kategorii, kwot i daty kosztu powyżej 10 000 zł z 2027 r. nikt nie zapisze wprost do tabeli', async () => {
+    const wprost = async (osoba: Osoba, firma: string, pola: Record<string, unknown>, zmiana: Record<string, unknown>) => {
+      const k = await koszt(firma, { source: 'ocr_photo', category_label: 'Energia', kpir_column: 'col_13', categorization_method: 'ai_claude', ...pola });
+      return (await (await jako(osoba, firma)).from('expenses').update(zmiana).eq('id', k)).error?.code ?? 'zapisano';
+    };
+    const uslugi = { category_label: 'Usługi obce', categorization_method: 'manual' };
+    for (const [osoba, firma] of [['wlasciciel', KLIENT], ['pracownik', KLIENT], ['biuro_a', KLIENT], ['pracownik', SAMA]] as const) expect(await wprost(osoba, firma, {}, uslugi)).toBe('42501');
+    const maly = { net_amount: 5_000, vat_amount: 1_150, gross_amount: 6_150 };
+    expect(await wprost('wlasciciel', KLIENT, maly, { net_amount: 12_000, vat_amount: 2_760, gross_amount: 14_760 })).toBe('42501');
+    expect(await wprost('wlasciciel', KLIENT, { issue_date: '2026-12-31' }, { issue_date: '2027-01-02' })).toBe('42501');
+    expect(await wprost('wlasciciel', KLIENT, { ocr_extracted_data: { currency: 'AED' } }, { ocr_extracted_data: { currency: 'AED', pln_confirmation: { confirmed_by: 'x' } } })).toBe('42501');
+    // Reszta działa jak dotąd: opis przy drogim koszcie, kategoria przy tanim i koszt z 2026 r.
+    expect(await wprost('wlasciciel', KLIENT, {}, { notes: 'x', is_reviewed: false, is_deductible: false })).toBe('zapisano');
+    expect(await wprost('wlasciciel', KLIENT, maly, uslugi)).toBe('zapisano');
+    expect(await wprost('wlasciciel', KLIENT, { issue_date: '2026-12-31' }, uslugi)).toBe('zapisano');
+  });
+
+  it('kategorię, która zwolniłaby czekający koszt, zapisze program tylko dla osoby z prawem do decyzji', async () => {
     const odmowa = async (osoba: Osoba, firma: string) => {
       const u = await jako(osoba, firma);
       const k = await koszt(firma, { source: 'ocr_photo', category_label: 'Energia', kpir_column: 'col_13', categorization_method: 'ai_claude' });
       const { data, error } = await u.from('expenses').select('*').eq('id', k).single();
       if (error) throw error;
-      return zmianaKategoriiOmijaDecyzje(u, firma, data as KosztDoProgu, { category_label: 'Usługi obce', kpir_column: 'col_13' });
+      return zwolnienieBezDecyzji(u, firma, { ...(data as KosztDoProgu), wZlotych: true }, { ...(data as KosztDoProgu), category_label: 'Usługi obce', categorization_method: 'manual' });
     };
     for (const firma of [KLIENT, SAMA]) await zapisz('tax_profiles', { tenant_id: firma, valid_from: '2026-01-01', forma: 'skala', zus_etap: 'pelny' });
     try {

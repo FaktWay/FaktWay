@@ -142,7 +142,7 @@ function ponadProg(k: KosztDoProgu, pozycje: Pozycje | null): boolean {
  * zamykają (kryterium Z-106). `manual` to wpis ręczny albo zapis ze zmianą: formularz pokazuje i zapisuje kategorię razem
  * z kolumną, więc człowiek potwierdza obie. Reguła firmy (`learned`) jest po sprzedawcy, więc zwalnia tylko kolumny 10 i 12:
  * hurtownia nie pyta o każdą dostawę towaru, ale maszyny od sprzedawcy z regułą „towary” program nie złapie.
- * Gdy koszt już czeka, kategorię, która by go zwolniła, zapisze tylko osoba z prawem do decyzji (`zmianaKategoriiOmijaDecyzje`).
+ * Gdy koszt już czeka, kategorię, która by go zwolniła, zapisze tylko osoba z prawem do decyzji (`zwolnienieBezDecyzji`).
  * Reprezentacji KPiR nie bierze w ogóle. Zakup samochodu z odczytu zdjęcia czeka mimo kategorii.
  */
 function czyRzecz(k: Pick<KosztDoProgu, 'category_label' | 'categorization_method' | 'kpir_column' | 'ocr_extracted_data'>): boolean {
@@ -334,24 +334,32 @@ export async function czytajDecyzjePrzyKoszcie(client: unknown, tenantId: string
   }
 }
 
+/** Koszt, którego kategorię i kwoty zapisuje program kluczem serwera, bo sesji odmawia baza (00289). */
+export const zapisujeSerwer = (k: Pick<KosztDoProgu, 'issue_date' | 'gross_amount'>): boolean =>
+  k.issue_date >= OD_DNIA && (groszeZBazy(k.gross_amount) ?? Infinity) > PROG_GR;
+
 /**
- * Zmiana kategorii czekającego kosztu na taką, która go zwalnia (np. „Usługi obce”), to ta sama decyzja co „zwykły koszt”,
- * więc zapisze ją tylko osoba, która decyduje. Oddaje zdanie odmowy albo `null`. `koszt`: kwoty i data po zapisie, a
- * kategoria sprzed niego. Koszt wyłączony z KPiR sprawdzamy tak, jakby w niej był: inaczej wystarczyłoby go wyłączyć,
- * zmienić kategorię i włączyć. Fałszywej kwoty wpisanej po to, żeby ominąć próg, program nie rozpozna.
+ * Zapis, po którym kategoria wybrana przez człowieka (np. „Usługi obce”) zwalnia koszt powyżej progu, to ta sama decyzja
+ * co „zwykły koszt”, więc zrobi go tylko osoba, która decyduje. Dotyczy zmiany kategorii, podniesienia kwoty ponad próg
+ * i potwierdzenia złotych przy koszcie w walucie. Oddaje zdanie odmowy albo `null`. Koszt wyłączony z KPiR sprawdzamy tak,
+ * jakby w niej był: inaczej wystarczyłoby go wyłączyć, zmienić kategorię i włączyć. Koszt, który tak zwolniony był już
+ * przed zapisem (np. wpisany ręcznie jako „Usługi obce”), działa jak dotąd: to kryterium 3 zadania Z-106.
  */
-export async function zmianaKategoriiOmijaDecyzje(
+export async function zwolnienieBezDecyzji(
   client: unknown,
   tenantId: string,
-  koszt: KosztDoProgu,
-  nowa: { kpir_column: string | null; category_label: string | null },
+  przed: KosztDoProgu & { wZlotych: boolean },
+  po: KosztDoProgu,
 ): Promise<string | null> {
-  if (czyRzecz({ ...koszt, ...nowa, categorization_method: 'manual' })) return null;
-  const d = await czytajDecyzjePrzyKoszcie(client, tenantId, { ...koszt, is_deductible: true });
+  if (czyRzecz(po)) return null;
+  const powyzej = (k: KosztDoProgu) => (groszeZBazy(kpirCostAmount(k)) ?? Infinity) > PROG_GR;
+  if (przed.wZlotych && !czyRzecz(przed) && przed.issue_date >= OD_DNIA && (powyzej(przed) || !powyzej(po))) return null;
+  // Bez kategorii: pytamy, czy sam koszt czekałby na decyzję.
+  const d = await czytajDecyzjePrzyKoszcie(client, tenantId, { ...po, kpir_column: null, category_label: null, is_deductible: true });
   // Bez odczytu nie wiadomo, kto decyduje. Koszt do progu mógłby czekać tylko jako korekta, więc awaria go nie blokuje.
-  if (d === 'blad') return (groszeZBazy(koszt.gross_amount) ?? Infinity) > PROG_GR ? 'Nie udało się sprawdzić, czy ten koszt czeka na decyzję o środku trwałym. Spróbuj ponownie za chwilę.' : null;
+  if (d === 'blad') return zapisujeSerwer(po) ? 'Nie udało się sprawdzić, czy ten koszt czeka na decyzję o środku trwałym. Spróbuj ponownie za chwilę.' : null;
   if (d?.stan !== 'czeka' || d.moze) return null;
   // Samochód z innego kraju UE ma swoją sprawę (Z-093), a jego ceny nie ma w KPiR przy żadnej kategorii.
-  if ((await stanyPojazdow(client, tenantId)).has(koszt.id)) return null;
+  if ((await stanyPojazdow(client, tenantId)).has(po.id)) return null;
   return `Ten koszt ${d.korekta ? 'to korekta zakupu powyżej 10 000 zł i' : 'powyżej 10 000 zł'} czeka na decyzję, czy to środek trwały. Do tego czasu jego kategorię zmienia ${d.maBiuro ? 'biuro rachunkowe' : 'właściciel albo administrator firmy'}.`;
 }

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
@@ -7,7 +9,7 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  * kategorii na taką, która nie czeka, dałaby ten sam skutek co „zwykły koszt”, więc przy czekającym koszcie wymaga tego
  * samego prawa. Prawdziwa droga strony i telefonu: `reviewExpense`; prawo liczy baza (`srodek_trwaly_prawo`, 00268).
  */
-const m = vi.hoisted(() => ({ prawo: {} as { ma_biuro: boolean; moze: boolean } | null, zapis: vi.fn(), regula: vi.fn() }));
+const m = vi.hoisted(() => ({ prawo: {} as { ma_biuro: boolean; moze: boolean } | null, zapis: vi.fn(), serwer: vi.fn(), regula: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/expenses/srodek-trwaly', async (orig) => ({ ...(await orig<object>()), SRODKI_TRWALE_WLACZONE: true }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: true }) }));
@@ -15,7 +17,13 @@ vi.mock('@/lib/categorization', async (orig) => ({ ...(await orig<object>()), le
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     rpc: async (_n: string, a: { p_expense_id: string; p_patch: Row }) => { m.zapis(a.p_patch); return { data: a.p_expense_id, error: null }; },
-    from: () => ({ update: () => { const q = { eq: () => q, in: async () => ({ error: null }) }; return q; } }),
+    from: (t: string) => ({
+      update: (patch: Row) => {
+        if (t === 'expenses') m.serwer(patch);
+        const q = { eq: () => q, in: async () => ({ error: null }), select: () => q, maybeSingle: async () => ({ data: { id: 'k1' }, error: null }) };
+        return q;
+      },
+    }),
   }),
 }));
 
@@ -112,6 +120,48 @@ it.each<[string, Row, Row, boolean]>([
 ])('liczy się kwota po zapisie: %s', async (_opis, pola, zmiany, zapisane) => {
   Object.assign(tabele.expenses![0]!, pola);
   expect((await opisz(zmiany)).success).toBe(zapisane);
+});
+
+it('dwa kroki dają to samo co jeden: potwierdzenie złotych i kwota ponad próg nie zwalniają kosztu z kategorią od klienta', async () => {
+  const odKlienta = { ...USLUGI, categorization_method: 'manual' };
+  Object.assign(tabele.expenses![0]!, W_WALUCIE, kwota(30_000));
+  expect(await opisz({ ...USLUGI, is_deductible: false })).toEqual({ success: true });
+  Object.assign(tabele.expenses![0]!, odKlienta);
+  const zlote = { ...USLUGI, ...kwota(35_000), confirmPlnAmounts: true, is_deductible: true };
+  expect(await opisz(zlote)).toMatchObject({ success: false, reason: 'refused' });
+  m.prawo = BIURO!;
+  expect(await opisz(zlote)).toEqual({ success: true });
+
+  m.prawo = KLIENT!;
+  Object.assign(tabele.expenses![0]!, PARAGON, odKlienta, kwota(9_000), { ocr_extracted_data: null, is_deductible: true });
+  expect(await opisz(kwota(12_000))).toMatchObject({ success: false, reason: 'refused' });
+  // Koszt od początku powyżej progu, wpisany przez klienta jako usługa: poprawka kwoty działa jak dotąd (kryterium 3).
+  Object.assign(tabele.expenses![0]!, { ...kwota(12_000), source: 'manual' });
+  expect(await opisz(kwota(13_000))).toEqual({ success: true });
+});
+
+it('koszt ze zdjęcia powyżej progu: sesja zapisuje resztę, a kategorię i kwoty serwer; poniżej progu wszystko sesja', async () => {
+  m.prawo = BIURO!;
+  Object.assign(tabele.expenses![0]!, PARAGON);
+  expect(await opisz({ ...USLUGI, notes: 'x' })).toEqual({ success: true });
+  expect(m.serwer.mock.calls).toEqual([[expect.objectContaining({ ...USLUGI, categorization_method: 'manual', is_reviewed: true })]]);
+  // W tabeli z sesji (baza w pamięci) kategoria się nie zmieniła, a koszt do drugiego zapisu jest „do opisania”.
+  expect(tabele.expenses![0]).toMatchObject({ notes: 'x', category_label: 'Energia', is_reviewed: false });
+  Object.assign(tabele.expenses![0]!, kwota(500));
+  expect(await opisz(USLUGI)).toEqual({ success: true });
+  expect(m.serwer).toHaveBeenCalledTimes(1);
+  expect(tabele.expenses![0]).toMatchObject({ ...USLUGI, is_reviewed: true });
+});
+
+it('00289 zmienia w wyzwalaczu usunięcia z 00282 tylko jeden warunek', () => {
+  const cialo = (plik: string) => {
+    const sql = readFileSync(`supabase/migrations/${plik}`, 'utf8');
+    return sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION public.pojazd_z_ue_przed_usunieciem_kosztu'), sql.indexOf('$$;'));
+  };
+  const nowe = cialo('00289_srodek_trwaly_ochrona_decyzji.sql');
+  const [od, doMiejsca] = [nowe.indexOf('  -- Zmiana od 00282'), nowe.indexOf('  -- Bez zalogowanej osoby (operator')];
+  expect(od).toBeGreaterThan(0);
+  expect(nowe.slice(0, od) + nowe.slice(doMiejsca)).toBe(cialo('00282_pojazdy_z_ue_usuniecie_kosztu.sql'));
 });
 
 it('samochód z innego kraju UE ma swoją sprawę, więc o środku trwałym nie mówimy', async () => {
