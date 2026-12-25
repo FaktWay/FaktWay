@@ -13,7 +13,7 @@
 -- odpowiedź przy pewnym dublu niczego tam nie zmienia (R-0071-v4).
 -- ═══════════════════════════════════════════════════════════════
 
--- Lista wszystkich rodzajów z zadań Z-016 i Z-075 do Z-078, w każdej z tych migracji ta sama: inaczej
+-- Lista wszystkich rodzajów z zadań Z-016, Z-075 do Z-078 i Z-132 (noclegi), w każdej z tych migracji ta sama: inaczej
 -- ostatnia wgrana skreśliłaby rodzaje poprzednich. Kształt odpowiedzi pilnuje osobny CHECK rodzaju, dodawany
 -- NOT VALID: nowe wiersze sprawdza od razu, a wiersz zapisany wcześniej przez funkcję z 00260 (nie zna
 -- rodzajów) nie zatrzyma nocnych migracji. Zapis w złym kształcie program czyta jak brak odpowiedzi.
@@ -22,7 +22,7 @@
 ALTER TABLE public.odpowiedzi_ksiegowe DROP CONSTRAINT IF EXISTS odpowiedzi_ksiegowe_rodzaj_check;
 ALTER TABLE public.odpowiedzi_ksiegowe ADD CONSTRAINT odpowiedzi_ksiegowe_rodzaj_check
   CHECK (rodzaj IN ('okres_uslugi', 'korekta', 'najem_warunki', 'najem_wlasnosc', 'najem_powiazanie',
-    'vat_usluga', 'vat_zaplata', 'dubel_kosztu', 'odliczenie_otrzymanie', 'odliczenie_wplyw'));
+    'vat_usluga', 'vat_zaplata', 'dubel_kosztu', 'odliczenie_otrzymanie', 'odliczenie_wplyw', 'noclegi'));
 
 ALTER TABLE public.odpowiedzi_ksiegowe DROP CONSTRAINT IF EXISTS odpowiedzi_ksiegowe_dubel_check;
 ALTER TABLE public.odpowiedzi_ksiegowe ADD CONSTRAINT odpowiedzi_ksiegowe_dubel_check
