@@ -12,7 +12,6 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { ID_ODPOWIEDZI } from '@/lib/api/mobile/kontrakt-pytania';
 import { powiadomOPytaniach } from '@/lib/biuro/powiadomienia';
 import { renderCopy } from '@/lib/flo/copy';
 import { FLO_DAILY_NEW_CARDS_CAP } from '@/lib/flo/daily-cap';
@@ -33,6 +32,7 @@ import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln }
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
+import { ID_ODPOWIEDZI } from '@/lib/api/mobile/kontrakt-pytania';
 import type { Database } from '@/types/database';
 import type { FloAnswer, FloApproveInput, FloProposalKind } from '@/types/flo';
 
