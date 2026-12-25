@@ -403,7 +403,7 @@ describe('kontrakt, rodzaje i flaga', () => {
 
   it('flaga jest na liście, a migracja wstawia ją wyłączoną i nie nadpisuje istniejącej', () => {
     expect(GLOBAL_FLAGS).toContain('pytaniaKlientaEnabled');
-    const sql = plik('supabase/migrations/00270_flaga_pytan_klienta.sql').replace(/--[^\n]*/g, '');
+    const sql = plik('supabase/migrations/00276_flaga_pytan_klienta.sql').replace(/--[^\n]*/g, '');
     expect(sql).toMatch(/VALUES \(\s*'pytaniaKlientaEnabled',\s*false,[^;]*ON CONFLICT \(flag\) DO NOTHING;/);
   });
 });
