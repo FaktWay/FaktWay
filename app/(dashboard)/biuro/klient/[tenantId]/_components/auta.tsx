@@ -47,8 +47,8 @@ export function AutaForm({ tenantId, auta, spolka }: {
   return (
     <form onSubmit={(e) => void zapisz(e)} aria-labelledby="auta-klienta" aria-describedby={`${id}-opis`} className="bg-card flex flex-col gap-3 border p-4 text-sm">
       <p id={`${id}-opis`} className="text-muted-foreground">
-        Wpisz nazwy, po których klient pozna swoje auta, np. „Bus dostawczy”. Przy co najmniej dwóch program zapyta go w aplikacji, do którego auta
-        jest koszt paliwa{spolka ? '' : ' z miesiąca, który nie jest jeszcze zatwierdzony'}. Przy jednym nie pyta, bo odpowiedź jest znana. Zmiana nazw działa dla następnych pytań.
+        Wpisz nazwy, po których klient pozna swoje auta, np. „Bus dostawczy”. Gdy są co najmniej dwa, a firma ma włączone pytania, program pyta go
+        w aplikacji, do którego auta jest koszt z kategorią „Paliwo”{spolka ? '' : ' z miesiąca, który nie jest jeszcze zatwierdzony'}. Przy jednym nie pyta, bo odpowiedź jest znana. Zmiana nazw działa dla następnych pytań.
       </p>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {pola.map((nazwa, i) => (

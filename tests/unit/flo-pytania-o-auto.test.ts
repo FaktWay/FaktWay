@@ -170,6 +170,7 @@ describe('kiedy pytania nie ma', () => {
     ['wyłączone biura', () => void (m.flagi.biuroEnabled = false)],
     ['zatrzymany agent', () => void (m.flagi.killFloAgent = true)],
     ['korekta na minus', () => void Object.assign(db.tables.expenses[0]!, { gross_amount: -300 })],
+    ['koszt wyłączony, np. jako dubel (Z-077)', () => void Object.assign(db.tables.expenses[0]!, { is_deductible: false })],
     ['data z przyszłości', () => void Object.assign(db.tables.expenses[0]!, { issue_date: '2027-11-12' })],
     ['koszt innej firmy', () => void Object.assign(db.tables.expenses[0]!, { tenant_id: DRUGA })],
   ])('%s', async (_opis, zmien) => {

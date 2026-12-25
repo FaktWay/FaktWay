@@ -122,6 +122,8 @@ async function kosztyDoZapytania(firma: FirmaZAutami, now: Date): Promise<Koszt[
   const koszty = (
     await readAllById<Koszt>('koszty paliwa', (afterId, limit) => {
       let q = db.from('expenses').select('id, issue_date, gross_amount').eq('tenant_id', tenantId).in('category_label', PALIWO)
+        // Koszt wyłączony, np. po odpowiedzi „to ten sam dokument” (Z-077), nie jest drugim zakupem.
+        .neq('is_deductible', false)
         .gte('issue_date', `${od}-01`).lte('issue_date', todayInWarsaw(now));
       if (afterId) q = q.gt('id', afterId);
       return q.order('id', { ascending: true }).limit(limit);
