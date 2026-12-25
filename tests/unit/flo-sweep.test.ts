@@ -45,7 +45,7 @@ function silentSources(): FloTickSources {
       readGlobalKill: async () => false,
     },
     onboarding: { readAccount: async () => null, readGlobalKill: async () => false },
-    powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
+    pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }), powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
   };
 }
 
@@ -139,6 +139,7 @@ describe('Wynik pulsu — jedna pozycja na regułę', () => {
       'expense.missing',
       'invoice.draft',
       'onboarding.step',
+      'expense.vehicle',
     ]);
   });
 

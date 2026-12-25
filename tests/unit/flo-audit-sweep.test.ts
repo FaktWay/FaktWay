@@ -339,7 +339,7 @@ describe('X-05 — w pulsie', () => {
       expenseMissing: { readRecentExpenses: async () => [], readGlobalKill: noKill },
       invoiceMissing: { readIssuedInvoices: async () => [], readGlobalKill: noKill },
       onboarding: { readAccount: async () => null, readGlobalKill: noKill },
-      powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
+      pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }), powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
     });
 
     expect(ruleRun(result, 'ksef.audit')).toEqual({
