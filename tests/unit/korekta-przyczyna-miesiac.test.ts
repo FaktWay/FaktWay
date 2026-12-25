@@ -5,9 +5,10 @@ import { sumyOkresu, wierszeOkresu } from '@/lib/ksiegowosc/ewidencja';
 import { czytajEwidencje, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { sumyKpir, wierszeKpirOkresu } from '@/lib/ksiegowosc/kpir';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
-import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
+import { PARAMETRY, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import type { ParametryRoku } from '@/lib/ksiegowosc/parametry/typy';
 import { czytajPytanieOKorekte } from '@/lib/ksiegowosc/pytanie-korekty';
+import { ryczaltMiesiaca } from '@/lib/ksiegowosc/ryczalt';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
 /**
@@ -50,6 +51,7 @@ const korekta = (id: string, dzien: string, netto: number, pierwotna: string, pr
     invoice_kind: 'correction', invoice_type: 'KOR', sale_date: null, parent_invoice_id: pierwotna, correction_cause: przyczyna,
     special_data: { correctionData: { correctionType: 'amount_change' } }, ...z,
   });
+const nowa = (id: string, dzien: string, netto: number, sprzedaz: string, z: Dane = {}) => faktura(id, dzien, netto, { sale_date: sprzedaz, buyer_data: { nip: '9480000050', name: 'Nabywca' }, ...z });
 const odp = (id: string, z: Record<string, string> = {}): Wiersz =>
   ({ id: `o-${id}`, tenant_id: FIRMA, rodzaj: 'korekta', dotyczy: 'faktura', dotyczy_id: id, odpowiedz: { okolicznosci: 'nie', ...z } });
 
@@ -101,6 +103,16 @@ async function zKpir(b: Baza, miesiac: string): Promise<number | 'brak'> {
   return k.braki.some((x) => x.dzien.startsWith(miesiac)) ? 'brak' : sumyKpir(wierszeKpirOkresu(k, ...dni(miesiac))).kolumny.k7 / 100;
 }
 
+async function ryczalt(b: Baza, miesiac: string): Promise<number | 'brak'> {
+  const { ewidencja: e } = await ewidencja(b);
+  if (e.braki.some((x) => x.dzien.startsWith(miesiac))) return 'brak';
+  const w = ryczaltMiesiaca(
+    { przychodWgStawekGr: sumyOkresu(wierszeOkresu(e, ...dni(miesiac))).stawki, spoleczneZaplaconeGr: 0, zdrowotnaZaplaconaGr: 0, nadwyzkaZPoprzednichGr: 0 },
+    parametryRoku(2027)!.ryczalt.liczby,
+  );
+  return w.ok ? w.ryczalt.ryczaltGr / 100 : 'brak';
+}
+
 describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
   const PRZYCZYNY = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc', 'bledny_nip', 'cofniecie_korekty'];
   const dane = (zapisana: string | null, odpowiedz: string | null, z: Dane = {}): Baza => ({
@@ -112,27 +124,29 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     [await zKpir(b, '2027-01'), await zKpir(b, '2027-02'), await zKpir(b, '2027-03')],
   ];
 
-  it('każda przyczyna przy każdej odpowiedzi: inna daje brak w miesiącu sprzedaży i korekty w obu księgach, ta sama i brak odpowiedzi kwotę jak dotąd', async () => {
+  it('każda przyczyna przy każdej odpowiedzi: miesiąc wynika z odpowiedzi w obu księgach, a bez niej jest brak w miesiącu sprzedaży i korekty', async () => {
+    const BRAK = ['brak', 'brak', 3_000];
     for (const zapisana of [null, 'blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc']) {
-      const kwoty = zapisana === 'blad_rachunkowy' ? [9_000, 0, 3_000] : [10_000, -1_000, 3_000];
       for (const odpowiedz of [null, ...PRZYCZYNY]) {
-        const oczekiwane = odpowiedz === null || odpowiedz === zapisana ? kwoty : ['brak', 'brak', 3_000];
+        // Błędny NIP bez wyzerowania i cofnięcie bez wcześniejszej korekty przeczą danym: brak.
+        const oczekiwane = odpowiedz === 'blad_rachunkowy' ? [9_000, 0, 3_000] : ['blad_w_dniu_sprzedazy', 'nowa_okolicznosc'].includes(odpowiedz ?? '') ? [10_000, -1_000, 3_000] : BRAK;
         expect(await miesiace(dane(zapisana, odpowiedz)), `${zapisana} -> ${odpowiedz}`).toEqual([oczekiwane, oczekiwane]);
       }
     }
   });
 
-  it('brak podaje numer korekty, miesiąc i drogę do księgowej, a żadna kwota korekty nie wchodzi do księgi', async () => {
-    const { ewidencja: e } = await ewidencja(dane('nowa_okolicznosc', 'blad_rachunkowy'));
+  it('brak przed odpowiedzią podaje numer korekty, miesiąc i miejsce pytania, a żadna kwota korekty nie wchodzi do księgi', async () => {
+    const { ewidencja: e, pytania } = await ewidencja(dane('nowa_okolicznosc', null));
     expect(e.wiersze.map((w) => w.dowod)).toEqual(['FV-1', 'FV-2']);
-    expect(e.braki.map((b) => [b.dokument, b.dzien])).toEqual([['KOR-1', '2027-01-31'], ['KOR-1', '2027-02-10']]);
-    for (const tekst of ['Korekta KOR-1 z 10.02.2027', 'nie zgadza się z samą korektą', 'styczeń 2027', 'zgłoszeniu w Pomocy']) expect(e.braki[0].komunikat).toContain(tekst);
+    expect(e.braki.map((b) => [b.dokument, b.dzien])).toEqual([['KOR-1', '2027-01-15'], ['KOR-1', '2027-02-10']]);
+    for (const tekst of ['Korekta KOR-1 z 10.02.2027', 'czeka na odpowiedź', 'styczeń 2027', 'na jej stronie']) expect(e.braki[0].komunikat).toContain(tekst);
+    expect(pytania).toMatchObject([{ rodzaj: 'korekta', dotyczyId: 'kor-1', przyczyna: 'nowa_okolicznosc', odpowiedz: null, miesiace: ['2027-01', '2027-02'] }]);
   });
 
   it('odpowiedź na inne pytanie albo innej firmy niczego nie zmienia, a waluta obca przy braku nie pyta o kurs', async () => {
     const b = dane('nowa_okolicznosc', 'blad_rachunkowy');
     for (const z of [{ tenant_id: 'firma-2' }, { rodzaj: 'okres_uslugi', odpowiedz: { okres: 'nie' } }]) {
-      expect(await zEwidencji({ ...b, odpowiedzi: [{ ...b.odpowiedzi![0], ...z }] }, '2027-02'), JSON.stringify(z)).toBe(-1_000);
+      expect(await zEwidencji({ ...b, odpowiedzi: [{ ...b.odpowiedzi![0], ...z }] }, '2027-02'), JSON.stringify(z)).toBe('brak');
     }
     const kurs = vi.fn();
     const w = await czytajEwidencje(klient(dane('nowa_okolicznosc', 'blad_rachunkowy', { currency: 'EUR' })), FIRMA, 2027, { kwotyDlaBiura: true, kurs });
@@ -142,28 +156,25 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
   it('odpowiedź zapisana bez przyczyny to brak odpowiedzi, a nie spór, tak samo jak w VAT', async () => {
     // Na korekcie nie ma przyczyny, więc atrapa niczego do odpowiedzi nie dopisuje.
     const b: Baza = { ...dane(null, null), odpowiedzi: [odp('kor-1')] };
-    expect(await miesiace(b)).toEqual([[10_000, -1_000, 3_000], [10_000, -1_000, 3_000]]);
+    expect(await miesiace(b)).toEqual([['brak', 'brak', 3_000], ['brak', 'brak', 3_000]]);
+    expect((await ewidencja(b)).pytania).toMatchObject([{ dotyczyId: 'kor-1', odpowiedz: null }]);
   });
 
-  it('korekta z następnego roku: brak stoi też w miesiącu sprzedaży, w obu księgach, a pozostałe miesiące mają kwotę', async () => {
+  it('korekta z następnego roku z błędem rachunkowym według odpowiedzi: różnica wchodzi w miesiącu sprzedaży, w obu księgach', async () => {
     const b: Baza = {
       faktury: [faktura('fv-1', '2026-12-15', 10_000), faktura('fv-2', '2026-11-05', 3_000), korekta('kor-1', '2027-02-10', -1_000, 'fv-1', 'nowa_okolicznosc')],
       odpowiedzi: [odp('kor-1', { przyczyna: 'blad_rachunkowy' })],
     };
-    for (const zKsiegi of [zEwidencji, zKpir]) expect([await zKsiegi(b, '2026-11'), await zKsiegi(b, '2026-12'), await zKsiegi(b, '2027-02')]).toEqual([3_000, 'brak', 'brak']);
+    for (const zKsiegi of [zEwidencji, zKpir]) expect([await zKsiegi(b, '2026-11'), await zKsiegi(b, '2026-12'), await zKsiegi(b, '2027-02')]).toEqual([3_000, 9_000, 0]);
     b.odpowiedzi = [odp('kor-1')];
     for (const zKsiegi of [zEwidencji, zKpir]) expect([await zKsiegi(b, '2026-12'), await zKsiegi(b, '2027-02')]).toEqual([10_000, -1_000]);
   });
 
-  it('odpowiedź „cofnięcie”: brak także w miesiącach między sprzedażą a korektą, bo cofana korekta mogła być w każdym z nich', async () => {
-    const b = dane('nowa_okolicznosc', 'cofniecie_korekty');
-    b.faktury[2] = { ...b.faktury[2], issue_date: '2027-04-10' };
-    expect([await zEwidencji(b, '2027-01'), await zEwidencji(b, '2027-02'), await zEwidencji(b, '2027-03'), await zEwidencji(b, '2027-04')]).toEqual(['brak', 'brak', 'brak', 'brak']);
-  });
-
   it('poprawianej faktury nie ma w FaktWay: brak w każdym miesiącu do wystawienia korekty, a nie cisza', async () => {
-    const b = dane('nowa_okolicznosc', 'blad_rachunkowy', { parent_invoice_id: 'nieznana' });
+    const b = dane('nowa_okolicznosc', 'nowa_okolicznosc', { parent_invoice_id: 'nieznana' });
     for (const zKsiegi of [zEwidencji, zKpir]) expect([await zKsiegi(b, '2026-06'), await zKsiegi(b, '2027-01'), await zKsiegi(b, '2027-02'), await zKsiegi(b, '2027-03')]).toEqual(['brak', 'brak', 'brak', 3_000]);
+    const w = await ewidencja(b);
+    expect([w.ewidencja.braki[0].komunikat, w.pytania]).toEqual([expect.stringMatching(/nie rozpoznaje.*księgowa/), []]);
   });
 
   it('sporna korekta korekty: brak w miesiącu pierwszej faktury, także gdy na poprzednią korektę wskazuje numer z pliku importu', async () => {
@@ -178,7 +189,7 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     const poFakturze = korekta('kor-2', '2027-04-10', 500, 'kor-1', 'nowa_okolicznosc');
     expect(await miesiaceBraku(lancuch(poFakturze, 'blad_rachunkowy'))).toEqual([['2027-01', '2027-04'], ['2027-01', '2027-04']]);
     const wszystkie = ['2027-01', '2027-02', '2027-03', '2027-04'];
-    expect(await miesiaceBraku(lancuch(poFakturze, 'cofniecie_korekty'))).toEqual([wszystkie, wszystkie]);
+    expect(await miesiaceBraku(lancuch(poFakturze, 'cofniecie_korekty'))).toEqual([['2027-01', '2027-04'], ['2027-01', '2027-04']]);
     const zPliku = faktura('kor-2', '2027-04-10', 500, {
       invoice_type: 'KOR', origin: 'ksef_import', sale_date: null, fa3_data: { annotations: {}, parsed: { invoiceTypeCode: 'KOR', correctedInvoices: [{ ksefNumber: kor1.ksef_number }] } },
     });
@@ -198,25 +209,23 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     // Sporna korekta bez rodzaju z pliku, z innego roku niż czytany: brak jest w obu latach.
     for (const [rok, miesiac] of [[2027, '2027-01'], [2028, '2028-04']] as const) {
       for (const k of [(await ewidencja(dwaImporty('2028'), rok)).ewidencja, (await kpir(dwaImporty('2028'), rok)).kpir]) {
-        expect(k.braki.map((x) => [x.dokument, x.dzien.slice(0, 7)])).toEqual([['KOR-2', miesiac]]);
+        expect(k.braki.filter((x) => x.dokument === 'KOR-2').map((x) => x.dzien.slice(0, 7))).toEqual([miesiac]);
       }
     }
     // Numeru nie ma w FaktWay: data z pliku może być datą innej korekty, więc brak stoi w każdym miesiącu do wystawienia.
-    expect(await miesiaceBraku(lancuch(zNumeru('kor-2', '2027-04-10', 'OBCY', 'KOR'), 'blad_rachunkowy'))).toEqual([wszystkie, wszystkie]);
+    expect(await miesiaceBraku(lancuch(zNumeru('kor-2', '2027-04-10', 'OBCY', 'KOR'), 'nowa_okolicznosc'))).toEqual([wszystkie, wszystkie]);
   });
 
-  it('korekta zaliczki z wpisanym dniem wykonania: brak stoi też w miesiącu wykonania, w którym jest przychód', async () => {
+  it('korekta zaliczki z wpisanym dniem wykonania nie zmienia przychodu (D36): stoi na liście pominiętych, bez pytania i bez kwoty', async () => {
     const b = dane('nowa_okolicznosc', 'blad_rachunkowy');
     b.faktury[0] = { ...b.faktury[0], invoice_kind: 'advance', invoice_type: 'ZAL' };
-    b.faktury[1] = { ...b.faktury[1], issue_date: '2027-05-05', sale_date: '2027-05-05' };
-    b.faktury[2] = { ...b.faktury[2], issue_date: '2027-04-10' };
     b.wykonania = [{ id: 'w-1', tenant_id: FIRMA, invoice_id: 'fv-1', zamowienie_id: 'zam-1', dzien_wykonania: '2027-03-20' }];
-    for (const [zKsiegi, odczyt] of [[zEwidencji, async () => (await ewidencja(b)).ewidencja], [zKpir, async () => (await kpir(b)).kpir]] as const) {
-      expect([await zKsiegi(b, '2027-03'), await zKsiegi(b, '2027-04'), await zKsiegi(b, '2027-05')]).toEqual(['brak', 'brak', 3_000]);
-      const braki = (await odczyt()).braki.filter((x) => x.dokument === 'KOR-1').map((x) => x.dzien.slice(0, 7));
-      expect(braki).toEqual(expect.arrayContaining(['2027-03', '2027-04']));
-      expect(new Set(braki).size).toBe(braki.length);
+    const { ewidencja: e, pytania } = await ewidencja(b);
+    for (const k of [e, (await kpir(b)).kpir]) {
+      expect(k.pominiete.find((p) => p.numer === 'KOR-1')?.powod).toContain('Korekta zaliczki nie zmienia przychodu');
+      expect([...k.braki.map((x) => x.dokument), ...k.wiersze.map((w) => w.dowod)]).not.toContain('KOR-1');
     }
+    expect(pytania).toEqual([]);
   });
 
   it('usługa za okres z otwartym pytaniem: spór nie zasłania pytania, a pytanie nie zasłania sporu', async () => {
@@ -233,10 +242,11 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
   it('zapytanie o korekty firmy bierze dokładnie te dokumenty, które program uznaje za korektę, przy każdym rodzaju i typie', async () => {
     for (const kind of ['regular', 'correction', 'advance', 'final', null]) {
       for (const type of ['VAT', 'UPR', 'KOR', 'kor', 'KOR ', 'KOR_ZAL', 'KOR_ROZ', 'KOR_INNA', 'ZAL', 'ROZ', null]) {
-        // Dokument z 2028 r. ze sporną odpowiedzią: w odczycie 2027 r. widać go tylko wtedy, gdy zapytanie o korekty go zwróciło.
+        // Dokument z 2028 r. z błędem rachunkowym według odpowiedzi: w księdze 2027 r. jest tylko wtedy, gdy zapytanie o korekty go zwróciło.
         const k = korekta('kor-1', '2028-02-10', -1_000, 'fv-1', 'nowa_okolicznosc', { invoice_kind: kind, invoice_type: type, sale_date: '2028-02-10' });
         const b: Baza = { faktury: [faktura('fv-1', '2027-01-15', 10_000), k], odpowiedzi: [odp('kor-1', { przyczyna: 'blad_rachunkowy' })] };
-        const wOdczycie = (await ewidencja(b, 2027)).ewidencja.braki.some((x) => x.dokument === 'KOR-1');
+        const { ewidencja: e } = await ewidencja(b, 2027);
+        const wOdczycie = [...e.wiersze.map((x) => x.dowod), ...e.braki.map((x) => x.dokument)].includes('KOR-1');
         expect(wOdczycie, `${kind} ${type}`).toBe(rodzajFaktury(kind, type) === 'korekta');
       }
     }
@@ -244,6 +254,7 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
 
   it('strona korekty czyta pytanie z tego samego odczytu roku co księga: `null` bez pytania i sprzed 2026 r., a przy nieudanym odczycie zdanie bez numeru innej korekty', async () => {
     const strona = (b: Baza, dataWystawienia = '2027-02-10', id = 'kor-1') => czytajPytanieOKorekte(klient(b), FIRMA, { id, dataWystawienia });
+    expect(await strona(dane('nowa_okolicznosc', null))).toEqual((await ewidencja(dane('nowa_okolicznosc', null))).pytania[0]);
     expect(await strona(dane('nowa_okolicznosc', 'nowa_okolicznosc'), '2027-02-10', 'inna')).toBeNull();
     const from = vi.fn(() => { throw new Error('odczyt roku'); });
     expect(await czytajPytanieOKorekte({ from } as never, FIRMA, { id: 'kor-1', dataWystawienia: '2025-02-10' })).toBeNull();
@@ -254,5 +265,79 @@ describe('odpowiedź o przyczynie inna niż przyczyna na korekcie', () => {
     expect(await strona(zWaluta, '2027-02-10', 'inna')).toBeNull();
     const zepsuta = dane('blad_rachunkowy', null, { parent_invoice_id: 'nieznana' });
     expect(await strona(zepsuta, '2027-02-10', 'inna')).toEqual({ komunikat: 'Powód widać w Księgowości, w roku 2027.' });
+  });
+});
+
+describe('R-0031-v5: błędny NIP nabywcy niczego nie zmienia', () => {
+  const styczen = faktura('fv-1', '2027-01-15', 10_000);
+  const inna = faktura('fv-luty', '2027-02-20', 3_000);
+  const zerowanie = korekta('kor-1', '2027-02-10', -10_000, 'fv-1', 'bledny_nip');
+  const baza = (...faktury: Wiersz[]): Baza => ({ faktury: [styczen, inna, zerowanie, ...faktury], odpowiedzi: [odp('kor-1')] });
+
+  it('korekta do zera i nowa faktura na te same kwoty: KPiR za styczeń 10 000 zł, za luty 3 000 zł', async () => {
+    const b = baza(nowa('fv-2', '2027-02-10', 10_000, '2027-01-15'));
+    expect([await zKpir(b, '2027-01'), await zKpir(b, '2027-02')]).toEqual([10_000, 3_000]);
+    expect([await zEwidencji(b, '2027-01'), await zEwidencji(b, '2027-02')]).toEqual([10_000, 3_000]);
+    const { kpir: k } = await kpir(b);
+    expect(k.pominiete.map((p) => [p.numer, p.powod.includes('nowa faktura FV-2')]).sort()).toEqual([['FV-2', true], ['KOR-1', true]]);
+  });
+
+  const NOWA = ['2027-02-10', 10_000, '2027-01-15'] as const;
+  it.each<[string, Wiersz[]]>([
+    ['inne kwoty na nowej fakturze', [nowa('fv-2', '2027-02-10', 9_000, '2027-01-15')]],
+    ['brak nowej faktury', []],
+    ['inny dzień sprzedaży', [nowa('fv-2', '2027-02-10', 10_000, '2027-01-16')]],
+    ['dwie takie faktury', [nowa('fv-2', ...NOWA), nowa('fv-3', ...NOWA)]],
+    ['ten sam NIP', [nowa('fv-2', ...NOWA, { buyer_data: { nip: NIP } })]],
+    ['nowa faktura sprzed korekty', [nowa('fv-2', '2027-02-09', 10_000, '2027-01-15')]],
+    ['nowa faktura nieprzyjęta w KSeF', [nowa('fv-2', ...NOWA, { ksef_status: 'rejected' })]],
+  ])('%s: brak w obu miesiącach, nigdy kwota', async (_, faktury) => {
+    const b = baza(...faktury);
+    expect([await zKpir(b, '2027-01'), await zKpir(b, '2027-02'), await zEwidencji(b, '2027-01'), await zEwidencji(b, '2027-02')]).toEqual(['brak', 'brak', 'brak', 'brak']);
+  });
+
+  it('nowa faktura po błędnym NIP z własną korektą: pytanie o jej okres zostaje, bo korekta na nie czeka', async () => {
+    const czynsz = faktura('czynsz', '2027-03-05', 8_000);
+    const b: Baza = {
+      profil: 'najem',
+      faktury: [czynsz, korekta('kor-1', '2027-10-05', -8_000, 'czynsz', 'bledny_nip'), nowa('nowa', '2027-10-05', 8_000, '2027-03-05'), korekta('kor-2', '2027-11-10', -500, 'nowa', 'nowa_okolicznosc')],
+      odpowiedzi: [{ id: 'o-doby', tenant_id: FIRMA, rodzaj: 'noclegi', dotyczy: 'firma', dotyczy_id: FIRMA, odpowiedz: { doby: 'nie' } }, { id: 'ok-czynsz', tenant_id: FIRMA, rodzaj: 'okres_uslugi', dotyczy: 'faktura', dotyczy_id: 'czynsz', odpowiedz: { okres: 'wystawienia' } }, odp('kor-1')],
+    };
+    const w = await ewidencja(b);
+    expect(w.ewidencja.braki.some((x) => x.dokument === 'KOR-2' && x.komunikat.includes('Pytanie o okres'))).toBe(true);
+    expect(w.pytania.map((p) => `${p.rodzaj}:${p.dotyczyId}`)).toContain('okres_uslugi:nowa');
+    expect((await ewidencja({ ...b, faktury: b.faktury.slice(0, 3) })).pytania.map((p) => p.dotyczyId)).not.toContain('nowa');
+  });
+});
+
+describe('R-0031-v5: cofnięcie wcześniejszej korekty', () => {
+  const styczen = faktura('fv-1', '2027-01-15', 4_000);
+  const luty = faktura('fv-2', '2027-02-05', 3_000);
+
+  it('korekta -800 zł ujęta w lutym i jej cofnięcie w lutym: ryczałt za styczeń 340 zł, za luty 255 zł', async () => {
+    const b: Baza = {
+      faktury: [styczen, luty, korekta('kor-1', '2027-02-10', -800, 'fv-1', 'nowa_okolicznosc'), korekta('kor-2', '2027-02-17', 800, 'fv-1', 'cofniecie_korekty')],
+      odpowiedzi: [odp('kor-1'), odp('kor-2')],
+    };
+    expect([await ryczalt(b, '2027-01'), await ryczalt(b, '2027-02')]).toEqual([340, 255]);
+  });
+
+  const dane = (przyczynaPierwszej: string, omylka?: string): Baza => ({
+    faktury: [styczen, luty, korekta('kor-1', '2027-02-10', -800, 'fv-1', przyczynaPierwszej), korekta('kor-2', '2027-04-17', 800, 'fv-1', 'cofniecie_korekty')],
+    odpowiedzi: [odp('kor-1'), odp('kor-2', omylka ? { omylka } : {})],
+  });
+  const miesiace = async (b: Baza) => [await zEwidencji(b, '2027-01'), await zEwidencji(b, '2027-02'), await zEwidencji(b, '2027-04')];
+
+  it('cofana korekta była oczywistą omyłką: cofnięcie wchodzi w miesiącu, w którym ją ujęto', async () => {
+    expect(await miesiace(dane('nowa_okolicznosc', 'tak'))).toEqual([4_000, 3_000, 0]);
+    expect(await miesiace(dane('blad_rachunkowy', 'tak'))).toEqual([4_000, 3_000, 0]);
+  });
+
+  it('cofana korekta nie była oczywistą omyłką: cofnięcie wchodzi w miesiącu swojego wystawienia', async () => {
+    expect(await miesiace(dane('nowa_okolicznosc', 'nie'))).toEqual([4_000, 2_200, 800]);
+  });
+
+  it.each([undefined, 'nie_wiem'])('odpowiedź o omyłkę %s: brak w miesiącu cofanej korekty i cofnięcia', async (omylka) => {
+    expect((await miesiace(dane('nowa_okolicznosc', omylka))).slice(1)).toEqual(['brak', 'brak']);
   });
 });

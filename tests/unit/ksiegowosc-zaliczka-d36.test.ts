@@ -233,7 +233,7 @@ describe('Z-132 (R-0032-v4, R-0076-v4): faktura rozliczająca wystawiona przed w
     expect(zdanieCzekajacychZaliczek(await ewidencja(2027, faktury), '2027-01-31')).toBeNull();
   });
 
-  it('korekta takiego rozliczenia: do miesiąca wykonania ten sam brak, później własny miesiąc, a błąd rachunkowy zawsze z fakturą', async () => {
+  it('korekta takiego rozliczenia: do miesiąca wykonania ten sam brak, później brak z reguły korekt (Z-076), a błąd rachunkowy zawsze z fakturą', async () => {
     const roz = rozliczajaca('roz-1', '2027-01-25', 20_000, ['zal-1'], { sale_date: '2027-02-10' });
     const po = async (dzien: string, przyczyna: string) => {
       const faktury = [zaliczka('zal-1', '2027-01-12', 5_000), roz, korekta('kor-1', dzien, -1_000, 'roz-1', { correction_cause: przyczyna })];
@@ -241,7 +241,8 @@ describe('Z-132 (R-0032-v4, R-0076-v4): faktura rozliczająca wystawiona przed w
       return { wiersze, korekta: braki.filter(([numer]) => numer === 'KOR-1').map(([, m]) => m) };
     };
     expect(await po('2027-02-05', 'nowa_okolicznosc')).toEqual({ wiersze: [], korekta: ['2027-01', '2027-02'] });
-    expect(await po('2027-04-05', 'nowa_okolicznosc')).toEqual({ wiersze: ['KOR-1'], korekta: [] });
+    // Rozliczenia nie ma na zamkniętej liście reguły (R-0031-v5), więc miesiąc jego korekty ustala księgowa.
+    expect(await po('2027-04-05', 'nowa_okolicznosc')).toEqual({ wiersze: [], korekta: ['2027-01', '2027-04'] });
     expect(await po('2027-04-05', 'blad_rachunkowy')).toEqual({ wiersze: [], korekta: ['2027-01', '2027-02', '2027-04'] });
     const tekst = (await poza(2027, [roz, korekta('kor-1', '2027-02-05', -1_000, 'roz-1')]))[0]!.braki.find((b) => b.numer === 'KOR-1')!.tekst;
     expect(tekst).toMatch(/^Faktura KOR-1 to korekta faktury ROZ-1 z dniem wykonania 10\.02\.2027.*Pomocy\.$/);
@@ -322,7 +323,8 @@ describe('zaliczka i rozliczenie z importu nie mają powiązania', () => {
   });
 
   it('korekta z importu: rodzaj z pliku (KOR_ZAL, KOR_ROZ) daje brak, choć kolumna ma samo KOR; korekta zwykłej faktury wchodzi różnicą', async () => {
-    const korektaZPliku = (rodzaj: string) => ({ ...zImportu('imp-2', 'KOR', '2027-02-11', -1_000), fa3_data: { annotations: {}, parsed: { invoiceTypeCode: rodzaj } } });
+    const poprawia = { correctedInvoices: [{ ksefNumber: zImportu('imp-1', 'VAT', '2027-02-10', 5_000).ksef_number }] };
+    const korektaZPliku = (rodzaj: string, z: object = {}) => ({ ...zImportu('imp-2', 'KOR', '2027-02-11', -1_000), correction_cause: 'nowa_okolicznosc', fa3_data: { annotations: {}, parsed: { invoiceTypeCode: rodzaj, ...z } } });
     // KOR_ROZ też: rozliczenie z importu ma samą resztę po zaliczkach, więc jego różnica nie jest różnicą zamówienia.
     for (const rodzaj of ['KOR_ZAL', 'KOR_ROZ']) {
       for (const ksiega of await poza(2027, [korektaZPliku(rodzaj)])) {
@@ -332,18 +334,19 @@ describe('zaliczka i rozliczenie z importu nie mają powiązania', () => {
     }
     // Import sprzed zapisu rodzaju z pliku: w firmie z zaliczkami korekty zwykłej faktury nie da się odróżnić od korekty zaliczki.
     const bezRodzaju = zImportu('imp-3', 'KOR', '2027-02-11', -1_000);
-    expect(await przychod('2027-02', [bezRodzaju])).toBe(-1_000);
+    // Bez zaliczek w firmie też brak: nie wiadomo, którą fakturę poprawia (Z-076).
+    expect((await poza(2027, [bezRodzaju])).map((k) => [k.wiersze, [...new Set(k.braki.map((b) => b.numer))]])).toEqual([[[], ['IMP-3']], [[], ['IMP-3']]]);
     for (const ksiega of await poza(2027, [zaliczka('zal-1', '2027-01-12', 5_000), bezRodzaju])) {
       expect(ksiega.braki).toEqual([{ numer: 'IMP-3', dzien: '2027-02-11', tekst: expect.stringMatching(/bez zapisanego rodzaju.*po zgłoszeniu w Pomocy/) }]);
     }
-    const faktury = [zImportu('imp-1', 'VAT', '2027-02-10', 5_000), korektaZPliku('KOR')];
+    const faktury = [zImportu('imp-1', 'VAT', '2027-02-10', 5_000), korektaZPliku('KOR', poprawia)];
     expect(await przychod('2027-02', faktury)).toBe(4_000);
     // Z-076: korekta sprzed zapisu rodzaju bierze go z faktury, którą wskazuje numer w pliku (Z-090), także w firmie z zaliczkami.
-    const poprawia = (f: Wiersz) => ({ ...bezRodzaju, correction_cause: 'nowa_okolicznosc', fa3_data: { annotations: {}, parsed: { correctedInvoices: [{ ksefNumber: f.ksef_number }] } } });
+    const wskazuje = (f: Wiersz) => ({ ...bezRodzaju, correction_cause: 'nowa_okolicznosc', fa3_data: { annotations: {}, parsed: { correctedInvoices: [{ ksefNumber: f.ksef_number }] } } });
     const zal = zaliczka('zal-1', '2027-01-12', 5_000);
-    expect(await przychod('2027-02', [zal, faktury[0], poprawia(faktury[0])])).toBe(4_000);
+    expect(await przychod('2027-02', [zal, faktury[0], wskazuje(faktury[0])])).toBe(4_000);
     // Numer zaliczki: korekta zaliczki nie zmienia przychodu (D36).
-    for (const ksiega of await poza(2027, [{ ...zal, ksef_number: 'ZAL-W-KSEF' }, faktury[0], poprawia({ ...zal, ksef_number: 'ZAL-W-KSEF' })])) {
+    for (const ksiega of await poza(2027, [{ ...zal, ksef_number: 'ZAL-W-KSEF' }, faktury[0], wskazuje({ ...zal, ksef_number: 'ZAL-W-KSEF' })])) {
       expect(ksiega.pominiete.find((p) => p.numer === 'IMP-3')?.tekst).toContain('Korekta zaliczki');
     }
   });
@@ -384,8 +387,8 @@ describe('korekta zaliczki', () => {
     const lancuch = Array.from({ length: 7 }, (_, i) => korekta(`k-${i}`, '2027-02-05', -10, i === 0 ? 'zal-1' : `k-${i - 1}`));
     const [ksiega] = await poza(2027, [zaliczka('zal-1', '2027-01-12', 5_000), ...lancuch]);
     expect([ksiega.wiersze, ksiega.braki.map((b) => b.numer)]).toEqual([[], ['K-6']]);
-    // Bez żadnej zaliczki w firmie korekta nie może korygować zaliczki, więc wchodzi różnicą jak dotąd.
-    expect(await przychod('2027-02', [kor])).toBe(-1_000);
+    // Bez żadnej zaliczki w firmie też brak: nie wiadomo, kiedy powstał przychód z poprawianej faktury (Z-076).
+    for (const k of await poza(2027, [kor])) expect([k.wiersze, [...new Set(k.braki.map((b) => b.numer))]]).toEqual([[], ['KOR-1']]);
   });
 
   it('korekta zaliczki i rozliczenia z importu: brak w miesiącu korekty, bo pełnej kwoty zamówienia nie znamy', async () => {

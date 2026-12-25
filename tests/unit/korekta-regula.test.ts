@@ -41,7 +41,7 @@ describe('reguła korekt', () => {
 
   it.each<[string, DaneKorekty, RegExp]>([
     ['zbiorcza', dane({ ilePoprawia: 2 }), /kilka faktur/],
-    ['nieznana faktura', dane({ pierwotna: null, datyPoprawianych: ['2027-01-03'] }), /nie ma w FaktWay/],
+    ['nieznana faktura', dane({ pierwotna: null, datyPoprawianych: ['2027-01-03'] }), /nie rozpoznaje/],
     ['zaliczka albo rozliczenie', dane({}, { zaliczkowa: true }), /zaliczkową/],
     ['paragon', dane({}, { paragon: true }), /paragonu/],
     ['waluta', dane({ waluta: 'EUR' }), /walucie/],
@@ -106,7 +106,7 @@ describe('pozycje korekty z koperty', () => {
 
 describe('korekty firmy', () => {
   const kor = (id: string, z: Partial<KorektaFirmy> = {}): KorektaFirmy => ({
-    ...dane({ id, numer: id, kwoty: kwoty(-500_000), przyczyna: 'bledny_nip' }), przyjeta: '', zPliku: [], dzien: '2027-02-10', bezOceny: false,
+    ...dane({ id, numer: id, kwoty: kwoty(-500_000), przyczyna: 'bledny_nip' }), przyjeta: '', zPliku: [], dniNieznanej: [], dzien: '2027-02-10', bezOceny: false,
     pierwotna: { ...PIERWOTNA, id: 'fv-1', numerKsef: 'N-1', nip: '1' }, ...z,
   });
   const nowa: NowaFaktura = { id: 'n', numer: 'FV/2', dataWystawienia: '2027-02-10', sprzedaz: '2027-01-15', kwoty: kwoty(500_000), waluta: 'PLN', nip: '2', zwykla: true };
@@ -121,7 +121,7 @@ describe('korekty firmy', () => {
   });
 
   it('wcześniejsza korekta zbiorcza tej faktury i korekta bez środowiska KSeF też się liczą', async () => {
-    const zbiorcza = kor('0', { dataWystawienia: '2027-01-20', pierwotna: null, zPliku: [{ numerKsef: 'N-1', dataWystawienia: null }, { numerKsef: 'N-9', dataWystawienia: null }] });
+    const zbiorcza = kor('0', { dataWystawienia: '2027-01-20', pierwotna: null, zPliku: [{ numerKsef: 'N-1' }, { numerKsef: 'N-9' }] });
     const bezSrodowiska = kor('0', { dataWystawienia: '2027-01-20', bezOceny: true });
     for (const w of [zbiorcza, bezSrodowiska]) expect((await ocen([w, kor('a')])).oceny.get('a')?.pytanie).toBeNull();
   });

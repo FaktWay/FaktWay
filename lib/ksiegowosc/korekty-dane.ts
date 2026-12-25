@@ -73,7 +73,9 @@ export interface KorektaFirmy {
   /** Faktura pierwotna; `null`: nieznana albo korekta zbiorcza. */
   pierwotna: (Omit<PierwotnaKorekty, 'majatek'> & { id: string; numerKsef: string | null; nip: string | null }) | null;
   /** Faktury poprawiane według pliku KSeF. */
-  zPliku: readonly { numerKsef: string | null; dataWystawienia: string | null }[];
+  zPliku: readonly { numerKsef: string | null }[];
+  /** Gdy faktury nie znamy: dni z miesięcy, w których mógł powstać jej przychód. */
+  dniNieznanej: readonly string[];
   /** Dzień przychodu, gdy nic go nie zatrzymuje (`dzienPrzychodu` z okresem). */
   dzien: string;
   /** Import bez pewnego dnia, kwoty albo rodzaju z pliku. */
@@ -158,7 +160,7 @@ export async function ocenyKorekt(
       odpowiedz: odpowiedzi.get(k.id) ?? null,
       pierwotna: p && { ...p, majatek: oznaczenia !== null && (oznaczenia.faktury.has(p.id) || oznaczenia.faktury.has(k.id)) },
       ilePoprawia: Math.max(1, k.zPliku.length),
-      datyPoprawianych: k.zPliku.flatMap((z) => (z.dataWystawienia ? [z.dataWystawienia] : [])),
+      datyPoprawianych: k.dniNieznanej,
       wczesniejszeNieznane: p ? wszystkie.filter((x) => x.id !== k.id && kolejnosc(x) < kolejnosc(k) && x.dataWystawienia >= p.dataWystawienia && !x.pierwotna && !x.zPliku.some((z) => z.numerKsef)).map((x) => x.numer) : [],
       wczesniejsze: wczesniejsze.map((x) => ({ numer: x.numer, kwoty: x.kwoty, dzien: wczesniejsze.length === 1 ? dzienUjecia(x) : null })),
       // Jedna nowa faktura zastępuje jedną wyzerowaną: gdy pasuje do dwóch, nie wiadomo do której.
