@@ -102,6 +102,9 @@ const RODZAJ_KODU: Record<MobileApiErrorCode, RodzajBledu> = {
   password_code_required: 'odmowa',
   // Kwoty od biura (Z-046): zdanie serwera, a ekran wczytuje kwoty od nowa.
   amounts_changed: 'odmowa',
+  // Odpowiedź na pytanie od biura (Z-052): zdanie serwera; po `question_closed` ekran wczytuje listę od nowa.
+  question_closed: 'odmowa',
+  question_refused: 'odmowa',
 };
 
 /** Kod błędu z ciała `{ error: { code } }`, gdy jest w kontrakcie. */

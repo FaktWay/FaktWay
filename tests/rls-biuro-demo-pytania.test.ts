@@ -25,8 +25,6 @@ import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
 import { czytajWyslaneKwoty, wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { ocenJpk } from '@/lib/biuro/ocena-jpk';
-import { stanKlienta } from '@/lib/biuro/stan-miesiaca';
-import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
@@ -40,6 +38,7 @@ import { dokumentyFirmy } from '@/scripts/demo/biuro-demo-dokumenty';
 import { PYTANIA_FIRM } from '@/scripts/demo/biuro-demo-pytania';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
 
 const hasDatabase = Boolean(
   process.env.RLS_TEST_SUPABASE_URL?.trim() &&
@@ -115,15 +114,14 @@ async function klientOdpowiada(): Promise<number> {
 }
 
 async function stany(): Promise<Record<string, number>> {
-  const { data, error } = await (await biuro(KLIENT)).rpc('biuro_stan_miesiaca', { p_miesiac: `${MIESIAC}-01`, p_ksef_environment: 'test' });
-  if (error) throw error;
-  const ile: Record<string, number> = {};
-  for (const w of data as BiuroStanMiesiacaRow[]) {
-    // `false`: miesiąc demo jest zawsze zakończony.
-    const klucz = `${w.rodzaj}/${stanKlienta(w, false)}`;
-    ile[klucz] = (ile[klucz] ?? 0) + 1;
+  const konto = await biuro(KLIENT);
+  // Jedno logowanie na 60 firm.
+  m.klient = await klientFirmyZSesji(konto, environment!);
+  try {
+    return policzStany(await stanyBiura(konto, MIESIAC, new Date('2026-12-23T12:00:00Z')));
+  } finally {
+    m.klient = biuro;
   }
-  return ile;
 }
 const STANY = {
   'dzialalnosc/gotowy': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3,

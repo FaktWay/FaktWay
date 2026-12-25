@@ -91,6 +91,8 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
     kontrola_jpk: { href: `/biuro/klient/${tenantId}/kontrola-jpk?${PARAMETR_MIESIACA}=${miesiac}`, tekst: 'Porównaj plik JPK_V7M z fakturami z KSeF' },
   };
 
+  const doObejrzenia = wyjatki(dane);
+
   return (
     <div className="flex flex-col gap-6">
       {powrot}
@@ -110,12 +112,15 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       </div>
       <Certyfikat firma={dane.firma} />
       <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
-      <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...wyjatki(dane)} />
+      {/* Spółka z wyjątkiem ma na listach „Do decyzji” (Z-117), więc tu musi być co obejrzeć i jak to zamknąć. */}
+      {!spolka || doObejrzenia.otwarte.length > 0 || doObejrzenia.bledy.length > 0 ? (
+        <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} />
+      ) : null}
       <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
       <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} linki={linki} />
       {spolka ? null : (
         <>
-          <Kwoty wyliczenie={dane.wyliczenie} />
+          <Kwoty tenantId={tenantId} dane={dane} />
           {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie
             key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}

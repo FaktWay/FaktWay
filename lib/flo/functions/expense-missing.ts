@@ -21,6 +21,7 @@ import { fingerprintOf } from '@/lib/flo/fingerprint';
 import { formatMoneyPlain } from '@/lib/flo/money';
 import type { CreateProposalInput } from '@/lib/flo/proposals';
 import { HOME_CURRENCY } from '@/lib/ocr/currency';
+import { toGrosze } from '@/lib/xml/invoice-calculator';
 
 // ═══════════════════════════════════════════════════════════════
 // Wykrywanie cykli
@@ -256,10 +257,13 @@ export function buildMissingDocsProposal(input: {
     priority: 75,
     payload: {
       month: input.month,
-      // Same nazwy: czyta je tylko `sellersToForget`. Kwota jest wyłącznie
-      // w treści karty, razem z walutą, i nie ma jej tu nikt odczytać jako
-      // złotych. Nie ma tu też niczego, z czego dałoby się utworzyć wydatek.
-      missing: input.missing.map(({ sellerName }) => ({ sellerName })),
+      // Nazwy czyta `sellersToForget`, a zwykłe kwoty lista pytań w aplikacji
+      // (Z-007). Kwota zawsze z walutą, żeby nikt nie odczytał jej jako złotych.
+      // Jest tylko do pokazania: wydatku z niej nie tworzymy.
+      missing: input.missing.map(({ sellerName, typical }) => ({
+        sellerName,
+        zwykle: typical && { kwotaGr: toGrosze(typical.amount), waluta: typical.currency },
+      })),
       hiddenCount: hidden,
       // Ta karta nie ma czego wykonać — prowadzi do wgrania dokumentu.
       // Gdyby miała akcję „wykonaj", handler musiałby udawać, że coś zrobił.

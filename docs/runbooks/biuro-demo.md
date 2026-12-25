@@ -10,7 +10,7 @@ poprzednich. Na ekranach biura wychodzi z tego:
 
 | Firmy | Stan w miesiącu demo |
 |---|---|
-| 31 działalności | gotowe do zatwierdzenia |
+| 31 działalności | gotowe do zatwierdzenia: mają obie składki i nic do obejrzenia |
 | 9 działalności | czekają na odpowiedź klienta: od 1 do 3 pytań |
 | 5 działalności | do decyzji biura: koszt od nowego dostawcy albo wyraźnie większy niż zwykle |
 | 12 spółek | dokumenty oznaczone jako kompletne |
@@ -19,6 +19,11 @@ poprzednich. Na ekranach biura wychodzi z tego:
 Firmy są oznaczone jako połączone z KSeF, ale nie mają danych logowania, więc nic się za nie z KSeF nie
 łączy. Numery KSeF są zmyślone, a plików XML i zdjęć kosztów nie ma: pobranie
 oryginału faktury demo się nie uda, a przy koszcie ze zdjęcia nie widać zdjęcia. Pytania do klientów są ważne rok.
+
+Składek, których FaktWay nie liczy, gotowym działalnościom brakuje, więc skrypt wpisuje je jako kwoty z programu biura:
+zdrowotną przy skali i podatku liniowym, a społeczne wszystkim, dopóki stawki ZUS na ten rok nie mają podpisu księgowej.
+Przykład do pokazania to „Auto Serwis Gaźnikowo” (skala) ze składką zdrowotną 858,94 zł. Kwoty zdrowotnej są zmyślone.
+Pozostałe działalności tych kwot nie mają: po sprawdzeniu kosztów biuro wpisuje je samo.
 
 ## Firma z kontem klienta
 
@@ -64,7 +69,7 @@ Skrypt czyta `.env.local`. Zmienna ustawiona w powłoce ma pierwszeństwo.
 | `DATABASE_URL` | `--reset` (połączenie Postgres z tą samą bazą) |
 | `R2_*` | `--logo` i `--reset`, gdy biuro ma logo |
 
-Baza musi mieć migracje do 00254.
+Baza musi mieć migracje do 00271.
 
 ## Polecenia
 

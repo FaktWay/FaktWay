@@ -49,7 +49,11 @@ export interface KontrolaDoZapisu {
   plikSha256: string;
 }
 
-/** Zapisuje wynik policzony na serwerze. Ponowienie dopisuje taki sam wiersz, a lista i tak czyta ostatni. */
+/**
+ * Zapisuje wynik policzony na serwerze. Każda faktura ma w ocenie dokładnie jeden wynik, więc w obu trybach pięć
+ * liczb sumuje się do `razem`; tego samego pilnuje więz tabeli. `tejSamejKwoty` jest tylko przy samym dopasowaniu.
+ * Ponowienie dopisuje taki sam wiersz, a lista i tak czyta ostatni.
+ */
 export async function zapiszKontroleJpk(
   client: SupabaseClient,
   tenantId: string,

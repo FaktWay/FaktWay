@@ -2,7 +2,7 @@
 -- 00274: wynik kontroli pliku JPK_V7M z programu biura (zadanie Z-037).
 --
 -- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: jedna nowa tabela i jedna nowa
--- funkcja, bez zmiany istniejących tabel i danych. Potrzebuje 00244.
+-- funkcja, bez zmiany istniejących tabel i danych. Potrzebuje 00163 i 00244.
 --
 -- Zostają same liczby i skrót pliku. Nie ma tu treści pliku, numerów faktur
 -- ani kontrahentów, a więzy przyjmują tylko liczby i 64 znaki szesnastkowe.
@@ -17,6 +17,10 @@
 -- biura może zawołać funkcję wprost, ale tylko dla swojego klienta: to notatka
 -- jego biura, której klient nie widzi i od której nic nie zależy (nie blokuje
 -- zatwierdzenia miesiąca). Ta sama granica co w 00244 i 00245.
+--
+-- Zapis i odczyt wymagają tego samego kroku kodu co trasa (requireVerifiedUser):
+-- konto z włączonym 2FA musi podać kod, konto bez 2FA działa dalej. Samo „aal2”
+-- odcięłoby konta bez 2FA, stąd session_may_grant_access() z 00163.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE TABLE IF NOT EXISTS public.biuro_kontrole_jpk (
@@ -73,12 +77,18 @@ AS $$
 DECLARE
   v_user UUID := auth.uid();
   v_biuro UUID;
+  v_znany BOOLEAN;
 BEGIN
   -- Nieistniejąca firma daje tę samą odmowę co cudza.
   SELECT f.biuro_id INTO v_biuro FROM public.moi_klienci_biura() AS f WHERE f.tenant_id = p_tenant;
-  IF v_biuro IS NULL THEN
+  IF v_biuro IS NULL OR NOT public.session_may_grant_access() THEN
     RAISE EXCEPTION 'insufficient_role' USING ERRCODE = '42501';
   END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.biuro_kontrole_jpk AS k
+     WHERE k.tenant_id = p_tenant AND k.miesiac = p_miesiac AND k.biuro_id = v_biuro AND k.plik_sha256 = p_plik_sha256
+  ) INTO v_znany;
 
   -- Zły miesiąc, tryb, liczby i skrót odrzucają więzy tabeli.
   INSERT INTO public.biuro_kontrole_jpk
@@ -86,6 +96,9 @@ BEGIN
           do_sprawdzenia, informacji, wierszy_do_sprawdzenia, faktur_miesiaca, plik_sha256)
   VALUES (v_biuro, p_tenant, p_miesiac, v_user, p_tryb, p_faktur, p_zgodnych, p_bledow, p_niezgodnych_kwot,
           p_do_sprawdzenia, p_informacji, p_wierszy_do_sprawdzenia, p_faktur_miesiaca, p_plik_sha256);
+
+  -- Jeden wpis na plik: ponowny zapis (np. po zmianie potwierdzeń) nie zaśmieca dziennika firmy.
+  IF v_znany THEN RETURN; END IF;
 
   -- Bez liczb: dziennik widzi klient, a wynik jest tylko dla biura.
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
@@ -99,7 +112,7 @@ $$;
 COMMENT ON TABLE public.biuro_kontrole_jpk IS
   '00274: wyniki kontroli pliku JPK_V7M z programu biura: same liczby i skrót pliku. Widzi je tylko biuro, które je zapisało.';
 COMMENT ON FUNCTION public.biuro_zapisz_kontrole_jpk(UUID, DATE, TEXT, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, TEXT) IS
-  '00274: dopisuje wynik kontroli JPK_V7M; tylko pracownik biura z aktywnym membership w firmie.';
+  '00274: dopisuje wynik kontroli JPK_V7M; tylko pracownik biura z aktywnym membership w firmie, po kroku kodu, gdy ma 2FA.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.biuro_zapisz_kontrole_jpk(UUID, DATE, TEXT, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, TEXT) FROM PUBLIC, anon, authenticated, service_role;
@@ -112,6 +125,9 @@ GRANT SELECT ON public.biuro_kontrole_jpk TO authenticated;
 DROP POLICY IF EXISTS biuro_kontrole_jpk_select ON public.biuro_kontrole_jpk;
 CREATE POLICY biuro_kontrole_jpk_select ON public.biuro_kontrole_jpk
   FOR SELECT TO authenticated
-  USING ((tenant_id, biuro_id) IN (SELECT f.tenant_id, f.biuro_id FROM public.moi_klienci_biura() AS f));
+  USING (
+    (tenant_id, biuro_id) IN (SELECT f.tenant_id, f.biuro_id FROM public.moi_klienci_biura() AS f)
+    AND (SELECT public.session_may_grant_access())
+  );
 
 NOTIFY pgrst, 'reload schema';

@@ -14,6 +14,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { czytajWyslaneKwoty, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacDoWysylki } from '@/lib/biuro/miesiac-klienta-dane';
+import { partiami } from '@/lib/biuro/partiami';
 import { firmyBezPowiadomieniaOKwotach, powiadomOKwotach } from '@/lib/biuro/powiadomienia';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajKlientowBezDostepu, czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
@@ -64,15 +65,6 @@ export const BRAK_DOSTEPU = 'Nie masz już dostępu do tej firmy.';
 export const DO_OBEJRZENIA = 'Po zatwierdzeniu doszła faktura sprzedaży do sprawdzenia, od której może zależeć składka. Obejrzyj ją na stronie klienta.';
 const ZMIENIONE_ZATWIERDZENIE = 'Zatwierdzenie zmieniło się tuż przed wysłaniem. Sprawdź miesiąc na stronie klienta.';
 export const NIE_SPRAWDZONO = 'Nie udało się sprawdzić, czy zatwierdzone kwoty są aktualne. Spróbuj ponownie za chwilę.';
-
-/** Tyle firm czytamy naraz: jedna firma to kilkanaście zapytań do bazy. */
-const NARAZ = 5;
-
-async function partiami<T, W>(lista: readonly T[], praca: (element: T) => Promise<W>): Promise<W[]> {
-  const wyniki: W[] = [];
-  for (let i = 0; i < lista.length; i += NARAZ) wyniki.push(...(await Promise.all(lista.slice(i, i + NARAZ).map(praca))));
-  return wyniki;
-}
 
 type Ocena = { powod: string } | { wersja: number; wyslana: boolean };
 

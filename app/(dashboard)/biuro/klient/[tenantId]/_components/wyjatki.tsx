@@ -77,18 +77,16 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy }: {
                   tekst={w.link === '/bank' ? 'Otwórz bank' : 'Otwórz dokument'}
                   etykieta={`${w.link === '/bank' ? 'Otwórz bank' : 'Otwórz dokument'}: ${w.tytul}`}
                 />
-                {w.czekaNaOpis ? null : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="[@media(pointer:coarse)]:h-11"
-                    disabled={zapisywane.includes(w.klucz)}
-                    aria-label={`Sprawdzone: ${w.tytul}`}
-                    onClick={() => void sprawdz(w.klucz)}
-                  >
-                    {zapisywane.includes(w.klucz) ? 'Zapisuję…' : 'Sprawdzone'}
-                  </Button>
-                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="[@media(pointer:coarse)]:h-11"
+                  disabled={zapisywane.includes(w.klucz)}
+                  aria-label={`Sprawdzone: ${w.tytul}`}
+                  onClick={() => void sprawdz(w.klucz)}
+                >
+                  {zapisywane.includes(w.klucz) ? 'Zapisuję…' : 'Sprawdzone'}
+                </Button>
               </div>
             </li>
           ))}

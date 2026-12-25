@@ -56,6 +56,8 @@ const WERSJA = {
   najem: false,
   inneOsoby: 'nie' as const,
   wylaczenieUlg: null,
+  wyzszaPodstawa: 'nie' as const,
+  najnizszaPensja: null,
 };
 
 function elementy(node: ReactNode, out: ReactElement[] = []): ReactElement[] {
@@ -132,7 +134,7 @@ describe('strona ustawień podatkowych', () => {
     const html = renderToStaticMarkup(drzewo);
     expect(html).toContain('Historia ustawień');
     expect(html).toContain('od 01.01.2027');
-    expect(html).toContain('Pełne składki, z chorobowym, inne osoby w ZUS: nie');
+    expect(html).toContain('Pełne składki, z chorobowym, inne osoby w ZUS: nie, podstawa składek wyższa niż najniższa: nie');
   });
 
   it.each([
@@ -167,11 +169,11 @@ describe('dzień w „Obowiązują od” a wczytana wersja', () => {
   const RACHUNEK_CZERWCA = '86600000020260000000000002';
   const STYCZEN: Wersja = {
     id: 'w1', validFrom: '2026-01-01', forma: 'ryczalt', stawkaDomyslna: 1200, zusEtap: 'preferencyjny', zusOd: '2025-07-01',
-    chorobowe: false, najem: false, inneOsoby: null, wylaczenieUlg: 'nie', nrsZus: RACHUNEK_STYCZNIA,
+    chorobowe: false, najem: false, inneOsoby: null, wylaczenieUlg: 'nie', wyzszaPodstawa: 'nie', najnizszaPensja: null, nrsZus: RACHUNEK_STYCZNIA,
   };
   const CZERWIEC: Wersja = {
     id: 'w2', validFrom: '2026-06-01', forma: 'ryczalt', stawkaDomyslna: 850, zusEtap: 'pelny', zusOd: null,
-    chorobowe: true, najem: true, inneOsoby: 'nie', wylaczenieUlg: null, nrsZus: RACHUNEK_CZERWCA,
+    chorobowe: true, najem: true, inneOsoby: 'nie', wylaczenieUlg: null, wyzszaPodstawa: 'nie', najnizszaPensja: null, nrsZus: RACHUNEK_CZERWCA,
   };
   const baza = () => mocks.wersje as Wersja[];
   const wersjaOd = (dzien: string) => baza().find((w) => w.validFrom === dzien);
@@ -503,6 +505,8 @@ describe('kreator', () => {
       nrsZus: null,
       inneOsoby: 'nie',
       wylaczenieUlg: null,
+      wyzszaPodstawa: 'nie',
+      najnizszaPensja: null,
       zakresV1: true,
     }, 'firma-karty');
     expect(mocks.toastSuccess).toHaveBeenCalled();
@@ -530,19 +534,21 @@ describe('kreator', () => {
   const odpowiedz = (pole: string, etykieta: string) =>
     kliknij([...(grupa(pole)?.querySelectorAll('label') ?? [])].find((l) => l.textContent === etykieta)?.querySelector('[role="radio"]'));
 
+  const WSZYSTKIE_PYTANIA = ['inneOsoby', 'wylaczenieUlg', 'wyzszaPodstawa', 'najnizszaPensja'];
+
   it.each([
     ['Ulga na start', 'ulga_na_start', ['inneOsoby', 'wylaczenieUlg']],
-    ['Składki preferencyjne', 'preferencyjny', ['inneOsoby', 'wylaczenieUlg']],
+    ['Składki preferencyjne', 'preferencyjny', ['inneOsoby', 'wylaczenieUlg', 'wyzszaPodstawa']],
     ['Mały ZUS plus', 'maly_zus_plus', ['inneOsoby']],
-    ['Pełne składki', 'pelny', ['inneOsoby']],
-    ['Etat obok działalności', 'etat_obok', ['inneOsoby']],
+    ['Pełne składki', 'pelny', ['inneOsoby', 'wyzszaPodstawa']],
+    ['Etat obok działalności', 'etat_obok', ['inneOsoby', 'najnizszaPensja']],
   ])('etap „%s”: pytania, komunikaty bez odpowiedzi i zapis z odpowiedzią', async (nazwa, zusEtap, pola) => {
     pokaz();
-    expect([grupa('inneOsoby'), grupa('wylaczenieUlg')]).toEqual([null, null]);
+    expect(WSZYSTKIE_PYTANIA.filter((p) => grupa(p))).toEqual([]);
     act(() => root?.unmount());
-    pokaz({ poczatkowa: { ...WERSJA, zusOd: '2027-01-01' as never, inneOsoby: null } });
+    pokaz({ poczatkowa: { ...WERSJA, zusOd: '2027-01-01' as never, inneOsoby: null, wyzszaPodstawa: null } });
     kliknij(radio(nazwa));
-    expect(['inneOsoby', 'wylaczenieUlg'].filter((p) => grupa(p))).toEqual(pola);
+    expect(WSZYSTKIE_PYTANIA.filter((p) => grupa(p))).toEqual(pola);
     expect(kontener.textContent).toContain('Firma, która zgłasza do ZUS inne osoby, jest poza zakresem modułu.');
     for (const p of pola) expect([...grupa(p)!.querySelectorAll('label')].map((l) => l.textContent)).toEqual(['Nie', 'Tak', 'Nie wiem']);
 
@@ -557,9 +563,61 @@ describe('kreator', () => {
       przycisk('Zapisz')!.click();
     });
     expect(mocks.akcja).toHaveBeenCalledWith(
-      expect.objectContaining({ zusEtap, inneOsoby: 'nie_wiem', wylaczenieUlg: pola.includes('wylaczenieUlg') ? 'nie_wiem' : null }),
+      expect.objectContaining({ zusEtap, ...Object.fromEntries(WSZYSTKIE_PYTANIA.map((p) => [p, pola.includes(p) ? 'nie_wiem' : null])) }),
       'firma-karty',
     );
+  });
+
+  // Z-111: pytanie o pensję stoi tylko przy ryczałcie, a odpowiedź działa w roku, od którego są ustawienia.
+  const ETAT = { ...WERSJA, zusEtap: 'etat_obok' as const, wyzszaPodstawa: null, najnizszaPensja: 'nie' as const };
+  const zaznaczona = (pole: string) => grupa(pole)?.querySelector('[role="radio"][aria-checked="true"]')?.closest('label')?.textContent ?? null;
+
+  it('pytanie o najniższą pensję: tylko przy ryczałcie, z opisem, czego dotyczy', async () => {
+    pokaz({ poczatkowa: ETAT });
+    expect(zaznaczona('najnizszaPensja')).toBe('Nie');
+    expect(kontener.textContent).toContain('dotyczy tylko roku, w którym zaczynają się te ustawienia, i tylko składki zdrowotnej');
+    expect(kontener.textContent).toContain('tylko przy odpowiedzi „nie” na pytanie o inne osoby w ZUS.');
+    for (const forma of ['Skala podatkowa', 'Podatek liniowy']) {
+      kliknij(radio(forma));
+      expect(grupa('najnizszaPensja')).toBeNull();
+    }
+    potwierdzZakres();
+    await act(async () => przycisk('Zapisz')!.click());
+    expect(mocks.akcja).toHaveBeenCalledWith(expect.objectContaining({ forma: 'liniowy', zusEtap: 'etat_obok', najnizszaPensja: null }), 'firma-karty');
+  });
+
+  it.each([
+    ['właściciel', { canEdit: true }],
+    ['księgowa', { canEdit: false, tylkoSkladki: true }],
+  ])('%s: wersja od nowego roku wymaga nowej odpowiedzi o pensji, a powrót do starego roku oddaje dawną', async (_kto, props) => {
+    pokaz({ poczatkowa: ETAT, ...props });
+    const dzien = (wartosc: string) => {
+      const pole = kontener.querySelector<HTMLInputElement>('#profil-od')!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pole, wartosc);
+        pole.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    dzien('2027-08-01');
+    expect(zaznaczona('najnizszaPensja')).toBe('Nie');
+    dzien('2028-01-01');
+    expect([zaznaczona('najnizszaPensja'), zaznaczona('inneOsoby')]).toEqual([null, 'Nie']);
+    if (props.canEdit) potwierdzZakres();
+    kliknij(przycisk('Zapisz'));
+    expect(kontener.querySelector('#blad-najnizszaPensja')?.textContent).toBe('Brak odpowiedzi na pytanie o najniższą pensję na etacie.');
+    expect([mocks.akcja.mock.calls, mocks.skladki.mock.calls]).toEqual([[], []]);
+
+    dzien('2027-01-01');
+    expect(zaznaczona('najnizszaPensja')).toBe('Nie');
+    dzien('2028-01-01');
+    odpowiedz('najnizszaPensja', 'Tak');
+    await act(async () => przycisk('Zapisz')!.click());
+    expect([...mocks.akcja.mock.calls, ...mocks.skladki.mock.calls]).toEqual([[expect.objectContaining({ validFrom: '2028-01-01', najnizszaPensja: 'tak' }), 'firma-karty']]);
+  });
+
+  it('historia ustawień pokazuje odpowiedź o pensji', async () => {
+    mocks.wersje = [ETAT];
+    expect(renderToStaticMarkup(await UstawieniaPodatkowePage())).toContain('inne osoby w ZUS: nie, najniższa pensja na etacie: nie');
   });
 
   /** Pola po nazwie: czy da się je zmienić. Grupa jest zablokowana, gdy każda jej odpowiedź jest zablokowana. */
@@ -574,18 +632,19 @@ describe('kreator', () => {
       etapOd: [...kontener.querySelectorAll('#profil-zus-od')],
       inneOsoby: [...(grupa('inneOsoby')?.querySelectorAll('[role="radio"]') ?? [])],
       wylaczenieUlg: [...(grupa('wylaczenieUlg')?.querySelectorAll('[role="radio"]') ?? [])],
+      wyzszaPodstawa: [...(grupa('wyzszaPodstawa')?.querySelectorAll('[role="radio"]') ?? [])],
       chorobowe: [...kontener.querySelectorAll('#profil-chorobowe')],
       rachunek: [...kontener.querySelectorAll('#profil-nrs')],
       zakres: [...kontener.querySelectorAll('#profil-zakres')],
     };
     return Object.entries(pola).filter(([, e]) => e.length > 0 && !e.some(zablokowany)).map(([nazwa]) => nazwa);
   };
-  const WSZYSTKO = ['od', 'forma', 'stawka', 'najem', 'etap', 'etapOd', 'inneOsoby', 'wylaczenieUlg', 'chorobowe', 'rachunek', 'zakres'];
+  const WSZYSTKO = ['od', 'forma', 'stawka', 'najem', 'etap', 'etapOd', 'inneOsoby', 'wylaczenieUlg', 'wyzszaPodstawa', 'chorobowe', 'rachunek', 'zakres'];
   const PREFERENCYJNA = { ...WERSJA, zusEtap: 'preferencyjny' as const, zusOd: '2027-01-01' as never, wylaczenieUlg: 'nie' as const };
 
   it.each([
     ['właściciel i administrator: wszystko', { canEdit: true }, WSZYSTKO],
-    ['księgowa: składki ZUS i dzień, od którego działają', { canEdit: false, tylkoSkladki: true }, ['od', 'etap', 'etapOd', 'inneOsoby', 'wylaczenieUlg', 'chorobowe']],
+    ['księgowa: składki ZUS i dzień, od którego działają', { canEdit: false, tylkoSkladki: true }, ['od', 'etap', 'etapOd', 'inneOsoby', 'wylaczenieUlg', 'wyzszaPodstawa', 'chorobowe']],
     ['member: nic', { canEdit: false }, []],
   ])('odblokowane pola: %s', (_nazwa, props, pola) => {
     pokaz({ poczatkowa: PREFERENCYJNA, ...props });
@@ -603,7 +662,7 @@ describe('kreator', () => {
       przycisk('Zapisz')!.click();
     });
     expect(mocks.skladki.mock.calls).toEqual([
-      [{ validFrom: '2027-01-01', zusEtap: 'maly_zus_plus', zusOd: null, chorobowe: false, inneOsoby: 'tak', wylaczenieUlg: null }, 'firma-karty'],
+      [{ validFrom: '2027-01-01', zusEtap: 'maly_zus_plus', zusOd: null, chorobowe: false, inneOsoby: 'tak', wylaczenieUlg: null, wyzszaPodstawa: null, najnizszaPensja: null }, 'firma-karty'],
     ]);
     expect(mocks.akcja).not.toHaveBeenCalled();
     expect(mocks.toastSuccess).toHaveBeenCalledWith('Składki ZUS zapisane');

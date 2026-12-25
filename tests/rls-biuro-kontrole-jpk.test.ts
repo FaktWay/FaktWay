@@ -4,12 +4,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { czytajKontroleJpk, zapiszKontroleJpk, type BiuroKontrolaJpkRow, type KontrolaDoZapisu } from '@/lib/biuro/kontrola-jpk-zapis';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
+import { totpCode } from './helpers/totp';
 
 /**
  * 00274 na prawdziwej bazie (Z-037): wynik kontroli JPK zapisuje i widzi tylko biuro tej firmy.
  *
  * Firma należy do biura A. `pracownik-b` pracuje w innym biurze i ma w niej aktywne membership,
- * a `bez-dostepu` pracuje w biurze A, ale membership w tej firmie nie ma.
+ * a `bez-dostepu` pracuje w biurze A, ale membership w tej firmie nie ma. `z-kodem` pracuje w biurze A
+ * i ma włączone 2FA; pozostałe konta go nie mają.
  */
 const hasDatabase = Boolean(
   process.env.RLS_TEST_SUPABASE_URL?.trim() &&
@@ -24,10 +26,12 @@ const uuid = (n: number) => `00274274-0000-4000-8000-${String(n).padStart(12, '0
 const [BIURO_A, BIURO_B, FIRMA] = [uuid(901), uuid(902), uuid(1)] as const;
 const MIESIAC = '2026-11';
 const PASS = 'RlsKontroleJpkPass2026Aa!';
-const OSOBY = ['pracownik-a', 'bez-dostepu', 'pracownik-b', 'klient'] as const;
+const OSOBY = ['pracownik-a', 'bez-dostepu', 'pracownik-b', 'klient', 'z-kodem'] as const;
 type Osoba = (typeof OSOBY)[number];
 const id = {} as Record<Osoba, string>;
 const sesje = {} as Record<Osoba | 'anon', SupabaseClient>;
+/** `z-kodem` zalogowany samym hasłem (AAL1). */
+let bezKodu: SupabaseClient;
 const email = (o: Osoba) => `rls-kontrole-jpk-${o}@ksef-saas.test`;
 
 async function ok<T extends { error: { message: string } | null }>(zapytanie: PromiseLike<T>): Promise<T> {
@@ -74,11 +78,11 @@ describe.skipIf(!hasDatabase)('00274: wynik kontroli JPK', () => {
     await sprzatnij();
     await ok(admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' }));
     await ok(admin.from('tenants').upsert([{ id: FIRMA, nip: '1234567890', name: 'Kontrole JPK' }], { onConflict: 'id' }));
-    await ok(admin.from('memberships').insert((['pracownik-a', 'pracownik-b', 'klient'] as const).map((o) => ({ organization_id: FIRMA, user_id: id[o], role: o === 'klient' ? 'owner' : 'admin', status: 'active' }))));
+    await ok(admin.from('memberships').insert((['pracownik-a', 'pracownik-b', 'klient', 'z-kodem'] as const).map((o) => ({ organization_id: FIRMA, user_id: id[o], role: o === 'klient' ? 'owner' : 'admin', status: 'active' }))));
     await ok(admin.from('biura').insert([{ id: BIURO_A, nazwa: 'Biuro testowe A' }, { id: BIURO_B, nazwa: 'Biuro testowe B' }]));
     await ok(admin.from('biuro_pracownicy').insert([
       { biuro_id: BIURO_A, user_id: id['pracownik-a'], rola: 'wlasciciel' }, { biuro_id: BIURO_A, user_id: id['bez-dostepu'], rola: 'pracownik' },
-      { biuro_id: BIURO_B, user_id: id['pracownik-b'], rola: 'wlasciciel' },
+      { biuro_id: BIURO_A, user_id: id['z-kodem'], rola: 'pracownik' }, { biuro_id: BIURO_B, user_id: id['pracownik-b'], rola: 'wlasciciel' },
     ]));
     const nowa = () => createClient(environment!.url, environment!.anonKey, { ...opcje, global: { headers: { 'x-active-org': FIRMA } } });
     sesje.anon = nowa();
@@ -86,6 +90,14 @@ describe.skipIf(!hasDatabase)('00274: wynik kontroli JPK', () => {
       sesje[o] = nowa();
       await ok(sesje[o].auth.signInWithPassword({ email: email(o), password: PASS }));
     }
+    // Czynnik z przerwanego przebiegu znika, bo jego sekretu już nie znamy.
+    const { data: czynniki } = await ok(admin.auth.admin.mfa.listFactors({ userId: id['z-kodem'] }));
+    for (const c of czynniki!.factors) await ok(admin.auth.admin.mfa.deleteFactor({ id: c.id, userId: id['z-kodem'] }));
+    await ok(sesje['z-kodem'].auth.signInWithPassword({ email: email('z-kodem'), password: PASS }));
+    const { data: totp } = await ok(sesje['z-kodem'].auth.mfa.enroll({ factorType: 'totp' }));
+    await ok(sesje['z-kodem'].auth.mfa.challengeAndVerify({ factorId: totp!.id, code: totpCode((totp as unknown as { totp: { secret: string } }).totp.secret) }));
+    bezKodu = nowa();
+    await ok(bezKodu.auth.signInWithPassword({ email: email('z-kodem'), password: PASS }));
   }, 60_000);
 
   beforeEach(async () => {
@@ -121,6 +133,20 @@ describe.skipIf(!hasDatabase)('00274: wynik kontroli JPK', () => {
     expect((await tabela().update({ bledow: 0, zgodnych: 87 }).eq('tenant_id', FIRMA)).error?.code).toBe('42501');
     expect((await tabela().delete().eq('tenant_id', FIRMA)).error?.code).toBe('42501');
     expect(await wszystkie()).toMatchObject([{ bledow: 1, zgodnych: 86 }]);
+  });
+
+  it('konto z 2FA bez kodu w tej sesji nie zapisze ani nie odczyta wyniku, choć jest w biurze; z kodem tak', async () => {
+    expect(await zapiszKontroleJpk(bezKodu, FIRMA, MIESIAC, kontrola())).toBe('brak_dostepu');
+    expect(await wszystkie()).toEqual([]);
+    expect(await zapisz('z-kodem')).toBe('zapisano');
+    expect(await widzi('z-kodem')).toHaveLength(1);
+    expect((await ok(bezKodu.from('biuro_kontrole_jpk').select('*'))).data).toEqual([]);
+  });
+
+  it('samo dopasowanie (działalność): zgodne to faktury z tą samą kwotą', async () => {
+    const k = kontrola({ zgodne: 0, brakWPliku: 0, tejSamejKwoty: 85, doSprawdzenia: 2, wierszeDoSprawdzenia: 1 });
+    expect(await zapisz('pracownik-a', { ...k, ocena: { ...k.ocena, tryb: 'dopasowanie' } })).toBe('zapisano');
+    expect(await widzi('pracownik-a')).toMatchObject([{ tryb: 'dopasowanie', faktur: 87, zgodnych: 85, bledow: 0, do_sprawdzenia: 2, wierszy_do_sprawdzenia: 1 }]);
   });
 
   it('dwie kontrole tego samego miesiąca: zostają obie, a odczyt oddaje ostatnią', async () => {
@@ -174,8 +200,14 @@ describe.skipIf(!hasDatabase)('00274: wynik kontroli JPK', () => {
     expect(await wszystkie()).toEqual([]);
   });
 
-  it('dziennik, który widzi klient, mówi o kontroli bez żadnej liczby', async () => {
+  it('dziennik, który widzi klient, mówi o kontroli bez żadnej liczby i raz na plik', async () => {
+    const ile = async () => (await ok(admin.from('audit_logs').select('id', { count: 'exact', head: true }).eq('tenant_id', FIRMA).eq('action', 'biuro.jpk_checked'))).count!;
+    const przed = await ile();
     await zapisz('pracownik-a');
+    await zapisz('pracownik-a', kontrola({ zgodne: 87, brakWPliku: 0 }));
+    expect(await ile()).toBe(przed + 1);
+    await zapisz('pracownik-a', { ...kontrola(), plikSha256: 'cd'.repeat(32) });
+    expect(await ile()).toBe(przed + 2);
     const { data } = await ok(admin.from('audit_logs').select('user_id, entity_type, metadata').eq('tenant_id', FIRMA).eq('action', 'biuro.jpk_checked').order('created_at', { ascending: false }).limit(1));
     expect(data).toEqual([{ user_id: id['pracownik-a'], entity_type: 'tenant', metadata: { miesiac: '2026-11-01' } }]);
   });

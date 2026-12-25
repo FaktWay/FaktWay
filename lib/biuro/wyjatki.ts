@@ -9,7 +9,7 @@
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
-import type { DaneKlienta, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
+import type { DaneKlienta, DaneStanu, FakturaBezPrzyjecia, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
@@ -30,8 +30,6 @@ export interface Wyjatek {
   tytul: string;
   powod: string;
   link: string;
-  /** Znika dopiero po opisaniu kosztu, więc nie ma „Sprawdzone”. Tylko u spółki. */
-  czekaNaOpis?: true;
 }
 
 export interface WynikWyjatkow {
@@ -61,7 +59,7 @@ function podwojonaMediana(kwotyGr: readonly number[]): number {
 
 type Powod = { etykieta: string; zdanie: string };
 
-export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
+export function wyjatki(dane: DaneStanu): WynikWyjatkow {
   const sprzedaz = sprzedazDoObejrzenia(dane);
   const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
   const pytamy = new Set(dane.pytania.ok ? dane.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
@@ -70,7 +68,7 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
 
   const doOpisania = new Set(kosztyDoOpisania(koszty, pytamy).map((k) => k.id));
   const nipyHistorii = historia.flatMap((k) => k.nip ?? []);
-  // Kosztów spółki program nie ocenia (Z-037): zostaje to, na co czeka też tablica, czyli opis i odpowiedź „nie wiem”.
+  // Kosztów spółki program nie ocenia (Z-037): zostaje opis i odpowiedź „nie wiem”.
   const zHistoria = dane.rodzaj !== 'spolka';
   const znaneNipy = zHistoria && nipyHistorii.length >= PROGI.minKosztowHistorii ? new Set(nipyHistorii) : null;
   const kwotyHistorii = historia.flatMap((k) => (k.waluta === 'PLN' && k.bruttoGr !== null ? [k.bruttoGr] : []));
@@ -102,8 +100,6 @@ export function wyjatki(dane: DaneKlienta): WynikWyjatkow {
       tytul: `${etykiety[0]!.toUpperCase()}${etykiety.slice(1)}: ${k.dostawca}`,
       powod: powody.map((p) => p.zdanie).join(' '),
       link: `/expenses/${k.id}`,
-      // Miesiąca spółki się nie zatwierdza, więc „Sprawdzone” niczego by nie odblokowało, a schowało koszt, na który dalej czeka tablica.
-      ...(!zHistoria && doOpisania.has(k.id) ? { czekaNaOpis: true as const } : {}),
     });
   }
 
@@ -136,7 +132,7 @@ function wyjatkiSprzedazy(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz'>): Wyjat
 
 function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis']): Wyjatek[] {
   const sprawdzone = (zapis.ok && zapis.dane?.sprawdzone_wyjatki) || [];
-  return lista.filter((w) => w.czekaNaOpis || !sprawdzone.some((s) => obejmuje(s, w.klucz)));
+  return lista.filter((w) => !sprawdzone.some((s) => obejmuje(s, w.klucz)));
 }
 
 /** Niesprawdzone faktury, przez które policzona składka może być za niska albo za wysoka, choć kwota się nie zmieniła. Nieodczytaną część wykrywa wołający. */
@@ -189,7 +185,7 @@ function kluczKosztu(k: KosztKlienta, odpowiedzi: readonly NieWiem[]): string {
 
 /**
  * Zapisany klucz obejmuje wyjątek o tym samym koszcie i kwocie, gdy ma wszystkie jego odpowiedzi.
- * Może mieć ich więcej: dziennik z odpowiedziami kasuje się po 12 miesiącach, a sprawdzony koszt ma nie wracać.
+ * Może mieć ich więcej: klient mógł potem odpowiedzieć inaczej, a sprawdzony koszt ma nie wracać.
  */
 function obejmuje(zapisany: string, klucz: string): boolean {
   if (zapisany === klucz) return true;

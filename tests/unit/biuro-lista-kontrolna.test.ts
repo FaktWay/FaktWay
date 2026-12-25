@@ -19,6 +19,7 @@ const koszty = (miesiac: ReturnType<typeof koszt>[], historia: ReturnType<typeof
 const pusto = { koszty: koszty([]), sprzedaz: sprzedaz(suma(0, 0)) };
 const brakZdrowotnej = { ok: false, rodzaj: 'zdrowotna', termin: null, brak: 'Brak przychodu.' };
 const brakZus = { ok: false, rodzaj: 'zus_spoleczne', termin: null, brak: 'Brak profilu.' };
+const zBiura = (rodzaj: 'zus_spoleczne' | 'zdrowotna') => ({ rodzaj, kwotaGr: 85_894, kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z' });
 const firma = (ksefPodlaczony: boolean, certyfikatWygaslO: string | null = null) => ok({ nazwa: 'Klient Testowy', ksefPodlaczony, certyfikatWygaslO });
 const jpk = (o: Parameters<typeof kontrola>[0] = {}, doszlo: number | null = 0) => ({
   rodzaj: o.tryb === 'dopasowanie' ? 'dzialalnosc' as const : 'spolka' as const, kontrolaJpk: ok({ wynik: kontrola(o), doszlo }),
@@ -138,6 +139,11 @@ const PRZYPADKI: Przypadek[] = [
     'Policzone składki: 1 z 2. Przychód od stycznia po odjęciu znanych nam składek społecznych to 65 000,00 zł, czyli ponad próg 60 000,00 zł. ' +
       'Klient mógł zapłacić ich więcej, a wtedy przychód może zmieścić się w tym progu, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.',
   ],
+  // Z-103: kwota z programu biura zastępuje „brak” programu, ale tylko przy swojej składce.
+  ['wyliczenie', 'zdrowotna z programu biura', { wyliczenie: ok(wyliczenie([SKLADKI[0], brakZdrowotnej])), kwotyBiura: ok([zBiura('zdrowotna')]) }, 'ok', 'Policzone składki: 2 z 2, w tym 1 z programu biura.'],
+  ['wyliczenie', 'obie z programu biura', { wyliczenie: ok(wyliczenie([brakZus, brakZdrowotnej])), kwotyBiura: ok([zBiura('zdrowotna'), zBiura('zus_spoleczne')]) }, 'ok', 'Policzone składki: 2 z 2, w tym 2 z programu biura.'],
+  ['wyliczenie', 'ZUS z programu biura, zdrowotna bez kwoty', { wyliczenie: ok(wyliczenie([brakZus, brakZdrowotnej])), kwotyBiura: ok([zBiura('zus_spoleczne')]) }, 'uwaga', 'Policzone składki: 1 z 2, w tym 1 z programu biura. Brak przychodu.'],
+  ['wyliczenie', 'nieodczytane kwoty biura', { kwotyBiura: blad('Błąd kwot biura.') }, 'brak', 'Policzone składki: 0 z 2. Błąd kwot biura.'],
   ['wyliczenie', 'żadna', { wyliczenie: ok(wyliczenie([brakZus, brakZdrowotnej])) }, 'brak', 'Policzone składki: 0 z 2. Brak profilu. Brak przychodu.'],
   ['wyliczenie', 'spółka', { rodzaj: 'spolka', wyliczenie: ok(null) }, 'brak', 'Składek właściciela nie liczymy dla spółki.'],
   ['wyliczenie', 'błąd', { wyliczenie: blad('Błąd wyliczenia.') }, 'brak', 'Błąd wyliczenia.'],
