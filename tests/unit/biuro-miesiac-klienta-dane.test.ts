@@ -34,7 +34,7 @@ const koszt = (n: number, o: Row = {}): Row => ({
 });
 const zKsef = (n: number, o: Row = {}) => koszt(n, { source: 'ksef_inbox', ksef_invoice_id: id(n + 500), faktura: { currency: 'PLN' }, ...o });
 const faktura = (n: number, o: Row = {}): Row => ({
-  id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', issue_date: '2026-11-10', net_total: '100.10',
+  id: id(n), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', created_at: '2026-11-10T10:00:00Z', issue_date: '2026-11-10', net_total: '100.10',
   currency: 'PLN', invoice_kind: 'regular', advance_invoice_ids: [], fa3_data: {}, ...o,
 });
 const karta = (n: number, kind: string, payload: Row = {}, o: Row = {}): Row => ({
