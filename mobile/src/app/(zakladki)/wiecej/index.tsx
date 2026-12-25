@@ -12,6 +12,7 @@ import { StanPusty } from '@/komponenty/stan-pusty';
 import { Tekst } from '@/komponenty/tekst';
 import { potwierdz } from '@/komponenty/potwierdz';
 import { Znacznik } from '@/komponenty/znacznik';
+import { useBiuro } from '@/stan/biuro';
 import { useKontoFirmy } from '@/stan/dane';
 import { useFlaga, useStanFaktur } from '@/stan/faktury';
 import { useSesja } from '@/stan/sesja';
@@ -24,8 +25,9 @@ import { useOpcjeWyszukiwarki } from '@/wyglad/naglowki';
  * `strona`: na prawdziwym koncie karta bez API telefonu (M10b) otwiera tę
  * stronę panelu zamiast ekranu z danymi przykładowymi. `role`: kto widzi
  * pozycję na prawdziwym koncie, jak zakładki strony (`settings-tabs.ts`).
+ * Bez `trasa` to sama informacja, bez strzałki (biuro, Z-047).
  */
-type Pozycja = { tytul: string; trasa: Href; podtytul?: string; stan?: string; stanKolor?: keyof Kolory; slowa?: string; strona?: string; role?: string[] };
+type Pozycja = { tytul: string; trasa?: Href; podtytul?: string; stan?: string; stanKolor?: keyof Kolory; slowa?: string; strona?: string; role?: string[] };
 
 const WLASCICIEL_ADMIN = ['owner', 'admin'];
 
@@ -48,6 +50,7 @@ export default function EkranWiecej() {
   const { wyloguj, biometria, blokada, konto: kontoSesji } = useSesja();
   const kontoFirmy = useKontoFirmy();
   const { dane } = useStanFaktur();
+  const biuro = useBiuro();
   // Prawdziwe konto (M7): firma i rola z `GET /konto`; od M9 wydatki, od M10e kontrahenci, import i karty ustawień.
   const zBazy = dane.zrodlo === 'baza';
   const przyklad = CZLONKOWIE.find((c) => c.ty);
@@ -78,6 +81,7 @@ export default function EkranWiecej() {
       pozycje: [
         { tytul: 'Firma', trasa: '/wiecej/ustawienia/firma', podtytul: 'Dane firmy, VAT, metoda kasowa', slowa: 'nip adres rachunek bank metoda kasowa zwolnienie' },
         { tytul: 'KSeF', trasa: '/wiecej/ustawienia/ksef', stan: ksefStan, stanKolor: ksefPolaczony ? 'sukces' : 'ostrzezenie', slowa: 'certyfikat token uprawnienia' },
+        ...(biuro.znak ? [{ tytul: 'Twoje biuro', podtytul: biuro.znak.nazwa, slowa: 'biuro rachunkowe księgowa' }] : []),
         { tytul: 'Księgowa', trasa: '/wiecej/ustawienia/ksiegowa', podtytul: 'Co-Pilot i udostępnione dostępy', slowa: 'biuro rachunkowe dostęp', role: ['owner'] },
       ],
     },
@@ -122,15 +126,15 @@ export default function EkranWiecej() {
     ? widoczne.flatMap((g) => g.pozycje).filter((p) => `${p.tytul} ${p.podtytul ?? ''} ${p.slowa ?? ''}`.toLocaleLowerCase('pl').includes(fraza))
     : [];
 
-  const wiersz = (p: Pozycja) => (
+  const wiersz = ({ trasa, ...p }: Pozycja) => (
     <Wiersz
       key={p.tytul}
       tytul={p.tytul}
       podtytul={p.podtytul}
       wartosc={zBazy && p.strona ? 'faktway.pl' : p.stan}
       wartoscKolor={zBazy && p.strona ? 'etykietaDrugorzedna' : (p.stanKolor ?? 'etykietaDrugorzedna')}
-      strzalka
-      onPress={() => (zBazy && p.strona ? otworzStrone(p.strona) : router.push(p.trasa))}
+      strzalka={trasa !== undefined}
+      onPress={trasa === undefined ? undefined : () => (zBazy && p.strona ? otworzStrone(p.strona) : router.push(trasa))}
     />
   );
 

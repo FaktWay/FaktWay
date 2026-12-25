@@ -11,6 +11,7 @@
  */
 import { bladApi, bladTelefonu, type BladApi } from './bledy';
 import { MOBILE_ACTIVE_ORG_HEADER, MOBILE_IDEMPOTENCY_HEADER } from './kontrakt';
+import { LOGO_CIEMNE_TLO_HEADER } from './kontrakt-biuro';
 
 /** Token dostępu z sesji telefonu albo powód, dla którego go nie ma. */
 export type Token = { token: string } | { brak: 'sesja' | 'polaczenie' };
@@ -32,6 +33,7 @@ export type Zaleznosci = {
     status: number;
     headers: { get: (nazwa: string) => string | null };
     json: () => Promise<unknown>;
+    arrayBuffer?: () => Promise<ArrayBuffer>;
   }>;
 };
 
@@ -48,9 +50,14 @@ export type OpcjeZapytania = {
    * `Content-Type` z granicą części ustawia sam `fetch`, więc klient go nie podaje.
    */
   formularz?: FormData;
+  /** Obrazek PNG albo JPG zamiast JSON (Z-047, `GET /biuro/logo`): `dane` to `Obraz`. */
+  obraz?: boolean;
   /** Limit czasu tego żądania (wgranie pliku trwa dłużej niż zwykłe 15 s). */
   limitMs?: number;
 };
+
+/** `adres`: `data:` z bajtami obrazka. `ciemneTlo`: na białym tle by go nie było widać. */
+export type Obraz = { adres: string; ciemneTlo: boolean };
 
 export const BRAK_ADRESU_API = 'Aplikacja nie ma adresu serwera FaktWay (EXPO_PUBLIC_API_URL).';
 
@@ -102,6 +109,27 @@ async function zPonowieniem<T>(z: Pick<Zaleznosci, 'token' | 'odswiez'>, proba: 
   return { ok: false, blad: bladTelefonu('sesja') };
 }
 
+/** `btoa` przyjmuje tekst po jednym znaku na bajt; kawałkami, bo argumentów funkcji nie może być dowolnie dużo. */
+function base64(bajty: Uint8Array): string {
+  let tekst = '';
+  for (let i = 0; i < bajty.length; i += 8192) tekst += String.fromCharCode(...bajty.subarray(i, i + 8192));
+  return btoa(tekst);
+}
+
+/** Bajty obrazka jako adres `data:`: token zostaje w nagłówku żądania i nie trafia do adresu, który widzi ekran. */
+async function odczytajObraz(odp: Awaited<ReturnType<Zaleznosci['pobierz']>>): Promise<Wynik<Obraz>> {
+  const typ = (odp.headers.get('Content-Type') ?? '').split(';')[0]!.trim().toLowerCase();
+  let bajty: Uint8Array;
+  try {
+    bajty = new Uint8Array((await odp.arrayBuffer?.()) ?? new ArrayBuffer(0));
+  } catch {
+    // Połączenie zerwane w trakcie pobierania treści.
+    return { ok: false, blad: bladTelefonu('polaczenie') };
+  }
+  if ((typ !== 'image/png' && typ !== 'image/jpeg') || bajty.length === 0) return { ok: false, blad: { ...bladTelefonu('serwer'), status: odp.status } };
+  return { ok: true, dane: { adres: `data:${typ};base64,${base64(bajty)}`, ciemneTlo: odp.headers.get(LOGO_CIEMNE_TLO_HEADER) === '1' }, status: odp.status };
+}
+
 /** Klient tras `/api/mobile/v1`. */
 export function utworzKlienta(z: Zaleznosci) {
   return function zapytaj<T>(sciezka: string, opcje: OpcjeZapytania = {}): Promise<Wynik<T>> {
@@ -120,6 +148,7 @@ export function utworzKlienta(z: Zaleznosci) {
       } catch {
         return { ok: false, blad: bladTelefonu('polaczenie') };
       }
+      if (odp.ok && opcje.obraz) return (await odczytajObraz(odp)) as Wynik<T>;
       const cialo = await odp.json().catch(() => null);
       if (odp.ok) return { ok: true, dane: cialo as T, status: odp.status };
       return { ok: false, blad: bladApi(odp.status, cialo, odp.headers.get('Retry-After')) };
