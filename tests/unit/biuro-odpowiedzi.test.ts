@@ -26,6 +26,8 @@ import { createFakeDb } from './flo-fake-db';
 const id = (n: number) => `00340034-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const T = id(1);
 const [KOSZT_PAZDZIERNIKA, KOSZT_LISTOPADA] = [id(10), id(11)];
+/** To, co o koszcie z listopada widział klient w aplikacji. */
+const O_AUTO = { pytanie: 'Którego auta dotyczy ten wydatek?', szczegoly: '284,60 zł, Stacja Testowa, 12.11.2026' };
 const POJAZDY = ['Skoda WA 12345', 'Bus WB 54321'];
 
 type Row = Record<string, unknown>;
@@ -109,7 +111,7 @@ describe('odpowiedź zapisana przez klienta', () => {
     czas('2026-12-01T09:00:00Z');
     const pytanie = await zapytajOAuto(KOSZT_LISTOPADA);
     expect(await biuro('2026-11')).toEqual({
-      czekaja: [{ id: pytanie.id, pytanie: pytanie.title, miesiac: '2026-11', od: '2026-12-01T09:00:00.000Z' }],
+      czekaja: [{ id: pytanie.id, ...O_AUTO, miesiac: '2026-11', od: '2026-12-01T09:00:00.000Z' }],
       odpowiedzi: [],
     });
 
@@ -119,7 +121,7 @@ describe('odpowiedź zapisana przez klienta', () => {
       czekaja: [],
       odpowiedzi: [
         {
-          id: pytanie.id, pytanie: pytanie.title, miesiac: '2026-11', odpowiedz: 'Bus WB 54321', nieWiem: false,
+          id: pytanie.id, ...O_AUTO, miesiac: '2026-11', odpowiedz: 'Bus WB 54321', nieWiem: false,
           kto: 'Osoba Testowa', kiedy: '2026-12-03T10:15:00.000Z',
         },
       ],
@@ -134,6 +136,38 @@ describe('odpowiedź zapisana przez klienta', () => {
     });
     await approveProposal(pytanie.id, pytanie.approvalVersion!, { value: 'pojazd_2' });
     expect((await biuro('2026-11')).odpowiedzi).toMatchObject([{ odpowiedz: 'Bus WB 54321', kto: 'Osoba Testowa' }]);
+  });
+
+  it('dwa przelewy na tę samą kwotę: biuro widzi odbiorcę i dzień, gdy pytanie czeka i po odpowiedzi, a brak odbiorcy ma swoje zdanie (Z-136)', async () => {
+    const przelew = (operacjaId: string, odbiorca: string | null, data: string) => ({ rodzaj: 'payment.unknown' as const, operacjaId, kwotaGr: 230_000, waluta: 'PLN', odbiorca, data });
+    const wyniki = await zapytajKlienta(T, [przelew('op-1', 'Jan Testowy', '2026-11-12'), przelew('op-2', 'Anna Zmyślona', '2026-11-20'), przelew('op-3', null, '2026-11-21')], { powiadom: false });
+    db.tables.flo_proposals.forEach((k) => Object.assign(k, { created_at: '2026-12-01T09:00:00Z' }));
+    const opisy = [
+      '2 300,00 zł, odbiorca: Jan Testowy, 12.11.2026', '2 300,00 zł, odbiorca: Anna Zmyślona, 20.11.2026', '2 300,00 zł, wyciąg nie podał odbiorcy, 21.11.2026',
+    ].map((szczegoly) => ['Za co był ten przelew?', szczegoly]);
+    const wBiurze = (lista: readonly { pytanie: string; szczegoly: string | null }[]) => lista.map((p) => [p.pytanie, p.szczegoly?.replace(/\u00a0/g, ' ')]).sort();
+    expect(wBiurze((await biuro('2026-11')).czekaja)).toEqual([...opisy].sort());
+    for (const karta of await listOpen(T)) expect(await approveProposal(karta.id, karta.approvalVersion!, { value: NIE_WIEM.id })).toEqual({ ok: true });
+    expect(wyniki).toHaveLength(3);
+    expect(wBiurze((await biuro('2026-11')).odpowiedzi)).toEqual([...opisy].sort());
+  });
+
+  it('koszt poprawiony po zgodzie: biuro widzi kwotę, na którą klient się zgodził, a nie nową (Z-136)', async () => {
+    db.tables.expenses.find((k) => k.id === KOSZT_LISTOPADA)!.gross_amount = 999;
+    const facts = { grossTotal: 284.6 };
+    db.tables.flo_proposals.push(
+      przegladKosztu(20, KOSZT_LISTOPADA, { status: 'done', approved_by: 'klient', executed_at: '2026-12-04T10:00:00Z', payload: { expenseId: KOSZT_LISTOPADA, facts } }),
+      przegladKosztu(21, KOSZT_LISTOPADA, { payload: { expenseId: KOSZT_LISTOPADA, facts } }),
+    );
+    const { odpowiedzi, czekaja } = await biuro('2026-11');
+    expect(odpowiedzi).toMatchObject([{ odpowiedz: 'Zgadza się', szczegoly: '284,60 zł, Stacja Testowa, 12.11.2026' }]);
+    // Otwarte pytanie pokazuje w aplikacji obecną kwotę kosztu.
+    expect(czekaja).toMatchObject([{ szczegoly: '999,00 zł, Stacja Testowa, 12.11.2026' }]);
+  });
+
+  it('karta bez czytelnego ładunku nie znika biuru: zostaje jej tytuł', async () => {
+    db.tables.flo_proposals.push(karta(20, 'expense.rule', { payload: { month: '2026-11' } }));
+    expect((await biuro('2026-11')).czekaja).toMatchObject([{ pytanie: 'Pytanie 20', szczegoly: null }]);
   });
 
   it('bez zapisanej zgody odpowiedź jest na liście, ale bez zgadywania jej treści', async () => {

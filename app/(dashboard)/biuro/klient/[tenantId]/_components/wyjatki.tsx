@@ -14,7 +14,7 @@ import type { Wyjatek } from '@/lib/biuro/wyjatki';
 const PO_ZAPISIE = 600;
 const terazMs = () => Date.now();
 
-const otworz = (link: string) => (link === '/bank' ? 'Otwórz bank' : link.startsWith('/reports/ewidencja') ? 'Otwórz ewidencję' : 'Otwórz dokument');
+const otworz = (link: string) => (link.startsWith('/reports/ewidencja') ? 'Otwórz ewidencję' : 'Otwórz dokument');
 
 /**
  * Wyjątki miesiąca do obejrzenia. Wyjątek znika dopiero po odpowiedzi serwera i nie wraca:
@@ -73,14 +73,16 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, bledy, zmienionePoZ
                 <p className="text-muted-foreground [overflow-wrap:anywhere]">{w.powod}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <OtworzFirme
-                  organizationId={tenantId}
-                  nazwa={nazwa}
-                  // Sam miesiąc: powrót układa serwer (`lib/biuro/powrot.ts`). Ewidencja ma w adresie własny miesiąc, więc miesiąc powrotu niesie osobno.
-                  cel={w.link.includes('?') ? `${w.link}&${PARAMETR_POWROTU}=${miesiac}` : `${w.link}?${PARAMETR_MIESIACA}=${miesiac}`}
-                  tekst={otworz(w.link)}
-                  etykieta={`${otworz(w.link)}: ${w.tytul}`}
-                />
+                {w.link === null ? null : (
+                  <OtworzFirme
+                    organizationId={tenantId}
+                    nazwa={nazwa}
+                    // Sam miesiąc: powrót układa serwer (`lib/biuro/powrot.ts`). Ewidencja ma w adresie własny miesiąc, więc miesiąc powrotu niesie osobno.
+                    cel={w.link.includes('?') ? `${w.link}&${PARAMETR_POWROTU}=${miesiac}` : `${w.link}?${PARAMETR_MIESIACA}=${miesiac}`}
+                    tekst={otworz(w.link)}
+                    etykieta={`${otworz(w.link)}: ${w.tytul}`}
+                  />
+                )}
                 <Button
                   type="button"
                   variant="outline"

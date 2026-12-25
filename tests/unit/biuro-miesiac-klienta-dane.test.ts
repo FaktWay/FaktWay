@@ -2,7 +2,8 @@ import { AuthRetryableFetchError } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
-import { czytajMiesiacKlienta, miesiacPytania, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { miesiacPytania } from '@/lib/biuro/tresc-pytania';
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 
@@ -210,7 +211,7 @@ describe('koszty i pytania', () => {
       flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11', data: 'wczoraj' }, { status: 'done', executed_at: ODPOWIEDZ })],
       flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
-    expect(d.nieWiem.ok && d.nieWiem.dane[0]!.data).toBeNull();
+    expect(d.nieWiem.ok && d.nieWiem.dane[0]).toMatchObject({ pytanie: 'Za co był ten przelew?', szczegoly: 'wyciąg nie podał odbiorcy' });
   });
 
   it('„nie wiem” o usuniętym koszcie nie jest wyjątkiem', async () => {

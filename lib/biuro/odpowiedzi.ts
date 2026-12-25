@@ -9,7 +9,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { czytajNazwy, czytajPolaczoneKopie, miesiacPytania, otworzKlienta, zKosztami } from '@/lib/biuro/miesiac-klienta-dane';
+import { czytajNazwy, czytajPolaczoneKopie, otworzKlienta, zKosztami, type KosztKarty } from '@/lib/biuro/miesiac-klienta-dane';
+import { miesiacPytania, napisZTelefonu, opisPytania, trescPytania, type OpisPytania } from '@/lib/biuro/tresc-pytania';
 import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
 import type { FloDismissedReason, FloProposalRow } from '@/lib/flo/db-types';
 import { czyPytanieDoKlienta, czytajZgodyPrzerwanych, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
@@ -18,11 +19,10 @@ import { warsawMidnightIso } from '@/lib/format/warsaw-date';
 import { readAllById } from '@/lib/pagination/keyset';
 import type { FloAction } from '@/types/flo';
 
-interface Pytanie {
+/** Pytanie i szczegóły, które widział klient (`opisPytania`). */
+interface Pytanie extends OpisPytania {
   /** Id karty. */
   id: string;
-  /** Tytuł karty, który widział klient. */
-  pytanie: string;
   /** RRRR-MM według `miesiacPytania`. */
   miesiac: string;
 }
@@ -87,7 +87,7 @@ async function czytajCzekajace(client: SupabaseClient, tenantId: string, teraz: 
   const kopie = karty.some(({ karta }) => karta.kind === 'expense.review') ? await czytajPolaczoneKopie(client, tenantId) : new Map<string, string>();
   return karty
     .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id)))
-    .map(({ karta, koszt }) => ({ id: karta.id, pytanie: karta.title, miesiac: miesiacPytania(karta, koszt), od: karta.created_at }))
+    .map(({ karta, koszt }) => ({ id: karta.id, ...opisPytania(karta, koszt), miesiac: miesiacPytania(karta, koszt), od: karta.created_at }))
     .sort((a, b) => Date.parse(a.od) - Date.parse(b.od));
 }
 
@@ -95,7 +95,7 @@ type Przycisk = (akcja: FloAction) => boolean;
 
 /**
  * Odrzucenia, które są odpowiedzią klienta, i przycisk, którym się je daje (`components/flo/thread-client.tsx`).
- * `slowa` są dla karty bez takiego przycisku: `never_subject` wysyła telefon przy brakującym dokumencie (Z-007).
+ * `slowa` są dla karty bez takiego przycisku.
  */
 const ODRZUCENIA: Partial<Record<FloDismissedReason, { przycisk: Przycisk; slowa: string }>> = {
   not_now: { przycisk: (a) => a.intent === 'dismiss' || a.intent === 'snooze', slowa: 'Nie teraz' },
@@ -130,7 +130,7 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
   return wpisy
     .map(({ karta, koszt, osoba, kiedy, wybor }) => ({
       id: karta.id,
-      pytanie: karta.title,
+      ...opisPytania(karta, koszt),
       miesiac: miesiacPytania(karta, koszt),
       odpowiedz: wybor.slowa,
       nieWiem: wybor.nieWiem,
@@ -144,7 +144,7 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
  * Zamknięta karta pyta jak otwarta. Połączenie kosztu z fakturą z KSeF pomijamy:
  * mogło przyjść po odpowiedzi, a ta ma zostać na liście.
  */
-function bylaPytaniem(karta: FloProposalRow, koszt: { id: string; source: string } | null, teraz: Date): boolean {
+function bylaPytaniem(karta: FloProposalRow, koszt: KosztKarty | null, teraz: Date): boolean {
   return czyPytanieDoKlienta(
     { ...karta, status: 'open', expires_at: new Date(teraz.getTime() + 1).toISOString() },
     koszt && { ...koszt, ksef_invoice_id: null, is_reviewed: false, polaczonaKopia: false },
@@ -152,12 +152,17 @@ function bylaPytaniem(karta: FloProposalRow, koszt: { id: string; source: string
   );
 }
 
-/** Przy karcie z listą odpowiedzi słowa są w migawce zgody, przy pozostałych to główny przycisk karty. */
+/**
+ * Przy karcie z listą odpowiedzi słowa są w migawce zgody. Przy pozostałych zgoda z telefonu ma id odpowiedzi
+ * („Zawsze tak” nie tworzy reguły, Z-052), a bez niego klient kliknął na stronie główny przycisk karty.
+ */
 function slowaZgody(karta: FloProposalRow, zgoda: Zgoda | undefined): { slowa: string | null; nieWiem: boolean } {
   if (maWyborOdpowiedzi(karta.kind)) {
     const wybrana = odpowiedzZeZgody(zgoda);
     return { slowa: wybrana?.label ?? null, nieWiem: wybrana?.id === NIE_WIEM.id };
   }
+  const zTelefonu = napisZTelefonu(zgoda?.input?.value);
+  if (zTelefonu) return { slowa: zTelefonu, nieWiem: false };
   const glowny = toProposalView(karta)?.primary;
   return { slowa: glowny?.intent === 'approve' ? glowny.label : null, nieWiem: false };
 }
@@ -165,5 +170,10 @@ function slowaZgody(karta: FloProposalRow, zgoda: Zgoda | undefined): { slowa: s
 function slowaOdrzucenia(karta: FloProposalRow): string | null {
   const odrzucenie = karta.dismissed_reason && ODRZUCENIA[karta.dismissed_reason];
   if (!odrzucenie) return null;
+  // Tę odpowiedź wysyła tylko telefon, a karta na stronie nie ma dla niej przycisku.
+  if (karta.kind === 'expense.missing' && karta.dismissed_reason === 'never_subject') {
+    const napis = trescPytania(karta, null)?.odpowiedzi?.[0]?.etykieta;
+    if (napis) return napis;
+  }
   return toProposalView(karta)?.secondary.find(odrzucenie.przycisk)?.label ?? odrzucenie.slowa;
 }
