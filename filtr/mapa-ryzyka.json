@@ -94,6 +94,7 @@
         "app/actions/ksiegowosc-profil.ts",
         "components/ksiegowosc/ustawienia-podatkowe-form.tsx",
         "supabase/migrations/00166_*.sql",
+        "supabase/migrations/00272_*.sql",
         "supabase/migrations/00255_*.sql",
         "supabase/migrations/00253_*.sql"
       ]
