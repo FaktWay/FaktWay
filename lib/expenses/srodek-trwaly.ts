@@ -5,6 +5,12 @@
 
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
+/**
+ * Przełącznik całej funkcji. Wyłączony: księga, karta przy koszcie i zapis decyzji działają jak przed Z-106. Włącza go
+ * część 2 razem z raportem i eksportem KPiR, Pulpitem i „Miesiącem klienta”, żeby wszędzie była ta sama kwota kosztów.
+ */
+export const SRODKI_TRWALE_WLACZONE: boolean = false;
+
 export const DECYZJE = ['zwykly_koszt', 'srodek_trwaly'] as const;
 export type Decyzja = (typeof DECYZJE)[number];
 export type StanZakupu = 'czeka' | Decyzja;

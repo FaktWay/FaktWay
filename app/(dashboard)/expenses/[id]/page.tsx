@@ -63,7 +63,7 @@ export default async function ExpenseDetailPage({
     loadKsefCopyView(supabase, expense.tenant_id, expense.id),
     czytajStanPojazdu(supabase, expense.id),
     czytajZapisZakupu(supabase, expense.id),
-    czytajDecyzjePrzyKoszcie(supabase, expense.tenant_id, expense),
+    czytajDecyzjePrzyKoszcie(supabase, expense.tenant_id, expense), // `expense` ma wszystkie kolumny (select *)
     powrotDoMiesiacaKlienta(expense.tenant_id, searchParams),
   ]);
   // Z-101: czy sprzedawca jest spoza Polski; kraj z dokumentu ustawia „Tak”, dopóki nikt nie odpowiedział.

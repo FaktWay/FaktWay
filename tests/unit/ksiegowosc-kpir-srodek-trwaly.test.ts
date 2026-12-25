@@ -13,7 +13,8 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
  * Z-106 (art. 22d ust. 1 ustawy o PIT, R-0093-v3): zakup rzeczy droższej niż 10 000 zł czeka na decyzję,
  * czy to środek trwały. Prawdziwe odczyty na bazie w pamięci; kto decyduje: tests/rls-srodek-trwaly.test.ts.
  */
-const m = vi.hoisted(() => ({ wlaczony: true }));
+const m = vi.hoisted(() => ({ wlaczony: true, przelacznik: true }));
+vi.mock('@/lib/expenses/srodek-trwaly', async (orig) => ({ ...(await orig<object>()), get SRODKI_TRWALE_WLACZONE() { return m.przelacznik; } }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.wlaczony }) }));
 
 const FIRMA = 'firma-a';
@@ -71,6 +72,7 @@ beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
   zBiurem = true;
   m.wlaczony = true;
+  m.przelacznik = true;
   tabele = {
     tenants: [{ id: FIRMA, nip: '1234567890', name: 'Firma testowa', address_json: null, vat_exemption_basis: null }],
     expenses: [zakup(12_000), koszt('zwykly')],
@@ -329,6 +331,15 @@ it('kopia środka trwałego: ten sam dokument drugi raz dalej zatrzymuje księg�
   tabele.expenses = [zakup(12_000, numer), zakup(12_000, { ...numer, id: 'kopia', category_label: 'Usługi obce', source: 'ocr_photo' })];
   tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
   expect(await czytajKpir(klient(), FIRMA, 2027, { wersje: [profil('skala')] })).toMatchObject({ ok: false, komunikat: expect.stringContaining('w kosztach 2 razy') });
+});
+
+it('przed częścią 2 przełącznik jest wyłączony: księga liczy jak dotąd, a karty nie ma', async () => {
+  const { SRODKI_TRWALE_WLACZONE } = await vi.importActual<typeof import('@/lib/expenses/srodek-trwaly')>('@/lib/expenses/srodek-trwaly');
+  m.przelacznik = SRODKI_TRWALE_WLACZONE;
+  tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+  tabele.tax_profiles = [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'skala' }];
+  expect(await kpir()).toEqual({ koszty: [['FV/serwer', 1_200_000], ZWYKLY], braki: [] });
+  expect(await czytajDecyzjePrzyKoszcie(klient(), FIRMA, zakup(12_000) as never)).toBeNull();
 });
 
 /** Psuje tylko odczyt decyzji, nie samochodów z UE z tej samej tabeli. */

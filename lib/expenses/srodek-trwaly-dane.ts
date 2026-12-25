@@ -4,7 +4,7 @@
  * Środek trwały droższy niż próg trafia do ewidencji środków trwałych, a kosztem są odpisy. Program
  * nie odróżni go od zwykłego kosztu, więc do decyzji trzyma cenę poza KPiR, a miesiąc ma „brak”.
  * VAT do odliczenia od tej decyzji nie zależy. Decyzja stoi w `pojazdy_z_ue` (00268), a to, czy koszt czeka, liczy się
- * przy każdym odczycie. Raport, eksport, Pulpit i „Miesiąc klienta” dokłada część 2 w tym samym wydaniu.
+ * przy każdym odczycie. Do części 2 funkcja jest wyłączona (`SRODKI_TRWALE_WLACZONE`).
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -12,7 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { czyKorekta, type RodzajDokumentu } from '@/lib/biuro/korygowane-faktury';
 import { czyReprezentacja, kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { isAutoCategorized } from '@/lib/categorization/methods';
-import { DECYZJE, powodSrodkaTrwalego, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
+import { DECYZJE, powodSrodkaTrwalego, SRODKI_TRWALE_WLACZONE, type Decyzja, type DecyzjaPrzyKoszcie, type StanZakupu } from '@/lib/expenses/srodek-trwaly';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
@@ -170,7 +170,7 @@ export async function srodkiTrwale(
 ): Promise<ReadonlyMap<string, { stan: StanZakupu; korekta: boolean }>> {
   const client = baza as SupabaseClient;
   const nowe = koszty.filter((k) => k.issue_date >= OD_DNIA);
-  if (nowe.length === 0) return new Map();
+  if (!SRODKI_TRWALE_WLACZONE || nowe.length === 0) return new Map();
   const zapisane = await readAllById<WierszDecyzji>('decyzje o środkach trwałych', (afterId, limit) => {
     // Nazwa tabeli bez typu: typy bazy przychodzą z produkcji po wgraniu 00268.
     let q = client.from('pojazdy_z_ue' as string).select('id, expense_id, srodek_trwaly, srodek_trwaly_brutto, srodek_trwaly_o').eq('tenant_id', tenantId).in('srodek_trwaly', DECYZJE);

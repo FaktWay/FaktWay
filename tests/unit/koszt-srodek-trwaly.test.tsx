@@ -8,7 +8,8 @@ import { powodSrodkaTrwalego, type DecyzjaPrzyKoszcie } from '@/lib/expenses/sro
 /** Z-106: decyzja przy zakupie powyżej 10 000 zł, od kliknięcia do funkcji bazy. Atrapą są sesja i baza. */
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const m = vi.hoisted(() => ({ rpc: vi.fn(), rola: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, refresh: vi.fn() }));
+const m = vi.hoisted(() => ({ przelacznik: true, rpc: vi.fn(), rola: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, refresh: vi.fn() }));
+vi.mock('@/lib/expenses/srodek-trwaly', async (orig) => ({ ...(await orig<object>()), get SRODKI_TRWALE_WLACZONE() { return m.przelacznik; } }));
 vi.mock('sonner', () => ({ toast: m.toast }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: m.refresh }) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -29,6 +30,7 @@ const kliknij = (nazwa: string) => act(async () => [...host.querySelectorAll('bu
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.przelacznik = true;
   vi.spyOn(console, 'error').mockImplementation(() => {});
   m.rpc.mockResolvedValue({ data: 'zapisano', error: null });
   m.rola.mockResolvedValue({ supabase: { rpc: m.rpc } });
@@ -55,6 +57,14 @@ it('czekający koszt ma dwie decyzje, a podjętą można zmienić', async () => 
   ]);
   expect(m.rola).toHaveBeenCalledWith(['owner', 'admin', 'accountant'], { expectedTenantId: FIRMA });
   expect(m.refresh).toHaveBeenCalledTimes(2);
+});
+
+it('przy wyłączonym przełączniku decyzji nie da się zapisać', async () => {
+  m.przelacznik = false;
+  await pokaz(DECYDUJE);
+  await kliknij('Zwykły koszt');
+  expect(m.rpc).not.toHaveBeenCalled();
+  expect(m.toast.success).not.toHaveBeenCalled();
 });
 
 it('kto nie decyduje, widzi, na kogo koszt czeka; błąd odczytu nie wygląda jak brak sprawy', async () => {

@@ -98,7 +98,7 @@ END;
 $$;
 
 -- Kolumny zmienia tylko funkcja wyżej. 00258 dało rolom samo SELECT, a inne zapisy (00258, 00261, 00264) też są SECURITY DEFINER.
-REVOKE INSERT, UPDATE ON public.pojazdy_z_ue FROM PUBLIC, anon, authenticated, service_role;
+REVOKE INSERT, UPDATE ON public.pojazdy_z_ue FROM PUBLIC, anon, authenticated;
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.srodek_trwaly_prawo(UUID) FROM PUBLIC, anon, authenticated, service_role;

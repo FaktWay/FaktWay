@@ -1,11 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { czytajPojazdyZUe } from '@/lib/expenses/pojazd-z-ue';
-import { kosztyBezSrodkow, type KosztDoProgu } from '@/lib/expenses/srodek-trwaly-dane';
-import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -27,7 +25,6 @@ const PASS = 'RlsSrodek2027Aa!';
 const OSOBY = ['wlasciciel', 'administrator', 'pracownik', 'biuro_a', 'biuro_b', 'ksiegowa'] as const;
 type Osoba = (typeof OSOBY)[number];
 const id = {} as Record<Osoba, string>;
-const SKALA: WersjaProfilu = { id: 'p', validFrom: '2026-01-01', forma: 'skala', stawkaDomyslna: null, zusEtap: 'pelny', zusOd: null, chorobowe: false, nrsZus: null, najem: false };
 
 const sesje = new Map<string, SupabaseClient>();
 async function jako(osoba: Osoba, firma: string): Promise<SupabaseClient> {
@@ -82,7 +79,6 @@ async function dziennik(expense: string): Promise<unknown[]> {
 async function sprzatnij() {
   await admin.from('biura').delete().in('id', [BIURO_A, BIURO_B]);
   await admin.from('expenses').delete().in('tenant_id', FIRMY);
-  await admin.from('invoices').delete().in('tenant_id', FIRMY);
   await admin.from('memberships').delete().in('organization_id', FIRMY);
 }
 
@@ -108,13 +104,9 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     }
   }, 60_000);
   beforeEach(async () => {
-    vi.stubEnv('KSEF_ENV', 'test');
     await admin.from('expenses').delete().in('tenant_id', FIRMY);
   });
-  afterAll(async () => {
-    vi.unstubAllEnvs();
-    await sprzatnij();
-  });
+  afterAll(sprzatnij);
 
   it('w firmie z biurem decyduje tylko jego pracownik, także przy koszcie z KSeF', async () => {
     const k = await koszt(KLIENT);
@@ -184,35 +176,13 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     expect(await zapisane(k)).toMatchObject({ stan: 'zalatwione', srodek_trwaly: 'srodek_trwaly' });
   });
 
-  it('korekta z KSeF po „środek trwały”: czeka na własną decyzję, także ujemna i podnosząca cenę', async () => {
-    const serwer = await koszt(SAMA, { source: 'ocr_photo' });
-    await decyduj('wlasciciel', SAMA, serwer, 'srodek_trwaly');
-    const u = await jako('wlasciciel', SAMA);
-    const faktura = await zapisz('invoices', {
-      tenant_id: SAMA, direction: 'incoming', origin: 'ksef_inbox', internal_number: 'KOR/2', invoice_type: 'VAT', issue_date: '2027-03-02', currency: 'PLN',
-      net_total: 500, vat_total: 115, gross_total: 615, fa3_data: { invoiceType: 'Kor' }, ksef_status: 'accepted', ksef_environment: 'test',
-    });
-    const minus = await koszt(SAMA, { document_number: 'KOR/1', issue_date: '2027-03-01', net_amount: -1_000, vat_amount: -230, gross_amount: -1_230, vat_deductible_amount: -230 });
-    await koszt(SAMA, { document_number: 'KOR/2', issue_date: '2027-03-02', net_amount: 500, vat_amount: 115, gross_amount: 615, vat_deductible_amount: 115, ksef_invoice_id: faktura });
-    const odczyt = async () => {
-      const { data, error } = await u.from('expenses').select('*').eq('tenant_id', SAMA).gte('issue_date', '2027-03-01').order('issue_date');
-      if (error) throw error;
-      const w = await kosztyBezSrodkow(u, SAMA, data as (KosztDoProgu & { document_number: string | null })[], [SKALA]);
-      return [w.koszty.length, w.braki.map((b) => b.dokument)];
-    };
-    expect(await odczyt()).toEqual([0, ['KOR/1', 'KOR/2']]);
-    expect(await decyduj('wlasciciel', SAMA, minus, 'srodek_trwaly', -1_230)).toBe('zapisano');
-    expect(await odczyt()).toEqual([0, ['KOR/2']]);
-    // Zakup zmienia decyzję po korekcie: korekta czeka od nowa, a ta sama odpowiedź drugi raz ją zamyka.
-    expect(await decyduj('wlasciciel', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('zapisano');
-    await decyduj('wlasciciel', SAMA, serwer, 'zwykly_koszt');
-    await decyduj('wlasciciel', SAMA, serwer, 'srodek_trwaly');
-    expect(await odczyt()).toEqual([0, ['KOR/1', 'KOR/2']]);
-    const wpisy = (await dziennik(minus)).length;
-    expect(await decyduj('administrator', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('zapisano');
-    expect((await dziennik(minus)).slice(wpisy)).toEqual([[id.administrator, { z: 'zwykly_koszt', na: 'zwykly_koszt', brutto: -1_230 }]]);
-    expect(await zapisane(minus)).toMatchObject({ srodek_trwaly_zmienil: id.administrator });
-    expect(await decyduj('administrator', SAMA, minus, 'zwykly_koszt', -1_230)).toBe('bez_zmian');
-    expect(await odczyt()).toEqual([1, ['KOR/2']]);
+  it('ta sama decyzja po nowszej, innej decyzji przy innym koszcie firmy to nowa decyzja, z osobą i dziennikiem', async () => {
+    const [serwer, korekta] = [await koszt(SAMA), await koszt(SAMA, { document_number: 'KOR/1', net_amount: -1_000, vat_amount: -230, gross_amount: -1_230, vat_deductible_amount: -230 })];
+    expect(await decyduj('wlasciciel', SAMA, korekta, 'zwykly_koszt', -1_230)).toBe('zapisano');
+    expect(await decyduj('wlasciciel', SAMA, serwer, 'srodek_trwaly')).toBe('zapisano');
+    expect(await decyduj('administrator', SAMA, korekta, 'zwykly_koszt', -1_230)).toBe('zapisano');
+    expect((await dziennik(korekta)).slice(1)).toEqual([[id.administrator, { z: 'zwykly_koszt', na: 'zwykly_koszt', brutto: -1_230 }]]);
+    expect(await zapisane(korekta)).toMatchObject({ srodek_trwaly_zmienil: id.administrator });
+    expect(await decyduj('administrator', SAMA, korekta, 'zwykly_koszt', -1_230)).toBe('bez_zmian');
   });
 });
