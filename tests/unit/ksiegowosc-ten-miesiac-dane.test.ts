@@ -242,6 +242,18 @@ describe('bramka D7 dla każdej pozycji', () => {
     expect(dane.pozycje.filter((p) => p.ok).map((p) => p.rodzaj)).toEqual(['ryczalt', 'zus_spoleczne']);
   });
 
+  it('Z-148: miesiąc braku w ewidencji dochodzi do biura, a powód „niesprawdzone” i zasada biura go nie mają', async () => {
+    const zBrakiem = { ...ewidencja(2027, []), braki: [{ dzien: '2027-01-10', dokument: 'FV/1', komunikat: 'Faktura FV/1 nie ma kursu.' }] };
+    mocks.ewidencja = { ok: true, ewidencja: zBrakiem, wersje: [PROFIL], wpisy: [] };
+    const miesiace = async (opcje: Parameters<typeof czytajTenMiesiac>[3] = {}) => {
+      const dane = await czytajTenMiesiac(client, 't1', '2027-01', opcje);
+      return dane.ok ? dane.pozycje.map((p) => [p.rodzaj, p.ok ? 'kwota' : p.miesiacBraku]) : dane;
+    };
+    mocks.brakujace = (rok, sekcje) => (sekcje[0] === 'zdrowotna' ? [{ sekcja: 'zdrowotna', powod: 'niesprawdzone', komunikat: `czeka: zdrowotna ${rok}` } as Brak] : []);
+    expect(await miesiace()).toEqual([['ryczalt', '2027-01'], ['zus_spoleczne', 'kwota'], ['zdrowotna', undefined]]);
+    expect(JSON.stringify(await miesiace({ odbiorca: 'klient' }))).not.toContain('miesiacBraku');
+  });
+
   it('wszystkie sekcje niesprawdzone: braki zamiast kwot i bez czytania ewidencji', async () => {
     mocks.brakujace = (_rok, sekcje) => sekcje.map((s) => ({ sekcja: s as 'zus', powod: 'niesprawdzone' as const, komunikat: `czeka: ${s}`, operator: '' }));
     mocks.ewidencja = null;

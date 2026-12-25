@@ -40,7 +40,7 @@ const m = vi.hoisted(() => ({
   pushe: [] as { title: string; body: string }[],
   /** Gotowe maile (HTML) z prawdziwej `sendTerminRozliczeniaEmail`, przechwycone u dostawcy; tylko z kluczem w środowisku. */
   wyslaneHtml: [] as string[],
-  maile: [] as { tytul: string; tresc: string; adres: string; bezZdaniaOZaplacie?: true }[],
+  maile: [] as { tytul: string; tresc: string; adres: string; bezZdaniaOZaplacie?: true; miesiacBiura?: true }[],
   dzwonki: [] as unknown[],
   sentry: vi.fn(),
   profil: {} as Record<string, unknown>,
@@ -1367,8 +1367,10 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
       tresci.push(kanaly.map(([, tresc]) => tresc()));
     }
     // Z-112: październik zatwierdzony przez biuro prowadzi biuro, więc zmienia się samo zdanie o VAT.
-    // Mail niesie też znak, że stałego zdania o oznaczaniu zapłaty w nim nie ma.
-    expect(tresci[1].map((t) => t.replace(',"bezZdaniaOZaplacie":true', ''))).toEqual(tresci[0].map((t) => t.replace('Bez oznaczonej zapłaty: VAT.', 'Kwotę podaje biuro: VAT.')));
+    // Z-138: adresem jest wtedy Pulpit, a mail niesie znak, że zamiast przycisku ma zdanie o aplikacji.
+    expect(tresci[1].map((t) => t.replace(',"miesiacBiura":true', ''))).toEqual(
+      tresci[0].map((t) => t.replace('Bez oznaczonej zapłaty: VAT.', 'Kwotę podaje biuro: VAT.').replace('/reports/ten-miesiac?month=10&year=2026', '/dashboard')),
+    );
     expect(tresci[1]).not.toEqual(tresci[0]);
     // Z-119: po samym „Sprawdzone” miesiąc dalej jest klienta, więc przypomnienie też.
     expect(tresci[2]).toEqual(tresci[0]);
@@ -1425,6 +1427,12 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     expect(push).not.toMatch(/\d\s*zł/);
     // Cały mail z szablonu: poza treścią przypomnienia nie pisze o oznaczaniu zapłaty w „Ten miesiąc”.
     expect(stopkaOZaplacie()).toBe(false);
+    // Z-138: w miesiącu biura push i dzwonek otwierają Pulpit, a mail zamiast przycisku mówi o aplikacji. Gdy nie wiadomo, czyj jest miesiąc,
+    // albo rozliczyło go biuro, które odeszło (Z-132), adres jest jak dotąd: zapłaty po dawnym biurze nie oznacza się już na telefonie.
+    const biura = !/Rozliczenia (z tym terminem|za ten miesiąc przygotowało biuro)/.test(push);
+    expect((m.pushe[0] as { url?: string }).url).toBe(biura ? '/dashboard' : '/reports/ten-miesiac?month=11&year=2026');
+    expect(m.wyslaneHtml[0].includes('ten-miesiac')).toBe(!biura);
+    expect(m.wyslaneHtml[0].includes('są w aplikacji FaktWay na telefonie')).toBe(biura);
     return push;
   };
 
@@ -1559,6 +1567,9 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     expect([m.pushe[0].body, m.maile[0].tresc]).toEqual([oczekiwana, oczekiwana]);
     expect(kanaly[2][1]()).toContain(oczekiwana);
     expect(stopkaOZaplacie()).toBe(true);
+    expect((m.pushe[0] as { url?: string }).url).toBe('/reports/ten-miesiac?month=11&year=2026');
+    expect(m.wyslaneHtml[0]).toContain('/reports/ten-miesiac?month=11&amp;year=2026');
+    expect(m.wyslaneHtml[0]).not.toContain('w aplikacji FaktWay');
     expect(m.odczyty).not.toContain('biuro_kwoty');
   });
 

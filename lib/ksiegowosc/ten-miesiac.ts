@@ -110,6 +110,8 @@ export interface BrakPozycji {
   termin: Termin | null;
   /** Dla klienta: dlaczego kwoty nie ma i co dalej. */
   brak: string;
+  /** RRRR-MM: pierwszy miesiąc z brakami w ewidencji albo KPiR, gdy to one są powodem (Z-148). Tylko dla panelu biura, tekst jest bez zmian. */
+  miesiacBraku?: string;
 }
 
 export type PozycjaMiesiaca = ({ ok: true } & PozycjaDoZaplaty) | ({ ok: false } & BrakPozycji);
@@ -216,7 +218,14 @@ function brakPodzialu(platnosci: readonly Platnosc[], odMiesiaca: string, doMies
   return zmiana ? brakZmianyPodzialu(zmiana, 'tej kwoty nie liczymy') : null;
 }
 
-type Czesciowy<T> = ({ ok: true } & T) | { ok: false; brak: string };
+type Czesciowy<T> = ({ ok: true } & T) | ({ ok: false } & Pick<BrakPozycji, 'brak' | 'miesiacBraku'>);
+
+/** Powód braku pozycji; miesiąc tylko wtedy, gdy powodem są braki w księdze. */
+const powodBraku = ({ brak, miesiacBraku }: Pick<BrakPozycji, 'brak' | 'miesiacBraku'>) => ({ brak, ...(miesiacBraku ? { miesiacBraku } : {}) });
+
+/** Miesiące (RRRR-MM) braków, każdy raz, w kolejności braków. */
+const miesiaceBrakow = (braki: readonly { dzien: string }[]) => [...new Set(braki.map((b) => b.dzien.slice(0, 7)))];
+const najwczesniejszy = (miesiace: readonly string[]) => [...miesiace].sort()[0]!;
 
 /** Wersja ustawień miesiąca: z pierwszego dnia, a przy starcie w trakcie miesiąca pierwsza z tego miesiąca. */
 export function wersjaMiesiaca(wersje: readonly WersjaProfilu[], miesiac: string): WersjaProfilu | null {
@@ -343,13 +352,18 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
   const brakiRoku = brakiOkresu(ewidencja, `${rok}-01-01`, koniec);
   const brakEwidencji =
     brakiRoku.length > 0
-      ? `Ewidencja przychodów ma braki w miesiącach: ${[...new Set(brakiRoku.map((b) => b.dzien.slice(0, 7)))].map(monthLabel).join(', ')}. ` +
-        'Dopóki są, ryczałtu i progu zdrowotnej nie liczymy; lista jest w zakładce „Ewidencja”.'
+      ? {
+          ok: false as const,
+          brak:
+            `Ewidencja przychodów ma braki w miesiącach: ${miesiaceBrakow(brakiRoku).map(monthLabel).join(', ')}. ` +
+            'Dopóki są, ryczałtu i progu zdrowotnej nie liczymy; lista jest w zakładce „Ewidencja”.',
+          miesiacBraku: najwczesniejszy(miesiaceBrakow(brakiRoku)),
+        }
       : null;
 
   // Ryczałt od stycznia: przeniesienie odliczeń i korekt zależy od wcześniejszych miesięcy.
   const ryczalt = ((): Czesciowy<{ ryczalt: RyczaltMiesiaca; wejscie: WejscieRyczaltu; lancuch: Record<string, unknown>[] }> => {
-    if (brakEwidencji) return { ok: false, brak: brakEwidencji };
+    if (brakEwidencji) return brakEwidencji;
     const podzial = brakPodzialu(w.platnosci, `${rok}-01`, w.miesiac);
     if (podzial) return { ok: false, brak: podzial };
     let nadwyzka = 0;
@@ -392,7 +406,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
         brak: `Brak parametrów składki zdrowotnej przy ryczałcie na ${rokKwotZdrowotnej} r., więc tej składki nie liczymy.`,
       };
     }
-    if (brakEwidencji) return { ok: false, brak: brakEwidencji };
+    if (brakEwidencji) return brakEwidencji;
     const podzial = brakPodzialu(w.platnosci, `${rok}-01`, w.miesiac);
     if (podzial) return { ok: false, brak: podzial };
     const przychodNarastajacoGr = sumyOkresu(wierszeOkresu(ewidencja, `${rok}-01-01`, koniec).filter(doZdrowotnej(w.pozaZdrowotna))).razemGr;
@@ -423,7 +437,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
           },
           szczegoly: { lancuch: ryczalt.lancuch, profil: { id: wersja.id, stawkaDomyslna: wersja.stawkaDomyslna, najem: wersja.najem } },
         }
-      : { ok: false, rodzaj: 'ryczalt', termin: termin('ryczalt'), brak: ryczalt.brak },
+      : { ok: false, rodzaj: 'ryczalt', termin: termin('ryczalt'), ...powodBraku(ryczalt) },
     pozycjaZus,
     zdrowotna.ok
       ? {
@@ -434,7 +448,7 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
           wejscia: { prog: zdrowotna.zdrowotna.prog },
           szczegoly: { przychodNarastajacoGr: zdrowotna.przychodNarastajacoGr, spoleczneNarastajacoGr: zdrowotna.spoleczneNarastajacoGr },
         }
-      : { ok: false, rodzaj: 'zdrowotna', termin: termin('zus'), brak: zdrowotna.brak },
+      : { ok: false, rodzaj: 'zdrowotna', termin: termin('zus'), ...powodBraku(zdrowotna) },
   ];
 
   return {
@@ -506,13 +520,16 @@ function miesiacKpir(
   const kpir = w.kpir ?? null;
   const zaplaconeW = (miesiac: string, rodzaj: RodzajRozliczenia, pole: 'kwotaGr' | 'spoleczneBezFpGr') =>
     przyrosty.filter((z) => z.rodzaj === rodzaj && z.miesiacZaplaty === miesiac).reduce((s, z) => s + z[pole], 0);
-  const brakKpir = (miesiace: string[]) =>
-    `KPiR ma braki w miesiącach: ${miesiace.map(monthLabel).join(', ')}. Dopóki są, tej kwoty nie liczymy; lista jest w zakładce „Ewidencja”.`;
+  const brakKpir = (miesiace: string[]) => ({
+    ok: false as const,
+    brak: `KPiR ma braki w miesiącach: ${miesiace.map(monthLabel).join(', ')}. Dopóki są, tej kwoty nie liczymy; lista jest w zakładce „Ewidencja”.`,
+    miesiacBraku: najwczesniejszy(miesiace),
+  });
 
   const pit = ((): Czesciowy<{ zaliczka: ZaliczkaMiesiaca; lancuch: MiesiacPit[] }> => {
     if (!kpir) return { ok: false, brak: 'Nie udało się odczytać KPiR, więc zaliczki nie liczymy.' };
     const braki = brakiKpirOkresu(kpir.rok, `${rok}-01-01`, koniec);
-    if (braki.length > 0) return { ok: false, brak: brakKpir([...new Set(braki.map((b) => b.dzien.slice(0, 7)))]) };
+    if (braki.length > 0) return brakKpir(miesiaceBrakow(braki));
     const podzial = brakPodzialu(w.platnosci, `${rok}-01`, w.miesiac);
     if (podzial) return { ok: false, brak: podzial };
     const lancuch: MiesiacPit[] = [];
@@ -555,7 +572,7 @@ function miesiacKpir(
     }
     const rokDochodu = Number(poprzedni.slice(0, 4));
     const braki = brakiKpirOkresu(ksiega, `${rokDochodu}-01-01`, monthRange(poprzedni).to);
-    if (braki.length > 0) return { ok: false, brak: brakKpir([...new Set(braki.map((b) => b.dzien.slice(0, 7)))]) };
+    if (braki.length > 0) return brakKpir(miesiaceBrakow(braki));
     const podzial = brakPodzialu(w.platnosci, `${rokDochodu}-01`, poprzedni);
     if (podzial) return { ok: false, brak: podzial };
     // Z-086 (R-0042-v2): art. 81 ust. 2c nie mówi jasno, czy strata z wcześniejszego miesiąca roku obniża dochód
@@ -599,7 +616,7 @@ function miesiacKpir(
           wejscia: { forma, lancuch: pit.lancuch },
           szczegoly: { zaliczka: pit.zaliczka, profil: { id: wersja.id, forma } },
         }
-      : { ok: false, rodzaj: 'pit', termin: termin('zaliczkaPit'), brak: pit.brak },
+      : { ok: false, rodzaj: 'pit', termin: termin('zaliczkaPit'), ...powodBraku(pit) },
     pozycjaZus,
     zdrowotna.ok
       ? {
@@ -609,7 +626,7 @@ function miesiacKpir(
           termin: termin('zus'),
           wejscia: { forma, dochodGr: zdrowotna.zdrowotna.dochodGr, zMiesiaca: poprzedni },
         }
-      : { ok: false, rodzaj: 'zdrowotna', termin: termin('zus'), brak: zdrowotna.brak },
+      : { ok: false, rodzaj: 'zdrowotna', termin: termin('zus'), ...powodBraku(zdrowotna) },
   ];
 
   const miesiaca = kpir && brakiKpirOkresu(kpir.rok, od, koniec).length === 0 ? sumyKpir(wierszeKpirOkresu(kpir.rok, od, koniec)) : null;
