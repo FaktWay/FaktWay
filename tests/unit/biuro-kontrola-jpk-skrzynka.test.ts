@@ -8,7 +8,7 @@ import type { PlikJpkV7m, WierszZakupuJpkV7m } from '@/lib/import/jpk-v7m-parser
 import { saveContentFromOriginal } from '@/lib/ksef/inbox-content';
 
 import { memoryClient, type Row } from './helpers/baza-w-pamieci';
-import { korygowana, plikFa3, type PlikFa3 } from './helpers/fa3-plik';
+import { korygowana, plikFa3, wierszKorekty, type PlikFa3 } from './helpers/fa3-plik';
 
 /** Z-090: zakup ze skrzynki KSeF w porównaniu z JPK_V7M (Z-088) przed zapisem treści z oryginału i po nim. Dane zmyślone. */
 vi.mock('@sentry/nextjs', () => ({ captureMessage: vi.fn(), captureException: vi.fn() }));
@@ -38,13 +38,14 @@ describe('porównanie z JPK_V7M po uzupełnieniu treści', () => {
     const baza = memoryClient({ invoices, tenants: [{ id: T, nip: '1234567890' }], biuro_klienci: [{ tenant_id: T, rodzaj: 'spolka' }] });
     return { from: (t: string) => { const q = baza.from(t) as ReturnType<typeof baza.from> & { returns: () => unknown }; const { or } = q; q.or = (e: string) => (e.startsWith('ksef_environment.') ? or(e) : q); q.like = () => q; q.returns = () => q; return q; } } as unknown as SupabaseClient;
   }
-  async function wynik(invoices: Row[], pliki: Record<string, PlikFa3>) {
+  async function wynik(invoices: Row[], pliki: Record<string, PlikFa3>, numer = nr(1), zakupy = PLIK.zakupy) {
+    const plik = { ...PLIK, zakupy };
     const client = klient(invoices);
     for (const [invoiceId, p] of Object.entries(pliki)) await saveContentFromOriginal(client, { tenantId: T, invoiceId, bytes: Buffer.from(plikFa3(p), 'utf8') });
-    const porownanie = porownajZJpk(await czytajFakturyFirmy(client, T, '2027-01', PLIK, '2027-02-20'), PLIK);
+    const porownanie = porownajZJpk(await czytajFakturyFirmy(client, T, '2027-01', plik, '2027-02-20'), plik);
     if (!porownanie.ok) throw new Error(porownanie.komunikat);
-    const ocena = ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, wyjatki: [] });
-    return ocena.faktury.find((f) => f.numerKsef === nr(1))!;
+    const ocena = ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, korekty: true, wyjatki: [] });
+    return ocena.faktury.find((f) => f.numerKsef === numer)!;
   }
   const zwykla: PlikFa3 = { dostawa: '<P_6>2027-01-29</P_6>' };
 
@@ -64,6 +65,29 @@ describe('porównanie z JPK_V7M po uzupełnieniu treści', () => {
     const w = await wynik([zeSkrzynki(1)], { 'id-1': tresc });
     expect(w.wynik).toBe('do_sprawdzenia');
     expect(w.powody.join('; ')).toMatch(powod);
+  });
+
+  /** Z-092: od pliku korekty z KSeF do wyniku, razem z zakupem na 1 500 i 345 zł odliczonym w styczniu. */
+  it.each<[string, string, string, RegExp | null]>([
+    ['stan przed i po', wierszKorekty('Towar 1', '1500.00', { przed: true }) + wierszKorekty('Towar 1', '1000.00'), 'zgodne', null],
+    ['same różnice', wierszKorekty('Towar 1', '-500.00'), 'zgodne', null],
+    ['zmiana stawki', wierszKorekty('Towar 1', '1500.00', { przed: true }) + wierszKorekty('Towar 1', '1000.00', { stawka: '8' }), 'do_sprawdzenia', /zmienia stawkę/],
+    ['opust za okres', wierszKorekty('Rabat', '-500.00'), 'do_sprawdzenia', /wszystkich dostaw z okresu/],
+    ['bez pozycji', '', 'do_sprawdzenia', /treści tej korekty/],
+  ])('korekta zakupu ze skrzynki: %s', async (opis, wiersze, oczekiwany, powod) => {
+    const zakup = zeSkrzynki(1, { issue_date: '2027-01-08', ksef_number: nr(1, '20270108'), net_total: 1500, vat_total: 345 });
+    const kor = zeSkrzynki(3, { issue_date: '2027-01-20', ksef_number: nr(3, '20270120'), net_total: -500, vat_total: -115, fa3_data: korektaDo(3).fa3_data });
+    const pliki: Record<string, PlikFa3> = {
+      'id-1': { wystawiona: '2027-01-08', kwoty: ['1500.00', '345.00'] },
+      'id-3': { rodzaj: 'KOR', numer: 'Z/3', wystawiona: '2027-01-20', kwoty: ['-500.00', '-115.00'], wiersze, korygowane: korygowana('2027-01-08', 'Z/1', nr(1, '20270108')) + (opis === 'opust za okres' ? '<OkresFaKorygowanej>IV kwartał 2026</OkresFaKorygowanej>' : '') },
+    };
+    const wierszZakupu = { ...wPliku(1), oznaczenie: { rodzaj: 'numer' as const, numer: nr(1, '20270108') }, nettoGr: 150_000, vatGr: 34_500 };
+    const wierszKor = { ...wPliku(3), oznaczenie: { rodzaj: 'numer' as const, numer: nr(3, '20270120') }, nettoGr: -50_000, vatGr: -11_500 };
+    const w = await wynik([zakup, kor], pliki, nr(3, '20270120'), [wierszZakupu, wierszKor]);
+    expect(w.wynik).toBe(oczekiwany);
+    if (powod) expect(w.powody.join('; ')).toMatch(powod);
+    const brak = await wynik([{ ...zakup }, { ...kor }], pliki, nr(3, '20270120'), [wierszZakupu]);
+    expect(brak).toMatchObject(powod ? { wynik: 'do_sprawdzenia' } : { wynik: 'blad', tytul: 'błąd: brak w pliku' });
   });
 
   it('korekta kontrahenta do innej znanej faktury nie dotyczy tej, a do nieznanej, do tej i do obu tak', async () => {
