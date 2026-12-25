@@ -223,7 +223,9 @@ WITH naprawa AS (
            SELECT 1 FROM public.invoices f
             WHERE f.id = i.invoice_id AND f.tenant_id = i.tenant_id
               AND f.ksef_number = i.ksef_number AND f.origin = 'ksef_import'
-              AND f.internal_number LIKE '%&#%' AND f.internal_number <> i.invoice_number)) AS tak
+              -- Po nocnym poprawieniu numeru w bazie (Z-108) dawny zapis jest w śladzie importu.
+              AND ((f.internal_number LIKE '%&#%' AND f.internal_number <> i.invoice_number)
+                   OR (f.fa3_data->'import'->'dawnyNumer' IS NOT NULL AND f.internal_number = btrim(i.invoice_number))))) AS tak
     FROM public.ksef_history_items i
    WHERE i.tenant_id = :'tenant' AND i.environment = :'env' AND i.reason_code = :'reason'
      AND i.status IN ('blocked', 'skipped', 'deferred')

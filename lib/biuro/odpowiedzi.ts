@@ -10,13 +10,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { czytajNazwy, czytajPolaczoneKopie, miesiacPytania, otworzKlienta, zKosztami } from '@/lib/biuro/miesiac-klienta-dane';
-import type { FloApprovalRow, FloDismissedReason, FloProposalRow } from '@/lib/flo/db-types';
-import { czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, wybranaOdpowiedz } from '@/lib/flo/functions/pytanie-klienta';
+import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
+import type { FloDismissedReason, FloProposalRow } from '@/lib/flo/db-types';
+import { czyPytanieDoKlienta, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi, toProposalView } from '@/lib/flo/proposals';
 import { warsawMidnightIso } from '@/lib/format/warsaw-date';
-import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { readAllById } from '@/lib/pagination/keyset';
-import type { FloAction, FloApproveInput } from '@/types/flo';
+import type { FloAction } from '@/types/flo';
 
 interface Pytanie {
   /** Id karty. */
@@ -103,8 +103,6 @@ const ODRZUCENIA: Partial<Record<FloDismissedReason, { przycisk: Przycisk; slowa
   silence_subject: { przycisk: (a) => a.intent === 'dismiss', slowa: 'Pytaj za każdym razem' },
 };
 
-type Zgoda = Pick<FloApprovalRow, 'id' | 'proposal_id' | 'user_id' | 'consumed_at'> & { input: FloApproveInput | null; odpowiedzi: unknown };
-
 async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date): Promise<OdpowiedzKlienta[]> {
   const chwila = warsawMidnightIso(`${miesiac}-01`);
   const [wykonane, odrzucone] = await Promise.all([
@@ -118,8 +116,7 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
 
   const zgody = await czytajZgody(client, tenantId, pytania.flatMap(({ karta }) => (karta.status === 'done' ? [karta.id] : [])));
   const wpisy = pytania.map(({ karta, koszt }) => {
-    // `executeProposal` zużywa zgodę i zamyka kartę z tym samym czasem, więc zgoda z innej próby nie pasuje.
-    const zgoda = zgody.find((z) => z.proposal_id === karta.id && chwilaMs(z.consumed_at) === chwilaMs(karta.executed_at));
+    const zgoda = zgodaZamkniecia(karta, zgody);
     const wykonana = karta.status === 'done';
     return {
       karta,
@@ -144,8 +141,6 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
     .sort((a, b) => Number(b.nieWiem) - Number(a.nieWiem) || Date.parse(b.kiedy) - Date.parse(a.kiedy));
 }
 
-const chwilaMs = (chwila: string | null) => (chwila === null ? null : Date.parse(chwila));
-
 /**
  * Zamknięta karta pyta jak otwarta. Połączenie kosztu z fakturą z KSeF pomijamy:
  * mogło przyjść po odpowiedzi, a ta ma zostać na liście.
@@ -158,22 +153,10 @@ function bylaPytaniem(karta: FloProposalRow, koszt: { id: string; source: string
   );
 }
 
-async function czytajZgody(client: SupabaseClient, tenantId: string, karty: string[]): Promise<Zgoda[]> {
-  return readAllByIdInList<Zgoda>('zgody na odpowiedzi', karty, (ids, afterId, limit) => {
-    let q = client
-      .from('flo_approvals')
-      .select('id, proposal_id, user_id, consumed_at, input:snapshot->input, odpowiedzi:snapshot->payload->odpowiedzi')
-      .eq('tenant_id', tenantId)
-      .in('proposal_id', ids);
-    if (afterId) q = q.gt('id', afterId);
-    return q.order('id', { ascending: true }).limit(limit) as unknown as PromiseLike<{ data: Zgoda[] | null; error: { message: string } | null }>;
-  });
-}
-
 /** Przy karcie z listą odpowiedzi słowa są w migawce zgody, przy pozostałych to główny przycisk karty. */
 function slowaZgody(karta: FloProposalRow, zgoda: Zgoda | undefined): { slowa: string | null; nieWiem: boolean } {
   if (maWyborOdpowiedzi(karta.kind)) {
-    const wybrana = zgoda ? wybranaOdpowiedz({ odpowiedzi: zgoda.odpowiedzi }, zgoda.input ?? undefined) : null;
+    const wybrana = odpowiedzZeZgody(zgoda);
     return { slowa: wybrana?.label ?? null, nieWiem: wybrana?.id === NIE_WIEM.id };
   }
   const glowny = toProposalView(karta)?.primary;

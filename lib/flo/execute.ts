@@ -39,6 +39,9 @@ export const EXECUTION_FAILED_MESSAGE = 'Nie udało mi się tego dokończyć. Za
 /** Pytanie z wyborem wróciło do otwartych: odpowiedź się nie zapisała i można ją wysłać jeszcze raz. */
 export const ANSWER_NOT_SAVED_MESSAGE = 'Odpowiedź się nie zapisała. Spróbuj jeszcze raz.';
 
+/** Operator wyłączył agenta albo rodzaj: ponowienie nic nie da, dopóki go nie włączy. */
+export const KIND_DISABLED_MESSAGE = 'Ta funkcja jest teraz wyłączona.';
+
 export interface ExecuteProposalInput {
   proposalId: string;
   tenantId: string;
@@ -46,6 +49,8 @@ export interface ExecuteProposalInput {
   approvalId: string;
   proposalVersion: string;
   input?: FloApproveInput;
+  /** Przejmij kartę tylko z tego stanu: w `approved` może już czekać zgoda na co innego (Z-052). */
+  tylkoZeStanu?: (typeof CLAIMABLE)[number];
   /** Wołane tylko wtedy, gdy kartę zamknęła ta zgoda; samo „ok” dostaje też spóźniona powtórka. */
   poZamknieciu?: () => void;
 }
@@ -140,7 +145,7 @@ export async function executeProposal(
       () => getGlobalFlagForExecution('killFloAgent'),
     );
     if (!verdict.enabled) {
-      return { ok: false, reason: 'blocked', message: 'Ta funkcja jest teraz wyłączona.' };
+      return { ok: false, reason: 'blocked', message: KIND_DISABLED_MESSAGE };
     }
   } catch {
     return { ok: false, reason: 'blocked', message: 'Nie udało się sprawdzić dostępności tej funkcji.' };
@@ -171,7 +176,7 @@ export async function executeProposal(
     .eq('id', proposalId)
     .eq('tenant_id', tenantId)
     .eq('fingerprint', proposal.fingerprint)
-    .in('status', [...CLAIMABLE])
+    .in('status', args.tylkoZeStanu ? [args.tylkoZeStanu] : [...CLAIMABLE])
     .select('*');
 
   if (claimed.error) throw new Error(claimed.error.message);
@@ -276,14 +281,14 @@ export async function executeProposal(
       await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: stateError.slice(0, 500) });
       return { ok: false, reason: 'blocked', message: ANSWER_NOT_SAVED_MESSAGE };
     }
-    // `nieznany`: wpis „executed” niżej zostaje, bo zapis mógł wejść, a biuro czyta odpowiedź z tego wpisu.
+    // `nieznany`: wpis „executed” niżej zostaje, bo zapis mógł wejść.
     if (los !== 'nieznany') {
       closed = los === 'zapisana';
       stateError = null;
     }
   }
 
-  // Pytanie zamknęła inna odpowiedź; biuro czyta ją z wpisu „executed”, więc ta go nie zostawia.
+  // Pytanie zamknęła inna odpowiedź; biuro czyta ją ze zgody, która zamknęła kartę, więc ta nie zostawia wpisu „executed”.
   if (maWyborOdpowiedzi(proposal.kind) && !stateError && !closed) {
     await audit(claimedRow, userId, approvalId, 'flo.proposal.failed', { error: 'pytanie zamknęła inna odpowiedź' });
     return { ok: true };

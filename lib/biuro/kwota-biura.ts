@@ -1,6 +1,6 @@
 /**
- * Kwota składki z programu biura (Z-103, migracja 00271): odczyt, zapis i wycofanie.
- * Pole na ekranie i zatwierdzanie tej kwoty dochodzą następnym PR.
+ * Kwota składki z programu biura (Z-103, migracja 00271): odczyt, zapis, wycofanie
+ * i połączenie z tym, co liczy program.
  *
  * Program nie zna wszystkiego, co jest w księdze biura, i daje wtedy „brak”
  * (`kwoty-miesiaca.ts`). Biuro wpisuje kwotę ze swojego programu i to ona idzie do
@@ -11,7 +11,55 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { BEZ_TERMINU, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
 import { odmowa, RODZAJE_KWOT, wyjatek, type Odmowa, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
+import { terminDla } from '@/lib/ksiegowosc/kalendarz';
+import { kwotaNaGrosze } from '@/lib/ksiegowosc/wpisy-reczne';
+
+/** Obowiązująca kwota wpisana przez biuro, które teraz prowadzi firmę. */
+export interface KwotaBiura {
+  rodzaj: RodzajKwoty;
+  kwotaGr: number;
+  /** Nazwa osoby, która ją wpisała. */
+  kto: string;
+  /** Chwila z bazy. */
+  kiedy: string;
+}
+
+/** Jedna składka miesiąca: co liczy program, co wpisało biuro i co z tego idzie do zatwierdzenia. */
+export interface SkladkaMiesiaca {
+  rodzaj: RodzajKwoty;
+  program: PozycjaSkladki;
+  biuro: KwotaBiura | null;
+  doZatwierdzenia: PozycjaSkladki;
+}
+
+/**
+ * Wpisana kwota zastępuje kwotę albo „brak” programu tylko przy swojej składce. Termin daje
+ * zawsze kalendarz programu, ten sam, z którego bierze go silnik (`ten-miesiac.ts`). Jest jeden dla każdej osoby fizycznej
+ * prowadzącej firmę, także gdy zgłasza pracowników: 20. dzień „dla pozostałych płatników składek”, art. 47 ust. 1 pkt 4 ustawy
+ * o systemie ubezpieczeń społecznych (t.j. Dz.U. 2026 poz. 1474). 15. dzień (pkt 3) mają płatnicy z osobowością prawną, a spółka
+ * pola nie ma. Źródło: `parametry/terminy.ts`, reguła R-0007-v3.
+ */
+export function zKwotamiBiura(miesiac: string, program: readonly PozycjaSkladki[], wpisane: readonly KwotaBiura[]): SkladkaMiesiaca[] {
+  const termin = terminDla({ rodzaj: 'zus', rok: Number(miesiac.slice(0, 4)), miesiac: Number(miesiac.slice(5, 7)) })?.faktyczny;
+  return program.map((p) => {
+    const { rodzaj } = p;
+    const biuro = wpisane.find((k) => k.rodzaj === rodzaj) ?? null;
+    if (biuro === null) return { rodzaj, program: p, biuro, doZatwierdzenia: p };
+    const doZatwierdzenia: PozycjaSkladki = termin
+      ? { rodzaj, stan: 'kwota', kwotaGr: biuro.kwotaGr, termin }
+      : { rodzaj, stan: 'brak', powod: BEZ_TERMINU };
+    return { rodzaj, program: p, biuro, doZatwierdzenia };
+  });
+}
+
+/** Złote z groszami z pola na ekranie, od 0,00 zł; `null`: to nie jest taka kwota. Najwyżej 12 cyfr złotych, więc mieści się w bazie. */
+export function kwotaZPola(tekst: string): number | null {
+  return tekst.includes('-') ? null : kwotaNaGrosze(tekst);
+}
+
+// ─── Baza ───────────────────────────────────────────────────────
 
 export interface KwotaWpisanaRow {
   rodzaj: RodzajKwoty;
