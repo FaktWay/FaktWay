@@ -1,6 +1,6 @@
 /**
  * „Do zapłaty” w firmie z biurem (Z-036): z odpowiedzi `GET /biuro/kwoty` robi to,
- * co rysują ekrany „Ten miesiąc”, przelew i Pulpit (podłącza je osobny PR). Kwoty, terminy i nazwy przepisuje
+ * co rysują ekrany „Ten miesiąc”, przelew i Pulpit. Kwoty, terminy i nazwy przepisuje
  * z serwera; sam liczy tylko sumę niezapłaconych. Różnicy po zmianie zapłaconej kwoty
  * nie liczy nigdzie: o dopłatę albo zwrot klient pyta biuro.
  *
@@ -272,6 +272,23 @@ export function nadchodzaceBiura(widok: Extract<WidokKwot, { rodzaj: 'spolka' | 
 
 /** Status w arkuszu i podpis wiersza: „Zapłacone 18 gru” albo nic. */
 export const podpisZaplaty = (s: Skladka) => (s.zaplacono ? `Zapłacone ${dataKrotka(s.zaplacono)}` : undefined);
+
+/** Przycisk zapłaty w arkuszu. Przy 0 zł nie ma czego płacić, ale wcześniejsze oznaczenie da się cofnąć. */
+export function przyciskZaplaty(widok: Pick<KwotyMiesiaca, 'mozeOznaczyc'>, s: Skladka): 'oznacz' | 'cofnij' | null {
+  if (!widok.mozeOznaczyc) return null;
+  return s.zaplacono !== null ? 'cofnij' : s.kwotaGr > 0 ? 'oznacz' : null;
+}
+
+/**
+ * Wejście do VAT na liście „Ten miesiąc”. Firma z biurem go nie ma. Firma, której biuro już nie ma, rozlicza VAT sama,
+ * jak każda bez biura, także za miesiąc z jego składkami: kwoty VAT biuro w FaktWay nigdy nie podało, więc drugiej,
+ * innej kwoty nie ma. Tak samo pokazuje strona i bramka ekranu (`drogaVat`).
+ */
+export const wejscieVat = (widok: WidokKwot, modul: boolean) => modul && widok.rodzaj === 'kwoty' && widok.dawne;
+
+/** Treść „Udostępnij dane przelewu”: kto robi przelew, widzi też, że poprzednią kwotę już zapłacono. */
+export const wiadomoscPrzelewu = (s: Skladka) =>
+  [`${s.nazwa}: ${kwota(s.kwotaGr)}, termin ${dataPelna(s.termin)}.`, s.zmiana ? `${s.zmiana.poprzednia}. ${s.zmiana.zdanie}` : null, s.przelew].filter(Boolean).join(' ');
 
 /** Zapisana zapłata od razu na ekranie; dzień z telefonu zaraz zastąpi odpowiedź serwera. */
 export function zeZmienionaZaplata(d: KwotyBiuraOdpowiedz, id: string, zaplaconoO: string | null): KwotyBiuraOdpowiedz {

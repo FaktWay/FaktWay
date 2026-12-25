@@ -18,7 +18,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: async () => m.sesj
 vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: m.audyt }));
 vi.mock('@/lib/cache/invalidation', () => ({ invalidateAllTenantCaches: m.cache }));
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async () => false }));
-vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', () => ({ czytajTenMiesiac: async () => ({ ok: true }) }));
+vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', () => ({ czytajTenMiesiac: async () => ({ ok: true, wynik: { profil: { forma: 'skala' } } }) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn() }),
@@ -285,7 +285,7 @@ describe('moduł składek', () => {
     expect(wpisy()).toEqual([
       expect.objectContaining({ action: 'admin.flag.toggled', tenantId: NOWA, metadata: expect.objectContaining({ flag: 'ksiegowosc_enabled', enabled: true }) }),
     ]);
-    expect((await miesiacKlienta(NOWA)).wyliczenie).toEqual({ ok: true, dane: { ok: true } });
+    expect((await miesiacKlienta(NOWA)).wyliczenie).toEqual({ ok: true, dane: { ok: true, wynik: { profil: { forma: 'skala' } }, przychodOdStycznia: { stan: 'znany' } } });
   });
 
   it('wyłączenie nie wymaga bramy, zostawia inne funkcje firmy i ma jeden wpis', async () => {

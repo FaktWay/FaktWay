@@ -15,6 +15,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ rozliczenia: [] as unknown[] }));
 
+// O dawne biuro (Z-132) pyta klient serwisowy; ta firma nigdy go nie miała.
+vi.mock('@/lib/supabase/admin', async () => {
+  const { memoryClient } = await import('./helpers/baza-w-pamieci');
+  return { createAdminClient: () => memoryClient({}) };
+});
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn() }));
 vi.mock('@/lib/exports/data-fetcher', async (orig) => ({
   ...(await orig<typeof import('@/lib/exports/data-fetcher')>()),

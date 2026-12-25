@@ -7,7 +7,7 @@ import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 
-import { blad, dane, ok, SKLADKI, wyliczenie } from './helpers/miesiac-klienta';
+import { blad, dane, ok, SKLADKI, wyliczenie, zeStanemPrzychodu } from './helpers/miesiac-klienta';
 import { daneZWiersza, kwotyZatwierdzone } from './helpers/stan-klientow';
 
 /**
@@ -123,6 +123,14 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
     }
     expect(policz({ ...spolka, ...komplet }, '2026-11', { sprzedaz: awaria, wyliczenie: awaria }).stan).toBe('gotowy');
     expect(policz({ ...spolka, ...komplet }, '2026-11', { koszty: awaria }).stan).toBe('nieznany');
+  });
+
+  it('nieodczytany początek współpracy to „nieznany”, a przychód do potwierdzenia to „do decyzji” (Z-121)', () => {
+    const zPrzychodem = (stan: Parameters<typeof zeStanemPrzychodu>[1]) => ({ wyliczenie: ok(zeStanemPrzychodu(wyliczenie(), stan)) });
+    const zdrowotna = ok([{ rodzaj: 'zdrowotna' as const, kwotaGr: 1, kto: 'Osoba Testowa', kiedy: CZAS }]);
+    expect(policz({}, '2026-11', zPrzychodem({ stan: 'nieodczytany' })).stan).toBe('nieznany');
+    expect(policz({}, '2026-11', { ...zPrzychodem({ stan: 'nieodczytany' }), kwotyBiura: zdrowotna }).stan).toBe('gotowy');
+    expect(policz({}, '2026-11', zPrzychodem({ stan: 'niepewny', rok: '2026', odMiesiaca: '2026-10', klucz: 'k' })).stan).toBe('do_decyzji');
   });
 
   it('zatwierdzenie bez zapisanych kwot wymaga ponowienia, a nie wysłania', () => {

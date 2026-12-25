@@ -234,6 +234,7 @@ function noTenants(): FloTickSources {
     expenseMissing: { readRecentExpenses: async () => [], readGlobalKill: async () => false },
     invoiceMissing: { readIssuedInvoices: async () => [], readGlobalKill: async () => false },
     onboarding: { readAccount: async () => null, readGlobalKill: async () => false },
+    powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }),
   };
 }
 

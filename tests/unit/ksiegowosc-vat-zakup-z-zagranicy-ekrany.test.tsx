@@ -39,7 +39,10 @@ vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({
 vi.mock('@/lib/supabase/auth-context', async (orig) => ({ ...(await orig<typeof import('@/lib/supabase/auth-context')>()), requireOrgRole: m.rola }));
 // Sama bramka MF; akcja wysyłki, plik i odczyt miesiąca są prawdziwe.
 vi.mock('@/lib/ksiegowosc/wysylka-jpk/wyslij', () => ({ wyslijJpk: m.wyslij }));
-vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()), firmaMaBiuro: async () => m.zBiurem }));
+vi.mock('@/lib/biuro/widok-kwot', async (orig) => {
+  const prawdziwe = await orig<typeof import('@/lib/biuro/widok-kwot')>();
+  return { ...prawdziwe, firmaMaBiuro: async () => m.zBiurem, brakVatOdBiura: async () => (m.zBiurem ? prawdziwe.VAT_POLICZY_BIURO : null) };
+});
 vi.mock('@/components/expenses/finora/month-selector', () => ({ default: () => null }));
 vi.mock('@/components/ksiegowosc/vat-akcje', () => ({
   NadwyzkaPoprzednia: () => null, JpkV7mPobierz: () => <i>plik do pobrania</i>, JpkV7mWyslij: () => null, SprawdzStatus: () => null, PobierzUpo: () => null,

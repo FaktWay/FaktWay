@@ -7,7 +7,7 @@ import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, wyliczenie } from './helpers/miesiac-klienta';
+import { id, powiazanie, wyliczenie } from './helpers/miesiac-klienta';
 
 /**
  * Z-029: odczyt miesiąca jednej firmy na bazie w pamięci. Zapytania i RLS
@@ -49,7 +49,7 @@ const zgoda = (n: number, kartaNr: number, value: string, consumed_at: string | 
 });
 
 function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
-  const pamiec = memoryClient(tabele, { maxRows: 1000 });
+  const pamiec = memoryClient({ biuro_klienci: [powiazanie(id(3))], ...tabele }, { maxRows: 1000 });
   const uzyte: string[] = [];
   const padnij = () => {
     const q: Record<string, unknown> = new Proxy({}, { get: (_c, k) => (k === 'then' ? (tak: (w: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak) : () => q) });
@@ -67,9 +67,13 @@ function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRp
     from: (tabela: string) => {
       uzyte.push(tabela);
       if (tabela === o.padaTabela) return padnij();
-      const q = pamiec.from(tabela) as unknown as Record<string, unknown>;
-      q.returns = () => q;
-      return q;
+      const q = pamiec.from(tabela);
+      const { select } = q;
+      return Object.assign(q, {
+        returns: () => q,
+        // Kolumny tabeli firm: są w niej też dane dostępowe do KSeF.
+        select: (kolumny?: string) => { if (tabela === 'tenants') uzyte.push(`tenants:${kolumny}`); return select(kolumny); },
+      });
     },
   };
   m.client = client;
@@ -151,8 +155,8 @@ it.each([
   const wynik = await czytajMiesiacKlienta(T, '2026-11', TERAZ);
   if (!wynik.ok) throw new Error(wynik.powod);
   expect(wiersz(wynik.dane, 'dokumenty')).toMatchObject({ stan, zdanie });
-  // Danych dostępowych do KSeF strona nie czyta wcale.
-  expect(uzyte).not.toContain('tenants');
+  // Danych dostępowych do KSeF strona nie czyta wcale: z tabeli firm bierze tylko dzień startu działalności (Z-121).
+  expect(uzyte.filter((u) => u.startsWith('tenants:'))).toEqual(['tenants:business_started_on']);
 });
 
 describe('koszty i pytania', () => {

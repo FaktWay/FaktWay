@@ -13,13 +13,16 @@
  * a bez niego P_39 z zatwierdzonego rozliczenia VAT tego miesiąca (kwota
  * wpisana przy zatwierdzeniu). Poprzedni miesiąc ma pierwszeństwo przed
  * migawką tego: jego korekta zmienia P_39, więc ten miesiąc dostaje nową
- * wersję. Bez żadnej z nich kwot nie ma (fail-closed): zgadnięte 0 zł
+ * wersję. Gdy poprzedni miesiąc rozliczyło biuro, które potem odeszło (Z-132),
+ * jego deklaracja mogła mieć inne P_62 niż dawna wersja klienta, więc ta wersja
+ * się nie liczy. Bez żadnej z nich kwot nie ma (fail-closed): zgadnięte 0 zł
  * zawyżyłoby VAT do wpłaty.
  */
 
 import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { brakVatOdBiura, VAT_POLICZYLO_BIURO } from '@/lib/biuro/widok-kwot';
 import { fetchInvoicesForExport, type FetchedInvoiceData } from '@/lib/exports/data-fetcher';
 import { exportScopeFor } from '@/lib/exports/export-scope';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
@@ -136,6 +139,14 @@ export async function czytajVat(
 
   const srodowisko = srodowiskoMf();
   const zMf = srodowisko ? nadwyzkaPrzyjetej(wysylki, `${poprzedni}-01`, srodowisko) : null;
+  if (zMf === null && nadwyzkaKlienta === null && zatwierdzone.poprzedni !== null) {
+    try {
+      if ((await brakVatOdBiura(tenantId, poprzedni)) === VAT_POLICZYLO_BIURO) zatwierdzone = { ...zatwierdzone, poprzedni: null };
+    } catch (e) {
+      Sentry.captureException(e, { tags: { area: 'ksiegowosc.vat' }, extra: { tenantId, miesiac, krok: 'nadwyzka-dawne-biuro' } });
+      return { ok: false, komunikat: BLAD_ODCZYTU_VAT };
+    }
+  }
   const nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } | null =
     zMf !== null
       ? { zl: zMf, zrodlo: 'mf' }

@@ -4,13 +4,15 @@ import type { BladApi } from './api/bledy';
 import type { Wynik } from './api/rdzen';
 
 /** `wersja` rośnie przy każdym `oznaczNieaktualne`: odpowiedź z wcześniejszej wersji jest nieaktualna. */
-export type Wpis = { stan: 'ladowanie' | 'gotowe' | 'blad'; dane?: unknown; blad?: string; wersja: number };
+export type Wpis = { stan: 'ladowanie' | 'gotowe' | 'blad'; dane?: unknown; blad?: string; wersja: number; odebrano?: number };
 
 const wpisy = new Map<string, Wpis>();
 const sluchacze = new Set<() => void>();
 const LADOWANIE: Wpis = { stan: 'ladowanie', wersja: 0 };
-/** Klucze, dla których zapytanie już idzie. */
-const wToku = new Set<string>();
+/** Zapytania, które już idą. */
+const wToku = new Map<string, Promise<void>>();
+/** Numer ostatniej odpowiedzi w magazynie (`Wpis.odebrano`): po nim ekran poznaje odpowiedź nowszą niż jego otwarcie. */
+let odebranych = 0;
 /** Rośnie przy końcu sesji: odpowiedź na pytanie poprzedniego konta niczego nie zapisze. */
 let epoka = 0;
 
@@ -67,6 +69,8 @@ export function zmienOdczyt<T>(konto: string, firma: string, sciezka: string, zm
   if (wpis?.dane !== undefined) ustaw(klucz, { ...wpis, dane: zmiana(wpis.dane as T), wersja: wpis.wersja + 1 });
 }
 
+export const numerOdpowiedzi = (): number => odebranych;
+
 export function wpisOdczytu(klucz: string | undefined): Wpis {
   return (klucz && wpisy.get(klucz)) || LADOWANIE;
 }
@@ -76,28 +80,37 @@ export function odmowaBezZadania(blad: BladApi): boolean {
   return blad.rodzaj === 'odmowa' && blad.status === 0;
 }
 
-/** Pyta serwer o ścieżkę w firmie z klucza i zapisuje wynik; drugie pytanie o to samo w trakcie nie rusza. */
-export async function pobierzOdczyt(
-  { konto, firma, sciezka }: { konto: string; firma: string; sciezka: string },
-  zapytaj: (sciezka: string, opcje: { firmaEkranu: string }) => Promise<Wynik<unknown>>,
-): Promise<void> {
+type Zapytaj = (sciezka: string, opcje: { firmaEkranu: string }) => Promise<Wynik<unknown>>;
+
+/**
+ * Pyta serwer o ścieżkę w firmie z klucza i zapisuje wynik. Drugie pytanie o to samo w trakcie nie rusza, tylko czeka
+ * na wynik pierwszego: kto oznaczył odczyt jako nieaktualny, ma po nim już nowe dane.
+ */
+export function pobierzOdczyt({ konto, firma, sciezka }: { konto: string; firma: string; sciezka: string }, zapytaj: Zapytaj): Promise<void> {
   const klucz = kluczOdczytu(konto, firma, sciezka);
-  if (wToku.has(klucz)) return;
-  const start = { epoka, wersja: wpisOdczytu(klucz).wersja };
-  wToku.add(klucz);
-  let jeszczeRaz = false;
-  try {
+  const trwa = wToku.get(klucz);
+  if (trwa) return trwa;
+  const zEpoki = epoka;
+  const pytanie = pytajDoSkutku(klucz, () => zapytaj(sciezka, { firmaEkranu: firma })).finally(() => {
+    if (zEpoki === epoka) wToku.delete(klucz);
+  });
+  wToku.set(klucz, pytanie);
+  return pytanie;
+}
+
+async function pytajDoSkutku(klucz: string, pytaj: () => Promise<Wynik<unknown>>): Promise<void> {
+  const zEpoki = epoka;
+  for (;;) {
+    const { wersja } = wpisOdczytu(klucz);
     // Firma z klucza: ponowienie po zmianie firmy zapisałoby dane nowej firmy pod kluczem poprzedniej.
-    const w = await zapytaj(sciezka, { firmaEkranu: firma });
-    // Po zmianie firmy wpis zostaje, jaki był; `wToku` czyści `finally`, więc powrót do tej firmy pyta od nowa.
-    if (start.epoka !== epoka || (!w.ok && odmowaBezZadania(w.blad))) return;
+    const w = await pytaj();
+    // Po zmianie firmy wpis zostaje, jaki był, a powrót do tej firmy pyta od nowa.
+    if (zEpoki !== epoka || (!w.ok && odmowaBezZadania(w.blad))) return;
     const teraz = wpisOdczytu(klucz);
-    // Zapis w trakcie pytania: odpowiedź jest sprzed zapisu, pytamy jeszcze raz (bez `return`, bo ominąłby ponowienie na końcu).
-    if (teraz.wersja !== start.wersja) jeszczeRaz = true;
-    else if (w.ok) ustaw(klucz, { stan: 'gotowe', dane: w.dane, wersja: teraz.wersja });
-    else ustaw(klucz, { stan: teraz.dane !== undefined ? 'gotowe' : 'blad', dane: teraz.dane, blad: w.blad.komunikat, wersja: teraz.wersja });
-  } finally {
-    if (start.epoka === epoka) wToku.delete(klucz);
+    // Zapis w trakcie pytania: odpowiedź jest sprzed zapisu, pytamy jeszcze raz.
+    if (teraz.wersja !== wersja) continue;
+    if (w.ok) ustaw(klucz, { stan: 'gotowe', dane: w.dane, wersja, odebrano: ++odebranych });
+    else ustaw(klucz, { stan: teraz.dane !== undefined ? 'gotowe' : 'blad', dane: teraz.dane, blad: w.blad.komunikat, wersja, odebrano: ++odebranych });
+    return;
   }
-  if (jeszczeRaz) await pobierzOdczyt({ konto, firma, sciezka }, zapytaj);
 }

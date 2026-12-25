@@ -46,7 +46,7 @@ export default async function AccountantAccessPage() {
       supabase
         .from('export_jobs')
         .select(
-          'id, format, status, period_start, period_end, created_at, invoices_count, emailed_at',
+          'id, format, status, period_start, period_end, created_at, invoices_count, emailed_at, error_message, export_files(id)',
         )
         .eq('tenant_id', tenantId)
         .eq('trigger_source', 'co_pilot_monthly')
