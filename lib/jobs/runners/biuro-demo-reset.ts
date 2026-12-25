@@ -10,9 +10,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 /* eslint-disable no-restricted-imports -- jedyne miejsce w aplikacji, które przywraca biuro demo; do ekranów dane stąd nie trafiają */
+import { FIRMY_DEMO, NR_KLIENTA } from '@/lib/demo/biuro/dane';
 import { miesiacDemo, srodowiskoDemo, zapiszDokumenty } from '@/lib/demo/biuro/dokumenty';
 import { jestKonto, KONTA, przywrocFirmy, wierszBiura } from '@/lib/demo/biuro/zalozenie';
 /* eslint-enable no-restricted-imports */
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { isBypassAllowedEnv } from '@/lib/security/environment';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -47,6 +49,12 @@ export async function runBiuroDemoReset(dane: { miesiac?: string }): Promise<Wyn
       if (!(await jestKonto(admin, konto))) {
         throw new NonRetriableError(`Brakuje konta „${konto.nazwa}”. Niczego nie usuwam. Załóż biuro demo skryptem (docs/runbooks/biuro-demo.md).`);
       }
+    }
+
+    // Przy zatrzymanym module żadna działalność nie byłaby „gotowa”. Brak flagi samej firmy nie szkodzi: reset ją włącza.
+    const ksiegowosc = await czyKsiegowoscWlaczona(admin, FIRMY_DEMO[NR_KLIENTA]!.id, 'ten_miesiac');
+    if (!ksiegowosc.wlaczony && ksiegowosc.rozstrzygnela !== 'firma') {
+      throw new NonRetriableError(`${ksiegowosc.notatka} Stany firm demo byłyby wtedy inne niż na pokazie. Niczego nie usuwam.`);
     }
 
     await przywrocFirmy(admin);

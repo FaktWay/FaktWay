@@ -126,6 +126,8 @@ biura oraz konta zostają, więc osoba prowadząca pokaz nie jest wylogowana. Bi
   nie uruchamiaj go w trakcie resetu.
 - **„Trwa” od kilku minut** znaczy zwykle, że worker nie działa albo właśnie wstaje. Zadanie przerwane razem
   z workerem wraca samo po 1 do 4 minut i zaczyna od zera.
+- **„Moduł zatrzymany globalnie (killKsiegowosc)”**: przy zatrzymanej księgowości stany firm byłyby inne. Reset odmawia
+  i niczego nie usuwa. Wyłącz stop na bazie testowej (`/admin/flags`) i uruchom go jeszcze raz.
 - **Błąd** ma powód z listy niżej. Po błędzie w trakcie część dokumentów może zniknąć: uruchom reset jeszcze raz.
 
 ## Kiedy skrypt odmawia

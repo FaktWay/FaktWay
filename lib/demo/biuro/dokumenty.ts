@@ -19,9 +19,7 @@ import type { RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import { domyslnyMiesiacBiura, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import { shiftMonth } from '@/lib/expenses/month';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
-import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
-import { zWiersza } from '@/lib/ksiegowosc/profil';
-import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
+import { brakujace } from '@/lib/ksiegowosc/parametry';
 import type { InvoiceAnnotations } from '@/types/invoice';
 import type { KsefEnvironment } from '@/types/ksef';
 
@@ -81,7 +79,7 @@ export const KWOTA_BIURA_GR = 85_894;
 /**
  * Składki, których program nie policzy „gotowej” działalności (Z-117), więc bez wpisu biura nie dałoby się jej zatwierdzić:
  * zdrowotna przy skali i podatku liniowym, a społeczne tylko, dopóki stawki roku nie mają podpisu księgowej.
- * Społeczne liczy ten sam silnik, który poda je po podpisie; zdrowotna jest zmyślona.
+ * Obie udają kwoty przepisane z programu biura, więc stoją tu wprost, a nie z silnika FaktWay.
  */
 export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwoty; kwota_gr: number }[] {
   const { rodzaj, forma } = FIRMY_DEMO[nr]!;
@@ -94,18 +92,22 @@ export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwo
   ];
 }
 
-/** Etap i odpowiedzi o składkach każdej działalności demo: te same idą do `tax_profiles` i do wyliczenia niżej. */
-const profilZus = (miesiac: string) => ({
+/** Etap i odpowiedzi o składkach każdej działalności demo: z nich wynika kwota niżej. */
+export const profilZus = (miesiac: string) => ({
   zus_etap: 'preferencyjny' as const, zus_od: poczatekPreferencyjnych(miesiac),
   zus_inne_osoby: 'nie' as const, zus_wylaczenie_ulg: 'nie' as const, zus_wyzsza_podstawa: 'nie' as const,
 });
 
+/**
+ * Społeczne z programu biura: jedna kwota na rok, ta sama, którą po podpisie stawek poda FaktWay (test liczy ją silnikiem).
+ * Rok bez kwoty zatrzymuje skrypt i reset przed usuwaniem.
+ */
+export const SPOLECZNE_DEMO_GR: Readonly<Record<string, number>> = { 2026: 42_086 };
+
 function spoleczneDemoGr(miesiac: string): number {
-  const profil = zWiersza({ id: 'demo', valid_from: PROFIL_OD, forma: 'ryczalt', stawka_domyslna: null, chorobowe: false, nrs_zus: null, ...profilZus(miesiac) });
-  const parametry = parametryRoku(Number(miesiac.slice(0, 4)));
-  const wynik = parametry ? skladkiSpoleczne(miesiac, profil, parametry.zus.liczby) : { ok: false as const, brak: 'Program nie ma stawek na ten rok.' };
-  if (!wynik.ok) throw new Error(`Składek społecznych firm demo za ${miesiac} nie da się policzyć, więc żadna działalność nie byłaby gotowa. ${wynik.brak} Dokumentów nie zmieniam. Podaj wcześniejszy --miesiac.`);
-  return wynik.skladki.razemGr;
+  const kwota = SPOLECZNE_DEMO_GR[miesiac.slice(0, 4)];
+  if (kwota === undefined) throw new Error(`Składek społecznych firm demo za ${miesiac} nie da się policzyć, więc żadna działalność nie byłaby gotowa. Dokumentów nie zmieniam. Podaj wcześniejszy --miesiac.`);
+  return kwota;
 }
 
 /** Stan, który firma ma mieć w miesiącu demo na „Dziś” i na tablicy (`stanFirmy`). */

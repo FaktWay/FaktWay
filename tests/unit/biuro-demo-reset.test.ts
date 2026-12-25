@@ -9,6 +9,8 @@ const m = vi.hoisted(() => ({
   /** Wynik zapytania o blokadę przebiegu i o czekające zadanie. */
   blokadaWolna: true,
   czeka: false,
+  /** `killKsiegowosc` */
+  ksiegowoscStoi: false,
   zapytania: [] as string[],
   wyslane: [] as unknown[],
 }));
@@ -20,6 +22,7 @@ const tx = {
   },
 };
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.admin }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async (flaga: string) => flaga === 'killKsiegowosc' && m.ksiegowoscStoi }));
 vi.mock('@/lib/jobs/enqueue', () => ({
   withJobsTransaction: (praca: (t: typeof tx) => Promise<unknown>) => praca(tx),
   sendJobEvent: async (zdarzenie: unknown, opcje: { inTransaction: (t: typeof tx) => Promise<void> }) => {
@@ -54,7 +57,7 @@ function baza(biuro: { demo: boolean } | null, konta = true) {
 }
 
 beforeEach(() => {
-  Object.assign(m, { blokadaWolna: true, czeka: false, zapytania: [], wyslane: [] });
+  Object.assign(m, { blokadaWolna: true, czeka: false, ksiegowoscStoi: false, zapytania: [], wyslane: [] });
   vi.stubEnv('KSEF_ENV', 'test');
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -77,6 +80,13 @@ describe('zadanie resetu odmawia, zanim cokolwiek zmieni', () => {
   ])('%s: żadnego zapisu ani usunięcia', async (_opis, biuro, konta, komunikat) => {
     const { zapisy } = baza(biuro, konta);
     await expect(runBiuroDemoReset({})).rejects.toThrow(komunikat);
+    expect(zapisy()).toEqual([]);
+  });
+
+  it('globalny stop księgowości: żadnego zapisu ani usunięcia', async () => {
+    m.ksiegowoscStoi = true;
+    const { zapisy } = baza({ demo: true });
+    await expect(runBiuroDemoReset({})).rejects.toThrow('killKsiegowosc');
     expect(zapisy()).toEqual([]);
   });
 

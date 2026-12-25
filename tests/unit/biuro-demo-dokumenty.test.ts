@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { brakujace } from '@/lib/ksiegowosc/parametry';
+import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { zWiersza } from '@/lib/ksiegowosc/profil';
+import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
-import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP } from '@/lib/demo/biuro/dane';
+import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP, PROFIL_OD } from '@/lib/demo/biuro/dane';
 import {
-  dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, stanDocelowy, type DokumentyFirmy,
+  dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, profilZus, SPOLECZNE_DEMO_GR, stanDocelowy, type DokumentyFirmy,
 } from '@/lib/demo/biuro/dokumenty';
 import { PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
@@ -36,6 +38,18 @@ describe('kwoty z programu biura (Z-117)', () => {
     // Po podpisie stawek ZUS kwotę podaje program i wpisów biura już nie ma.
     const podpisane = brakujace(2026, ['zus']).every((b) => b.powod === 'brak_liczby');
     expect(new Set(spoleczne)).toEqual(new Set([podpisane ? undefined : 42_086]));
+  });
+
+  it('kwota społecznych to dokładnie wynik silnika dla ustawień firm demo, w każdym miesiącu roku', () => {
+    expect(Object.keys(SPOLECZNE_DEMO_GR)).toEqual(['2026']);
+    for (let m = 4; m <= 12; m += 1) {
+      const miesiac = `2026-${String(m).padStart(2, '0')}`;
+      const profil = zWiersza({
+        id: 'demo', valid_from: PROFIL_OD, forma: 'ryczalt', stawka_domyslna: null, chorobowe: false, nrs_zus: null, ...profilZus(miesiac),
+      });
+      const wynik = skladkiSpoleczne(miesiac, profil, parametryRoku(2026)!.zus.liczby);
+      expect(wynik.ok && wynik.skladki.razemGr, miesiac).toBe(SPOLECZNE_DEMO_GR[2026]);
+    }
   });
 
   it('rok bez stawek zatrzymuje skrypt z powodem', () => {
