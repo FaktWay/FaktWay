@@ -215,7 +215,9 @@ describe('podsumowanie', () => {
     expect(Object.values(zListy).reduce((a, b) => a + b) + pozaLista).toBe(64);
     // Każdy stan z reguły da się wybrać w filtrze, więc filtry też sumują się do wszystkich.
     const innyMiesiac = trwa ? 'gotowy' : 'trwa';
-    expect(new Set(firmy.map((f) => stanKlienta(f, trwa)))).toEqual(new Set(STANY.map((s) => s.value).filter((s) => s !== innyMiesiac)));
+    // Tablica ma już stany z danych firmy (Z-117), a „Dziś” do następnego PR liczy je z wiersza listy.
+    const zDanychFirmy: string[] = [innyMiesiac, 'do_ponownego', 'do_wyslania', 'nieznany'];
+    expect(new Set(firmy.map((f) => stanKlienta(f, trwa)))).toEqual(new Set([...STANY.map((s) => s.value).filter((s) => !zDanychFirmy.includes(s)), 'bez_ksef']));
   });
 });
 

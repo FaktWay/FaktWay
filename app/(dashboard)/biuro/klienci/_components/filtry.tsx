@@ -25,12 +25,14 @@ export const RODZAJE: readonly Opcja<Rodzaj>[] = [
 ];
 export const STANY: readonly Opcja<StanKlienta>[] = [
   { value: 'do_decyzji', label: 'Do decyzji' },
-  { value: 'czeka', label: 'Czeka na odpowiedź' },
+  { value: 'do_ponownego', label: 'Do ponownego zatwierdzenia' },
+  { value: 'czeka', label: 'Czeka na klienta' },
   { value: 'brak_dokumentow', label: 'Brak dokumentów' },
-  { value: 'bez_ksef', label: 'Bez połączenia z KSeF' },
   { value: 'gotowy', label: 'Gotowy' },
-  { value: 'trwa', label: 'Miesiąc trwa' },
+  { value: 'do_wyslania', label: 'Do wysłania' },
   { value: 'zatwierdzony', label: 'Zatwierdzony' },
+  { value: 'trwa', label: 'Miesiąc trwa' },
+  { value: 'nieznany', label: 'Nie udało się sprawdzić' },
 ];
 
 /** Wartość filtra z adresu; nieznana to brak filtra. */
@@ -48,7 +50,7 @@ function Filtr<T extends string>({ nazwa, wszystkie, opcje, wartosc, onZmiana }:
   const pozycje = [{ value: WSZYSTKIE, label: wszystkie }, ...opcje];
   return (
     <Select items={pozycje} value={wartosc ?? WSZYSTKIE} onValueChange={(v) => onZmiana(v === WSZYSTKIE || !v ? '' : v)}>
-      <SelectTrigger className={cn('w-full sm:w-48', WYSOKOSC)} aria-label={nazwa}>
+      <SelectTrigger className={cn('w-full sm:w-56', WYSOKOSC)} aria-label={nazwa}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent alignItemWithTrigger={false} className="p-1">

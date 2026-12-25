@@ -1,0 +1,323 @@
+// @vitest-environment jsdom
+import { act, type ReactElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
+import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+
+import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
+import { id, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
+
+/**
+ * Z-117: tablica i strona klienta mówią to samo o tej samej firmie, od wierszy bazy do ekranów.
+ * Atrapą jest baza, wynik modułu księgowości i nawigacja. Reguły `biuro_stan_miesiaca` sprawdza prawdziwa baza.
+ */
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= (() => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+
+const m = vi.hoisted(() => ({ modul: true, baza: null as unknown, tenMiesiac: vi.fn(), adres: '' }));
+
+vi.mock('server-only', () => ({}));
+vi.mock('next/navigation', () => ({
+  notFound: () => { throw new Error('NOT_FOUND'); },
+  usePathname: () => '/biuro/klienci',
+  useSearchParams: () => new URLSearchParams(m.adres),
+  useRouter: () => ({ push: () => {}, refresh: () => {}, replace: () => {}, prefetch: () => {} }),
+}));
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => m.baza, createClientForOrg: async () => m.baza, createAdminClient: () => m.baza }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.baza }));
+vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: async () => ({ success: true }) }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => true }));
+vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({ ...(await orig<object>()), czytajTenMiesiac: m.tenMiesiac }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: m.modul }) }));
+
+const { default: Klienci } = await import('@/app/(dashboard)/biuro/klienci/page');
+const { default: Klient } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
+
+/** `T` to firma z testu, `DRUGA` to zawsze klient bez żadnej sprawy: zatwierdzony i wysłany. */
+const [T, DRUGA, BIURO, POPRZEDNIE_BIURO] = [id(1), id(2), id(3), id(4)];
+const MIESIAC = '2026-11';
+const CZAS = '2026-12-05T10:00:00Z';
+
+const faktura = (o: Row = {}): Row => ({
+  id: id(60), tenant_id: T, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', issue_date: '2026-11-12', sale_date: null, net_total: '1000.00',
+  currency: 'PLN', invoice_kind: 'regular', invoice_type: 'VAT', advance_invoice_ids: [], fa3_data: {}, internal_number: 'FV/1', origin: 'ksef_import', correction_cause: null, ...o,
+});
+const ODRZUCONA = faktura({ id: id(61), internal_number: 'FV/3', ksef_status: 'rejected', ksef_environment: null, issue_date: '2026-03-10' });
+const koszt = (o: Row = {}): Row => ({
+  id: id(10), tenant_id: T, issue_date: '2026-11-10', seller_name: 'Dostawca', seller_nip: '5252241585', gross_amount: '123.00', is_reviewed: false,
+  source: 'ksef_inbox', ksef_invoice_id: id(510), ocr_extracted_data: null, faktura: { currency: 'PLN' }, ...o,
+});
+const karta = (kind: string, payload: Row, o: Row = {}): Row => ({
+  id: id(20), tenant_id: T, kind, status: 'open', expires_at: '2099-01-01T00:00:00Z', payload, title: 'Co to było?', created_at: '2026-12-01T10:00:00Z', executed_at: null, ...o,
+});
+const zapisMiesiaca = (tenant_id: string, o: Row = {}): Row => ({ ...zapis(), id: `m-${tenant_id}`, tenant_id, ...o });
+/** Zatwierdzone kwoty takie, jakie moduł liczy teraz; `o` zmienia obie. */
+const zatwierdzone = (tenant_id: string, o: Row = {}, zdrowotna = 49_835): MemoryTables => ({
+  biuro_miesiace: [zapisMiesiaca(tenant_id, { zatwierdzono_o: CZAS, kwoty_wyslano_o: o.wyslano_o ?? null })],
+  biuro_kwoty: SKLADKI.map((s) => ({
+    id: `${tenant_id}-${s.rodzaj}`, biuro_id: BIURO, tenant_id, miesiac: '2026-11-01', wersja: 1, rodzaj: s.rodzaj, kwota_gr: s.rodzaj === 'zdrowotna' ? zdrowotna : s.kwotaGr,
+    termin: '2026-12-21', zatwierdzil: null, zatwierdzono_o: CZAS, wyslano_o: null, zaplacono_o: null, zaplacil: null, zrodlo: 'program', ...o,
+  })),
+});
+const WYSLANE = { wyslano_o: CZAS };
+const razem = (...zestawy: MemoryTables[]): MemoryTables =>
+  zestawy.reduce((wynik, z) => Object.fromEntries([...new Set([...Object.keys(wynik), ...Object.keys(z)])].map((t) => [t, [...(wynik[t] ?? []), ...(z[t] ?? [])]])), {});
+
+interface Ustawienia {
+  tabele?: MemoryTables;
+  /** Liczniki, które baza oddaje w wierszu firmy. */
+  wiersz?: Partial<BiuroStanMiesiacaRow>;
+  /** Tabele, których odczyt pada, ale tylko dla firmy `T`. */
+  pada?: string[];
+  adres?: string;
+}
+
+function ustawBaze({ tabele = { invoices: [faktura()] }, wiersz = {}, pada = [] }: Ustawienia) {
+  const wszystko = razem(tabele, zatwierdzone(DRUGA, WYSLANE), { invoices: [faktura({ id: id(62), tenant_id: DRUGA })] });
+  const pamiec = memoryClient(wszystko, { maxRows: 1000 });
+  const wierszListy = (tenant_id: string, nazwa: string, o: Partial<BiuroStanMiesiacaRow>): BiuroStanMiesiacaRow => {
+    const z = wszystko.biuro_miesiace!.find((w) => w.tenant_id === tenant_id) as unknown as BiuroStanMiesiacaRow | undefined;
+    return {
+      tenant_id, nazwa, nip: '1234567890', rodzaj: 'dzialalnosc', pytania_otwarte: 0, najstarsze_pytanie_o: null, starsze_pytania: 0, najstarszy_miesiac_pytan: null,
+      koszty_do_opisania: 0, dokumenty: 1, ksef_podlaczony: true, ksef_certyfikat_wygasl_o: null, dokumenty_komplet_o: z?.dokumenty_komplet_o ?? null, dokumenty_komplet_kto: null,
+      sprawdzone_wyjatki: z?.sprawdzone_wyjatki ?? [], zatwierdzono_o: z?.zatwierdzono_o ?? null, zatwierdzil: null, kwoty_wyslano_o: z?.kwoty_wyslano_o ?? null, ...o,
+    };
+  };
+  const lista = [wierszListy(T, 'Firma z testu', wiersz), wierszListy(DRUGA, 'Druga firma', {})];
+  const wynik = (data: unknown) => Promise.resolve({ data, error: null });
+  m.baza = {
+    auth: { getUser: async () => ({ data: { user: { id: id(5) } }, error: null }) },
+    rpc: (nazwa: string) => {
+      if (nazwa === 'moje_biura') return wynik([BIURO]);
+      if (nazwa === 'moi_klienci_biura') return memoryClient({ w: lista.map((w) => ({ tenant_id: w.tenant_id, biuro_id: BIURO, rodzaj: w.rodzaj })) }).from('w').select();
+      if (nazwa === 'biuro_stan_miesiaca') return wynik(lista);
+      if (nazwa === 'biuro_klienci_bez_dostepu') return wynik(0);
+      if (nazwa === 'bank_operations') return wynik({ pending: [], decided: [], accounts: [], pending_total: 0, confirmed_total: 0, skipped_total: 0 });
+      return wynik([]);
+    },
+    from: (tabela: string) => {
+      const q = pamiec.from(tabela) as unknown as Record<string, (...a: unknown[]) => unknown>;
+      q.returns = () => q;
+      const eq = q.eq!;
+      let firma: unknown;
+      q.eq = (kolumna: unknown, wartosc: unknown) => {
+        if (kolumna === 'tenant_id') firma = wartosc;
+        eq(kolumna, wartosc);
+        return q;
+      };
+      const then = q.then!;
+      q.then = (tak: unknown, nie: unknown) => (firma === T && pada.includes(tabela) ? Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak as never) : then.call(q, tak, nie));
+      return q;
+    },
+  };
+}
+
+let host: HTMLDivElement;
+let root: Root;
+
+async function pokaz(element: ReactElement) {
+  act(() => root.unmount());
+  root = createRoot(host);
+  await act(async () => root.render(element));
+}
+
+/** Co o firmie `T` mówi każdy z ekranów. */
+async function ekrany(u: Ustawienia = {}, miesiac = MIESIAC) {
+  m.adres = `miesiac=${miesiac}${u.adres ?? ''}`;
+  ustawBaze(u);
+  const searchParams = Promise.resolve({ miesiac });
+
+  await pokaz((await Klienci({ searchParams })) as ReactElement);
+  const wierszTablicy = [...host.querySelectorAll('tbody tr')].find((tr) => tr.textContent!.includes('Firma z testu'));
+  const tablica = wierszTablicy?.querySelector('[data-braki]')?.textContent ?? null;
+  const druga = [...host.querySelectorAll('tbody tr')].find((tr) => tr.textContent!.includes('Druga firma'))?.querySelector('[data-braki]')?.textContent ?? null;
+  const firmy = [...host.querySelectorAll('tbody tr a')].map((a) => a.textContent);
+
+  await pokaz((await Klient({ params: Promise.resolve({ tenantId: T }), searchParams })) as ReactElement);
+  const strona = {
+    przeszkody: [...host.querySelectorAll('section[aria-labelledby="zatwierdzenie"] li')].map((li) => li.textContent!),
+    doObejrzenia: [...host.querySelectorAll('section[aria-labelledby="wyjatki"] li')].map((li) => li.textContent!),
+    zatwierdzenie: host.querySelector('section[aria-labelledby="zatwierdzenie"]')?.textContent ?? '',
+  };
+  return { tablica, druga, firmy, strona };
+}
+
+/** Stan w filtrze tablicy: firma jest na liście tylko przy swoim. */
+const przyFiltrze = async (u: Ustawienia, stan: string) => (await ekrany({ ...u, adres: `&stan=${stan}` })).firmy.includes('Firma z testu');
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-10T12:00:00Z'), toFake: ['Date'] });
+  vi.stubEnv('KSEF_ENV', 'test');
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  m.modul = true;
+  m.tenMiesiac.mockReset().mockResolvedValue(wyliczenie());
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.innerHTML = '';
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+const BEZ_ZDROWOTNEJ = [SKLADKI[0], { ok: false, rodzaj: 'zdrowotna', termin: null, brak: 'Brakuje przychodu.' }];
+
+describe('„Do decyzji” z tym samym pierwszym powodem co na stronie klienta', () => {
+  it.each<[string, Ustawienia, () => void, string]>([
+    ['brak kwoty składki', {}, () => m.tenMiesiac.mockResolvedValue(wyliczenie(BEZ_ZDROWOTNEJ)), 'Składka zdrowotna: brak kwoty. Brakuje przychodu.'],
+    ['wyłączony moduł', {}, () => { m.modul = false; }, `Składki społeczne ZUS: brak kwoty. ${BEZ_WYLICZENIA}`],
+    ['faktura z marca odrzucona przez KSeF', { tabele: { invoices: [faktura(), ODRZUCONA] } }, () => {}, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
+    ['brak połączenia z KSeF', { wiersz: { ksef_podlaczony: false } }, () => {}, 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają.'],
+  ])('%s', async (_opis, u, ustaw, powod) => {
+    ustaw();
+    const { tablica, strona } = await ekrany(u);
+    const [pierwszy, ...reszta] = strona.przeszkody;
+    expect(pierwszy).toContain(powod);
+    const zdanie = `${pierwszy}${reszta.length > 0 ? ` I jeszcze ${reszta.length} powód.` : ''}`;
+    expect(tablica).toBe(zdanie);
+    expect(await przyFiltrze(u, 'do_decyzji')).toBe(true);
+    expect(await przyFiltrze(u, 'gotowy')).toBe(false);
+  });
+
+  it('bez przeszkód: gotowy na listach, a na stronie nie ma powodu, żeby nie zatwierdzić', async () => {
+    const { tablica, strona } = await ekrany();
+    expect(strona.przeszkody).toEqual([]);
+    expect(tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+    expect(await przyFiltrze({}, 'gotowy')).toBe(true);
+  });
+
+  it('nowa sprawa po zatwierdzeniu i wysłaniu wraca do decyzji', async () => {
+    const u = { tabele: razem(zatwierdzone(T, WYSLANE), { invoices: [faktura(), ODRZUCONA] }) };
+    const { tablica } = await ekrany(u);
+    expect(tablica).toBe('Miesiąc jest już zatwierdzony. 1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
+  });
+
+  it('brak KSeF po wysłaniu: powód z list stoi też na stronie zatwierdzonego miesiąca', async () => {
+    const { tablica, strona } = await ekrany({ tabele: razem(zatwierdzone(T, WYSLANE), { invoices: [faktura()] }), wiersz: { ksef_podlaczony: false } });
+    expect(strona.przeszkody).toEqual([expect.stringContaining('Firma nie jest połączona z KSeF')]);
+    expect(tablica).toBe(`Miesiąc jest już zatwierdzony. ${strona.przeszkody[0]}`);
+    expect(strona.zatwierdzenie).toContain('Po zatwierdzeniu doszło:');
+  });
+});
+
+describe('po zatwierdzeniu', () => {
+  const z = (o: Row = {}, zdrowotna?: number): Ustawienia => ({ tabele: razem(zatwierdzone(T, o, zdrowotna), { invoices: [faktura()] }) });
+
+  it('niewysłane kwoty to „Do wysłania”', async () => {
+    const { tablica } = await ekrany(z());
+    expect(tablica).toBe('Miesiąc jest zatwierdzony, kwoty czekają na wysłanie.');
+    expect(await przyFiltrze(z(), 'do_wyslania')).toBe(true);
+  });
+
+  it.each<[string, Ustawienia, string]>([
+    ['sprzedaż po wysłaniu zmieniła składkę', z(WYSLANE, 40_000), 'Dane się zmieniły i kwoty są teraz inne niż zatwierdzone.'],
+    ['kwoty zatwierdziło poprzednie biuro', z({ ...WYSLANE, biuro_id: POPRZEDNIE_BIURO }), 'Te kwoty zatwierdziło poprzednie biuro.'],
+  ])('%s: „Do ponownego zatwierdzenia”', async (_opis, u, powod) => {
+    const { tablica, strona } = await ekrany(u);
+    expect(tablica).toContain(powod);
+    expect(strona.zatwierdzenie).toContain(tablica!);
+    expect(await przyFiltrze(u, 'do_ponownego')).toBe(true);
+  });
+
+  it('aktualne i wysłane kwoty: nic więcej nie trzeba', async () => {
+    const { tablica } = await ekrany(z(WYSLANE));
+    expect(tablica).toBe('Miesiąc jest zatwierdzony, kwoty są wysłane.');
+  });
+});
+
+describe('sprawy, o których wiedziała tylko strona klienta', () => {
+  it('odpowiedź „nie wiem” to „Do decyzji”', async () => {
+    const zgoda = { id: id(30), tenant_id: T, proposal_id: id(20), user_id: id(6), consumed_at: CZAS, snapshot: { input: { value: 'nie_wiem' }, payload: { odpowiedzi: ['inne', 'nie_wiem'].map((o) => ({ id: o, label: o })) } } };
+    const u = { tabele: { invoices: [faktura()], flo_proposals: [karta('payment.unknown', { month: MIESIAC, data: '2026-11-20' }, { status: 'done', executed_at: CZAS })], flo_approvals: [zgoda] } };
+    const { tablica, strona } = await ekrany(u);
+    expect(strona.doObejrzenia[0]).toContain('Nie wiem, zapytaj biuro');
+    expect(tablica).toBe('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
+  });
+
+  it('koszt „Sprawdzone” nie liczy się nigdzie, a po zmianie kwoty wraca wszędzie', async () => {
+    const z = (kwota: string): Ustawienia => ({
+      tabele: { invoices: [faktura()], expenses: [koszt({ gross_amount: kwota })], biuro_miesiace: [zapisMiesiaca(T, { sprawdzone_wyjatki: [`koszt:${id(10)}:12300`] })] },
+      wiersz: { koszty_do_opisania: 1 },
+    });
+    const sprawdzony = await ekrany(z('123.00'));
+    expect(sprawdzony.strona).toMatchObject({ przeszkody: [], doObejrzenia: [] });
+    expect(sprawdzony.tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+    const zmieniony = await ekrany(z('150.00'));
+    expect(zmieniony.strona.doObejrzenia).toHaveLength(1);
+    expect(zmieniony.tablica).toBe(zmieniony.strona.przeszkody[0]);
+  });
+
+  it('klient z KSeF bez dokumentów: tablica o tym mówi', async () => {
+    const { tablica } = await ekrany({ tabele: { invoices: [] }, wiersz: { dokumenty: 0 } });
+    expect(tablica).toBe('0 dokumentów w tym miesiącu. Miesiąc czeka na zatwierdzenie.');
+  });
+
+  it('koszt z połączoną kopią, o który pytamy, wszędzie czeka na klienta', async () => {
+    const u: Ustawienia = {
+      tabele: {
+        invoices: [faktura()],
+        expenses: [koszt(), koszt({ id: id(11), source: 'ocr_photo', ksef_invoice_id: null, faktura: null })],
+        expense_ksef_copies: [{ id: id(40), tenant_id: T, copy_expense_id: id(11), ksef_expense_id: id(10), status: 'linked' }],
+        flo_proposals: [karta('expense.vehicle', { expenseId: id(11) })],
+      },
+      wiersz: { koszty_do_opisania: 1 },
+    };
+    const { tablica, strona } = await ekrany(u);
+    expect(strona.przeszkody).toEqual(['1 pytanie do klienta czeka na odpowiedź.']);
+    expect(tablica).toBe('Brakuje: odpowiedzi na 1 pytanie.');
+  });
+
+  it('spółka: powód „Do decyzji” da się obejrzeć i zamknąć na jej stronie', async () => {
+    const { tablica, strona } = await ekrany({ tabele: { expenses: [koszt()], biuro_miesiace: [zapisMiesiaca(T, { dokumenty_komplet_o: CZAS })] }, wiersz: { rodzaj: 'spolka', koszty_do_opisania: 1 } });
+    expect(tablica).toBe('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
+    expect(strona.doObejrzenia).toHaveLength(1);
+    expect(strona.doObejrzenia[0]).toContain('Sprawdzone');
+  });
+});
+
+describe('odczyt', () => {
+  it.each(['expenses', 'invoices', 'flo_proposals', 'biuro_miesiace', 'biuro_kwoty_wpisane'])('awaria %s u jednej firmy: przy niej „Nie udało się sprawdzić”, druga ma swój stan', async (tabela) => {
+    const { tablica, druga, firmy } = await ekrany({ pada: [tabela] });
+    expect(tablica).toContain('Nie udało się sprawdzić.');
+    expect(druga).toContain('Miesiąc jest zatwierdzony, kwoty są wysłane.');
+    expect(firmy).toHaveLength(2);
+  });
+
+  it('awaria wewnątrz modułu to też „Nie udało się sprawdzić”, a nie brak kwoty do uzupełnienia', async () => {
+    m.tenMiesiac.mockResolvedValue({ ok: false, braki: ['Nie udało się odczytać rozliczeń.'], rozliczenia: [], zaplatyReczne: [], bladOdczytu: true });
+    expect((await ekrany()).tablica).toContain('Nie udało się sprawdzić.');
+  });
+
+  it('zanim stany się policzą, widać firmy bez żadnego stanu', async () => {
+    m.adres = `miesiac=${MIESIAC}`;
+    ustawBaze({});
+    let policz!: (w: unknown) => void;
+    m.tenMiesiac.mockReturnValue(new Promise((r) => (policz = r)));
+    const NIE_MA = /gotow|zatwierdzon|na zatwierdzenie|Nie ma nic|nie brakuje/i;
+    for (const Strona of [Klienci]) {
+      await pokaz((await Strona({ searchParams: Promise.resolve({ miesiac: MIESIAC }) })) as ReactElement);
+      expect(host.textContent).toContain('Firma z testu');
+      expect(host.textContent).toContain('Liczymy stan');
+      expect(host.textContent!.replaceAll('Zatwierdzenie', '')).not.toMatch(NIE_MA);
+      await act(async () => policz(wyliczenie()));
+      expect(host.textContent).toMatch(/czeka na zatwierdzenie/);
+      m.tenMiesiac.mockReturnValue(new Promise((r) => (policz = r)));
+    }
+  });
+});
+
+describe('miesiąc, który trwa', () => {
+  it('jedyna przeszkoda to koniec miesiąca, więc „trwa”, a inna jest ważniejsza', async () => {
+    const trwa = await ekrany({}, '2026-12');
+    expect(trwa.tablica).toContain('iesiąc jeszcze trwa.');
+    m.tenMiesiac.mockResolvedValue(wyliczenie(BEZ_ZDROWOTNEJ));
+    const zBrakiem = await ekrany({}, '2026-12');
+    expect(zBrakiem.tablica).toContain('Składka zdrowotna: brak kwoty.');
+  });
+});
