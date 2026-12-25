@@ -89,7 +89,7 @@ export async function firmaMaBiuro(tenantId: string): Promise<boolean> {
 
 /**
  * Czy to działalność, którą prowadzi biuro (Z-138): tylko jej biuro wysyła kwoty składek, spółce nie (`ulozPlan`).
- * Błąd odczytu rzuca.
+ * Przy wyłączonej fladze `biuroEnabled` odpowiada „nie” i nie czyta tabel biura (`powiazanie`). Błąd odczytu rzuca.
  */
 export async function dzialalnoscZBiurem(tenantId: string): Promise<boolean> {
   return (await powiazanie(tenantId, 'rodzaj'))?.rodzaj === 'dzialalnosc';

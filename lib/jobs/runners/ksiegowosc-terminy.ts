@@ -114,7 +114,8 @@ async function kwotyOdBiura(
  * o zapłacie, a gdy nie wiadomo nawet, czy to działalność z biurem, nie wychodzi: firma mogłaby nie mieć tych składek.
  *
  * O to, czy miesiąc prowadzi biuro, nie pyta: wysłać można tylko kwoty miesiąca, który biuro zatwierdziło. Globalny stop
- * modułu tej drogi nie zatrzymuje, bo to kwoty biura, a nie wyliczenie; zatrzymuje ją flaga `biuroEnabled`.
+ * modułu tej drogi nie zatrzymuje, bo to kwoty biura, a nie wyliczenie; zatrzymuje ją flaga `biuroEnabled`, którą sprawdza
+ * `dzialalnoscZBiurem`, zanim cokolwiek przeczyta.
  */
 async function przypomnijOKwotachBiura(
   admin: SupabaseClient,

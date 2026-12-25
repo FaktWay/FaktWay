@@ -294,6 +294,19 @@ describe('Z-138 (4): jedna lista firm, jedno przypomnienie', () => {
     expect(m.odczyty).not.toContain('biuro_klienci');
   });
 
+  it.each<[string, () => void]>([
+    ['moduł włączony bez ustawień', () => undefined],
+    ['moduł zatrzymany globalnie', () => { m.zUstawieniami.add(KLIENT); flaga('killKsiegowosc', true); }],
+  ])('wyłączona flaga biuroEnabled, firma z biurem i wysłanymi kwotami, %s: cisza, bez odczytu tabel biura', async (_n, ustaw) => {
+    m.tabele.tenant_feature_flags = [modul(KLIENT)];
+    ustaw();
+    flaga('biuroEnabled', false);
+    // Firma jest na liście przez swój moduł, więc zatrzymuje ją dopiero pytanie o jej biuro.
+    expect(await uruchom()).toMatchObject({ firmy: 1, wyslane: 0, pominiete: 1 });
+    expect([m.pushe, m.maile, m.dzwonki, m.tabele.tax_notifications]).toEqual([[], [], [], []]);
+    expect(m.odczyty.filter((t) => t.startsWith('biuro_'))).toEqual([]);
+  });
+
   it('lista klientów biur dłuższa niż strona odczytu nie gubi ostatniego', async () => {
     const wielu = Array.from({ length: 501 }, (_, i) => powiazanie(`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`));
     m.tabele.biuro_klienci = [...wielu, powiazanie(KLIENT)];
@@ -343,6 +356,9 @@ describe('Z-138 (5): nieudany odczyt', () => {
     await expect(uruchom()).rejects.toThrow('do ponowienia');
     expect([pushDo(KLIENT), pushDo(BEZ_BIURA).length]).toEqual([[], 1]);
     expect(m.sentry).toHaveBeenCalledWith(expect.anything(), zKrokiem('klienci-biur'));
+    // Ostatnia próba też kończy się błędem, żeby operator go zobaczył, ale firma z modułem nie dostaje drugiego przypomnienia.
+    await expect(uruchom(PONOWIENIA_TERMINOW)).rejects.toThrow('1 przypomnień do ponowienia');
+    expect([pushDo(KLIENT), pushDo(BEZ_BIURA).length, m.maile.length]).toEqual([[], 1, 1]);
     m.bledy = [];
     expect(await uruchom(1)).toMatchObject({ wyslane: 2, duplikaty: 1 });
   });

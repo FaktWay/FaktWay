@@ -29,6 +29,14 @@ nie zatrzymuje więc przypomnień o kwotach od biura; zatrzymuje je flaga
 `biuroEnabled`. Push klient wyłącza przełącznikiem „Księgowość” w ustawieniach
 powiadomień; widzi go firma z modułem i firma z biurem.
 
+Znane ograniczenia (pytania do planisty w `docs/budowa/postep/Z-138.md`):
+
+- Po wyłączeniu modułu w firmie zadanie nie czyta jego danych, więc nie zna zapłaty
+  wpisanej wcześniej ręcznie w „Ten miesiąc”. Klient biura może wtedy dostać
+  przypomnienie o zapłaconej składce, dopóki nie oznaczy zapłaty w aplikacji.
+- Przełącznik „Księgowość” widzi też spółka z biurem, choć przypomnień o składkach
+  nie dostaje.
+
 ## Błąd odczytu danych
 
 | Co | Kiedy | Co się dzieje |
