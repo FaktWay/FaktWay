@@ -8,7 +8,7 @@ import { Image } from 'expo-image';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Tekst } from '@/komponenty/tekst';
-import { odrzucLogo, rozmiarLogo, zapiszWymiary, type Znak } from '@/lib/znak-biura';
+import { MIEJSCE_NA_LOGO, odrzucLogo, rozmiarLogo, zapiszWymiary, type Znak } from '@/lib/znak-biura';
 import { useKolory } from '@/wyglad/kolory';
 import { ODSTEP, SKALA_PIONOWA } from '@/wyglad/odstepy';
 
@@ -35,12 +35,10 @@ export function ZnakBiura({ znak, naGradiencie }: { znak: Znak | null; naGradien
   );
 }
 
-const MIEJSCE = { szer: 64, wys: 24 };
-
 /** Dopóki telefon nie zna wymiarów, obrazek jest niewidoczny i nie zajmuje miejsca. */
 function Logo({ logo }: { logo: NonNullable<Znak['logo']> }) {
   const kolory = useKolory();
-  const r = logo.wymiary ? rozmiarLogo(logo.wymiary, MIEJSCE) : null;
+  const r = logo.wymiary ? rozmiarLogo(logo.wymiary) : null;
   return (
     <View style={r ? [styles.tabliczka, { backgroundColor: logo.ciemneTlo ? kolory.tabliczkaLogoCiemna : kolory.tabliczkaLogo }] : styles.pomiar}>
       <Image
@@ -48,7 +46,7 @@ function Logo({ logo }: { logo: NonNullable<Znak['logo']> }) {
         cachePolicy="memory"
         contentFit="contain"
         allowDownscaling={r !== null}
-        style={r ? { width: r.szer, height: r.wys } : { width: MIEJSCE.szer, height: MIEJSCE.wys }}
+        style={r ? { width: r.szer, height: r.wys } : { width: MIEJSCE_NA_LOGO.szer, height: MIEJSCE_NA_LOGO.wys }}
         onLoad={(e) => zapiszWymiary(logo.klucz, { szer: e.source.width, wys: e.source.height })}
         onError={() => odrzucLogo(logo.klucz)}
         accessibilityIgnoresInvertColors

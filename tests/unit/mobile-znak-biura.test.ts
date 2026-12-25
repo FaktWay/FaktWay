@@ -196,9 +196,9 @@ describe('znak pod kwotami', () => {
 
 describe('rozmiar logo', () => {
   it('mieści się w miejscu bez zniekształcenia i bez powiększania ponad wysokość', () => {
-    expect(rozmiarLogo({ szer: 600, wys: 200 }, { szer: 72, wys: 24 })).toEqual({ szer: 72, wys: 24 });
-    expect(rozmiarLogo({ szer: 400, wys: 400 }, { szer: 72, wys: 24 })).toEqual({ szer: 24, wys: 24 });
-    expect(rozmiarLogo({ szer: 2000, wys: 100 }, { szer: 72, wys: 24 })).toEqual({ szer: 72, wys: 4 });
+    expect(rozmiarLogo({ szer: 600, wys: 200 })).toEqual({ szer: 64, wys: 21 });
+    expect(rozmiarLogo({ szer: 400, wys: 400 })).toEqual({ szer: 24, wys: 24 });
+    expect(rozmiarLogo({ szer: 2000, wys: 100 })).toEqual({ szer: 64, wys: 3 });
   });
 });
 

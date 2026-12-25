@@ -286,6 +286,22 @@ describe('stanTerminow: pozycje bez kwot, każda z własnym powodem', () => {
     expect(stanTerminow(ten, { blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: 'Brak internetu.' });
   });
 
+  it('przy terminach z kwotami odczyt biura niczego nie zmienia (Z-047: Pulpit pyta o biuro zawsze)', () => {
+    const zKwota = gotowe([vat({ kwotaGr: 230_000 })]);
+    const zReszta = gotowe([ryczalt, zus, vat({ kwotaGr: 230_000 })]);
+    const zBledem = { ...zKwota, blad: 'Kwoty z poprzedniego odczytu.' };
+    for (const ten of [zKwota, zReszta, zBledem]) {
+      expect(brakTerminow(ten.dane)).toBeNull();
+      // `null`: Pulpit sprzed Z-047, który w tym przypadku o biuro nie pytał.
+      const dotad = stanTerminow(ten, null);
+      expect(dotad.terminy.flatMap((t) => t.pozycje.map((p) => p.kwotaGr))).toEqual([230_000]);
+      const wTrakcie = {};
+      const nieudany = { blad: 'Brak internetu.' };
+      const nieodswiezony = { ...Z_BIUREM, blad: 'Brak internetu.' };
+      for (const biuro of [wTrakcie, nieudany, Z_BIUREM, nieodswiezony, BEZ_BIURA]) expect(stanTerminow(ten, biuro)).toEqual(dotad);
+    }
+  });
+
   it('sam VAT z kwotą: termin VAT i zdanie o pozostałych', () => {
     const s = stanTerminow(gotowe([ryczalt, zus, vat({ kwotaGr: 230_000 })]), null);
     expect(s.terminy).toEqual([{ termin: '2026-12-28', pozycje: [{ rodzaj: 'vat', nazwa: 'Podatek VAT', kwotaGr: 230_000 }] }]);

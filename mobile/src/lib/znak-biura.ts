@@ -66,7 +66,8 @@ export function znakBiura(biuro: BiuroFirmy | null | undefined, klucz: string | 
 
 /**
  * Znak pod kwotami. Kwoty i biuro to dwa odczyty: po zmianie biura jeden z nich może być jeszcze stary, a logo
- * poprzedniego biura pod kwotami nowego byłoby nieprawdą.
+ * poprzedniego biura pod kwotami nowego byłoby nieprawdą. Identyfikatora biura telefon nie dostaje (Z-053), a nazwę
+ * obie trasy biorą z tego samego miejsca (`czytajBiuroKlienta`).
  */
 export const znakPodKwotami = (znak: Znak | null, odBiura: string | null): Znak | null => (znak !== null && znak.nazwa === odBiura ? znak : null);
 
@@ -100,8 +101,11 @@ export function zapiszWymiary(klucz: string, wymiary: Wymiary): void {
   else odrzucLogo(klucz);
 }
 
-/** Logo w całości w podanym miejscu, bez zniekształcenia. */
-export function rozmiarLogo(logo: Wymiary, miejsce: Wymiary): Wymiary {
+/** Miejsce na logo obok nazwy, w pt. */
+export const MIEJSCE_NA_LOGO: Wymiary = { szer: 64, wys: 24 };
+
+/** Logo w całości w swoim miejscu, bez zniekształcenia. */
+export function rozmiarLogo(logo: Wymiary, miejsce = MIEJSCE_NA_LOGO): Wymiary {
   const skala = Math.min(miejsce.szer / logo.szer, miejsce.wys / logo.wys);
   return { szer: Math.max(1, Math.round(logo.szer * skala)), wys: Math.max(1, Math.round(logo.wys * skala)) };
 }

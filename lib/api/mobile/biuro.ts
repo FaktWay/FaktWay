@@ -85,6 +85,7 @@ export async function officeLogoForMobile(caller: MobileCaller, request: Request
   // Typ z bajtów, nie z nazwy pliku: nic innego niż PNG i JPG nie wychodzi jako obrazek.
   const format = detectLogoFormat(bajty);
   if (!format) throw new Error('biuro_logo: plik nie jest obrazkiem PNG ani JPG');
+  // Liczone tylko przy pełnej odpowiedzi: telefon pobiera obrazek raz na sesję, a znane logo kończy się wyżej na 304.
   return new NextResponse(new Uint8Array(bajty), {
     status: 200,
     headers: {
