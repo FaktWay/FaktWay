@@ -151,13 +151,14 @@ async function FinanseKarta({ supabase, tenantId, nowIso, tryb, kosztyKsefOd, cl
       serieSprzedazy(supabase, tenantId, nowIso, SERIA_MIESIACE, false),
       zwolnienieFirmy(supabase, tenantId).then(isSubjectiveVatExemption, () => false),
     ]);
-    const series = zwolniona ? seria : bezVatOdZakupow(seria, await zakupyBezVat(supabase, tenantId, nowIso));
-    const months = series.months.slice(-FINANSE_MIESIACE);
+    const months = seria.months.slice(-FINANSE_MIESIACE);
     // E10 (D-K): koszty = faktury zakupu z KSeF + wydatki spoza KSeF (KPiR bez zmian).
-    const costs = sumCostsByMonth(
-      await getCostsWithKsefPurchases(supabase, tenantId, warsawMonthWindow(new Date(nowIso), FINANSE_MIESIACE), zwolnienieFirmy),
-      months.map((m) => m.key),
-    );
+    const [koszty, zakupy] = await Promise.all([
+      getCostsWithKsefPurchases(supabase, tenantId, warsawMonthWindow(new Date(nowIso), FINANSE_MIESIACE), zwolnienieFirmy),
+      zwolniona ? null : zakupyBezVat(supabase, tenantId, nowIso),
+    ]);
+    const costs = sumCostsByMonth(koszty, months.map((m) => m.key));
+    const series = bezVatOdZakupow(seria, zakupy);
     const vat = (zwolniona && series.vatSeriesZwolnionej) || series.vatSeries;
     const dane = finanseProps({
       months,
