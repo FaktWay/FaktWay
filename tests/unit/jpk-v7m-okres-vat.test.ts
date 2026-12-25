@@ -12,7 +12,7 @@ vi.mock('@/lib/supabase/server', async () => {
   return { createAdminClient: () => client(db.tables) };
 });
 
-import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
+import { fetchInvoicesForExport, importedContentFlags } from '@/lib/exports/data-fetcher';
 import { JpkDocumentNotSupportedError } from '@/lib/exports/jpk-fa-generator';
 import { generateJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { JpkV7mOkresVatError, okresVatSprzedazy } from '@/lib/exports/okres-vat';
@@ -150,6 +150,7 @@ describe('kontrola środowiska KSeF przed odczytem (klucz serwisowy, bez RLS)', 
 });
 
 describe('C6: okresVatSprzedazy (czysta funkcja)', () => {
+  const DWA_DNI = [{ ordinal: 1, date: '2026-11-03' }, { ordinal: 2, date: '2026-11-10' }];
   const baza = { invoiceType: 'regular' as const, issueDate: '2026-11-03' };
   it('reguły', () => {
     expect(okresVatSprzedazy({ ...baza, saleDate: '2026-10-30' })).toEqual({ okres: '2026-10' });
@@ -158,6 +159,26 @@ describe('C6: okresVatSprzedazy (czysta funkcja)', () => {
     expect(okresVatSprzedazy({ ...baza, saleDate: '2026-12-02' })).toEqual({ odmowa: 'przed_dostawa' });
     expect(okresVatSprzedazy({ ...baza, saleDate: '2026-10-30', annotations: { cashMethod: true } })).toEqual({ odmowa: 'metoda_kasowa' });
     expect(okresVatSprzedazy({ ...baza, importedSaleDateUnclear: true })).toEqual({ odmowa: 'data_niejasna' });
+  });
+  it('Z-131: kilka dni dostaw w miesiącu wystawienia to pewny miesiąc, a każdy inny układ zostaje niejasny', () => {
+    const niejasna = { ...baza, issueDate: '2026-11-30', importedSaleDateUnclear: true };
+    const dni = ['2026-11-03', '2026-11-10'];
+    expect(okresVatSprzedazy({ ...niejasna, importedSaleDays: dni })).toEqual({ okres: '2026-11' });
+    expect(okresVatSprzedazy({ ...niejasna, importedSaleDays: dni, saleDate: '2026-11-20' })).toEqual({ okres: '2026-11' });
+    for (const inne of [
+      { importedSaleDays: [] }, { importedSaleDays: ['2026-10-28', '2026-11-03'] }, { importedSaleDays: ['2025-11-03', '2026-11-03'] },
+      { importedSaleDays: dni, saleDate: '2026-10-31' }, { importedSaleDays: dni, saleDate: '2026-12-01' }, { importedSaleDays: dni, issueDate: '2026-12-02' },
+    ]) expect(okresVatSprzedazy({ ...niejasna, ...inne })).toEqual({ odmowa: 'data_niejasna' });
+    expect(okresVatSprzedazy({ ...niejasna, importedSaleDays: dni, annotations: { cashMethod: true } })).toEqual({ odmowa: 'metoda_kasowa' });
+  });
+  it.each<[string, Row, string[] | undefined]>([
+    ['kilka dni', { saleDates: { unclear: true, onlySeveralDays: true, lines: DWA_DNI } }, ['2026-11-03', '2026-11-10']],
+    ['okres', { saleDates: { unclear: true, onlySeveralDays: true, period: { from: '2026-11-01', to: '2026-11-30' }, lines: [{ ordinal: 1, date: '2026-11-03' }] } }, undefined],
+    ['zły zapis pozycji', { saleDates: { unclear: true, onlySeveralDays: true, lines: [{ ordinal: 1, date: '2026-11-03' }, { ordinal: 2, date: '3.11.2026' }] } }, undefined],
+    ['pusta pozycja', { saleDates: { unclear: true, onlySeveralDays: true, lines: [{ ordinal: 1, date: '2026-11-03' }, null] } }, undefined],
+    ['bez dat pozycji', { saleDates: { unclear: true, onlySeveralDays: true } }, undefined],
+  ])('Z-131: dni pozycji z zapisu faktury: %s', (_n, fa3, dni) => {
+    expect(importedContentFlags('ksef_import', { annotations: {}, ...fa3 }).importedSaleDays).toEqual(dni);
   });
   it('zaliczka, ROZ, korekta i FP: okres wystawienia', () => {
     for (const invoiceType of ['advance', 'final', 'correction'] as const) {

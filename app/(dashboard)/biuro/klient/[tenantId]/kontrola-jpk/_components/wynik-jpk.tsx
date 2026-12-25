@@ -8,6 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { klucz, type DopasowanieJpk } from '@/lib/biuro/kontrola-jpk';
 import { BRAK_POTWIERDZEN, ocenJpk, POTWIERDZENIA, type GrupaPotwierdzen, type OcenaJpk, type PozycjaOceny, type Potwierdzenia } from '@/lib/biuro/ocena-jpk';
 import { plural } from '@/lib/i18n/plural';
+import { cn } from '@/lib/utils';
 
 import { PoleWyjatku, PozycjaJpk, type Wyjatek } from './pozycja-jpk';
 
@@ -40,6 +41,9 @@ export function WynikJpk({ dopasowanie, zapisz }: {
   const [potwierdzenia, setPotwierdzenia] = useState<Potwierdzenia>(BRAK_POTWIERDZEN);
   const ocena = useMemo(() => ocenJpk(dopasowanie, potwierdzenia), [dopasowanie, potwierdzenia]);
   const spolka = ocena.tryb === 'ocena';
+
+  // O korekty pytamy tylko wtedy, gdy jakaś jest.
+  const grupy = GRUPY.filter((g) => g !== 'korekty' || dopasowanie.faktury.some((p) => p.faktura.korekta));
 
   const wyjatki = new Set(potwierdzenia.wyjatki.map(klucz));
   const wyjatekDla = (numer: string): Wyjatek => ({
@@ -86,8 +90,8 @@ export function WynikJpk({ dopasowanie, zapisz }: {
           <p className="text-muted-foreground text-sm">
             Tego program nie widzi na fakturach. Zaznacz, gdy wszystkie punkty są prawdziwe. Fakturę, której coś z tego nie dotyczy, zaznacz osobno na liście.
           </p>
-          <div className="grid gap-3 lg:grid-cols-3">
-            {GRUPY.map((g) => (
+          <div className={cn('grid gap-3', grupy.length > 3 ? 'lg:grid-cols-2' : 'lg:grid-cols-3')}>
+            {grupy.map((g) => (
               <div key={g} className="bg-card flex flex-col gap-2 border p-4 text-sm">
                 <label className="flex cursor-pointer items-center gap-2 font-medium">
                   <Checkbox

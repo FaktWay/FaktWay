@@ -51,6 +51,8 @@ const cykliczna = (id: string, dzien: string, netto: number, z: Record<string, u
   faktura(id, dzien, netto, { recurring_invoice_id: 'szablon-1', recurring_period: dzien.slice(0, 7), ...z });
 const odp = (dotyczyId: string, odpowiedz: Record<string, string>, dotyczy = 'faktura'): Wiersz =>
   ({ id: `o-${dotyczyId}`, tenant_id: FIRMA, rodzaj: 'okres_uslugi', dotyczy, dotyczy_id: dotyczyId, odpowiedz });
+/** Odpowiedź firmy na jedno pytanie o noclegi (Z-132); „nie” zostawia pytanie o okres przy każdej fakturze najmu. */
+const doby = (wybor: string): Wiersz => ({ id: 'o-doby', tenant_id: FIRMA, rodzaj: 'noclegi', dotyczy: 'firma', dotyczy_id: FIRMA, odpowiedz: { doby: wybor } });
 
 type Profil = 'najem' | 'ryczalt' | 'skala';
 interface Baza { faktury: Wiersz[]; odpowiedzi?: Wiersz[]; szablony?: Wiersz[]; pozycje?: Wiersz[]; rozliczenia?: Wiersz[]; profil?: Profil; wersje?: [string, Profil][] }
@@ -250,7 +252,7 @@ describe('niezmiennik: faktura i korekta są w dokładnie jednym miesiącu, a be
 
 describe('pytanie i brak', () => {
   it('bez odpowiedzi miesiąc wystawienia i sąsiednie mają brak z numerem faktury i pytanie, nigdy kwotę z samych dat', async () => {
-    const b = { faktury: [faktura('czynsz', '2027-05-28', 8_000), korekta('kor', '2027-06-30', -500, 'czynsz')] };
+    const b = { faktury: [faktura('czynsz', '2027-05-28', 8_000), korekta('kor', '2027-06-30', -500, 'czynsz')], odpowiedzi: [doby('nie')] };
     const { ewidencja: e, pytania } = await ewidencja(b);
     expect(e.wiersze).toEqual([]);
     expect(e.braki.filter((x) => x.dokument === 'CZYNSZ').map((x) => x.dzien)).toEqual(['2027-04-30', '2027-05-28', '2027-06-01', '2027-07-01', '2027-08-01', '2027-09-01', '2027-10-01', '2027-11-01', '2027-12-01']);
@@ -258,6 +260,7 @@ describe('pytanie i brak', () => {
     expect(e.braki.some((x) => x.dokument === 'KOR' && x.dzien.startsWith('2027-06') && x.komunikat.includes('Korekta KOR dotyczy faktury CZYNSZ'))).toBe(true);
     expect(pytaniaMiesiaca(pytania, '2027-05').map(pytanieDlaTelefonu)).toMatchObject([
       { rodzaj: 'okres_uslugi', dotyczy: 'faktura', dotyczyId: 'czynsz', tytul: 'Faktura CZYNSZ z 28.05.2027', odpowiedz: null, pola: [{ klucz: 'okres', rodzaj: 'wybor' }, { klucz: 'od', kluczDo: 'do', rodzaj: 'okres' }] },
+      { rodzaj: 'noclegi', dotyczy: 'firma', odpowiedz: { doby: 'nie' } },
     ]);
     expect(pytaniaMiesiaca(pytania, '2027-03')).toEqual([]);
   });
@@ -452,7 +455,7 @@ describe('pytanie i brak', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-20T10:00:00Z') });
     try {
       expect(await przychod({ faktury, wersje }, cel)).toBe('brak');
-      expect((await ewidencja({ faktury, wersje }, Number(cel.slice(0, 4)))).pytania.map((p) => p.dotyczyId)).toEqual(['czynsz']);
+      expect((await ewidencja({ faktury, wersje, odpowiedzi: [doby('nie')] }, Number(cel.slice(0, 4)))).pytania.map((p) => p.dotyczyId)).toEqual(['czynsz', FIRMA]);
       expect(await przychod({ faktury, wersje, odpowiedzi: [odp('czynsz', { okres: okresOdp })] }, cel)).toBe(8_000);
     } finally {
       vi.useRealTimers();
@@ -490,6 +493,82 @@ describe('pytanie i brak', () => {
     const dobry = klient({ faktury: [faktura('czynsz', '2027-05-28', 8_000)] });
     const zly = { from: (t: string) => (t === 'odpowiedzi_ksiegowe' ? (() => { throw new Error('awaria'); })() : (dobry as unknown as { from(x: string): unknown }).from(t)) } as unknown as SupabaseClient;
     expect(await czytajEwidencje(zly, FIRMA, 2027)).toEqual({ ok: false, komunikat: KOMUNIKAT_ODCZYT });
+  });
+});
+
+describe('Z-132: jedno pytanie o noclegi', () => {
+  const MIESIACE = ['2027-01', '2027-02', '2027-03', '2027-04', '2027-05', '2027-06'];
+  /** 40 noclegów w miesiącu po 200 zł; faktura z 2. dnia następnego miesiąca zdarza się co dziesiąta. */
+  const NOCLEGI = MIESIACE.flatMap((miesiac, i) =>
+    Array.from({ length: 40 }, (_, n) => {
+      const sprzedaz = `${miesiac}-${String((n % 28) + 1).padStart(2, '0')}`;
+      return faktura(`noc-${i}-${n}`, n % 10 === 9 ? `2027-${String(i + 2).padStart(2, '0')}-02` : sprzedaz, 200, { sale_date: sprzedaz });
+    }),
+  );
+  const cele = (p: readonly { rodzaj: string; dotyczy: string; dotyczyId: string }[]) => p.map((x) => `${x.rodzaj}:${x.dotyczy}:${x.dotyczyId}`);
+  const wMiesiacu = async (b: Baza, miesiac: string) => pytaniaMiesiaca((await ewidencja(b)).pytania, miesiac);
+
+  it('240 faktur za noclegi od stycznia do czerwca: jedno pytanie, a po „tak” kwoty w miesiącach sprzedaży', async () => {
+    expect(NOCLEGI).toHaveLength(240);
+    const bez = await ewidencja({ faktury: NOCLEGI });
+    expect([bez.ewidencja.wiersze, cele(bez.pytania)]).toEqual([[], [`noclegi:firma:${FIRMA}`]]);
+    for (const miesiac of MIESIACE) expect(pytaniaMiesiaca(bez.pytania, miesiac)).toHaveLength(1);
+    // Brak odsyła do pytania, które naprawdę stoi na liście.
+    expect(bez.ewidencja.braki[0]!.komunikat).toMatch(/ma stawkę najmu, a nie wiadomo, za jaki okres\..*Pytanie o wynajem na doby jest w najnowszej aplikacji/);
+    expect(pytanieDlaTelefonu(bez.pytania[0]!)).toMatchObject({ rodzaj: 'noclegi', dotyczy: 'firma', dotyczyId: FIRMA, odpowiedz: null, pola: [{ klucz: 'doby', rodzaj: 'wybor', opcje: [{ wartosc: 'tak' }, { wartosc: 'nie' }] }] });
+
+    const po = await ewidencja({ faktury: NOCLEGI, odpowiedzi: [doby('tak')] });
+    expect(po.ewidencja.braki).toEqual([]);
+    expect(MIESIACE.map((x) => sumyOkresu(wierszeOkresu(po.ewidencja, ...okres(x))).razemGr)).toEqual(MIESIACE.map(() => 8_000_00));
+    // Pytanie zostaje do zmiany, dalej jedno.
+    expect(pytaniaMiesiaca(po.pytania, '2027-03').map(pytanieDlaTelefonu)).toMatchObject([{ rodzaj: 'noclegi', odpowiedz: { doby: 'tak' } }]);
+  });
+
+  it('najem miesięczny: z szablonu pyta jak dziś, a bez szablonu po „nie” każda faktura pyta o siebie', async () => {
+    expect(cele((await ewidencja({ faktury: [cykliczna('czynsz', '2027-05-28', 100)] })).pytania)).toEqual(['okres_uslugi:szablon:szablon-1']);
+    const faktury = [faktura('maj', '2027-05-28', 100), faktura('czerwiec', '2027-06-28', 100)];
+    const nie = await wMiesiacu({ faktury, odpowiedzi: [doby('nie')] }, '2027-06');
+    expect(cele(nie)).toEqual(['okres_uslugi:faktura:maj', 'okres_uslugi:faktura:czerwiec', `noclegi:firma:${FIRMA}`]);
+    expect(await przychod({ faktury, odpowiedzi: [doby('nie')] }, '2027-05')).toBe('brak');
+  });
+
+  it('odpowiedź przy jednej fakturze wygrywa z „tak” dla firmy', async () => {
+    const faktury = [faktura('nocleg', '2027-05-10', 200), faktura('czynsz', '2027-05-28', 3_000)];
+    const b = { faktury, odpowiedzi: [doby('tak'), odp('czynsz', { okres: 'nastepny' })] };
+    expect([await przychod(b, '2027-05'), await przychod(b, '2027-06')]).toEqual([200, 3_000]);
+    expect(cele(await wMiesiacu(b, '2027-06'))).toEqual(['okres_uslugi:faktura:czynsz']);
+  });
+
+  it('„tak” nie zdejmuje pytania z innego powodu: szablon, okres z pliku i sprzedaż z późniejszego miesiąca', async () => {
+    const faktury = [
+      cykliczna('cykl', '2027-05-10', 100), faktura('pozniej', '2027-05-10', 100, { sale_date: '2027-06-01' }),
+      faktura('plik', '2027-05-10', 100, { origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { period: { from: '2027-05-01', to: '2027-05-31' } } } }),
+    ];
+    for (const odpowiedzi of [[], [doby('tak')]]) {
+      expect(cele((await ewidencja({ faktury, odpowiedzi })).pytania).sort()).toEqual(['okres_uslugi:faktura:plik', 'okres_uslugi:faktura:pozniej', 'okres_uslugi:szablon:szablon-1']);
+    }
+  });
+
+  it('korekta noclegu: przed odpowiedzią czeka z fakturą i jest przy tym samym pytaniu, po „tak” wchodzi w dniu wystawienia', async () => {
+    const faktury = [faktura('nocleg', '2027-01-10', 200), korekta('kor', '2028-03-02', -50, 'nocleg', { correction_cause: 'blad_rachunkowy' }), korekta('kor-2', '2027-03-02', -30, 'nocleg')];
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2028-04-10T10:00:00Z') });
+    try {
+      expect(cele((await ewidencja({ faktury })).pytania)).toEqual([`noclegi:firma:${FIRMA}`]);
+      expect(await przychod({ faktury }, '2027-03')).toBe('brak');
+      const b = { faktury, odpowiedzi: [doby('tak')] };
+      expect([await przychod(b, '2027-01'), await przychod(b, '2027-03')]).toEqual([150, -30]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('firma z biurem i firma bez najmu pytania nie dostają, a zapis spoza listy albo dla innej firmy to brak odpowiedzi', async () => {
+    expect((await ewidencja({ profil: 'ryczalt', faktury: [faktura('zwykla', '2027-05-10', 100)] })).pytania).toEqual([]);
+    for (const zly of [doby('moze'), { ...doby('tak'), dotyczy_id: 'inna' }]) {
+      expect(await przychod({ faktury: [faktura('nocleg', '2027-05-10', 200)], odpowiedzi: [zly] }, '2027-05')).toBe('brak');
+    }
+    m.biuro = true;
+    expect((await ewidencja({ faktury: NOCLEGI })).pytania).toEqual([]);
   });
 });
 

@@ -99,7 +99,7 @@ async function sprzatnij() {
 
 async function zatwierdz(firma: string, zdrowotna = 49_835) {
   const kwoty = [['zus_spoleczne', 42_086], ['zdrowotna', zdrowotna]] as const;
-  const wynik = await zatwierdzMiesiacKlienta(await sesja('pracownik', firma), firma, MIESIAC, kwoty.map(([rodzaj, kwota_gr]) => ({ rodzaj, kwota_gr, termin: '2026-12-21' })));
+  const wynik = await zatwierdzMiesiacKlienta(await sesja('pracownik', firma), firma, MIESIAC, kwoty.map(([rodzaj, kwota_gr]) => ({ rodzaj, kwota_gr, termin: '2026-12-21' })), { koszty: [], sprzedaz: [] });
   if (!wynik.ok) throw new Error(wynik.powod);
 }
 const akcje = () => import('@/app/actions/biuro-wysylka');
@@ -139,8 +139,9 @@ describe.skipIf(!hasDatabase)('„Wyślij klientom” na prawdziwym PostgREST', 
       { biuro_id: BIURO_A, user_id: id.pracownik, rola: 'pracownik' }, { biuro_id: BIURO_B, user_id: id['pracownik-b'], rola: 'pracownik' },
     ]));
     await ok(admin.from('biuro_klienci').insert([
-      ...[A1, A2, A3].map((tenant_id) => ({ id: randomUUID(), biuro_id: BIURO_A, tenant_id, rodzaj: 'dzialalnosc' })),
-      { id: randomUUID(), biuro_id: BIURO_B, tenant_id: B1, rodzaj: 'dzialalnosc' },
+      // Powiązane przed rokiem miesiąca, więc przychód od stycznia jest znany (Z-121).
+      ...[A1, A2, A3].map((tenant_id) => ({ id: randomUUID(), biuro_id: BIURO_A, tenant_id, rodzaj: 'dzialalnosc', created_at: '2025-06-01T10:00:00Z' })),
+      { id: randomUUID(), biuro_id: BIURO_B, tenant_id: B1, rodzaj: 'dzialalnosc', created_at: '2025-06-01T10:00:00Z' },
     ]));
   }, 60_000);
 

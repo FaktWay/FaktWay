@@ -1,6 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { PrzychodOdStycznia } from '@/lib/biuro/przychod-od-stycznia';
+
+import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
+
 /**
  * Kto widzi składkę zdrowotną po podpisie „księgowa AI, dwa klucze” (Z-018)
  * i kiedy zamiast kwoty jest „brak” (Z-086, Z-087, Z-102). Podpis ma sama
@@ -90,10 +94,10 @@ beforeEach(() => {
 });
 
 /** Odczyt dla osoby i to, co z niego pokazuje ekran biura. */
-async function zdrowotna(miesiac: string, biuro?: string) {
+async function zdrowotna(miesiac: string, biuro?: string, przychodOdStycznia?: PrzychodOdStycznia) {
   m.miesiac = miesiac.slice(5);
   const dane = await czytajTenMiesiac(baza, FIRMA, miesiac, biuro ? { odbiorca: { biuro } } : {});
-  return { dane, naEkranie: kwotyKlienta(dane).find((p) => p.rodzaj === 'zdrowotna') };
+  return { dane, naEkranie: kwotyKlienta(zeStanemPrzychodu(dane, przychodOdStycznia)).find((p) => p.rodzaj === 'zdrowotna') };
 }
 
 it('podpis ma zdrowotna w obu latach (księgowa AI, nie atrapa), a sekcja ZUS jeszcze nie', () => {
@@ -142,6 +146,23 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
   it.each([[200_000], [4_500_000]])('etat obok, przychód %i gr: składki może nie być (art. 82 ust. 9b), a płaca minimalna stoi w sekcji ZUS bez podpisu', async (przychodGr) => {
     Object.assign(m, { etap: 'etat_obok', przychodGr });
     expect((await zdrowotna('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('najniższej pensji na etacie') });
+  });
+
+  it('przychód sprzed współpracy nieznany (Z-121): silnik ma 498,35 zł, a klient biura „brak”; ponad 300 000 zł kwota zostaje', async () => {
+    const niepewny: PrzychodOdStycznia = { stan: 'niepewny', rok: '2026', odMiesiaca: '2026-10', klucz: 'k' };
+    m.przychodGr = 5_000_000;
+    const { dane, naEkranie } = await zdrowotna('2026-10', 'pracownik', niepewny);
+    expect(dane.ok && dane.pozycje.find((p) => p.rodzaj === 'zdrowotna')).toMatchObject({ ok: true, kwotaGr: 49_835 });
+    expect(naEkranie).toMatchObject({ stan: 'brak', doPotwierdzenia: niepewny });
+
+    const { zus } = PARAMETRY[2026]!;
+    zus.sprawdzila = { kto: 'test', data: '2026-12-01' };
+    try {
+      m.przychodGr = 40_000_000;
+      expect((await zdrowotna('2026-10', 'pracownik', niepewny)).naEkranie).toMatchObject({ stan: 'kwota', kwotaGr: 149_504 });
+    } finally {
+      zus.sprawdzila = null;
+    }
   });
 
   it('sprzedaż auta firmowego: nieoznaczona ponad progiem to brak, oznaczona nie wchodzi do progu', async () => {

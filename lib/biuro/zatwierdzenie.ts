@@ -62,7 +62,7 @@ export function kwotyDoZapisu(dane: Skladki): KwotaDoZatwierdzenia[] {
 
 /**
  * Skrót kwot i dokumentów miesiąca, które widać na ekranie: składki programu i biura, koszty i sprzedaż. `null`, gdy
- * którejś części nie odczytano albo to spółka. Banku, pytań i sprawdzonych wyjątków w nim nie ma:
+ * którejś części nie odczytano albo to spółka. Żyje tylko od otwarcia strony do kliknięcia i nigdzie się nie zapisuje. Banku, pytań i sprawdzonych wyjątków w nim nie ma:
  * nie zmieniają kwot, a `przeszkody` czytają je przy zapisie jeszcze raz.
  */
 export function skrotMiesiaca(dane: DaneKlienta): string | null {
@@ -71,7 +71,7 @@ export function skrotMiesiaca(dane: DaneKlienta): string | null {
   const wejscia = wyliczenie.dane.ok ? wyliczenie.dane.pozycje.flatMap((p) => (p.ok && p.rodzaj in NAZWY_SKLADEK ? [[p.rodzaj, p.wejsciaHash]] : [])) : [];
   // Bez osoby i czasu wpisu: ta sama kwota wpisana jeszcze raz to nie zmiana.
   const skladki = skladkiZBiurem(dane).map(({ program, biuro }) => ({ program, biuroGr: biuro?.kwotaGr ?? null }));
-  return skrot(stabilnyJson({ miesiac, skladki, wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
+  return skrot(stabilnyJson({ miesiac, skladki, wejscia, koszty: koszty.dane.miesiac, sprzedaz: sprzedaz.dane.miesiac, faktury: sprzedaz.dane.faktury, korekty: sprzedaz.dane.korektyBezPrzyczyny, bezPrzyjecia: sprzedaz.dane.bezPrzyjeciaWRoku }));
 }
 
 // ─── Przeszkody ─────────────────────────────────────────────────
@@ -155,9 +155,10 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
     pytania.push({
       id: 'wyzsze_skladki',
       tresc:
-        `Czy ${okres} klient zapłacił więcej niż pełne składki społeczne za siebie: za osoby współpracujące, zaległe, z góry, ` +
-        'zagraniczne, od wyższej podstawy albo z wyższą stopą wypadkową?',
-      gdyTak: 'Tego miesiąca nie można teraz zatwierdzić. Takie składki mogą obniżyć próg składki zdrowotnej. Kwotę tej składki ma program biura. Wpisz ją przy składce zdrowotnej.',
+        `Czy ${okres} klient zapłacił więcej niż pełne składki społeczne za siebie (za osoby współpracujące, zaległe, z góry, ` +
+        `zagraniczne, od wyższej podstawy albo z wyższą stopą wypadkową) albo wybrał na ${dane.miesiac.slice(0, 4)} rok próg składki zdrowotnej z przychodu poprzedniego roku?`,
+      gdyTak:
+        'Tego miesiąca nie można teraz zatwierdzić. Takie składki mogą obniżyć próg składki zdrowotnej, a FaktWay liczy go tylko z przychodu tego roku. Kwotę tej składki ma program biura. Wpisz ją przy składce zdrowotnej.',
     });
   }
   // Tylko kwota programu: przy wakacjach składkowych (art. 17a) i zasiłku (art. 18 ust. 9 i 10 ustawy o systemie
@@ -174,7 +175,7 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
   return pytania;
 }
 
-/** Tylko przy ryczałcie składki społeczne zmieniają próg, a nie samą podstawę (Z-102). Wpisanej przez biuro to nie dotyczy. */
+/** Tylko przy ryczałcie składki społeczne zmieniają próg, a nie samą podstawę (Z-102), i można wybrać próg z poprzedniego roku (art. 81 ust. 2h, `UWAGA_ZDROWOTNEJ`). Wpisanej przez biuro to nie dotyczy. */
 function ryczaltZKwotaZdrowotnej(dane: DaneKlienta): boolean {
   const wyliczenie = dane.wyliczenie.ok ? dane.wyliczenie.dane : null;
   return wyliczenie?.ok === true && wyliczenie.wynik.profil.forma === 'ryczalt' && zatwierdzaKwoteProgramu(dane, 'zdrowotna');

@@ -17,8 +17,9 @@ import { exportScopeFor } from '@/lib/exports/export-scope';
 import { jpkFaBlocker } from '@/lib/exports/jpk-fa-readiness';
 import { generateJpkFa } from '@/lib/exports/jpk-fa-generator';
 import { validateJpkFa } from '@/lib/exports/jpk-fa-validator';
-import { generateJpkV7m } from '@/lib/exports/jpk-v7m-generator';
+import { generateJpkV7m, summarizeJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { validateJpkV7m } from '@/lib/exports/jpk-v7m-validator';
+import { fa3ImportContent } from '@/lib/import/fa3-content';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { processImportedInvoices } from '@/lib/import/import-engine';
 import { parentAnnotationsForCorrection } from '@/lib/invoices/correction-annotations';
@@ -368,6 +369,51 @@ describe('C5b: procedury i oznaczenia, których FaktWay nie wykazuje w JPK → z
     const result = await importXml(flag(xml23('FZ/P23/1'), 'P_23', '1'), { direction: 'incoming' });
     expect(fa3('FZ/P23/1').annotations).toMatchObject({ simplifiedProcedure: 1 });
     expect(result.warnings.join('\n')).not.toMatch(/JPK_FA i JPK_V7M/);
+  });
+});
+
+describe('Z-131: kwota VAT przy kilku dniach dostaw wymaga odczytania wszystkich dat', () => {
+  const kwotaListopada = async () => {
+    const data = await fetchInvoicesForExport({ tenantId: T, periodStart: '2026-11-01', periodEnd: '2026-11-30', direction: 'issued', okresVat: true });
+    try {
+      return summarizeJpkV7m({ issuedInvoices: data.issuedInvoices, expenses: [] }).vatDue;
+    } catch (e) {
+      return (e as Error).name;
+    }
+  };
+
+  const DNI = ['2026-11-03', '2026-11-10', '2026-11-17'];
+  // Faktura z 30.11: plik XML idzie przez prawdziwy import, a kwotę liczy ta sama droga co strona VAT.
+  it.each<[string, boolean, string, (string | null)[]]>([
+    ['kilka dni', true, '', DNI],
+    ['kilka dni i pozycja bez daty', true, '', [...DNI, null]],
+    ['P_6 z tego samego miesiąca', true, '<P_6>2026-11-20</P_6>', DNI],
+    ['P_6 z października', false, '<P_6>2026-10-31</P_6>', DNI],
+    ['nieczytelna P_6A', false, '', [...DNI, '2026-11-31']],
+    ['nieczytelna P_6', false, '<P_6>31.10.2026</P_6>', DNI],
+    ['odwrócony OkresFa', false, '<OkresFa><P_6_Od>2026-11-30</P_6_Od><P_6_Do>2026-10-01</P_6_Do></OkresFa>', DNI],
+  ])('%s: kwota %s, także po uzupełnieniu dawnego importu', async (_nazwa, jest, naglowek, dni) => {
+    const wynik = jest ? dni.length * 2_300 : 'JpkV7mOkresVatError';
+    const lines = dni.map(() => ({ rate: '23' as VatRate, net: 10_000 }));
+    const xml = dni.reduce<string>((x, d, i) => (d === null ? x : replaceOnce(x, `<NrWierszaFa>${i + 1}</NrWierszaFa>`, `<NrWierszaFa>${i + 1}</NrWierszaFa><P_6A>${d}</P_6A>`)),
+      xmlOf(invoice('FV/1/11', lines, { issueDate: '2026-11-30' })).replace(/<P_6>[^<]*<\/P_6>/, naglowek));
+    const ksef = ksefNumber();
+    await importXml(xml, { ksef });
+    expect(await kwotaListopada()).toBe(wynik);
+
+    // Import sprzed C5b nie ma treści; ponowny import dopisuje ją razem z potwierdzeniem dat.
+    const row = stored('FV/1/11');
+    const { import: meta, parsed } = row.fa3_data as Record<string, unknown>;
+    Object.assign(row, { fa3_data: { import: meta, parsed }, sale_date: null });
+    await importXml(xml, { ksef });
+    expect(await kwotaListopada()).toBe(wynik);
+  });
+
+  it('w walucie obcej import nie potwierdza kilku dni: każda dostawa może mieć inny kurs', () => {
+    const xml = lineDates(noP6(xmlOf(invoice('FV/EUR/1', [{ rate: '23', net: 100 }, { rate: '23', net: 100 }]))), ['2026-09-05', '2026-09-07']);
+    const dni = (x: string) => fa3ImportContent(parseFa3Xml(x, { allowForeignCurrency: true })).saleDates;
+    expect(dni(xml)).toMatchObject({ unclear: true, onlySeveralDays: true });
+    expect(dni(replaceOnce(xml, '<KodWaluty>PLN<', '<KodWaluty>EUR<'))).not.toHaveProperty('onlySeveralDays');
   });
 });
 

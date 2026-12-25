@@ -11,7 +11,7 @@ import { EWIDENCJA_NIEDOSTEPNA, KPIR_NIEDOSTEPNA, stanEwidencji, stanKpir, type 
 import { czytajEwidencje, KOMUNIKAT_ODCZYT } from '@/lib/ksiegowosc/ewidencja-dane';
 import { czytajKpir } from '@/lib/ksiegowosc/kpir-dane';
 import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
-import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu } from '@/lib/ksiegowosc/pytania';
+import { KOMUNIKAT_POZA_OKNEM, oknoPytania, odczytajOdpowiedzNoclegi, odczytajOdpowiedzOkres, pozaOknem, pytaniaMiesiaca, pytaniaOdczytu } from '@/lib/ksiegowosc/pytania';
 import { odmowaWylacznika } from '@/lib/ksiegowosc/wylacznik-odczyt';
 import { czytajWersjeProfilu, NAZWY_FORM, wersjaNa } from '@/lib/ksiegowosc/profil';
 import { KOLUMNY_SPISU, spisSchema, zWierszaSpisu, type SpisWejscie } from '@/lib/ksiegowosc/spis-z-natury';
@@ -263,8 +263,9 @@ const NIE_MA_PYTANIA = 'Tego pytania nie ma już przy tym miesiącu. Po odświe�
 const FIRMA_Z_BIUREM = 'Podatek tej firmy liczy biuro rachunkowe, więc FaktWay nie pyta tu o okres faktury.';
 
 export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie): Promise<WynikWpisu> {
-  if (w.rodzaj !== 'okres_uslugi') return { success: false, error: NIE_MA_PYTANIA };
-  const odczytana = odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz);
+  if (w.rodzaj !== 'okres_uslugi' && w.rodzaj !== 'noclegi') return { success: false, error: NIE_MA_PYTANIA };
+  const okres = w.rodzaj === 'okres_uslugi' ? odczytajOdpowiedzOkres(w.dotyczy, w.odpowiedz) : null;
+  const odczytana = okres ?? odczytajOdpowiedzNoclegi(w.dotyczy, w.odpowiedz);
   if (!odczytana.ok) return { success: false, error: odczytana.komunikat, pole: odczytana.pole };
 
   // Forma z ustawień na ten miesiąc, ten sam wyłącznik i ten sam odczyt co ekran (`ledgerForMobile`): na pytanie, które
@@ -289,9 +290,9 @@ export async function zapiszOdpowiedz(ctx: KontekstZapisu, w: OdpowiedzWejscie):
   const ksiega = kpir ? await czytajKpir(ctx.client, ctx.tenantId, rok, { wersje }) : await czytajEwidencje(ctx.client, ctx.tenantId, rok, { wersje });
   // Odmowa, której ponowienie nie zmieni (np. faktury bez środowiska KSeF), wraca własnym zdaniem.
   if (!ksiega.ok) return { success: false, error: ksiega.komunikat === KOMUNIKAT_ODCZYT ? BLAD_ZAPISU : ksiega.komunikat };
-  const pytanie = pytaniaMiesiaca(pytaniaOdczytu(ksiega), w.miesiac).find((p) => p.dotyczy === w.dotyczy && p.dotyczyId === w.dotyczyId);
+  const pytanie = pytaniaMiesiaca(pytaniaOdczytu(ksiega), w.miesiac).find((p) => p.rodzaj === w.rodzaj && p.dotyczy === w.dotyczy && p.dotyczyId === w.dotyczyId);
   if (!pytanie) return { success: false, error: NIE_MA_PYTANIA };
-  if (pozaOknem(odczytana.odpowiedz, pytanie.faktura, oknoPytania(pytanie))) return { success: false, error: KOMUNIKAT_POZA_OKNEM, pole: 'do' };
+  if (okres?.ok && pytanie.rodzaj === 'okres_uslugi' && pozaOknem(okres.odpowiedz, pytanie.faktura, oknoPytania(pytanie))) return { success: false, error: KOMUNIKAT_POZA_OKNEM, pole: 'do' };
 
   // Funkcja dojdzie do types/database.ts po wgraniu 00260 (typy z produkcji, docs/runbooks/wgrywanie-migracji.md). Migracja
   // jest na `main` z nagłówkiem PRZED, więc noc wgrywa ją przed tą trasą; parametry sprawdza test na bazie.
