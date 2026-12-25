@@ -1,5 +1,7 @@
 import { readCompletePages } from '@/lib/accounting/read-complete-pages';
 import { monthLabel, monthRange } from '@/lib/expenses/month';
+import { miesiaceBezVatPojazdow, zamykaBiuro } from '@/lib/expenses/pojazd-z-ue';
+import { czytajZakupyZZagranicy, miesiaceZakupu } from '@/lib/expenses/zakup-z-zagranicy';
 import { okresVatWiersza, wierszWOkresieVat, type WierszOkresuVat } from '@/lib/exports/data-fetcher';
 import { filtryOkresuVat } from '@/lib/exports/okres-vat';
 import { plural } from '@/lib/i18n/plural';
@@ -133,17 +135,106 @@ export function miesiaceBezVat(months: ReadonlyMap<string, VatMonth>): VatBezMie
   return bez.length > 0 ? Object.fromEntries(bez) : undefined;
 }
 
+// ─── Zakupy, od których VAT nalicza kupujący (Z-122) ──────────────────────
+
+interface ZakupBezVat {
+  id: string;
+  dokument: string;
+  /** Nie widać, czy sprzedawca jest spoza Polski (`rozpoznajZakupZZagranicy`). */
+  pytanie: boolean;
+}
+
+/** Miesiące, za które strona VAT odmawia kwot przez zakup z zagranicy; `'blad'`: nie wiadomo które, więc nie ma żadnej kwoty. */
+export type ZakupyBezVat = 'blad' | { zBiurem: boolean; miesiace: Readonly<Record<string, readonly ZakupBezVat[]>> };
+
+/**
+ * Zakupy, od których VAT nalicza kupujący, a FaktWay go nie liczy: samochód z innego kraju UE (Z-093, Z-095) i zakup od
+ * firmy z zagranicy (Z-101). Miesiące wybierają te same funkcje, przez które odmawia strona VAT. `months` od najstarszego,
+ * bez przerw. `null`: każdy miesiąc ma kwotę. Nie rzuca, bo przychód i koszty karty od tej listy nie zależą.
+ */
+export async function czytajZakupyBezVat(supabase: unknown, tenantId: string, months: readonly string[]): Promise<ZakupyBezVat | null> {
+  try {
+    const [pojazdy, zakupy] = await Promise.all([
+      miesiaceBezVatPojazdow(supabase, tenantId, months),
+      czytajZakupyZZagranicy(supabase, tenantId, monthRange(months[0]!).from, monthRange(months.at(-1)!).to),
+    ]);
+    const miesiace: Record<string, ZakupBezVat[]> = {};
+    for (const key of months) {
+      const samochody = (pojazdy.get(key) ?? []).map(({ pojazd: p }) => ({ id: p.expenseId, dokument: p.dokument, pytanie: false }));
+      // Samochód bywa na obu listach: liczy się raz, jako samochód.
+      const inne = zakupy
+        .filter((z) => miesiaceZakupu(z).includes(key) && !samochody.some((s) => s.id === z.id))
+        .map((z) => ({ id: z.id, dokument: z.dokument, pytanie: z.rozpoznanie === 'pytanie' }));
+      if (samochody.length + inne.length > 0) miesiace[key] = [...samochody, ...inne];
+    }
+    return Object.keys(miesiace).length > 0 ? { zBiurem: await zamykaBiuro(supabase, tenantId), miesiace } : null;
+  } catch (error) {
+    console.error('[pulpit] zakupy z zagranicy:', error);
+    return 'blad';
+  }
+}
+
+/** Seria karty bez kwot VAT w miesiącach z `zakupy`; pozostałe serie bez zmian. */
+export function bezVatOdZakupow<S extends { months: readonly { key: string }[]; vatSeries: (number | null)[] }>(
+  series: S,
+  zakupy: ZakupyBezVat | null,
+): S & { zakupyBezVat?: ZakupyBezVat } {
+  if (zakupy === null) return series;
+  const vatSeries = series.vatSeries.map((vat, i) => (zakupy === 'blad' || zakupy.miesiace[series.months[i]!.key] ? null : vat));
+  return { ...series, vatSeries, zakupyBezVat: zakupy };
+}
+
+/** „listopad 2026 i grudzień 2026” albo „3 miesiące (od: …, do: …)”. */
+function okresSlownie(months: readonly string[]): string {
+  return months.length <= 2
+    ? months.map(monthLabel).join(' i ')
+    : `${months.length} ${plural(months.length, ['miesiąc', 'miesiące', 'miesięcy'])} (od: ${monthLabel(months[0]!)}, do: ${monthLabel(months.at(-1)!)})`;
+}
+
+function zdaniaZakupow(z: ZakupyBezVat, keys?: readonly string[]): string[] {
+  if (z === 'blad') return ['Nie pokazujemy VAT należnego, bo nie udało się sprawdzić zakupów z zagranicy. Ponowne otwarcie strony powtarza próbę.'];
+  const pokazane = Object.keys(z.miesiace).filter((key) => !keys || keys.includes(key)).sort();
+  const grupa = (pytanie: boolean) => {
+    const months = pokazane.filter((key) => z.miesiace[key]!.some((k) => k.pytanie === pytanie));
+    const dokumenty = new Map(months.flatMap((key) => z.miesiace[key]!).filter((k) => k.pytanie === pytanie).map((k) => [k.id, k.dokument]));
+    return { okres: okresSlownie(months), numer: [...dokumenty.values()][0], inne: dokumenty.size - 1 };
+  };
+  const zdania: string[] = [];
+  const pewne = grupa(false);
+  if (pewne.numer !== undefined) {
+    const koszty = `koszt ${pewne.numer}${pewne.inne > 0 ? ` i ${pewne.inne} ${plural(pewne.inne, ['inny', 'inne', 'innych'])}` : ''}`;
+    zdania.push(
+      `Nie pokazujemy VAT należnego za ${pewne.okres}, bo VAT od zakupu z zagranicy (${koszty}) nalicza kupujący, a FaktWay go nie liczy. ` +
+      `Rozlicza go ${z.zBiurem ? 'biuro rachunkowe' : 'księgowa'}.`,
+    );
+  }
+  const pytania = grupa(true);
+  if (pytania.numer !== undefined) {
+    const koszty = `przy koszcie ${pytania.numer}${pytania.inne > 0 ? ` i ${pytania.inne} ${plural(pytania.inne, ['innym', 'innych', 'innych'])}` : ''}`;
+    zdania.push(
+      `Nie pokazujemy VAT należnego za ${pytania.okres}, bo ${koszty} nie widać, czy sprzedawca jest spoza Polski, a wtedy VAT nalicza kupujący. ` +
+      (z.zBiurem ? 'Wyjaśnia to biuro rachunkowe.' : 'Odpowiedź wybiera się przy tym koszcie, w polu „Sprzedawca spoza Polski”.'),
+    );
+  }
+  return zdania;
+}
+
+/** Zdania pod kartą: miesiące bez kwoty przez faktury (`zdanieBezVat`) i przez zakupy z zagranicy; `undefined`, gdy nie ma o czym mówić. */
+export function zdaniaBezVat(w: { vatBezMiesiaca?: VatBezMiesiaca; zakupyBezVat?: ZakupyBezVat }, keys?: readonly string[]): string | undefined {
+  const faktury = zdanieBezVat(w.vatBezMiesiaca, keys);
+  const zdania = [...(faktury ? [faktury] : []), ...(w.zakupyBezVat ? zdaniaZakupow(w.zakupyBezVat, keys) : [])];
+  return zdania.length > 0 ? zdania.join(' ') : undefined;
+}
+
 /**
  * Jedno zdanie karty: za które miesiące nie ma VAT należnego, przez którą
  * fakturę i co zrobić. `keys` zawęża do miesięcy pokazanych na karcie.
  */
-export function zdanieBezVat(bez: VatBezMiesiaca | undefined, keys?: readonly string[]): string | undefined {
+function zdanieBezVat(bez: VatBezMiesiaca | undefined, keys?: readonly string[]): string | undefined {
   const months = Object.keys(bez ?? {}).filter((key) => !keys || keys.includes(key)).sort();
   if (!bez || months.length === 0) return undefined;
   const numery = [...new Set(months.flatMap((key) => bez[key] ?? []))];
-  const okres = months.length <= 2
-    ? months.map(monthLabel).join(' i ')
-    : `${months.length} ${plural(months.length, ['miesiąc', 'miesiące', 'miesięcy'])} (od: ${monthLabel(months[0]!)}, do: ${monthLabel(months.at(-1)!)})`;
+  const okres = okresSlownie(months);
   const inne = numery.length - 1;
   const faktury = `faktury ${numery[0]}${inne > 0 ? ` i ${inne} ${plural(inne, ['innej', 'innych', 'innych'])}` : ''}`;
   return `Nie pokazujemy VAT należnego za ${okres}, bo miesiąc VAT ${faktury} trzeba ustalić z księgową.`;

@@ -56,11 +56,11 @@ describe('karta „Odłóż na podatek”', () => {
 
   it('poza pilotażem, w trybie przykładowym i przy błędzie odczytu wyłącznika: karta jak dotąd, bez odczytu modułu', async () => {
     mocks.pilotaz = false;
-    expect(await karta()).toContain('Szacunek: liniowy, bez ZUS');
+    expect(await karta()).toContain('Szacunek: liniowy, bez ZUS i VAT');
     mocks.pilotaz = true;
-    expect(await karta('przyklad')).toContain('Szacunek: liniowy, bez ZUS');
+    expect(await karta('przyklad')).toContain('Szacunek: liniowy, bez ZUS i VAT');
     mocks.pilotaz = 'blad';
-    expect(await karta()).toContain('Szacunek: liniowy, bez ZUS');
+    expect(await karta()).toContain('Szacunek: liniowy, bez ZUS i VAT');
     expect(mocks.odczytyModulu).toBe(0);
   });
 });

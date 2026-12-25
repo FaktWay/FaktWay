@@ -172,6 +172,37 @@ async function pierwszeMiesiaceVat(client: unknown, tenantId: string, pojazdy: r
   }));
 }
 
+export interface PojazdBezVat {
+  pojazd: PojazdZUe;
+  /** Miesiąc sprzed faktury: VAT należy do niego, jeżeli odbiór był wcześniej (`powodVatPojazduZUe`). */
+  wczesniejszy: boolean;
+}
+
+/**
+ * Miesiące z `miesiace` (RRRR-MM), za które nie ma kwot VAT, i samochody, przez które ich nie ma: najpierw z fakturą
+ * w tym miesiącu, potem z późniejszą. Jedna lista dla odmowy strony VAT i JPK_V7M (`bezPojazdowZUe`) i dla Pulpitu (Z-122).
+ */
+export async function miesiaceBezVatPojazdow(
+  client: unknown,
+  tenantId: string,
+  miesiace: readonly string[],
+  odczytane?: readonly PojazdZUe[],
+): Promise<ReadonlyMap<string, readonly PojazdBezVat[]>> {
+  const pojazdy = odczytane ?? (await czytajPojazdyZUe(client, tenantId, '0001-01-01', '9999-12-31'));
+  const zFakturaPo = (p: PojazdZUe, miesiac: string) => p.data.slice(0, 7) > miesiac;
+  const pozniejsze = pojazdy.filter((p) => miesiace.some((m) => zFakturaPo(p, m)));
+  const odMiesiaca = pozniejsze.length > 0 ? await pierwszeMiesiaceVat(client, tenantId, pozniejsze) : new Map<string, string>();
+  const wynik = new Map<string, readonly PojazdBezVat[]>();
+  for (const m of miesiace) {
+    const zTego = pojazdy.filter((p) => p.data.slice(0, 7) === m).map((pojazd) => ({ pojazd, wczesniejszy: false }));
+    const zPozniejszych = pozniejsze
+      .filter((p) => zFakturaPo(p, m) && odMiesiaca.get(p.expenseId)! <= m)
+      .map((pojazd) => ({ pojazd, wczesniejszy: true }));
+    if (zTego.length + zPozniejszych.length > 0) wynik.set(m, [...zTego, ...zPozniejszych]);
+  }
+  return wynik;
+}
+
 /** Odmowa odczytu okresu (JPK_V7M, eksport KPiR) z powodu samochodu z UE; powód jest w treści. */
 export class PojazdZUeError extends Error {
   constructor(powod: string) {
@@ -208,11 +239,11 @@ export async function bezPojazdowZUe<T extends { id?: unknown }>(
   const [brak] = await brakiPojazdow(client, tenantId, okresu);
   if (brak) throw new PojazdZUeError(brak.komunikat);
   if (vat && okresu[0]) throw new PojazdZUeError(powodVatPojazduZUe(okresu[0]));
-  const pozniejsze = vat ? pojazdy.filter((p) => p.data > doDnia) : [];
-  if (pozniejsze.length > 0) {
-    const odMiesiaca = await pierwszeMiesiaceVat(client, tenantId, pozniejsze);
-    const wczesniejszy = pozniejsze.find((p) => odMiesiaca.get(p.expenseId)! <= doDnia.slice(0, 7));
-    if (wczesniejszy) throw new PojazdZUeError(powodVatPojazduZUe(wczesniejszy, true));
+  if (vat) {
+    // Okres VAT to jeden miesiąc (`monthRange`), a samochód z fakturą w nim zatrzymał go już wyżej.
+    const miesiac = doDnia.slice(0, 7);
+    const [bezVat] = (await miesiaceBezVatPojazdow(client, tenantId, [miesiac], pojazdy)).get(miesiac) ?? [];
+    if (bezVat) throw new PojazdZUeError(powodVatPojazduZUe(bezVat.pojazd, bezVat.wczesniejszy));
   }
   const zUe = new Set(okresu.map((p) => p.expenseId));
   return koszty.filter((k) => !zUe.has(String(k.id)));

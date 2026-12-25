@@ -22,7 +22,7 @@ import {
 import { getCosts } from '@/lib/dashboard/costs';
 import { getInflows } from '@/lib/dashboard/inflows';
 import { getMonthlyFiguresWithVat, getSalesSeries } from '@/lib/dashboard/monthly-figures';
-import { zdanieBezVat } from '@/lib/dashboard/vat-miesiecy';
+import { zdaniaBezVat } from '@/lib/dashboard/vat-miesiecy';
 import { warsawMonthWindow } from '@/lib/dashboard/rankings';
 import { getReceivables, RECEIVABLES_NOTE } from '@/lib/dashboard/receivables';
 import { getVatLimit } from '@/lib/dashboard/vat-limit';
@@ -324,7 +324,7 @@ export async function VatSummarySlotCard({ supabase, tenantId, nowIso, className
         totalNet={vatMonth?.net ?? null}
         totalVat={vatMonth?.vat ?? null}
         totalGross={vatMonth?.gross ?? null}
-        vatNote={zwolniona ? undefined : zdanieBezVat(figures.vatBezMiesiaca)}
+        vatNote={zwolniona ? undefined : zdaniaBezVat(figures)}
         vatMonthBasis={!zwolniona && figures.vatMonth !== null}
         vatDueLabel={figures.vatDueLabel}
         daysToVatDue={figures.daysToVatDue}

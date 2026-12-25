@@ -72,6 +72,8 @@ describe('karta „Odłóż na podatek” w pilotażu', () => {
     expect(bezProfilu.caption).toBe('Bez ustawień podatkowych nie liczymy szacunku.');
     const d7 = odlozycProps({ ok: false, miesiac: '2026-11', braki: ['Stawki na 2026 r. (ryczałt) czekają na sprawdzenie przez księgową.'] });
     expect(d7.caption).toBe('Szacunku jeszcze nie liczymy; powód jest w „Ten miesiąc”.');
+    // Z-122: brak to nie zero.
+    for (const p of [bezProfilu, d7]) expect(p).toMatchObject({ pct: 0, lines: ['', 'Brak kwoty', 'bez szacunku'] });
     const teksty = JSON.stringify([bezProfilu, d7]);
     expect(teksty).not.toMatch(/[—–]|Uzupełnij|Sprawdź|Zapłać/);
   });

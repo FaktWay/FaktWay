@@ -27,13 +27,20 @@ export type Odlozyc =
       /** Pozycje, których kwoty nie ma w sumie, z powodem. */
       braki: string[];
     }
-  | { ok: false; miesiac: string; braki: string[] };
+  | {
+      ok: false;
+      miesiac: string;
+      braki: string[];
+      /** Powód braku VAT ze strony VAT (Z-122), osobno od `braki`: karta pokazuje go w podpisie. */
+      vatWstrzymany?: string;
+    };
 
 export function ileOdlozyc(miesiac: string, dane: DaneMiesiaca): Odlozyc {
-  if (!dane.ok) return { ok: false, miesiac, braki: dane.braki };
+  const powodVat = dane.vatWstrzymany === undefined ? {} : { vatWstrzymany: dane.vatWstrzymany };
+  if (!dane.ok) return { ok: false, miesiac, braki: dane.braki, ...powodVat };
   const pozycje = dane.pozycje.flatMap((p) => (p.ok ? [{ rodzaj: p.rodzaj, kwotaGr: p.kwotaGr }] : []));
   const braki = dane.pozycje.flatMap((p) => (p.ok ? [] : [p.brak]));
-  if (pozycje.length === 0) return { ok: false, miesiac, braki: [...new Set(braki)] };
+  if (pozycje.length === 0) return { ok: false, miesiac, braki: [...new Set(braki)], ...powodVat };
   return {
     ok: true,
     miesiac,
@@ -48,5 +55,5 @@ export function ileOdlozyc(miesiac: string, dane: DaneMiesiaca): Odlozyc {
 /** Szacunek za bieżący miesiąc (dzień w strefie Europe/Warsaw, RRRR-MM-DD). */
 export async function czytajOdlozyc(client: SupabaseClient, tenantId: string, dzis: string): Promise<Odlozyc> {
   const miesiac = dzis.slice(0, 7);
-  return ileOdlozyc(miesiac, await czytajTenMiesiac(client, tenantId, miesiac));
+  return ileOdlozyc(miesiac, await czytajTenMiesiac(client, tenantId, miesiac, { dlaKarty: true }));
 }

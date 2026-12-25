@@ -15,6 +15,7 @@ import { salesMonthStats } from '@/lib/analytics-finance/sales';
 import { zdanieOVatZFaktur } from '@/lib/biuro/widok-kwot';
 import { getCostsWithKsefPurchases, sumCostsByMonth } from '@/lib/dashboard/costs';
 import { warsawMonthWindow } from '@/lib/dashboard/rankings';
+import { salesSeriesPlan } from '@/lib/dashboard/monthly-figures';
 import { inflowTerms } from '@/lib/dashboard/inflow-terms';
 import { getInflows } from '@/lib/dashboard/inflows';
 import {
@@ -24,6 +25,7 @@ import {
   pulpitSalesSeries,
   pulpitVatLimit,
 } from '@/lib/dashboard/sales-history';
+import { bezVatOdZakupow, czytajZakupyBezVat } from '@/lib/dashboard/vat-miesiecy';
 import { getReceivables } from '@/lib/dashboard/receivables';
 import { receivablesAging } from '@/lib/dashboard/receivables-aging';
 import type { TrybDanych } from '@/lib/demo/tryb-danych';
@@ -105,6 +107,13 @@ const serieSprzedazy = cache(
     pulpitSalesSeries(supabase, tenantId, nowIso, months, withPrevYear),
 );
 
+/** Zwolnienie z VAT raz na żądanie: czytają je Finanse, VAT i koszty z faktur zakupu. */
+const zwolnienieFirmy = cache((supabase: PageContext['supabase'], tenantId: string) => readTenantVatExemption(supabase, tenantId));
+
+/** Miesiące serii bez kwoty VAT przez zakupy z zagranicy (Z-122), raz na żądanie dla Finansów i VAT; firma zwolniona o nie nie pyta. */
+const zakupyBezVat = cache((supabase: PageContext['supabase'], tenantId: string, nowIso: string) =>
+  czytajZakupyBezVat(supabase, tenantId, salesSeriesPlan(new Date(nowIso), { months: SERIA_MIESIACE, withPrevYear: false }).months.map((m) => m.key)));
+
 /** Dane karty albo karta błędu z treścią wyjątku dla klienta. */
 async function zaladujKarte(title: string, className: string | undefined, render: () => Promise<ReactNode>) {
   try {
@@ -136,22 +145,25 @@ async function slot(title: string, className: string | undefined, karta: () => P
 
 async function FinanseKarta({ supabase, tenantId, nowIso, tryb, kosztyKsefOd, className }: SlotProps) {
   return zaladujKarte('Finanse', className, async () => {
-    const series = await serieSprzedazy(supabase, tenantId, nowIso, SERIA_MIESIACE, false);
+    // Strona VAT nie dotyczy firmy zwolnionej podmiotowo, więc nie ma u niej miesięcy bez kwoty ani zdania.
+    // Nieudany odczyt zwolnienia: karta działa dalej, a miesiące bez kwoty zostają bez kwoty.
+    const [seria, zwolniona] = await Promise.all([
+      serieSprzedazy(supabase, tenantId, nowIso, SERIA_MIESIACE, false),
+      zwolnienieFirmy(supabase, tenantId).then(isSubjectiveVatExemption, () => false),
+    ]);
+    const series = zwolniona ? seria : bezVatOdZakupow(seria, await zakupyBezVat(supabase, tenantId, nowIso));
     const months = series.months.slice(-FINANSE_MIESIACE);
     // E10 (D-K): koszty = faktury zakupu z KSeF + wydatki spoza KSeF (KPiR bez zmian).
     const costs = sumCostsByMonth(
-      await getCostsWithKsefPurchases(supabase, tenantId, warsawMonthWindow(new Date(nowIso), FINANSE_MIESIACE)),
+      await getCostsWithKsefPurchases(supabase, tenantId, warsawMonthWindow(new Date(nowIso), FINANSE_MIESIACE), zwolnienieFirmy),
       months.map((m) => m.key),
     );
-    // Strona VAT nie dotyczy firmy zwolnionej podmiotowo, więc nie ma u niej miesięcy bez kwoty ani zdania.
-    const zwolniona = series.vatSeriesZwolnionej !== undefined
-      && isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
-    const vat = zwolniona ? series.vatSeriesZwolnionej! : series.vatSeries;
+    const vat = (zwolniona && series.vatSeriesZwolnionej) || series.vatSeries;
     const dane = finanseProps({
       months,
       net: series.netSeries.slice(-FINANSE_MIESIACE),
       vat: vat.slice(-FINANSE_MIESIACE),
-      vatBezMiesiaca: zwolniona ? undefined : series.vatBezMiesiaca,
+      ...(zwolniona ? {} : { vatBezMiesiaca: series.vatBezMiesiaca, zakupyBezVat: series.zakupyBezVat }),
       costs,
       tryb,
       kosztyKsefOd,
@@ -226,7 +238,7 @@ async function PrzychodKarta({ supabase, tenantId, nowIso, tryb, className }: Sl
 async function VatKarta({ supabase, tenantId, nowIso, tryb, className }: SlotProps) {
   let exemption: string | null;
   try {
-    exemption = await readTenantVatExemption(supabase, tenantId);
+    exemption = await zwolnienieFirmy(supabase, tenantId);
   } catch (error) {
     return <PulpitCardError title="VAT należny" message={pulpitErrorMessage(error)} className={className} />;
   }
@@ -235,12 +247,13 @@ async function VatKarta({ supabase, tenantId, nowIso, tryb, className }: SlotPro
     if (exempt) {
       return <StatisticsImpressionCard {...limitVatProps(await pulpitVatLimit(supabase, tenantId, nowIso), tryb)} className={className} />;
     }
-    const [seria, dopisek] = await Promise.all([
+    const [seria, zakupy, dopisek] = await Promise.all([
       serieSprzedazy(supabase, tenantId, nowIso, SERIA_MIESIACE, false),
+      zakupyBezVat(supabase, tenantId, nowIso),
       // Dane przykładowe to nie firma klienta, więc biura tam nie ma.
       tryb === 'przyklad' ? null : zdanieOVatZFaktur(tenantId),
     ]);
-    return <StatisticsImpressionCard {...vatNaleznyProps(seria, tryb)} {...(dopisek ? { dopisek } : {})} className={className} />;
+    return <StatisticsImpressionCard {...vatNaleznyProps(bezVatOdZakupow(seria, zakupy), tryb)} {...(dopisek ? { dopisek } : {})} className={className} />;
   });
 }
 

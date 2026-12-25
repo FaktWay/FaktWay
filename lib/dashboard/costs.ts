@@ -364,11 +364,13 @@ function purchaseCost(row: PurchaseRow, vatExempt: boolean): CostEntry {
  *
  * Posortowane po dacie dokumentu, potem `id`. Wyjątki kart jak w `getCosts`
  * oraz `KsefPurchaseCurrencyError` (faktura w walucie obcej bez wydatku).
+ * `czytajZwolnienie`: Pulpit podaje swój odczyt pamiętany na żądanie, żeby nie pytać o firmę drugi raz.
  */
 export async function getCostsWithKsefPurchases(
   supabase: PageContext['supabase'],
   tenantId: string,
   range: { from: string; toExclusive: string },
+  czytajZwolnienie: typeof readTenantVatExemption = readTenantVatExemption,
 ): Promise<CostEntry[]> {
   const environment = requireConfiguredKsefEnvironment();
   const [expenses, purchases] = await Promise.all([
@@ -403,7 +405,7 @@ export async function getCostsWithKsefPurchases(
     );
   }
 
-  const vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+  const vatExempt = isSubjectiveVatExemption(await czytajZwolnienie(supabase, tenantId));
   return [...expenses, ...remaining.map((purchase) => purchaseCost(purchase, vatExempt))]
     .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || a.id.localeCompare(b.id));
 }

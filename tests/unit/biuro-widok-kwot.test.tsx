@@ -1122,15 +1122,37 @@ describe('VAT klienta w firmie z biurem', () => {
     expect((await kartaTelefonu()).dane).toMatchObject({ linie: ['33%', expect.stringContaining('4,9'), 'do odłożenia'] });
     expect(await kartaStrony()).toContain('Szacunek za październik 2026');
     m.modul = false;
-    expect((await kartaTelefonu()).dane.podpis).toBe('Szacunek: liniowy, bez ZUS');
-    expect(await kartaStrony()).toContain('Szacunek: liniowy, bez ZUS');
+    expect((await kartaTelefonu()).dane.podpis).toBe('Szacunek: liniowy, bez ZUS i VAT');
+    expect(await kartaStrony()).toContain('Szacunek: liniowy, bez ZUS i VAT');
+  });
+
+  // Z-122: brak to nie zero. Powód idzie osobnym polem z odczytu VAT, więc jest ten sam co na stronie VAT.
+  it.each([['z podpisem stawek', []], ['bez podpisu stawek', ['ryczalt', 'zus', 'zdrowotna']]])('VAT wstrzymany, firma bez biura %s: „Brak kwoty” i powód ze strony VAT, na stronie i w telefonie', async (_n, bezPodpisu) => {
+    const powod = 'Samochód z innego kraju UE: zakupu RE-18 z 10.10.2026 FaktWay nie wykazuje w JPK_V7M.';
+    firmaBezBiura();
+    m.bezPodpisu = new Set(bezPodpisu);
+    m.vat = { ok: false, komunikat: powod };
+    expect(await kartaStrony()).toContain(`Brak kwoty | bez szacunku | ${powod}`);
+    expect(await kartaStrony()).not.toMatch(/0%|0 zł/);
+    expect((await kartaTelefonu()).dane).toMatchObject({ procent: 0, linie: ['', 'Brak kwoty', 'bez szacunku'], podpis: powod });
+    firmaZBiurem();
+    expect((await kartaTelefonu()).dane).toMatchObject({ linie: ['', 'Liczy biuro', 'bez szacunku'], podpis: 'Podatki policzy biuro' });
+  });
+
+  it('nieznana nadwyżka i firma zwolniona bez podpisu stawek: podpis jak dotąd, a zera nie ma', async () => {
+    firmaBezBiura();
+    m.bezPodpisu = new Set(['ryczalt', 'zus', 'zdrowotna']);
+    for (const vat of [VAT_NADWYZKA, ZWOLNIONA]) {
+      m.vat = vat;
+      expect((await kartaTelefonu()).dane).toMatchObject({ linie: ['', 'Brak kwoty', 'bez szacunku'], podpis: 'Szacunku jeszcze nie liczymy; powód jest w „Ten miesiąc”.' });
+    }
   });
 
   it('tryb przykładowy: karta z danymi przykładowymi, bez pytania o biuro', async () => {
     m.tryb = 'przyklad';
     m.odczyty = [];
-    expect(await kartaStrony('przyklad')).toContain('Szacunek: liniowy, bez ZUS');
-    expect((await kartaTelefonu()).dane.podpis).toBe('Szacunek: liniowy, bez ZUS');
+    expect(await kartaStrony('przyklad')).toContain('Szacunek: liniowy, bez ZUS i VAT');
+    expect((await kartaTelefonu()).dane.podpis).toBe('Szacunek: liniowy, bez ZUS i VAT');
     expect(m.odczyty).toEqual([]);
   });
 
