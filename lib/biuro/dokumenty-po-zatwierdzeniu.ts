@@ -47,7 +47,7 @@ export interface ZmianaDokumentu {
   tytul: string;
   /** Kwota, a przy zmienionym „było …, jest …”. */
   kwota: string;
-  /** `null`: dokumentu nie ma już w miesiącu, więc nie ma czego otworzyć. */
+  /** `null`: dokument ubył z miesiąca. Zapisana lista ma tylko id i kwotę, więc nie wiemy, czy jeszcze istnieje. */
   link: string | null;
 }
 

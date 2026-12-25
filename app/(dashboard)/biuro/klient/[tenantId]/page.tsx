@@ -92,6 +92,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   };
 
   const doObejrzenia = wyjatki(dane);
+  const doPonowienia = spolka ? null : ponowienie(dane);
 
   return (
     <div className="flex flex-col gap-6">
@@ -114,7 +115,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
       {/* Spółka z wyjątkiem ma na listach „Do decyzji” (Z-117), więc tu musi być co obejrzeć i jak to zamknąć. */}
       {!spolka || doObejrzenia.otwarte.length > 0 || doObejrzenia.bledy.length > 0 ? (
-        <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} />
+        <Wyjatki key={`${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} {...doObejrzenia} zmienionePoZatwierdzeniu={(doPonowienia?.zmiany.length ?? 0) > 0} />
       ) : null}
       <Odpowiedzi key={`odpowiedzi-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} poczatkowe={odpowiedzi.ok ? odpowiedzi.dane : null} />
       <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} linki={linki} />
@@ -133,7 +134,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
             zatwierdzony={zatwierdzone && {
               kto: zatwierdzone.kto,
               kiedy: dzienSlownie(zatwierdzone.kiedy),
-              ponowienie: ponowienie(dane),
+              ponowienie: doPonowienia,
               wyslany: zatwierdzone.kwoty.some((k) => k.wyslano_o !== null),
             }}
           />

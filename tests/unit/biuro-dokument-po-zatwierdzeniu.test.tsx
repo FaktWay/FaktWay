@@ -230,6 +230,10 @@ describe('dokumenty, które doszły po zatwierdzeniu i wysłaniu', () => {
     expect(naLiscie().map((li) => li.querySelector('p')!.textContent)).toEqual([
       'Znany Dostawca, koszt z 10.11.2026', 'Znany Dostawca, koszt z 10.11.2026', 'Faktura sprzedaży FV/61 z 30.11.2026',
     ]);
+    expect(naLiscie()[0]!.textContent).toContain('Dodano. Kwota brutto: 599,92 zł');
+    expect(naLiscie()[2]!.textContent).toContain('Dodano. Kwota netto: 1 230,00 zł');
+    // „Nie ma nic do obejrzenia w tym miesiącu” stało tu, choć trzy dokumenty doszły.
+    expect(host.querySelector('section[aria-labelledby="wyjatki"]')!.textContent).toContain('Dokumenty zmienione po zatwierdzeniu są niżej, w części „Zatwierdzenie miesiąca”.');
     // Oba wyjścia stoją obok listy.
     expect(sekcja().textContent).toContain('Gdy kwoty się nie zmieniły, zatwierdź ponownie: klient nie dostanie nic nowego.');
     expect(sekcja().textContent).toContain('Gdy są inne, wpisz je w części „Kwoty”, zatwierdź ponownie i wyślij klientowi poprawkę.');
@@ -276,7 +280,7 @@ describe('dokumenty, które doszły po zatwierdzeniu i wysłaniu', () => {
     await kliknij(przycisk());
     tabele.expenses!.push(nowy(20, '599.92'));
     await otworz();
-    expect(sekcja().textContent).toContain('Gdy kwoty się nie zmieniły, zatwierdź ponownie i wyślij je klientowi.');
+    expect(sekcja().textContent).toContain('Gdy kwoty się nie zmieniły, zatwierdź ponownie i wyślij kwoty klientowi.');
     expect(sekcja().textContent).not.toContain('nic nowego');
   });
 
@@ -299,6 +303,8 @@ describe('dokumenty, które doszły po zatwierdzeniu i wysłaniu', () => {
     ['data przestawiona z października', () => zmien('expenses', 12, { issue_date: '2026-11-02' }), 'Po zatwierdzeniu doszedł 1 koszt (50,00 zł).'],
     ['data przestawiona na październik', () => zmien('expenses', 11, { issue_date: '2026-10-02' }), 'Po zatwierdzeniu ubył 1 koszt (599,92 zł).'],
     ['ta sama liczba w innej walucie', () => zmien('expenses', 11, { ocr_extracted_data: { currency: 'EUR' }, source: 'ocr' }), 'Po zatwierdzeniu zmienił się 1 koszt (było 599,92 zł, jest 599,92 EUR).'],
+    ['koszt bez czytelnej kwoty', () => { tabele.expenses!.push(nowy(20, 'nieczytelna')); }, 'Po zatwierdzeniu doszedł 1 koszt (bez czytelnej kwoty).'],
+    ['kwota zmieniona na 0 zł', () => zmien('expenses', 11, { gross_amount: '0.00' }), 'Po zatwierdzeniu zmienił się 1 koszt (było 599,92 zł, jest 0,00 zł).'],
     ['koszt z KSeF na inną kwotę niż połączone zdjęcie', () => {
       tabele.expenses!.push(nowy(23, '600.00', { source: 'ksef_inbox', ksef_invoice_id: id(523), faktura: { currency: 'PLN' } }));
       tabele.expense_ksef_copies = [{ id: id(30), tenant_id: T, copy_expense_id: id(11), ksef_expense_id: id(23), status: 'linked' }];
@@ -409,6 +415,9 @@ describe('miesiąc bez zapisanej listy', () => {
     expect(await powody()).toBeNull();
     dodajTrzy();
     expect(await powody()).toBe(TRZY);
+    // Bez czytelnej daty utworzenia nie wiemy, czy koszt był przy zatwierdzeniu, więc biuro ma go zobaczyć.
+    zmien('expenses', 11, { created_at: null });
+    expect(await powody()).toContain('doszły 3 koszty');
   });
 
   it('zdjęcie z datą z innego miesiąca nie chowa kosztu z KSeF, którego w tym miesiącu nie było', async () => {

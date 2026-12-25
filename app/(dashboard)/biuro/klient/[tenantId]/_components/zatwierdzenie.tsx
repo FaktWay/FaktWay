@@ -105,11 +105,12 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
   );
 }
 
-const STANY: Record<ZmianaDokumentu['stan'], string> = { doszedl: 'dodany', zmieniony: 'zmieniony', ubyl: 'nie ma go już w tym miesiącu' };
+/** Ubyły dokument mówi o tym w tytule. */
+const STANY: Record<ZmianaDokumentu['stan'], string> = { doszedl: 'Dodano. ', zmieniony: 'Zmieniono. ', ubyl: '' };
 
 /** Dokumenty, które zmieniły się po zatwierdzeniu, i oba wyjścia (Z-149). */
 function Zmiany({ tenantId, miesiac, nazwa, ponowienie: { zmiany, inneKwoty }, wyslany }: { tenantId: string; miesiac: string; nazwa: string; ponowienie: Ponowienie; wyslany: boolean }) {
-  const wyslij = wyslany ? 'wyślij klientowi poprawkę' : 'wyślij je klientowi';
+  const wyslij = wyslany ? 'wyślij klientowi poprawkę' : 'wyślij kwoty klientowi';
   const reszta = zmiany.length - NA_LISCIE;
   return (
     <div className="flex flex-col gap-3">
@@ -118,7 +119,7 @@ function Zmiany({ tenantId, miesiac, nazwa, ponowienie: { zmiany, inneKwoty }, w
           <li key={z.klucz} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
             <div className="min-w-60 flex-1 [overflow-wrap:anywhere]">
               <p className="font-medium">{z.tytul}</p>
-              <p className="text-muted-foreground">{`${STANY[z.stan]}, ${z.kwota}`}</p>
+              <p className="text-muted-foreground">{`${STANY[z.stan]}Kwota ${z.rodzaj === 'koszt' ? 'brutto' : 'netto'}: ${z.kwota}`}</p>
             </div>
             {z.link ? (
               <OtworzFirme organizationId={tenantId} nazwa={nazwa} cel={`${z.link}?${PARAMETR_MIESIACA}=${miesiac}`} tekst="Otwórz dokument" etykieta={`Otwórz dokument: ${z.tytul}`} />
@@ -130,7 +131,7 @@ function Zmiany({ tenantId, miesiac, nazwa, ponowienie: { zmiany, inneKwoty }, w
       <p>
         {inneKwoty
           ? `Sprawdź, czy kwoty z części „Kwoty” obejmują te dokumenty, a potem zatwierdź ponownie i ${wyslij}.`
-          : `Gdy kwoty się nie zmieniły, zatwierdź ponownie${wyslany ? ': klient nie dostanie nic nowego' : ' i wyślij je klientowi'}. ` +
+          : `Gdy kwoty się nie zmieniły, zatwierdź ponownie${wyslany ? ': klient nie dostanie nic nowego' : ' i wyślij kwoty klientowi'}. ` +
             `Gdy są inne, wpisz je w części „Kwoty”, zatwierdź ponownie i ${wyslij}.`}
       </p>
     </div>
