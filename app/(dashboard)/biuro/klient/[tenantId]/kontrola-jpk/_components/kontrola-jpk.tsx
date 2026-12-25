@@ -16,7 +16,10 @@ type Stan =
   | { etap: 'brak' }
   | { etap: 'trwa'; nazwa: string }
   | { etap: 'blad'; komunikat: string }
-  | { etap: 'wynik'; plik: File; numer: number; dopasowanie: DopasowanieJpk };
+  | { etap: 'wynik'; plik: File; numer: number; dopasowanie: DopasowanieJpk; odcisk: string; zmienione: boolean };
+type Wynik = Extract<Stan, { etap: 'wynik' }>;
+
+const ZMIENIONE = 'Faktury tej firmy zmieniły się od porównania, więc wynik nie jest zapisany. Sprawdź nową listę i zapisz wynik jeszcze raz. Poprzednie potwierdzenia już nie obowiązują.';
 
 /** Wgranie pliku. Wynik poprzedniego znika od razu, żeby nie stał obok odmowy albo pod nazwą następnego. */
 export function KontrolaJpk({ tenantId, miesiac }: { tenantId: string; miesiac: string }) {
@@ -35,20 +38,28 @@ export function KontrolaJpk({ tenantId, miesiac }: { tenantId: string; miesiac: 
       setStan({ etap: 'trwa', nazwa: plik.name });
       const wynik = await postKontrolaJpk(plik, tenantId, miesiac);
       setNumer((n) => n + 1);
-      setStan(wynik.success ? { etap: 'wynik', plik, numer, dopasowanie: wynik.dopasowanie } : { etap: 'blad', komunikat: wynik.error });
+      setStan(wynik.success ? { etap: 'wynik', plik, numer, dopasowanie: wynik.dopasowanie, odcisk: wynik.odcisk, zmienione: false } : { etap: 'blad', komunikat: wynik.error });
     }
     // Poprawiony plik ma często tę samą nazwę, a bez tego jego wybór nie byłby zmianą.
     pole.value = '';
   };
 
-  /** Ten sam plik idzie jeszcze raz, a wynik liczy serwer. Oddaje dopasowanie, z którego go policzył: faktura mogła dojść w międzyczasie. */
-  const zapisz = async (plik: File, dla: number, potwierdzenia: Potwierdzenia): Promise<string | null> => {
+  /**
+   * Ten sam plik idzie jeszcze raz, a wynik liczy serwer. Gdy faktury zmieniły się od porównania, serwer niczego nie zapisuje:
+   * nowy numer pokazuje nową listę bez potwierdzeń, bo dotyczyły poprzedniej.
+   */
+  const zapisz = async ({ plik, odcisk, ...reszta }: Wynik, potwierdzenia: Potwierdzenia): Promise<string | null> => {
     setZapisuje(true);
-    const wynik = await postKontrolaJpk(plik, tenantId, miesiac, potwierdzenia);
+    const wynik = await postKontrolaJpk(plik, tenantId, miesiac, { ...potwierdzenia, odcisk });
     setZapisuje(false);
     if (!wynik.success) return wynik.error;
-    setStan((s) => (s.etap === 'wynik' && s.numer === dla ? { ...s, dopasowanie: wynik.dopasowanie } : s));
-    return null;
+    if (wynik.zapisano) {
+      setStan({ ...reszta, plik, odcisk, zmienione: false });
+      return null;
+    }
+    setNumer((n) => n + 1);
+    setStan({ etap: 'wynik', plik, numer, dopasowanie: wynik.dopasowanie, odcisk: wynik.odcisk, zmienione: true });
+    return ZMIENIONE;
   };
 
   return (
@@ -69,8 +80,13 @@ export function KontrolaJpk({ tenantId, miesiac }: { tenantId: string; miesiac: 
           <AlertDescription>{stan.komunikat}</AlertDescription>
         </Alert>
       ) : null}
-      {/* Klucz: potwierdzenia i wyjątki dotyczą jednego pliku. */}
-      {stan.etap === 'wynik' ? <WynikJpk key={stan.numer} dopasowanie={stan.dopasowanie} zapisz={(p) => zapisz(stan.plik, stan.numer, p)} /> : null}
+      {stan.etap === 'wynik' && stan.zmienione ? (
+        <Alert variant="destructive" data-zmienione>
+          <AlertDescription>{ZMIENIONE}</AlertDescription>
+        </Alert>
+      ) : null}
+      {/* Klucz: potwierdzenia i wyjątki dotyczą jednego pliku i jednej listy faktur. */}
+      {stan.etap === 'wynik' ? <WynikJpk key={stan.numer} dopasowanie={stan.dopasowanie} zapisz={(p) => zapisz(stan, p)} /> : null}
     </div>
   );
 }

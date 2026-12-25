@@ -177,8 +177,9 @@ function kontrolaJpk(d: DaneKlienta): Ocena {
   else if (doszlo === null) zdania.push('Nie udało się sprawdzić, czy po kontroli doszły faktury.');
   else if (doszlo > 0) zdania.push(`Po kontroli ${plural(doszlo, ['doszła', 'doszły', 'doszło'])} ${countLabel(doszlo, FAKTURY)}, wgraj plik jeszcze raz.`);
   else if (doszlo < 0) zdania.push('Po kontroli zmieniła się lista faktur tego miesiąca, wgraj plik jeszcze raz.');
-  const roznice = w.bledow + w.niezgodnych_kwot + w.do_sprawdzenia + w.wierszy_do_sprawdzenia;
-  return [w.faktur > 0 && roznice === 0 && doszlo === 0 && !innaRegula ? 'ok' : 'uwaga', zdania.join(' ')];
+  // Każda faktura musi być zgodna albo, w ocenie spółki, mieć samą informację. Zerowe liczby różnic to za mało.
+  const bezRoznic = w.faktur > 0 && w.zgodnych + (w.tryb === 'ocena' ? w.informacji : 0) === w.faktur && w.wierszy_do_sprawdzenia === 0;
+  return [bezRoznic && doszlo === 0 && !innaRegula ? 'ok' : 'uwaga', zdania.join(' ')];
 }
 
 function wyliczenie(d: DaneKlienta): Ocena {

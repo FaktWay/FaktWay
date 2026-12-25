@@ -51,7 +51,7 @@ function odpowiedz(faktury: FakturaKsef[], wPliku: FakturaKsef[], rodzaj: Rodzaj
   };
   const w = porownajZJpk({ nip: NIP, miesiac: '2026-11', faktury, rodzaj }, plik);
   if (!w.ok) throw new Error(w.komunikat);
-  return { success: true, dopasowanie: w.dopasowanie };
+  return { success: true, dopasowanie: w.dopasowanie, odcisk: `odcisk ${faktury.length}`, zapisano: true };
 }
 
 let host: HTMLDivElement;
@@ -332,16 +332,27 @@ describe('zapis wyniku (Z-037)', () => {
     expect(wyslane).toHaveBeenCalledTimes(2);
     expect(wyslane.mock.calls[1]![0]).toBe(wyslane.mock.calls[0]![0]);
     expect((pole(1).get('plik') as File).name).toBe('jpk.xml');
-    expect(JSON.parse(String(pole(1).get('zapisz')))).toEqual({ spolka: true, sprzedaz: true, zakupy: true, wyjatki: [nr(2)] });
+    expect(JSON.parse(String(pole(1).get('zapisz')))).toEqual({ spolka: true, sprzedaz: true, zakupy: true, wyjatki: [nr(2)], odcisk: 'odcisk 2' });
     expect(zapis()).toContain('Wynik jest zapisany na liście kontrolnej klienta.');
     expect(przycisk().disabled).toBe(true);
   });
 
-  it('po zapisie ekran pokazuje dopasowanie, z którego policzył go serwer, i zostawia odpowiedzi', async () => {
+  it('gdy faktury zmieniły się od porównania, nic nie jest zapisane: nowa lista i potwierdzenia od nowa', async () => {
+    const uwaga = () => host.querySelector('[data-zmienione]')?.textContent;
     await potwierdz();
     expect(podsumowanie()).toBe('1 z 2 zgodne; jednej faktury z KSeF nie ma w pliku');
-    await zapisz(odpowiedz([...f, faktura(3)], [f[0]!]));
+    const teraz = odpowiedz([...f, faktura(3)], [f[0]!]);
+    await zapisz({ ...teraz, zapisano: false });
+    expect(uwaga()).toContain('nie jest zapisany');
+    expect(zapis()).not.toContain('Wynik jest zapisany');
+    expect(zapis()).toContain('zapiszą się jako „do sprawdzenia”');
+    expect(host.querySelectorAll('[role="checkbox"][aria-checked="true"]')).toHaveLength(0);
+    await potwierdz();
     expect(podsumowanie()).toBe('1 z 3 zgodne; 2 faktur z KSeF nie ma w pliku');
+    await zapisz(teraz);
+    expect(JSON.parse(String(pole(2).get('zapisz')))).toMatchObject({ sprzedaz: true, odcisk: 'odcisk 3' });
+    expect(zapis()).toContain('Wynik jest zapisany');
+    expect(uwaga()).toBeUndefined();
   });
 
   it('w trakcie zapisu nie da się wgrać następnego pliku', async () => {

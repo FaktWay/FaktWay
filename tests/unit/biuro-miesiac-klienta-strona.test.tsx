@@ -575,8 +575,8 @@ describe('spółka', () => {
     it('dwie kontrole tego samego miesiąca: ostatnia', async () => {
       const tryb = rodzaj === 'spolka' ? 'ocena' : 'dopasowanie';
       const biuro_kontrole_jpk = [
-        kontrola({ tryb, kiedy: '2026-12-02T10:00:00Z', faktur: 87, zgodnych: 87, faktur_miesiaca: 0 }),
         kontrola({ id: id(921), kiedy: '2026-12-01T10:00:00Z', faktur: 87, zgodnych: 86, bledow: 1, faktur_miesiaca: 0 }),
+        kontrola({ tryb, kiedy: '2026-12-02T10:00:00Z', faktur: 87, zgodnych: 87, faktur_miesiaca: 0 }),
         kontrola({ id: id(922), kiedy: '2026-12-05T10:00:00Z', miesiac: '2026-10-01', faktur: 1, zgodnych: 1 }),
       ] as unknown as Row[];
       await otworz({ rodzaj, tabele: { biuro_kontrole_jpk, tenants: [{ id: T, nip: '1234567890' }], biuro_klienci: [{ tenant_id: T, rodzaj }] } });

@@ -107,6 +107,8 @@ const PRZYPADKI: Przypadek[] = [
     'kontrola_jpk', 'wszystko naraz', jpk({ faktur: 20, zgodnych: 10, bledow: 1, niezgodnych_kwot: 2, do_sprawdzenia: 3, informacji: 4 }),
     'uwaga', '10 z 20 zgodne, sprawdzono 2 grudnia 2026. Błędy: 1, niezgodne kwoty: 2, do sprawdzenia: 3, informacje: 4.',
   ],
+  ['kontrola_jpk', 'faktura spoza wszystkich liczb', jpk(JPK_86), 'uwaga', '86 z 87 zgodne, sprawdzono 2 grudnia 2026.'],
+  ['kontrola_jpk', 'działalność z samą informacją', jpk({ tryb: 'dopasowanie', zgodnych: 2, informacji: 1 }), 'uwaga', 'W pliku z tą samą kwotą: 2 z 3, sprawdzono 2 grudnia 2026. Informacje: 1.'],
   ['kontrola_jpk', 'po kontroli doszła 1 faktura', jpk({}, 1), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli doszła 1 faktura, wgraj plik jeszcze raz.'],
   ['kontrola_jpk', 'po kontroli doszły 2 faktury', jpk({}, 2), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli doszły 2 faktury, wgraj plik jeszcze raz.'],
   ['kontrola_jpk', 'po kontroli doszło 5 faktur', jpk({}, 5), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli doszło 5 faktur, wgraj plik jeszcze raz.'],
