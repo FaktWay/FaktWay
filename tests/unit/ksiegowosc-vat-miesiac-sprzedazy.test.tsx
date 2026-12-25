@@ -242,7 +242,7 @@ describe('odmowa okresu VAT: ten sam brak w kwocie i w pliku', () => {
 
 it('Z-131: dostawy z kilku dni listopada dają kwotę na stronie, w „Ten miesiąc” i w telefonie, a plik odmawia numerem faktury', async () => {
   const lines = ['2026-11-03', '2026-11-10', '2026-11-17'].map((date, i) => ({ ordinal: i + 1, date }));
-  faktura('FV/5/11', '2026-11-30', null, { origin: 'ksef_import', net_total: 30_000, vat_total: 6_900, gross_total: 36_900, fa3_data: { annotations: {}, saleDates: { unclear: true, lines } } });
+  faktura('FV/5/11', '2026-11-30', null, { origin: 'ksef_import', net_total: 30_000, vat_total: 6_900, gross_total: 36_900, fa3_data: { annotations: {}, saleDates: { unclear: true, allRead: true, lines } } });
   Object.assign(m.tables.invoice_line_items!.at(-1)!, { unit_price_net: 30_000, net_amount: 30_000, vat_amount: 6_900 });
   expect([await p38('2026-10'), await p38('2026-11'), await p38('2026-12')]).toEqual([0, 6_900, 0]);
   expect(bezSpacji(await stronaVat('2026-11'))).toContain('6900,00zł');

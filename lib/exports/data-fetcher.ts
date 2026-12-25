@@ -400,12 +400,14 @@ function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
 }
 
 /**
- * Z-131: dni sprzedaży pozycji przy niejasnej dacie. `undefined`, gdy plik ma okres albo choć jednej daty nie odczytano:
- * w zapisie pozycji, w imporcie (`parsed.saleDateProblems`) albo przy późniejszym uzupełnieniu treści (`saleDates.unreadable`).
+ * Z-131: dni sprzedaży pozycji przy niejasnej dacie. `undefined`, gdy plik ma okres albo zapis nie dowodzi, że odczytano
+ * wszystkie daty. Dowód to `saleDates.allRead`, a w imporcie sprzed niego `parsed` z parsera, który problemy z datami już
+ * zapisywał (ma też `ksefAnnotations`). Starszy import z treścią uzupełnioną później nie ma żadnego i zostaje niejasny.
  */
 function dniPozycji(fa3: Record<string, unknown>, daty: Record<string, unknown>): string[] | undefined {
-  const problemy = isRecordJson(fa3.parsed) ? fa3.parsed.saleDateProblems : undefined;
-  if (daty.unclear !== true || daty.period || daty.unreadable || problemy || !Array.isArray(daty.lines)) return undefined;
+  const parsed = isRecordJson(fa3.parsed) ? fa3.parsed : {};
+  const wszystkieOdczytane = daty.allRead === true || (isRecordJson(parsed.ksefAnnotations) && !parsed.saleDateProblems);
+  if (daty.unclear !== true || daty.period || !wszystkieOdczytane || !Array.isArray(daty.lines)) return undefined;
   const dni = daty.lines.map((l: unknown) => (isRecordJson(l) && typeof l.date === 'string' ? l.date : ''));
   return dni.length > 0 && dni.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) ? dni : undefined;
 }

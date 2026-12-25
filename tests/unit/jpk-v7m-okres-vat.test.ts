@@ -114,7 +114,7 @@ describe('C6: okres VAT sprzedaży w JPK_V7M', () => {
   // Z-131: strona VAT zna miesiąc takiej faktury, ale plik ma jedno pole na datę sprzedaży, więc dalej odmawia.
   it('dostawy 3, 10 i 17.11 na fakturze z 30.11: odmowa z numerem w listopadzie, a w październiku faktury nie ma', async () => {
     const lines = ['2026-11-03', '2026-11-10', '2026-11-17'].map((date, i) => ({ ordinal: i + 1, date }));
-    wstaw(faktura('FV/7/11', '2026-11-30', null, { origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { unclear: true, lines } } }));
+    wstaw(faktura('FV/7/11', '2026-11-30', null, { origin: 'ksef_import', fa3_data: { annotations: {}, saleDates: { unclear: true, allRead: true, lines } } }));
     const e = await odmowa(listopad());
     expect(e).toBeInstanceOf(JpkDocumentNotSupportedError);
     expect(e!.message).toContain('FV/7/11');
@@ -161,6 +161,7 @@ describe('kontrola środowiska KSeF przed odczytem (klucz serwisowy, bez RLS)', 
 });
 
 describe('C6: okresVatSprzedazy (czysta funkcja)', () => {
+  const DWA_DNI = [{ ordinal: 1, date: '2026-11-03' }, { ordinal: 2, date: '2026-11-10' }];
   const baza = { invoiceType: 'regular' as const, issueDate: '2026-11-03' };
   it('reguły', () => {
     expect(okresVatSprzedazy({ ...baza, saleDate: '2026-10-30' })).toEqual({ okres: '2026-10' });
@@ -182,13 +183,14 @@ describe('C6: okresVatSprzedazy (czysta funkcja)', () => {
     expect(okresVatSprzedazy({ ...niejasna, importedSaleDays: dni, annotations: { cashMethod: true } })).toEqual({ odmowa: 'metoda_kasowa' });
   });
   it.each<[string, Row, string[] | undefined]>([
-    ['kilka dni', { saleDates: { unclear: true, lines: [{ ordinal: 1, date: '2026-11-03' }, { ordinal: 2, date: '2026-11-10' }] } }, ['2026-11-03', '2026-11-10']],
-    ['okres', { saleDates: { unclear: true, period: { from: '2026-11-01', to: '2026-11-30' }, lines: [{ ordinal: 1, date: '2026-11-03' }] } }, undefined],
-    ['zły zapis pozycji', { saleDates: { unclear: true, lines: [{ ordinal: 1, date: '2026-11-03' }, { ordinal: 2, date: '3.11.2026' }] } }, undefined],
-    ['pusta pozycja', { saleDates: { unclear: true, lines: [{ ordinal: 1, date: '2026-11-03' }, null] } }, undefined],
-    ['nieczytelna data w imporcie', { parsed: { saleDateProblems: ['P_6A „x”'] }, saleDates: { unclear: true, lines: [{ ordinal: 1, date: '2026-11-03' }] } }, undefined],
-    ['nieczytelna data po uzupełnieniu treści', { saleDates: { unclear: true, unreadable: true, lines: [{ ordinal: 1, date: '2026-11-03' }] } }, undefined],
-    ['same nieczytelne daty', { saleDates: { unclear: true } }, undefined],
+    ['kilka dni', { saleDates: { unclear: true, allRead: true, lines: DWA_DNI } }, ['2026-11-03', '2026-11-10']],
+    ['kilka dni, import sprzed `allRead`', { parsed: { ksefAnnotations: { p16: 2 } }, saleDates: { unclear: true, lines: DWA_DNI } }, ['2026-11-03', '2026-11-10']],
+    ['stary import z treścią uzupełnioną później: nie wiadomo, czy odczytano wszystkie daty', { parsed: { lines: [] }, saleDates: { unclear: true, lines: DWA_DNI } }, undefined],
+    ['nieczytelna data', { parsed: { ksefAnnotations: { p16: 2 }, saleDateProblems: ['OkresFa: P_6_Od 2026-11-30 po P_6_Do 2026-10-01'] }, saleDates: { unclear: true, lines: DWA_DNI } }, undefined],
+    ['okres', { saleDates: { unclear: true, allRead: true, period: { from: '2026-11-01', to: '2026-11-30' }, lines: [{ ordinal: 1, date: '2026-11-03' }] } }, undefined],
+    ['zły zapis pozycji', { saleDates: { unclear: true, allRead: true, lines: [{ ordinal: 1, date: '2026-11-03' }, { ordinal: 2, date: '3.11.2026' }] } }, undefined],
+    ['pusta pozycja', { saleDates: { unclear: true, allRead: true, lines: [{ ordinal: 1, date: '2026-11-03' }, null] } }, undefined],
+    ['bez dat pozycji', { saleDates: { unclear: true, allRead: true } }, undefined],
   ])('Z-131: dni pozycji z zapisu faktury: %s', (_n, fa3, dni) => {
     expect(importedContentFlags('ksef_import', { annotations: {}, ...fa3 }).importedSaleDays).toEqual(dni);
   });

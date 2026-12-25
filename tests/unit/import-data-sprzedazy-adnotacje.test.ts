@@ -220,8 +220,8 @@ describe('C5b: data sprzedaży z pliku KSeF (P_6, OkresFa, P_6A)', () => {
     const result = await importXml(change(two));
     expect(result.invoicesImported).toBe(1);
     expect(fa3('FV/DATA/1').saleDates).toMatchObject({ unclear: true });
-    // Z-131: nieczytelna data jest oznaczona, żeby same odczytane dni nie wyglądały na komplet.
-    expect('unreadable' in fa3('FV/DATA/1').saleDates).toBe(/nieczytelna|odwrócony/.test(name));
+    // Z-131: komplet odczytanych dat jest potwierdzony tylko wtedy, gdy żadna nie sprawiła problemu.
+    expect('allRead' in (fa3('FV/DATA/1').saleDates as object)).toBe(!/nieczytelna|odwrócony/.test(name));
     expect(result.warnings[0]).toContain('FV/DATA/1');
     await expectJpkRefusal('FV/DATA/1', /datami sprzedaży|datę sprzedaży/);
   });

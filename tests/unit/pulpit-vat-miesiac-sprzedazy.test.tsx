@@ -293,6 +293,16 @@ describe('Z-131: faktura z KSeF z dostawami w kilku dniach', () => {
     expect(bezKwoty(await vatStrony())).toEqual(miesiace);
   });
 
+  it.each<[string, Row, string[]]>([
+    ['import sprzed `allRead`', { ksefAnnotations: { p16: 2 } }, []],
+    ['stary import z treścią uzupełnioną później', { lines: [] }, ['2026-11']],
+  ])('zapis bez `allRead`, %s: Pulpit i strona VAT zgodnie', async (_nazwa, parsed, miesiace) => {
+    const { allRead: _allRead, ...saleDates } = (zKsef(WYSTAWIONA, DNI).fa3_data as { saleDates: Row }).saleDates;
+    faktura('FV/4/11', WYSTAWIONA, null, { ...zKsef(WYSTAWIONA, DNI), fa3_data: { annotations: {}, saleDates, parsed } });
+    expect(bezKwoty(await vatKarty())).toEqual(miesiace);
+    expect(bezKwoty(await vatStrony())).toEqual(miesiace);
+  });
+
   it('metoda kasowa i korekta z kilkoma dniami dostaw: jak dotąd', async () => {
     const zMetoda = zKsef(WYSTAWIONA, DNI);
     faktura('FV/3/11', WYSTAWIONA, null, { ...zMetoda, fa3_data: { ...(zMetoda.fa3_data as Row), annotations: { cashMethod: 1 } } });
