@@ -3,6 +3,7 @@
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 
+import { WyslijKlientom } from '@/app/(dashboard)/biuro/klienci/_components/wyslij-klientom';
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { zatwierdzMiesiacAction } from '@/app/actions/biuro-miesiac';
 import { Button } from '@/components/ui/button';
@@ -30,7 +31,16 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
   pytania: readonly PytanieDoBiura[];
   /** To samo zdanie, którym odmawia serwer (`BEZ_ODPOWIEDZI`). */
   bezOdpowiedzi: string;
-  zatwierdzony: { kto: string; kiedy: string; ponowienie: Ponowienie | null; granica: string | null; wyslany: boolean } | null;
+  zatwierdzony: {
+    kto: string;
+    kiedy: string;
+    ponowienie: Ponowienie | null;
+    granica: string | null;
+    /** Dzień wysłania zatwierdzonych kwot; `null`: jeszcze nie wyszły. */
+    wyslano: string | null;
+    /** Co klient ma, zanim wyjdą. */
+    uKlienta: string;
+  } | null;
 }) {
   const [odpowiedzi, setOdpowiedzi] = useState<OdpowiedziBiura>({});
   const [zapisuje, setZapisuje] = useState(false);
@@ -72,7 +82,7 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
           </p>
         ) : null}
         {zatwierdzony?.ponowienie && zatwierdzony.ponowienie.zmiany.length > 0 ? (
-          <Zmiany tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} ponowienie={zatwierdzony.ponowienie} wyslany={zatwierdzony.wyslany} />
+          <Zmiany tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} ponowienie={zatwierdzony.ponowienie} wyslany={zatwierdzony.wyslano !== null} />
         ) : null}
         {zatwierdzony?.granica ? <p className="text-muted-foreground">{zatwierdzony.granica}</p> : null}
         {doZatwierdzenia ? (
@@ -97,11 +107,7 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
               </div>
             ))}
             <Powody id={`${id}-powody`} naglowek="Nie można jeszcze zatwierdzić:" powody={przeszkody} />
-            {doZrobienia.length > 0 ? (
-              <div id={`${id}-do-zrobienia`} className="flex flex-col gap-1">
-                {doZrobienia.map((zdanie) => <p key={zdanie}>{zdanie}</p>)}
-              </div>
-            ) : null}
+            <DoZrobienia id={`${id}-do-zrobienia`} zdania={doZrobienia} />
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 type="button"
@@ -116,8 +122,20 @@ export function Zatwierdzenie({ tenantId, miesiac, nazwa, skrot, przeszkody, pyt
             </div>
           </>
         ) : (
-          // Listy mają wtedy przy firmie „Do decyzji” z tym samym powodem (Z-117).
-          <Powody id={`${id}-powody`} naglowek="Po zatwierdzeniu doszło:" powody={przeszkody} />
+          <>
+            {/* Listy mają wtedy przy firmie „Do decyzji” z tym samym powodem (Z-117). */}
+            <Powody id={`${id}-powody`} naglowek="Po zatwierdzeniu doszło:" powody={przeszkody} />
+            {zatwierdzony.wyslano === null ? <DoZrobienia id={`${id}-do-zrobienia`} zdania={niezapisane} /> : null}
+            <div className="flex flex-wrap items-center gap-3">
+              <p>{zatwierdzony.wyslano === null ? zatwierdzony.uKlienta : `Kwoty wysłane klientowi ${zatwierdzony.wyslano}.`}</p>
+              <WyslijKlientom
+                miesiac={miesiac}
+                firma={{ tenantId, nazwa }}
+                zatrzymuje={niezapisane.length > 0 ? `${id}-do-zrobienia` : undefined}
+                bezPrzycisku={zatwierdzony.wyslano !== null}
+              />
+            </div>
+          </>
         )}
       </div>
     </section>
@@ -153,6 +171,16 @@ function Zmiany({ tenantId, miesiac, nazwa, ponowienie: { zmiany, inneKwoty }, w
           : `Gdy kwoty się nie zmieniły, zatwierdź ponownie${wyslany ? ': klient nie dostanie nic nowego' : ' i wyślij kwoty klientowi'}. ` +
             `Gdy są inne, wpisz je w części „Kwoty”, zatwierdź ponownie i ${wyslij}.`}
       </p>
+    </div>
+  );
+}
+
+/** Co biuro ma jeszcze zrobić na tej stronie, zanim przycisk zadziała. */
+function DoZrobienia({ id, zdania }: { id: string; zdania: readonly string[] }) {
+  if (zdania.length === 0) return null;
+  return (
+    <div id={id} className="flex flex-col gap-1">
+      {zdania.map((zdanie) => <p key={zdanie}>{zdanie}</p>)}
     </div>
   );
 }

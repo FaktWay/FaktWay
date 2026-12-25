@@ -111,13 +111,17 @@ async function ocen(w: BiuroStanMiesiacaRow, miesiac: string): Promise<Ocena> {
   return { kwoty: zatwierdzone.dane.kwoty, wersja: pierwsza.wersja, wyslana };
 }
 
-/** Klient z sesji. `null`: nie udało się odczytać listy klientów, powiadomień albo tego, kto ma konto. */
-export async function ulozPlan(client: SupabaseClient, miesiac: string): Promise<PlanWysylki | null> {
+/**
+ * Klient z sesji. `null`: nie udało się odczytać listy klientów, powiadomień albo tego, kto ma konto.
+ * `tylko`: jedna firma, ze swojej strony (Z-144). Zawęża tę samą listę z bazy, więc firmy spoza niej nie doda.
+ */
+export async function ulozPlan(client: SupabaseClient, miesiac: string, tylko?: string): Promise<PlanWysylki | null> {
   const rpc = client as unknown as KlientRpc;
-  const [stan, bezDostepu] = await Promise.all([czytajStanMiesiaca(rpc, miesiac), czytajKlientowBezDostepu(rpc)]);
+  const [stan, bezDostepu] = await Promise.all([czytajStanMiesiaca(rpc, miesiac), tylko === undefined ? czytajKlientowBezDostepu(rpc) : 0]);
   if (!stan.ok) return null;
+  const wiersze = tylko === undefined ? stan.wiersze : stan.wiersze.filter((w) => w.tenant_id === tylko);
   // Spółce kwot się nie wysyła: składek właściciela dla niej nie liczymy.
-  const dzialalnosci = stan.wiersze.filter((w) => w.rodzaj === 'dzialalnosc');
+  const dzialalnosci = wiersze.filter((w) => w.rodzaj === 'dzialalnosc');
   const oceny = await partiami(dzialalnosci, async (w) => {
     const ocena = await ocen(w, miesiac);
     // Przy kwotach już wysłanych „poprawka” jest potrzebna dopiero w powiadomieniu.
@@ -127,6 +131,7 @@ export async function ulozPlan(client: SupabaseClient, miesiac: string): Promise
 
   const doWyslania: Omit<DoWyslania, 'maKonto'>[] = [];
   const pominieci = new Map<string, string[]>();
+  if (tylko !== undefined && wiersze.length === 0) pominieci.set(BRAK_DOSTEPU, ['Ten klient']);
   const wyslane: (FirmaWysylki & { wersja: number })[] = [];
   for (const { firma, ocena, poprawka } of oceny) {
     if ('powod' in ocena) pominieci.set(ocena.powod, [...(pominieci.get(ocena.powod) ?? []), firma.nazwa]);
@@ -152,7 +157,7 @@ export async function ulozPlan(client: SupabaseClient, miesiac: string): Promise
     juzWyslane: wyslane.length,
     pominieci: [...pominieci].map(([powod, firmy]) => ({ powod, firmy })),
     bezDostepu,
-    spolki: stan.wiersze.length - dzialalnosci.length,
+    spolki: wiersze.length - dzialalnosci.length,
   };
 }
 
