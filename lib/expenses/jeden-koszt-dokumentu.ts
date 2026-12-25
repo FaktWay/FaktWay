@@ -189,9 +189,13 @@ export function komunikatDublaKosztu(d: ZdublowanyDokument): string {
 }
 
 export class ZdublowanyKosztError extends Error {
+  /** Pewny dubel; przy samym podejrzeniu (`PodejrzanyDubelError`) go nie ma. */
+  readonly dokument?: ZdublowanyDokument;
+
   constructor(dokument: ZdublowanyDokument | string) {
     super(typeof dokument === 'string' ? dokument : komunikatDublaKosztu(dokument));
     this.name = 'ZdublowanyKosztError';
+    if (typeof dokument !== 'string') this.dokument = dokument;
   }
 }
 
@@ -312,18 +316,26 @@ async function czytajRozne(client: SupabaseClient, tenantId: string): Promise<Se
   return new Set(wiersze.filter((w) => w.odpowiedz?.dokument === 'rozne').map((w) => w.dotyczy_id));
 }
 
+/** Rzuca `ZdublowanyKosztError`, gdy w wierszach jest pewny dubel. Odczyty wołają `sprawdzDubleKosztow`, które zaczyna od tego. */
+export function assertJedenKosztNaDokument(wiersze: readonly DokumentKosztu[]): void {
+  const dubel = zdublowanyDokument(wiersze);
+  if (dubel) throw new ZdublowanyKosztError(dubel);
+}
+
 /**
  * Jedyna droga odczytów kosztów (KPiR, raport, eksport, VAT, karty): najpierw pewny dubel, potem podejrzenia bez
  * odpowiedzi. Rzuca `ZdublowanyKosztError` albo `PodejrzanyDubelError`; zwraca pary, na które klient już odpowiedział.
  * Odpowiedzi czytamy tylko wtedy, gdy jest podejrzana para.
  */
 export async function sprawdzDubleKosztow(client: SupabaseClient, tenantId: string, wiersze: readonly KosztZId[]): Promise<ParaKosztow[]> {
-  const dubel = zdublowanyDokument(wiersze);
-  if (dubel) throw new ZdublowanyKosztError(dubel);
+  assertJedenKosztNaDokument(wiersze);
   return sprawdzPodejrzenia(client, tenantId, wiersze);
 }
 
-/** Same podejrzenia, dla kart kosztów: faktura z KSeF bez wiersza kosztu przy pewnym dublu się nie liczy (`purchasesWithExpense`). */
+/**
+ * Same podejrzenia, dla kart kosztów: faktura z KSeF bez wiersza kosztu przy pewnym dublu się nie liczy (`purchasesWithExpense`).
+ * Karty pokazują tylko odmowę z wyjściem. Pytania z odpowiedziami powstają z par KPiR i VAT, a tam są same koszty.
+ */
 export async function sprawdzPodejrzenia(client: SupabaseClient, tenantId: string, wiersze: readonly KosztZId[]): Promise<ParaKosztow[]> {
   if (podejrzanePary(wiersze).length === 0) return [];
   const pary = podejrzanePary(wiersze, await czytajRozne(client, tenantId));

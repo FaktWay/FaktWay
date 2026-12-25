@@ -96,7 +96,9 @@ const dzwoniacy = () => ({ headers: {}, org: { tenantId: FIRMA, role: 'owner' },
 const adres = (ekran: string, miesiac: string) => new Request(`https://x.test/api/mobile/v1/ksiegowosc/${ekran}?miesiac=${miesiac}`);
 const ksiega = async (miesiac = '2027-02') => (await (await ledgerForMobile(dzwoniacy(), adres('ewidencja', miesiac))).json()) as KsiegaTelefonuOdpowiedz;
 const ekranVat = async (miesiac = '2027-02') => (await (await vatForMobile(dzwoniacy(), adres('vat', miesiac))).json()) as VatTelefonuOdpowiedz & PytaniaTelefonu;
-const odpowiedz = async (p: PytanieTelefonu, dokument: string, miesiac = '2027-02') => {
+/** Jak aplikacja: odsyła wartość z listy pytania („ten_sam” z obiema kwotami, które klient widział). */
+const odpowiedz = async (p: PytanieTelefonu, wybor: string, miesiac = '2027-02') => {
+  const dokument = opcje(p).find((o) => o === wybor || o.startsWith(`${wybor}:`)) ?? wybor;
   const body = { miesiac, rodzaj: p.rodzaj, dotyczy: p.dotyczy, dotyczyId: p.dotyczyId, odpowiedz: { dokument } };
   const r = await answerFromMobile(dzwoniacy(), new Request('https://x.test/api/mobile/v1/ksiegowosc/odpowiedzi', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
   return { status: r.status, tresc: (await r.json()) as { zapisano?: true; error?: { message: string; field?: string } } };
@@ -118,12 +120,12 @@ describe('R-0029-v4: numer odczytany ze zdjęcia inaczej niż w KSeF', () => {
     const k = await ksiega();
     expect(k).toMatchObject({ rodzaj: 'kpir', komunikat: null, sumy: null, wiersze: [], braki: [BRAK] });
     expect(k.pytania).toMatchObject([{ rodzaj: 'dubel_kosztu', dotyczy: 'koszt', odpowiedz: null }]);
-    expect(opcje(k.pytania![0]!)).toEqual(['ten_sam', 'rozne']);
+    expect(opcje(k.pytania![0]!)).toEqual(['ten_sam:123000:123000', 'rozne']);
     const v = await ekranVat();
     expect(v).toMatchObject({ kwoty: null, komunikat: BRAK, pytania: k.pytania });
 
     expect(await odpowiedz(k.pytania![0]!, 'ten_sam')).toEqual({ status: 201, tresc: { zapisano: true } });
-    expect(rpc).toHaveBeenCalledWith('dubel_kosztu_zapisz', { p_firma: FIRMA, p_koszt_a: uuid(1), p_koszt_b: uuid(2), p_dokument: 'ten_sam', p_wylacz: uuid(1) });
+    expect(rpc).toHaveBeenCalledWith('dubel_kosztu_zapisz', { p_firma: FIRMA, p_koszt_a: uuid(1), p_koszt_b: uuid(2), p_dokument: 'ten_sam', p_wylacz: uuid(1), p_brutto_zostaje: 123_000, p_brutto_wylaczany: 123_000 });
     expect(wlaczone()).toEqual([uuid(2)]);
     expect(await odczyty()).toEqual(kwoty(1000, 230));
     expect((await ksiega()).pytania).toEqual([]);
@@ -164,10 +166,10 @@ describe('R-0029-v4: numer odczytany ze zdjęcia inaczej niż w KSeF', () => {
 
   it('dwie kopie spoza KSeF z różną kwotą: niższa zostaje, a wyższa wchodzi dopiero po potwierdzeniu', async () => {
     const dwie = () => baza(koszt(1), koszt(2, { document_number: 'FV-12-2027', source: 'manual', net_amount: 1200, vat_amount: 276, gross_amount: 1476, vat_deductible_amount: 276 }));
-    for (const [dokument, zostaje] of [['ten_sam', 1], ['ten_sam_wyzsza:147600', 2]] as const) {
+    for (const [dokument, zostaje] of [['ten_sam', 1], ['ten_sam_wyzsza', 2]] as const) {
       dwie();
       const [p] = (await ksiega()).pytania!;
-      expect(opcje(p!)).toEqual(['ten_sam', 'ten_sam_wyzsza:147600', 'rozne']);
+      expect(opcje(p!)).toEqual(['ten_sam:123000:147600', 'ten_sam_wyzsza:147600:123000', 'rozne']);
       expect((await odpowiedz(p!, dokument)).status).toBe(201);
       expect(wlaczone()).toEqual([uuid(zostaje)]);
     }
@@ -178,22 +180,24 @@ describe('R-0070-v4: paragony z tym samym numerem i dniem, a różną kwotą', (
   const dwa = () => baza(paragon(1, 60), paragon(2, 50));
 
   it('do odpowiedzi brak z pytaniem o numer kasy; ta sama kasa: 50 zł, potwierdzona wyższa kwota: 60 zł, dwie kasy: 110 zł', async () => {
-    for (const [dokument, netto] of [['ten_sam', 50], ['ten_sam_wyzsza:7380', 60], ['rozne', 110]] as const) {
+    for (const [dokument, netto] of [['ten_sam', 50], ['ten_sam_wyzsza', 60], ['rozne', 110]] as const) {
       dwa();
       expect(await odczyty()).toEqual(WSZEDZIE_BRAK);
       const [p] = (await ksiega()).pytania!;
       expect(p!.tresc).toContain('numer kasy');
-      expect(opcje(p!)).toEqual(['ten_sam', 'ten_sam_wyzsza:7380', 'rozne']);
+      expect(opcje(p!)).toEqual(['ten_sam:6150:7380', 'ten_sam_wyzsza:7380:6150', 'rozne']);
       expect((await odpowiedz(p!, dokument)).status).toBe(201);
       expect(await odczyty(), dokument).toEqual(kwoty(netto, 0));
     }
   });
 
-  it('wyższa kwota poprawiona po pokazaniu pytania: potwierdzenie starej kwoty nie przechodzi', async () => {
-    dwa();
-    const [p] = (await ksiega()).pytania!;
-    tabele.expenses![0]!.gross_amount = 738;
-    expect((await odpowiedz(p!, 'ten_sam_wyzsza:7380')).status).toBe(422);
+  it('kwota poprawiona po pokazaniu pytania: „ten sam dokument” na starą kwotę nie przechodzi, przy żadnym z dwóch kosztów', async () => {
+    for (const [ktory, kwota] of [[0, 738], [1, 60]] as const) {
+      dwa();
+      const [p] = (await ksiega()).pytania!;
+      tabele.expenses![ktory]!.gross_amount = kwota;
+      for (const wybor of ['ten_sam', 'ten_sam_wyzsza']) expect((await odpowiedz(p!, wybor)).status, `${ktory} ${wybor}`).toBe(422);
+    }
     expect(rpc).not.toHaveBeenCalled();
   });
 

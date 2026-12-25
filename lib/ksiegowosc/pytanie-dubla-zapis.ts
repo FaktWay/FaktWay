@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { podejrzanePary, zdublowanyDokument, type KosztZId } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
-import { kosztDoWylaczenia, odpowiedziDubla } from '@/lib/ksiegowosc/pytanie-dubla';
+import { kosztDoWylaczenia, kwotyOdpowiedzi, odpowiedziDubla } from '@/lib/ksiegowosc/pytanie-dubla';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import type { KontekstZapisu, OdpowiedzWejscie, WynikWpisu } from '@/lib/ksiegowosc/ewidencja-zapis';
 
@@ -59,7 +59,16 @@ export async function zapiszOdpowiedzDubla({ client, tenantId }: KontekstZapisu,
   if (poza.length > 0) return poza.length === 1 && poza[0]!.id === wylacz?.id ? { success: true } : { success: false, error: NIE_MA_PYTANIA };
 
   // Funkcja dojdzie do types/database.ts po wgraniu 00269 (typy z produkcji).
-  const { data, error } = await client.rpc('dubel_kosztu_zapisz', { p_firma: tenantId, p_koszt_a: ids[0], p_koszt_b: ids[1], p_dokument: opcja.dokument, p_wylacz: wylacz?.id ?? null });
+  const kwoty = kwotyOdpowiedzi(para, opcja.dokument);
+  const { data, error } = await client.rpc('dubel_kosztu_zapisz', {
+    p_firma: tenantId,
+    p_koszt_a: ids[0],
+    p_koszt_b: ids[1],
+    p_dokument: opcja.dokument,
+    p_wylacz: wylacz?.id ?? null,
+    p_brutto_zostaje: kwoty?.zostaje ?? null,
+    p_brutto_wylaczany: kwoty?.wylaczany ?? null,
+  });
   const { status, code } = (data ?? {}) as { status?: string; code?: string };
   // Koszt zniknął albo zmienił się między odczytem a zapisem: ponowienie nic nie da, a świeża lista tak.
   if (!error && code === 'changed') return { success: false, error: NIE_MA_PYTANIA };

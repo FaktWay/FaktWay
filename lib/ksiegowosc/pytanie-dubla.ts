@@ -8,28 +8,41 @@
 import type { PytanieTelefonu } from '@/lib/api/mobile/kontrakt-ksiegi';
 import { kluczPary, opisKosztu, RODZAJ_DUBLA, type KosztZId, type ParaKosztow } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { formatPlMoney } from '@/lib/format/pl';
+import { toGrosze } from '@/lib/xml/invoice-calculator';
 
 /** `ten_sam`: zostaje koszt z KSeF, a bez niego niższa kwota; `ten_sam_wyzsza`: klient potwierdził wyższą kwotę z dokumentu. */
 export type OdpowiedzDubla = 'ten_sam' | 'ten_sam_wyzsza' | 'rozne';
 
+const grosze = (w: KosztZId) => toGrosze(Number(w.gross_amount ?? 0));
 const zl = (w: KosztZId) => `${formatPlMoney(Number(w.gross_amount ?? 0))} zł`;
-
-/**
- * Odpowiedzi na pytanie o parę. Wyższą kwotę potwierdza się tylko bez kosztu z KSeF i tylko, gdy kwoty są różne; kwota
- * jest w wartości, więc odpowiedź na kwotę, którą ktoś w międzyczasie zmienił, nie przejdzie.
- */
-export function odpowiedziDubla(p: ParaKosztow): { wartosc: string; dokument: OdpowiedzDubla; nazwa: string }[] {
-  const rozneKwoty = !p.zKsef && zl(p.zostaje) !== zl(p.drugi);
-  const tenSam = p.paragony ? 'Ta sama kasa, to jeden paragon' : 'Ten sam dokument';
-  return [
-    { wartosc: 'ten_sam', dokument: 'ten_sam', nazwa: `${tenSam}: liczy się ${p.zKsef ? 'koszt z KSeF' : rozneKwoty ? zl(p.zostaje) : 'jeden koszt'}` },
-    ...(rozneKwoty ? [{ wartosc: `ten_sam_wyzsza:${Math.round(Number(p.drugi.gross_amount) * 100)}`, dokument: 'ten_sam_wyzsza' as const, nazwa: `${tenSam}, a jest na nim ${zl(p.drugi)}` }] : []),
-    { wartosc: 'rozne', dokument: 'rozne', nazwa: p.paragony ? 'Dwie różne kasy: liczą się oba paragony' : 'Dwa różne dokumenty: liczą się oba' },
-  ];
-}
 
 /** Koszt, przy którym odpowiedź wyłącza „Uwzględnij w KPiR”; `null`: liczą się oba. */
 export const kosztDoWylaczenia = (p: ParaKosztow, o: OdpowiedzDubla): KosztZId | null => (o === 'rozne' ? null : o === 'ten_sam' ? p.drugi : p.zostaje);
+
+/** Kwoty brutto w groszach, które klient widział przy tej odpowiedzi; `null`: liczą się oba koszty. */
+export function kwotyOdpowiedzi(p: ParaKosztow, o: OdpowiedzDubla): { zostaje: number; wylaczany: number } | null {
+  const wylaczany = kosztDoWylaczenia(p, o);
+  return wylaczany && { zostaje: grosze(wylaczany === p.drugi ? p.zostaje : p.drugi), wylaczany: grosze(wylaczany) };
+}
+
+/**
+ * Odpowiedzi na pytanie o parę. Wyższą kwotę potwierdza się tylko bez kosztu z KSeF i tylko, gdy kwoty są różne. Przy
+ * „ten sam dokument” obie kwoty w groszach (zostaje, wyłączany) są w wartości i idą do `dubel_kosztu_zapisz` (00269),
+ * które porównuje je z bazą: odpowiedź na kwotę, którą ktoś w międzyczasie zmienił, nie przejdzie.
+ */
+export function odpowiedziDubla(p: ParaKosztow): { wartosc: string; dokument: OdpowiedzDubla; nazwa: string }[] {
+  const rozneKwoty = !p.zKsef && zl(p.zostaje) !== zl(p.drugi);
+  const wartosc = (dokument: OdpowiedzDubla) => {
+    const k = kwotyOdpowiedzi(p, dokument);
+    return k ? `${dokument}:${k.zostaje}:${k.wylaczany}` : dokument;
+  };
+  const tenSam = p.paragony ? 'Ta sama kasa, to jeden paragon' : 'Ten sam dokument';
+  return [
+    { wartosc: wartosc('ten_sam'), dokument: 'ten_sam', nazwa: `${tenSam}: liczy się ${p.zKsef ? 'koszt z KSeF' : rozneKwoty ? zl(p.zostaje) : 'jeden koszt'}` },
+    ...(rozneKwoty ? [{ wartosc: wartosc('ten_sam_wyzsza'), dokument: 'ten_sam_wyzsza' as const, nazwa: `${tenSam}, a jest na nim ${zl(p.drugi)}` }] : []),
+    { wartosc: 'rozne', dokument: 'rozne', nazwa: p.paragony ? 'Dwie różne kasy: liczą się oba paragony' : 'Dwa różne dokumenty: liczą się oba' },
+  ];
+}
 
 /**
  * Pytania ekranu miesiąca. Para bez odpowiedzi zatrzymuje cały odczyt (KPiR cały rok), więc stoi przy każdym jego

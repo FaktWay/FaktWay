@@ -42,9 +42,10 @@ export default function CertExpiry({
           </Text>
 
           <Text style={textSmallStyle}>
-            Po wygaśnięciu certyfikatu nie będziesz w stanie wysyłać faktur do
-            KSeF. To oznacza paraliż sprzedaży — od 1 kwietnia 2026 r.
-            fakturowanie elektroniczne jest OBOWIĄZKOWE dla wszystkich firm B2B.
+            Po wygaśnięciu certyfikatu nie wyślesz faktur do KSeF, dopóki nie
+            wgrasz nowego. Od obowiązku wystawiania faktur w KSeF są stałe
+            wyjątki, np. faktury dla osób fizycznych, które nie prowadzą
+            działalności gospodarczej (art. 106ga ust. 2 ustawy o VAT).
           </Text>
 
           <Section style={tipBoxStyle}>

@@ -27,15 +27,21 @@ ALTER TABLE public.odpowiedzi_ksiegowe ADD CONSTRAINT odpowiedzi_ksiegowe_dubel_
   CHECK (rodzaj <> 'dubel_kosztu' OR COALESCE(
     dotyczy = 'koszt' AND dotyczy_id ~ '^[0-9a-f]{64}$' AND odpowiedz - 'dokument' - 'wylacz' = '{}'::jsonb
     AND ((odpowiedz ->> 'dokument' = 'rozne' AND NOT odpowiedz ? 'wylacz')
-         OR (odpowiedz ->> 'dokument' IN ('ten_sam', 'ten_sam_wyzsza') AND odpowiedz ? 'wylacz')), false)) NOT VALID;
+         OR (odpowiedz ->> 'dokument' IN ('ten_sam', 'ten_sam_wyzsza')
+             AND odpowiedz ->> 'wylacz' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+             AND replace(odpowiedz ->> 'wylacz', '-', '') IN (left(dotyczy_id, 32), right(dotyczy_id, 32)))), false)) NOT VALID;
 
 -- Zwraca status: saved, unchanged albo refused z kodem (tenant, role, answer, changed).
+-- `p_brutto_zostaje` i `p_brutto_wylaczany`: kwoty brutto w groszach, które klient widział w pytaniu. Przy „ten sam
+-- dokument” obie są wymagane i obie muszą zgadzać się z bazą, inaczej odmowa `changed` i świeże pytanie.
 CREATE OR REPLACE FUNCTION public.dubel_kosztu_zapisz(
   p_firma UUID,
   p_koszt_a UUID,
   p_koszt_b UUID,
   p_dokument TEXT,
-  p_wylacz UUID DEFAULT NULL
+  p_wylacz UUID DEFAULT NULL,
+  p_brutto_zostaje BIGINT DEFAULT NULL,
+  p_brutto_wylaczany BIGINT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -67,7 +73,8 @@ BEGIN
   END IF;
   IF p_koszt_a IS NULL OR p_koszt_b IS NULL OR p_koszt_a = p_koszt_b OR COALESCE(NOT (
        (p_dokument = 'rozne' AND p_wylacz IS NULL)
-       OR (p_dokument IN ('ten_sam', 'ten_sam_wyzsza') AND p_wylacz IN (p_koszt_a, p_koszt_b))), true) THEN
+       OR (p_dokument IN ('ten_sam', 'ten_sam_wyzsza') AND p_wylacz IN (p_koszt_a, p_koszt_b)
+           AND p_brutto_zostaje IS NOT NULL AND p_brutto_wylaczany IS NOT NULL)), true) THEN
     RETURN jsonb_build_object('status', 'refused', 'code', 'answer');
   END IF;
 
@@ -84,11 +91,16 @@ BEGIN
   END IF;
 
   IF p_wylacz IS NOT NULL THEN
-    -- Koszt z KSeF zostaje zawsze. Bez niego „ten sam dokument” zostawia niższą kwotę, a wyższą tylko potwierdzoną;
-    -- kwota poprawiona między odczytem serwera a tym zapisem odwraca ten wybór, więc wtedy odmowa i świeże pytanie.
+    -- Koszt z KSeF zostaje zawsze.
     IF v_wylaczany.source = 'ksef_inbox' OR v_wylaczany.ksef_invoice_id IS NOT NULL THEN
       RETURN jsonb_build_object('status', 'refused', 'code', 'answer');
     END IF;
+    -- Klient potwierdził konkretne kwoty, a wiersze są już zablokowane: każda inna kwota to odmowa.
+    IF round(COALESCE(v_drugi.gross_amount, 0) * 100) IS DISTINCT FROM p_brutto_zostaje
+       OR round(COALESCE(v_wylaczany.gross_amount, 0) * 100) IS DISTINCT FROM p_brutto_wylaczany THEN
+      RETURN jsonb_build_object('status', 'refused', 'code', 'changed');
+    END IF;
+    -- Bez kosztu z KSeF „ten sam dokument” zostawia niższą kwotę, a wyższą tylko potwierdzoną.
     IF v_drugi.source IS DISTINCT FROM 'ksef_inbox' AND v_drugi.ksef_invoice_id IS NULL
        AND ((p_dokument = 'ten_sam' AND v_wylaczany.gross_amount < v_drugi.gross_amount)
             OR (p_dokument = 'ten_sam_wyzsza' AND v_wylaczany.gross_amount >= v_drugi.gross_amount)) THEN
@@ -120,7 +132,7 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.dubel_kosztu_zapisz(UUID, UUID, UUID, TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.dubel_kosztu_zapisz(UUID, UUID, UUID, TEXT, UUID) TO authenticated;
+REVOKE ALL ON FUNCTION public.dubel_kosztu_zapisz(UUID, UUID, UUID, TEXT, UUID, BIGINT, BIGINT) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.dubel_kosztu_zapisz(UUID, UUID, UUID, TEXT, UUID, BIGINT, BIGINT) TO authenticated;
 
 NOTIFY pgrst, 'reload schema';
