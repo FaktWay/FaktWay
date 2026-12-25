@@ -94,7 +94,7 @@ export type Skladka = {
 };
 
 /** Wcześniejszy miesiąc z niezapłaconą kwotą (Z-139): wiersz pod kwotami i pierwsza karta „Nadchodzących”. */
-export type MiesiacDoZaplaty = { miesiac: string; tytul: string; kwotaGr: number; termin: string; opis: string; zmieniona: boolean };
+export type MiesiacDoZaplaty = { miesiac: string; tytul: string; kwotaGr: number; termin: string; opis: string; zmiana: WczesniejszyMiesiac['zmiana'] };
 
 export type KwotyMiesiaca = {
   rodzaj: 'kwoty';
@@ -181,13 +181,15 @@ function skladka(k: KwotaOdBiura, dzis: string, dawne: boolean): Skladka {
 
 function miesiacDoZaplaty(m: WczesniejszyMiesiac, dzis: string): MiesiacDoZaplaty {
   const nazwa = nazwaMiesiaca(m.miesiac);
+  const termin = `${m.termin < dzis ? 'Termin minął' : 'Termin'} ${bezRoku(m.termin)}`;
   return {
     miesiac: m.miesiac,
     tytul: nazwa.charAt(0).toUpperCase() + nazwa.slice(1),
     kwotaGr: m.doZaplatyGr,
     termin: m.termin,
-    opis: m.zmienionaPoZaplacie ? `Biuro zmieniło kwotę po zapłacie. ${zapytaj}` : `${m.termin < dzis ? 'Termin minął' : 'Termin'} ${bezRoku(m.termin)}`,
-    zmieniona: m.zmienionaPoZaplacie,
+    // Obie kwoty i zdanie o przelewie, który mógł już wyjść, są po otwarciu miesiąca.
+    opis: m.zmiana === 'po_zaplacie' ? `Biuro zmieniło kwotę po zapłacie. ${zapytaj}` : m.zmiana ? `${termin}. Biuro zmieniło tę kwotę.` : termin,
+    zmiana: m.zmiana,
   };
 }
 
@@ -330,15 +332,15 @@ export function nadchodzaceBiura(widok: Extract<WidokKwot, { rodzaj: 'spolka' | 
   const podatki = widok.podatki.length > 0 ? 'Podatek dochodowy i VAT policzy biuro.' : null;
   const terminy = [...grupy].map(([termin, pozycje]) => ({ termin, pozycje }));
   if (najstarszy) {
-    const nazwa = `Składki za ${nazwaMiesiaca(najstarszy.miesiac)}${najstarszy.zmieniona ? ', kwota zmieniona' : ''}`;
+    const nazwa = `Składki za ${nazwaMiesiaca(najstarszy.miesiac)}${najstarszy.zmiana ? ', kwota zmieniona' : ''}`;
     terminy.unshift({ termin: najstarszy.termin, pozycje: [{ rodzaj: najstarszy.miesiac, nazwa, kwotaGr: najstarszy.kwotaGr, miesiac: najstarszy.miesiac }] });
   }
   if (terminy.length > 0) {
     const zmiany = widok.skladki.filter((s) => doZaplaty(s) > 0 && s.zmiana);
-    const poZaplacie = najstarszy?.zmieniona || zmiany.some((s) => s.zmiana?.poZaplacie);
+    const poZaplacie = najstarszy?.zmiana === 'po_zaplacie' || zmiany.some((s) => s.zmiana?.poZaplacie);
     const zmiana = poZaplacie
       ? 'Biuro zmieniło kwotę, którą oznaczono jako zapłaconą: szczegóły są w „Ten miesiąc”.'
-      : zmiany.length > 0
+      : zmiany.length > 0 || najstarszy?.zmiana
         ? 'Biuro zmieniło wysłaną wcześniej kwotę: szczegóły są w „Ten miesiąc”.'
         : null;
     const n = pozostale.length;

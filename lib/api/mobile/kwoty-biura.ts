@@ -157,14 +157,20 @@ async function wczesniejszeMiesiace(caller: MobileCaller, pokazany: string): Pro
   const { miesiace } = udany(await czytajWyslaneMiesiace(caller.db, orgOf(caller).tenantId, najstarszy, pokazany), 'biuro.kwoty.wczesniejsze-miesiace');
   const niezaplacone = miesiace.map((kwoty) => kwoty.filter((k) => k.zaplacono_o === null && k.kwota_gr > 0)).filter((kwoty) => kwoty.length > 0);
   return Promise.all(
-    niezaplacone.map(async (kwoty) => {
+    niezaplacone.map(async (kwoty): Promise<WczesniejszyMiesiac> => {
       const miesiac = kwoty[0].miesiac.slice(0, 7);
-      const { zaplaty } = udany(await czytajPoprzednioZaplacone(caller.db, miesiac, kwoty[0].wersja), 'biuro.kwoty.wczesniejsze-zaplaty');
+      const { wersja } = kwoty[0];
+      const [{ zaplaty }, { kwoty: inne }] = await Promise.all([
+        czytajPoprzednioZaplacone(caller.db, miesiac, wersja).then((w) => udany(w, 'biuro.kwoty.wczesniejsze-zaplaty')),
+        czytajWczesniejWyslane(caller.db, miesiac, wersja).then((w) => udany(w, 'biuro.kwoty.wczesniejsze-kwoty')),
+      ]);
+      // Zmiana kwoty już zapłaconej się nie liczy: do zapłaty zostały tylko `kwoty`.
+      const dotyczy = (zmiany: readonly { rodzaj: string }[]) => kwoty.some((k) => zmiany.some((z) => z.rodzaj === k.rodzaj));
       return {
         miesiac,
         doZaplatyGr: kwoty.reduce((suma, k) => suma + k.kwota_gr, 0),
         termin: kwoty.map((k) => k.termin).sort()[0],
-        zmienionaPoZaplacie: kwoty.some((k) => zaplaty.some((z) => z.rodzaj === k.rodzaj)),
+        zmiana: dotyczy(zaplaty) ? 'po_zaplacie' : dotyczy(inne) ? 'bez_oznaczenia' : null,
       };
     }),
   );

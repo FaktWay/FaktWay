@@ -193,8 +193,8 @@ describe('kwota poprawiona bez oznaczonej zapłaty (Z-139)', () => {
 describe('wcześniejsze miesiące (Z-139)', () => {
   const zaplaconoO = '2026-12-14T10:00:00Z';
   const ZAPLACONE = [zus({ zaplaconoO }), zdrowotna({ zaplaconoO })];
-  const m = (miesiac: string, termin: string, z: Partial<WczesniejszyMiesiac> = {}): WczesniejszyMiesiac => ({ miesiac, doZaplatyGr: 86_516, termin, zmienionaPoZaplacie: false, ...z });
-  const TRZY = [m('2026-08', '2026-09-21'), m('2026-09', '2026-10-20', { zmienionaPoZaplacie: true }), m('2026-10', '2026-12-31')];
+  const m = (miesiac: string, termin: string, z: Partial<WczesniejszyMiesiac> = {}): WczesniejszyMiesiac => ({ miesiac, doZaplatyGr: 86_516, termin, zmiana: null, ...z });
+  const TRZY = [m('2026-08', '2026-09-21'), m('2026-09', '2026-10-20', { zmiana: 'po_zaplacie' }), m('2026-10', '2026-12-31')];
   const pulpit = (w: KwotyMiesiaca) => nadchodzaceBiura(w) as Extract<ReturnType<typeof nadchodzaceBiura>, { rodzaj: 'terminy' }>;
 
   it('każdy ma swoją kwotę i swoje zdanie, w kolejności serwera; sumy z różnych miesięcy nie ma nigdzie', () => {
@@ -225,6 +225,12 @@ describe('wcześniejsze miesiące (Z-139)', () => {
     const p = pulpit(kwoty(wyslane(ZAPLACONE, { wczesniejsze: [TRZY[1]!] })));
     expect(p.terminy).toEqual([{ termin: '2026-10-20', pozycje: [{ rodzaj: '2026-09', nazwa: 'Składki za wrzesień 2026, kwota zmieniona', kwotaGr: 86_516, miesiac: '2026-09' }] }]);
     expect(p.zdanie).toBe('Biuro zmieniło kwotę, którą oznaczono jako zapłaconą: szczegóły są w „Ten miesiąc”. Składki za listopad 2026 zapłacone. Podatek dochodowy i VAT policzy biuro.');
+  });
+
+  it('miesiąc poprawiony bez oznaczonej zapłaty mówi o zmianie obok terminu, w liście i na Pulpicie', () => {
+    const k = kwoty(wyslane(ZAPLACONE, { wczesniejsze: [m('2026-10', '2026-11-20', { zmiana: 'bez_oznaczenia' })] }));
+    expect(k.wczesniejsze[0]?.opis).toBe('Termin minął 20 listopada. Biuro zmieniło tę kwotę.');
+    expect(pulpit(k)).toMatchObject({ terminy: [{ pozycje: [{ nazwa: 'Składki za październik 2026, kwota zmieniona' }] }], zdanie: expect.stringContaining('Biuro zmieniło wysłaną wcześniej kwotę') });
   });
 
   it('odpowiedź bez nowego pola i pusta lista dają ekran jak dotąd', () => {

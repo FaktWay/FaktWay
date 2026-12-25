@@ -761,6 +761,34 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     for (const [osoba, org] of [['klient-b1', B1], ['klient-b1', A1], ['pracownik-b', B1]] as const) expect(await miesiace(osoba, org), osoba).toEqual([]);
   });
 
+  it('trasa: październik poprawiony bez oznaczonej zapłaty jest na liście ze znacznikiem, a po oznaczonej z innym', async () => {
+    await zatwierdz(kwoty(1));
+    await wyslij();
+    const pazdziernik = async (zus: number) => {
+      await zatwierdz(kwoty(zus, 0).map((k) => ({ ...k, termin: '2026-11-20' })), A1, '2026-10');
+      await wyslij([A1], '2026-10');
+    };
+    const c = await jako('klient-a1', A1);
+    const caller = { db: c, headers: {}, requestId: 'r', org: { tenantId: A1, role: 'owner' } } as unknown as MobileCaller;
+    const lista = async () => ((await (await officeAmountsForMobile(caller, new Request('https://app.example.test/api/mobile/v1/biuro/kwoty'))).json()) as KwotyBiuraWyslane).wczesniejsze;
+    // Lista ma 12 ostatnich miesięcy, więc dzień jest stały.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T10:00:00Z') });
+    try {
+      const wpis = { miesiac: '2026-10', termin: '2026-11-20' };
+      await pazdziernik(43_258);
+      expect(await lista()).toEqual([{ ...wpis, doZaplatyGr: 43_258, zmiana: null }]);
+      await pazdziernik(90_000);
+      expect(await lista()).toEqual([{ ...wpis, doZaplatyGr: 90_000, zmiana: 'bez_oznaczenia' }]);
+      const v2 = (await wBazie()).find((k) => k.miesiac === '2026-10-01' && k.wersja === 2 && k.rodzaj === 'zus_spoleczne')!;
+      expect(await oznaczKwoteZaplacona(c, v2.id, true)).toEqual({ ok: true });
+      expect(await lista()).toBeUndefined();
+      await pazdziernik(95_000);
+      expect(await lista()).toEqual([{ ...wpis, doZaplatyGr: 95_000, zmiana: 'po_zaplacie' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ['klient-a1', A1, 'owner', true],
     ['admin-a1', A1, 'admin', true],

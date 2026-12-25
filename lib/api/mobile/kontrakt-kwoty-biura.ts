@@ -63,8 +63,11 @@ export interface WczesniejszyMiesiac {
   doZaplatyGr: number;
   /** Najbliższy termin niezapłaconych kwot. */
   termin: string;
-  /** Biuro zmieniło niezapłaconą kwotę po zapłacie poprzedniej: o dopłatę albo zwrot klient pyta biuro. */
-  zmienionaPoZaplacie: boolean;
+  /**
+   * Czy biuro wysłało wcześniej inną kwotę niż niezapłacona dziś. `po_zaplacie`: klient oznaczył poprzednią jako
+   * zapłaconą, więc o dopłatę albo zwrot pyta biuro. `bez_oznaczenia`: nie oznaczył żadnej, a mógł zapłacić w banku.
+   */
+  zmiana: 'po_zaplacie' | 'bez_oznaczenia' | null;
 }
 
 /** Ostatnia wysłana wersja kwot. */

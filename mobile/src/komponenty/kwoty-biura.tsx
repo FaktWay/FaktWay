@@ -116,7 +116,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac, klik }: Pro
                       naPoczatek();
                       onMiesiac(m.miesiac);
                     }}
-                    etykietaDostepnosci={`${m.tytul}, ${m.zmieniona ? '' : 'do zapłaty '}${kwota(m.kwotaGr)}. ${m.opis.replace(/\.$/, '')}. Dotknij, żeby otworzyć ten miesiąc.`}
+                    etykietaDostepnosci={`${m.tytul}, ${m.zmiana === 'po_zaplacie' ? '' : 'do zapłaty '}${kwota(m.kwotaGr)}. ${m.opis.replace(/\.$/, '')}. Dotknij, żeby otworzyć ten miesiąc.`}
                   />
                 ))}
               </Sekcja>
