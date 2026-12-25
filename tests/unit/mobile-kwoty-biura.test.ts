@@ -16,6 +16,7 @@ import {
   miesiacPoLinku,
   nadchodzaceBiura,
   nazwaZBiurem,
+  numerDotkniecia,
   poOdmowieZaplaty,
   poprzedniMiesiac,
   przyciskZaplaty,
@@ -161,7 +162,9 @@ describe('kwota poprawiona bez oznaczonej zapłaty (Z-139)', () => {
   });
 
   it('po zapłaceniu nowej kwoty pyta już tylko o drugi przelew', () => {
-    expect(zdania({ zaplaconoO: '2026-12-15T10:00:00Z' })?.[1]).toBe('Jeśli z banku wyszedł też przelew na wcześniejszą kwotę, o zwrot zapytaj biuro.');
+    expect(zdania({ zaplaconoO: '2026-12-15T10:00:00Z' })?.[1]).toBe('Jeśli z banku wyszły dwa pełne przelewy, o zwrot zapytaj biuro.');
+    // Wcześniej było 0 zł: drugiego przelewu być nie mogło.
+    expect(zdania({ zaplaconoO: '2026-12-15T10:00:00Z', wczesniejsza: { ...wczesniejsza, kwotaGr: 0 } })).toBeNull();
   });
 
   it('obie kwoty oznaczone jako zapłacone, a obecną wysłano drugi raz: dzień zapłaty zamiast pytania o przelew', () => {
@@ -265,6 +268,7 @@ describe('wcześniejsze miesiące (Z-139)', () => {
     // Ta sama karta drugi raz otwiera znów swój miesiąc.
     expect(wejdz({ ...karta, klik: '5' })).toBe('2026-09');
     expect([wejdz({ ...karta, klik: '5' }, 'B'), wejdz({ ...karta, klik: '5' }, 'A')]).toEqual([undefined, undefined]);
+    expect(Number(numerDotkniecia())).toBeLessThan(Number(numerDotkniecia()));
     // Zakładka otwarta pierwszy raz właśnie kartą.
     expect(miesiacPoLinku(null, karta, 'A').miesiac).toBe('2026-09');
   });

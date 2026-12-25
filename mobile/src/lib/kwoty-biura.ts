@@ -25,10 +25,14 @@ const SPROBUJ = 'Spróbuj ponownie za chwilę.';
 
 export const sciezkaKwot = (miesiac?: string | null) => (miesiac ? `biuro/kwoty?miesiac=${miesiac}` : 'biuro/kwoty');
 
-/** Parametry `/ksiegowosc` z Pulpitu (Z-139). `klik` to chwila dotknięcia; bez `miesiac`: ostatni. */
+/** Parametry `/ksiegowosc` z Pulpitu (Z-139). `klik` to numer dotknięcia; bez `miesiac`: ostatni. */
 export type LinkMiesiaca = { miesiac?: string; firma?: string; klik?: string };
 /** Miesiąc otwarty w zakładce; `undefined`: ostatni z wysłanymi kwotami. `klik`: ostatnie dotknięcie, które się już liczyło. */
 export type OtwartyMiesiac = { firma: string | undefined; klik: string | undefined; miesiac: string | undefined };
+
+let dotkniec = 0;
+/** Rośnie z każdym dotknięciem. Licznik, a nie zegar telefonu, który da się cofnąć. */
+export const numerDotkniecia = () => String(++dotkniec);
 
 /**
  * Nowe dotknięcie na Pulpicie ustawia miesiąc karty, a karta bieżących kwot i „Ten miesiąc” (bez miesiąca) wracają
@@ -149,9 +153,10 @@ function zmianaKwoty(k: KwotaOdBiura, zaplacona: boolean, dawne: boolean): Sklad
     const inna = zKwoty !== null && k.wczesniejsza?.zaplaconoO === null;
     return { poprzednia, zdanie: `${inna ? zKwoty : 'Biuro zmieniło tę kwotę'}. ${zapytaj}`, poZaplacie: true };
   }
-  if (zKwoty === null) return null;
+  // Zapłacona, a wcześniej było 0 zł: tamtego nie dało się zapłacić, więc nie ma o co pytać.
+  if (zKwoty === null || (zaplacona && k.wczesniejsza?.kwotaGr === 0)) return null;
   const zdanie = zaplacona
-    ? 'Jeśli z banku wyszedł też przelew na wcześniejszą kwotę, o zwrot zapytaj biuro.'
+    ? 'Jeśli z banku wyszły dwa pełne przelewy, o zwrot zapytaj biuro.'
     : `Jeśli z banku wyszedł już przelew za tę składkę, ${k.kwotaGr > 0 ? 'o dopłatę albo zwrot' : 'o zwrot'} zapytaj biuro.`;
   return { poprzednia: zKwoty, zdanie, poZaplacie: false };
 }

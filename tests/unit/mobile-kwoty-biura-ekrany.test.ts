@@ -31,7 +31,7 @@ describe('wcześniejsze miesiące (Z-139)', () => {
   });
 
   it('każde dotknięcie w „Nadchodzących” niesie firmę i `klik`, a miesiąc wybiera `miesiacPoLinku`', () => {
-    expect(KOMPONENT).toContain("params: { ...(miesiac && { miesiac }), firma, klik: String(Date.now()) }");
+    expect(KOMPONENT).toContain("params: { ...(miesiac && { miesiac }), firma, klik: numerDotkniecia() }");
     // „Nadchodzące” nie ma innej drogi do zakładki niż ta z `klik`.
     expect(KOMPONENT.match(/pathname: '\/ksiegowosc'/g)).toHaveLength(1);
     expect(KOMPONENT).not.toContain("push('/ksiegowosc')");

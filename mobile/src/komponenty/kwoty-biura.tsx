@@ -18,7 +18,7 @@ import { SzkieletKwoty, SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
 import type { PodatekPoliczyBiuro, ZaplataKwotyBiuraOdpowiedz } from '@/lib/api/kontrakt-kwoty-biura';
 import { dataPelna, kwota } from '@/lib/format';
-import { miesiaceKwot, nadchodzaceBiura, podpisZaplaty, poOdmowieZaplaty, przyciskZaplaty, skladkaZWidoku, wejscieVat, wiadomoscPrzelewu, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
+import { miesiaceKwot, nadchodzaceBiura, numerDotkniecia, podpisZaplaty, poOdmowieZaplaty, przyciskZaplaty, skladkaZWidoku, wejscieVat, wiadomoscPrzelewu, type Skladka, type WidokKwot } from '@/lib/kwoty-biura';
 import { kiedyTermin } from '@/lib/status-faktury';
 import type { KontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
@@ -116,7 +116,7 @@ export function EkranKwotBiura({ widok, odswiez, miesiac, onMiesiac, klik }: Pro
                       naPoczatek();
                       onMiesiac(m.miesiac);
                     }}
-                    etykietaDostepnosci={`${m.tytul}, do zapłaty ${kwota(m.kwotaGr)}. ${m.opis.replace(/\.$/, '')}. Dotknij, żeby otworzyć ten miesiąc.`}
+                    etykietaDostepnosci={`${m.tytul}, ${m.zmieniona ? '' : 'do zapłaty '}${kwota(m.kwotaGr)}. ${m.opis.replace(/\.$/, '')}. Dotknij, żeby otworzyć ten miesiąc.`}
                   />
                 ))}
               </Sekcja>
@@ -204,7 +204,7 @@ export function NadchodzaceOdBiura({ widok, odswiez, firma }: { widok: WidokBiur
   const router = useRouter();
   const { dzis } = useStanFaktur();
   // Zakładka jest już otwarta, może na innym miesiącu: `miesiacPoLinku` ustawia go przy każdym dotknięciu.
-  const otworz = (miesiac?: string) => router.push({ pathname: '/ksiegowosc', params: { ...(miesiac && { miesiac }), firma, klik: String(Date.now()) } });
+  const otworz = (miesiac?: string) => router.push({ pathname: '/ksiegowosc', params: { ...(miesiac && { miesiac }), firma, klik: numerDotkniecia() } });
   if (widok.rodzaj === 'ladowanie') return null;
   if (widok.rodzaj === 'blad') {
     // Bez tego wiersza brak sekcji znaczyłby „nic do zapłaty”.
