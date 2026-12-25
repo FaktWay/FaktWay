@@ -3,13 +3,14 @@
 # tylko odpowiedź i ślad w audycie; kosztów nie zmienia). Dla firmy bez modułu księgowości, po zgłoszeniu w Pomocy.
 # Runbook: docs/runbooks/koszt-dwa-razy.md.
 #
-#   ./scripts/ops/koszt-dwa-dokumenty.sh --firma <uuid> --osoba <uuid> <koszt 1> <koszt 2>
+#   ./scripts/ops/koszt-dwa-dokumenty.sh --firma <uuid> --osoba <uuid> --zgloszenie <numer> <koszt 1> <koszt 2>
 set -euo pipefail
 
-USAGE="Użycie: ./scripts/ops/koszt-dwa-dokumenty.sh --firma <uuid> --osoba <uuid> <koszt 1> <koszt 2>"
-if [ $# -ne 6 ] || [ "$1" != --firma ] || [ "$3" != --osoba ]; then echo "$USAGE" >&2; exit 1; fi
-# Tylko znaki UUID trafiają dalej do powłoki zdalnej.
-for id in "$2" "$4" "$5" "$6"; do
+USAGE="Użycie: ./scripts/ops/koszt-dwa-dokumenty.sh --firma <uuid> --osoba <uuid> --zgloszenie <numer> <koszt 1> <koszt 2>"
+if [ $# -ne 8 ] || [ "$1" != --firma ] || [ "$3" != --osoba ] || [ "$5" != --zgloszenie ]; then echo "$USAGE" >&2; exit 1; fi
+# Tylko znaki UUID i numer zgłoszenia z Pomocy trafiają dalej do powłoki zdalnej.
+[[ "$6" =~ ^[A-Za-z0-9-]{1,64}$ ]] || { echo "Numer zgłoszenia to same litery, cyfry i kreski. $USAGE" >&2; exit 1; }
+for id in "$2" "$4" "$7" "$8"; do
   [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "„$id” to nie UUID małymi literami. $USAGE" >&2; exit 1; }
 done
 
@@ -24,5 +25,8 @@ done
 source "$ENV_FILE"
 for v in K DB PGC; do [ -n "${!v:-}" ] || { echo "Brak zmiennej $v w $ENV_FILE." >&2; exit 1; }; done
 
-tr -d '\r' < "$ROOT/scripts/ops/koszt-dwa-dokumenty.sql" | ssh -i "$K" -o ConnectTimeout=15 -o BatchMode=yes "root@$DB" \
-  "docker exec -i $PGC psql -U postgres -d postgres -X -q -At -v firma=$2 -v osoba=$4 -v a=$5 -v b=$6"
+wynik=$(tr -d '\r' < "$ROOT/scripts/ops/koszt-dwa-dokumenty.sql" | ssh -i "$K" -o ConnectTimeout=15 -o BatchMode=yes "root@$DB" \
+  "docker exec -i $PGC psql -U postgres -d postgres -X -q -At -v firma=$2 -v osoba=$4 -v a=$7 -v b=$8 -v zgloszenie=$6")
+echo "$wynik"
+# Odmowa niczego nie zapisała, więc kod wyjścia inny niż 0.
+[[ "$wynik" != ODMOWA* ]] || exit 2

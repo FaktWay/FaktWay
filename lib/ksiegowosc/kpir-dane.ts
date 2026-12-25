@@ -242,7 +242,10 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
   const zaplatyFp = zaplatyFunduszuPracy(skladki);
   return {
     ok: true,
-    kpir: zbudujKpir({ rok, faktury: faktury.faktury, koszty: k.koszty, wpisy, zaplatyFp, zmianyPodzialu: zmianyPodzialu(skladki), czekajace: k.braki, wersje, kursy: faktury.kursy }),
+    kpir: {
+      ...zbudujKpir({ rok, faktury: faktury.faktury, koszty: k.koszty, wpisy, zaplatyFp, zmianyPodzialu: zmianyPodzialu(skladki), czekajace: k.braki, wersje, kursy: faktury.kursy }),
+      ...(faktury.czekajaceZPoprzednichLat ? { czekajaceZPoprzednichLat: faktury.czekajaceZPoprzednichLat } : {}),
+    },
     wpisy,
     wersje,
     spisy,

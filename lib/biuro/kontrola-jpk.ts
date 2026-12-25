@@ -15,6 +15,7 @@
 import { monthLabel, shiftMonth } from '@/lib/expenses/month';
 import { plural } from '@/lib/i18n/plural';
 import { canonicalKsefNumber } from '@/lib/import/bank/numer-ksef';
+import type { ZmianaPozycji } from '@/lib/biuro/pozycje-korekty';
 import type { PlikJpkV7m, RejestrJpkV7m, WierszSprzedazyJpkV7m, WierszZakupuJpkV7m } from '@/lib/import/jpk-v7m-parser';
 
 // ─── Dane wejściowe ─────────────────────────────────────────────
@@ -60,6 +61,10 @@ export interface FakturaKsef extends KwotyGr {
   korygowaneNumeryKsef?: readonly string[];
   /** Ta korekta poprawia też fakturę, której program nie zna. */
   korygujeNieznana?: boolean;
+  /** Tylko przy korekcie: co zmienia w pozycjach; `null` albo brak pola: program tego nie wie. */
+  zmianaPozycji?: ZmianaPozycji | null;
+  /** Korekta dotyczy wszystkich dostaw z okresu, choć wymienia jedną fakturę. */
+  korektaOkresu?: boolean;
 }
 
 export type RodzajKlienta = 'spolka' | 'dzialalnosc';
@@ -71,6 +76,11 @@ export interface FakturyFirmy {
   faktury: readonly FakturaKsef[];
   /** Rodzaj z `biuro_klienci`; `null` albo brak pola: nieznany, więc bez ocen. */
   rodzaj?: RodzajKlienta | null;
+  /**
+   * Faktury spoza zakresu, potrzebne tylko do oceny korekt (Z-092): te, które poprawiają korekty z tego miesiąca albo
+   * pliku, i dawniejsze korekty. Nie są porównywane z plikiem ani liczone.
+   */
+  kontekst?: readonly FakturaKsef[];
 }
 
 /** Pierwszy dzień odczytu faktur: początek miesiąca przed miesiącem pliku. */
@@ -149,6 +159,8 @@ export interface DopasowanieJpk {
   obce: { numerKsef: string; wiersze: WierszPliku[] }[];
   /** Wiersze ze znacznikiem OFF, BFK albo DI. */
   bezNumeru: WierszPliku[];
+  /** Faktury spoza porównania, potrzebne tylko do oceny korekt (`FakturyFirmy.kontekst`). */
+  kontekst?: DopasowanaFaktura[];
 }
 
 export interface PorownanieJpk {
@@ -231,6 +243,10 @@ function bezKopii(faktury: readonly FakturaKsef[]): Map<string, FakturaKsef> {
     const znane = new Set(kwoty.filter((k) => k !== null));
     return znane.size === 1 ? [...znane][0] : null;
   };
+  const jednaZmiana = (grupa: FakturaKsef[]) => {
+    const znane = grupa.filter((f) => f.zmianaPozycji);
+    return new Set(znane.map((f) => JSON.stringify(f.zmianaPozycji))).size === 1 ? znane[0].zmianaPozycji : null;
+  };
   // Treść tak samo: jedna znana wystarcza, dwie różne (także inny dzień wystawienia) to treść nieznana.
   const jednaTresc = (grupa: FakturaKsef[]): Partial<FakturaKsef> => {
     if (grupa.length === 1) return {};
@@ -241,6 +257,7 @@ function bezKopii(faktury: readonly FakturaKsef[]): Map<string, FakturaKsef> {
     return {
       tresc: jedna ? znane[0].tresc : null, korekta: grupa.some((f) => f.korekta),
       korygowaneNumeryKsef: [...new Set(grupa.flatMap((f) => f.korygowaneNumeryKsef ?? []))], korygujeNieznana: !pelna,
+      zmianaPozycji: jednaZmiana(grupa), korektaOkresu: grupa.some((f) => f.korektaOkresu),
     };
   };
   return new Map([...kopie].map(([numerKsef, grupa]) => [numerKsef, {
@@ -279,19 +296,22 @@ function dopasowanieDoOceny(firma: FakturyFirmy, faktury: Record<RejestrJpkV7m, 
     zapamietaj(dokumenty, dokument(w.numerDokumentu), w);
     zapamietaj(kontrahenci, cyfry(w.nipKontrahenta), w);
   }
+  const dopasuj = (f: FakturaKsef): DopasowanaFaktura => {
+    const wiersze = numery.get(f.numerKsef) ?? [];
+    const podobny = (mapa: Map<string, WierszPliku>, co: string) => (wiersze.length === 0 ? (mapa.get(`${f.kierunek} ${co}`) ?? null) : null);
+    return {
+      faktura: f, wiersze,
+      tenSamDokument: podobny(dokumenty, dokument(f.numerDokumentu)), tenSamKontrahent: podobny(kontrahenci, cyfry(f.nipKontrahenta)),
+    };
+  };
+  const kontekst = (['sprzedaz', 'zakupy'] as const).flatMap((k) => [...bezKopii((firma.kontekst ?? []).filter((f) => f.kierunek === k)).values()]);
   return {
     miesiac: firma.miesiac,
     rodzaj: firma.rodzaj ?? null,
-    faktury: [...faktury.sprzedaz.values(), ...faktury.zakupy.values()].map((f) => {
-      const wiersze = numery.get(f.numerKsef) ?? [];
-      const podobny = (mapa: Map<string, WierszPliku>, co: string) => (wiersze.length === 0 ? (mapa.get(`${f.kierunek} ${co}`) ?? null) : null);
-      return {
-        faktura: f, wiersze,
-        tenSamDokument: podobny(dokumenty, dokument(f.numerDokumentu)), tenSamKontrahent: podobny(kontrahenci, cyfry(f.nipKontrahenta)),
-      };
-    }),
+    faktury: [...faktury.sprzedaz.values(), ...faktury.zakupy.values()].map(dopasuj),
     obce: [...numery].flatMap(([numerKsef, wiersze]) => (faktury.sprzedaz.has(numerKsef) || faktury.zakupy.has(numerKsef) ? [] : [{ numerKsef, wiersze }])),
     bezNumeru,
+    ...(kontekst.length > 0 ? { kontekst: kontekst.map(dopasuj) } : {}),
   };
 }
 

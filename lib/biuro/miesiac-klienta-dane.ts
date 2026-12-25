@@ -9,14 +9,19 @@
 
 import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 
+import { dziennikPamietaOd } from '@/lib/audit/retencja';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
-import { czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
-import type { BiuroMiesiacRow } from '@/lib/biuro/stan-miesiaca-db';
+import { czytajWpisaneKwoty, type KwotaBiura } from '@/lib/biuro/kwota-biura';
+import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
+import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
+import { partiami } from '@/lib/biuro/partiami';
+import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
+import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia } from '@/lib/biuro/zgody-odpowiedzi';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
@@ -39,7 +44,8 @@ import { isUuid } from '@/lib/supabase/active-org';
 import { createClientForOrg } from '@/lib/supabase/server';
 import type { Json } from '@/types/database';
 
-export type Odczyt<T> = { ok: true; dane: T } | { ok: false; komunikat: string };
+/** `awaria`: odczyt się nie udał, więc nie wiadomo; bez niej `komunikat` to stan firmy, np. wyłączony moduł. */
+export type Odczyt<T> = { ok: true; dane: T } | { ok: false; komunikat: string; awaria?: true };
 
 export interface KosztKlienta {
   id: string;
@@ -90,8 +96,11 @@ export interface FakturaDoObejrzenia {
 
 /** Przyjęta korekta sprzedaży bez `correction_cause` (00222): moduł liczy ją w miesiącu wystawienia (`dzienPrzychodu`). */
 export type KorektaBezPrzyczyny = FakturaDoObejrzenia;
-/** Wystawiona, ale nieprzyjęta w KSeF (czeka, offline, odrzucona): moduł jej nie liczy. */
-export type FakturaBezPrzyjecia = FakturaDoObejrzenia;
+/**
+ * Wystawiona, ale nieprzyjęta w KSeF (czeka, offline, odrzucona; `szkic: null`): moduł jej nie liczy. Szkic jest tu tylko wtedy,
+ * gdy wrócił z nieudanej wysyłki (`cofniety`) albo jest tak stary, że już tego nie wiadomo (`dawny`, Z-121).
+ */
+export type FakturaBezPrzyjecia = FakturaDoObejrzenia & { szkic: 'cofniety' | 'dawny' | null };
 
 /** Ostatnia zatwierdzona wersja kwot miesiąca. */
 export interface ZatwierdzoneKwoty {
@@ -135,43 +144,62 @@ export interface DaneKlienta {
   pytania: Odczyt<PytanieKlienta[]>;
   nieWiem: Odczyt<NieWiem[]>;
   bank: Odczyt<WplatyMiesiaca>;
-  /** `null` dla spółki: składek właściciela działalności jej nie liczymy. */
+  /** `null` dla spółki: składek właściciela działalności jej nie liczymy. Wyłączony moduł to udany odczyt z „brakiem” `BEZ_WYLICZENIA`. */
   wyliczenie: Odczyt<DaneMiesiaca | null>;
+  /** Składki wpisane przez to biuro z jego programu (Z-103); u spółki puste. */
+  kwotyBiura: Odczyt<KwotaBiura[]>;
   zapis: Odczyt<BiuroMiesiacRow | null>;
   /** `null`: miesiąca nikt jeszcze nie zatwierdził. */
   zatwierdzone: Odczyt<ZatwierdzoneKwoty | null>;
+  /** Co ma teraz klient: ostatnia wysłana wersja, także poprzedniego biura (Z-126). Pusta: niczego nie dostał. */
+  wyslane: Odczyt<BiuroKwotaRow[]>;
 }
 
+/** Z tego wynika stan miesiąca (`stan-klienta.ts`) i to, czy da się go zatwierdzić (`przeszkody`). */
+export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank' | 'wyslane'>;
+
 /** Tyle wystarcza, żeby sprawdzić, czy zatwierdzone kwoty są nadal aktualne (`powodPonowienia`). */
-export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'biuroId' | 'wyliczenie' | 'zatwierdzone'>;
+export type ZatwierdzonyMiesiac = Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'wyliczenie' | 'kwotyBiura' | 'zatwierdzone'>;
 
 /** Do wysłania kwot (Z-054): także sprzedaż i sprawdzone wyjątki, bo faktura spoza wyliczenia nie zmienia kwoty (`sprzedazDoSprawdzenia`). */
 export type MiesiacDoWysylki = ZatwierdzonyMiesiac & Pick<DaneKlienta, 'rodzaj' | 'sprzedaz' | 'zapis'>;
 
 export type WynikMiesiacaKlienta = { ok: true; dane: DaneKlienta } | { ok: false; powod: 'brak_dostepu' | 'odczyt' };
 
-export type OtwartyKlient =
-  | { ok: true; client: SupabaseClient; userId: string; biuroId: string; rodzaj: BiuroKlientRow['rodzaj'] }
-  | { ok: false; powod: 'brak_dostepu' | 'odczyt' };
+type FirmaBiura = Pick<BiuroKlientRow, 'tenant_id' | 'biuro_id' | 'rodzaj'>;
+type Odmowa = { ok: false; powod: 'brak_dostepu' | 'odczyt' };
+type Klient = { client: SupabaseClient; userId: string; biuroId: string; rodzaj: BiuroKlientRow['rodzaj'] };
 
-/** Klient sesji z firmą w nagłówku, gdy zalogowany prowadzi ją w biurze i ma w niej aktywne membership. */
-export async function otworzKlienta(tenantId: string): Promise<OtwartyKlient> {
-  if (!isUuid(tenantId)) return { ok: false, powod: 'brak_dostepu' };
-  const client = (await createClientForOrg(tenantId)) as unknown as SupabaseClient;
+export type OtwartyKlient = ({ ok: true } & Klient) | Odmowa;
+
+/** Zalogowany i firmy, które prowadzi w biurze z aktywnym membership; z `tenantId` tylko ta jedna. */
+async function firmyZalogowanego(client: SupabaseClient, tenantId?: string): Promise<{ ok: true; userId: string; firmy: FirmaBiura[] } | Odmowa> {
   try {
     const { data: sesja, error: bladSesji } = await client.auth.getUser();
     // Awaria logowania to nie brak dostępu.
     if (bladSesji && (isAuthRetryableFetchError(bladSesji) || (bladSesji.status ?? 0) >= 500)) throw bladSesji;
     if (bladSesji || !sesja.user) return { ok: false, powod: 'brak_dostepu' };
-    const { data, error } = await client.rpc('moi_klienci_biura').eq('tenant_id', tenantId);
+    const zapytanie = client.rpc('moi_klienci_biura');
+    const { data, error } = await (tenantId === undefined ? zapytanie : zapytanie.eq('tenant_id', tenantId));
     if (error) throw new Error(error.message);
     if (!Array.isArray(data)) throw new Error('odpowiedź funkcji nie jest listą');
-    const firma = (data as Pick<BiuroKlientRow, 'tenant_id' | 'biuro_id' | 'rodzaj'>[]).find((f) => f.tenant_id === tenantId);
-    return firma ? { ok: true, client, userId: sesja.user.id, biuroId: firma.biuro_id, rodzaj: firma.rodzaj } : { ok: false, powod: 'brak_dostepu' };
+    return { ok: true, userId: sesja.user.id, firmy: data as FirmaBiura[] };
   } catch (e) {
     console.error('[biuro] miesiąc klienta, dostęp:', e instanceof Error ? e.message : e);
     return { ok: false, powod: 'odczyt' };
   }
+}
+
+const klientFirmy = async (tenantId: string) => (await createClientForOrg(tenantId)) as unknown as SupabaseClient;
+
+/** Klient sesji z firmą w nagłówku, gdy zalogowany prowadzi ją w biurze i ma w niej aktywne membership. */
+export async function otworzKlienta(tenantId: string): Promise<OtwartyKlient> {
+  if (!isUuid(tenantId)) return { ok: false, powod: 'brak_dostepu' };
+  const client = await klientFirmy(tenantId);
+  const moje = await firmyZalogowanego(client, tenantId);
+  if (!moje.ok) return moje;
+  const firma = moje.firmy.find((f) => f.tenant_id === tenantId);
+  return firma ? { ok: true, client, userId: moje.userId, biuroId: firma.biuro_id, rodzaj: firma.rodzaj } : { ok: false, powod: 'brak_dostepu' };
 }
 
 const KWOTY_NIEODCZYTANE = 'Nie udało się odczytać zatwierdzonych kwot.';
@@ -180,39 +208,72 @@ const KWOTY_NIEODCZYTANE = 'Nie udało się odczytać zatwierdzonych kwot.';
 export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, teraz: Date = new Date()): Promise<WynikMiesiacaKlienta> {
   const otwarty = await otworzKlienta(tenantId);
   if (!otwarty.ok) return otwarty;
-  const { client, userId, biuroId, rodzaj } = otwarty;
+  const { client, rodzaj } = otwarty;
+  const [stan, forma, bank, wyslane] = await Promise.all([
+    czytajDaneStanu(otwarty, tenantId, miesiac, teraz, () => czytajFirme(client, tenantId, miesiac)),
+    czytajForme(client, tenantId, miesiac, rodzaj),
+    czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
+    czytajWyslane(client, tenantId, miesiac, rodzaj),
+  ]);
+  return { ok: true, dane: { ...stan, forma, bank, wyslane } };
+}
 
+/**
+ * Te same dane co na stronie klienta dla wielu firm (Z-117). Zalogowanego i jego biuro czytamy raz, a nazwa
+ * i połączenie z KSeF są w wierszach listy, więc na firmę zostają tylko jej własne odczyty. `null`: firmy nie udało się odczytać.
+ * Wiersze czyta to samo żądanie tuż przed tą funkcją, więc połączenie z KSeF jest tak świeże jak lista na ekranie.
+ * `moi_klienci_biura` pyta o `auth.uid()`, a nie o firmę z nagłówka, więc jedno wywołanie daje tę samą odpowiedź co `otworzKlienta`
+ * dla każdej firmy osobno. Firma spoza niej nie dostaje klienta, więc nic z niej nie czytamy (test na bazie: „odmowa na liście wielu firm”).
+ */
+export async function czytajDaneKlientow(client: SupabaseClient, wiersze: readonly BiuroStanMiesiacaRow[], miesiac: string, teraz: Date): Promise<(DaneStanu | null)[]> {
+  const moje = await firmyZalogowanego(client);
+  if (!moje.ok) return wiersze.map(() => null);
+  const firmy = new Map(moje.firmy.map((f) => [f.tenant_id, f]));
+  return partiami(wiersze, async (wiersz) => {
+    const firma = firmy.get(wiersz.tenant_id);
+    if (!firma) return null;
+    try {
+      const klient = { client: await klientFirmy(wiersz.tenant_id), userId: moje.userId, biuroId: firma.biuro_id, rodzaj: firma.rodzaj };
+      return await czytajDaneStanu(klient, wiersz.tenant_id, miesiac, teraz, async () => zWiersza(wiersz));
+    } catch (e) {
+      console.error('[biuro] stan klienta:', e instanceof Error ? e.message : e);
+      return null;
+    }
+  });
+}
+
+async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tenantId: string, miesiac: string, teraz: Date, czytajNazweIKsef: () => Promise<FirmaKlientaBiura>): Promise<DaneStanu> {
   const kopie = czytajPolaczoneKopie(client, tenantId);
   kopie.catch(() => undefined);
   const zapisany = czytajZapis(client, tenantId, miesiac);
   zapisany.catch(() => undefined);
-  const [firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone] = await Promise.all([
-    czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', () => czytajFirme(client, tenantId, miesiac)),
-    czytajForme(client, tenantId, miesiac, rodzaj),
+  const [firma, koszty, sprzedaz, pytania, nieWiem, wyliczenie, kwotyBiura, zapis, zatwierdzone] = await Promise.all([
+    czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', czytajNazweIKsef),
     czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie)),
-    czytajSprzedaz(client, tenantId, miesiac, rodzaj),
+    czytajSprzedaz(client, tenantId, miesiac, rodzaj, teraz),
     czesc('pytania', 'Nie udało się odczytać pytań do klienta.', async () => czytajPytania(client, tenantId, miesiac, teraz, await kopie)),
     czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, await kopie)),
-    czesc('bank', 'Nie udało się odczytać wpływów z wyciągów.', () => czytajWplaty(client, miesiac)),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
+    czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => zapisany),
     czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
   ]);
-  return { ok: true, dane: { miesiac, rodzaj, biuroId, firma, forma, koszty, sprzedaz, pytania, nieWiem, bank, wyliczenie, zapis, zatwierdzone } };
+  return { miesiac, rodzaj, biuroId, firma, koszty, sprzedaz, pytania, nieWiem, wyliczenie, kwotyBiura, zapis, zatwierdzone };
 }
 
 /** Dla wysyłki do wielu firm naraz (Z-054): te same odczyty co na stronie klienta, bez reszty miesiąca. Dostęp do firmy sprawdza `otworzKlienta`, zanim cokolwiek przeczyta. */
-export async function czytajMiesiacDoWysylki(tenantId: string, miesiac: string): Promise<{ ok: true; dane: MiesiacDoWysylki } | Extract<OtwartyKlient, { ok: false }>> {
+export async function czytajMiesiacDoWysylki(tenantId: string, miesiac: string): Promise<{ ok: true; dane: MiesiacDoWysylki } | Odmowa> {
   const otwarty = await otworzKlienta(tenantId);
   if (!otwarty.ok) return otwarty;
   const { client, userId, biuroId, rodzaj } = otwarty;
   const zapis = await czesc('zapis miesiąca', KWOTY_NIEODCZYTANE, () => czytajZapis(client, tenantId, miesiac));
-  const [sprzedaz, wyliczenie, zatwierdzone] = await Promise.all([
-    czytajSprzedaz(client, tenantId, miesiac, rodzaj),
+  const [sprzedaz, wyliczenie, kwotyBiura, zatwierdzone] = await Promise.all([
+    czytajSprzedaz(client, tenantId, miesiac, rodzaj, new Date()),
     czytajWyliczenie(client, tenantId, miesiac, rodzaj, userId),
+    czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     zapis.ok ? czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, () => czytajZatwierdzone(client, tenantId, miesiac, zapis.dane)) : zapis,
   ]);
-  return { ok: true, dane: { rodzaj, biuroId, sprzedaz, wyliczenie, zapis, zatwierdzone } };
+  return { ok: true, dane: { miesiac, rodzaj, biuroId, sprzedaz, wyliczenie, kwotyBiura, zapis, zatwierdzone } };
 }
 
 async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<T>): Promise<Odczyt<T>> {
@@ -220,7 +281,7 @@ async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<
     return { ok: true, dane: await odczyt() };
   } catch (e) {
     console.error(`[biuro] miesiąc klienta, ${nazwa}:`, e instanceof Error ? e.message : e);
-    return { ok: false, komunikat };
+    return { ok: false, komunikat, awaria: true };
   }
 }
 
@@ -230,8 +291,10 @@ async function czytajFirme(client: SupabaseClient, tenantId: string, miesiac: st
   if (!stan.ok) throw new Error(stan.powod);
   const wiersz = stan.wiersze.find((w) => w.tenant_id === tenantId);
   if (!wiersz) throw new Error('brak firmy w stanie miesiąca');
-  return { nazwa: wiersz.nazwa, ksefPodlaczony: wiersz.ksef_podlaczony, certyfikatWygaslO: wiersz.ksef_certyfikat_wygasl_o };
+  return zWiersza(wiersz);
 }
+
+const zWiersza = (w: BiuroStanMiesiacaRow): FirmaKlientaBiura => ({ nazwa: w.nazwa, ksefPodlaczony: w.ksef_podlaczony, certyfikatWygaslO: w.ksef_certyfikat_wygasl_o });
 
 /** Ustawienia podatkowe to dane modułu księgowości, więc bez włączonego modułu ich nie czytamy (NZ-WYL-01). */
 async function czytajForme(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['forma']> {
@@ -251,12 +314,32 @@ async function czytajZapis(client: SupabaseClient, tenantId: string, miesiac: st
   return data as BiuroMiesiacRow | null;
 }
 
+const ktoTo = (nazwy: ReadonlyMap<string, string>, osoba: string | null) => (osoba === null ? 'konto usunięte' : (nazwy.get(osoba) ?? 'osoba spoza firmy'));
+
+async function czytajKwotyBiura(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj'], biuroId: string): Promise<DaneKlienta['kwotyBiura']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: [] };
+  return czesc('kwoty biura', 'Nie udało się odczytać kwot wpisanych przez biuro.', async () => {
+    const wiersze = await czytajWpisaneKwoty(client, tenantId, miesiac, biuroId);
+    const nazwy = await czytajNazwy(client, wiersze.flatMap((w) => w.wpisal ?? []));
+    return wiersze.map((w) => ({ rodzaj: w.rodzaj, kwotaGr: w.kwota_gr, kto: ktoTo(nazwy, w.wpisal), kiedy: w.wpisano_o }));
+  });
+}
+
 async function czytajZatwierdzone(client: SupabaseClient, tenantId: string, miesiac: string, zapis: BiuroMiesiacRow | null): Promise<ZatwierdzoneKwoty | null> {
   if (!zapis?.zatwierdzono_o) return null;
   const osoba = zapis.zatwierdzil;
   const [wynik, nazwy] = await Promise.all([czytajZatwierdzoneKwoty(client, tenantId, miesiac), czytajNazwy(client, osoba ? [osoba] : [])]);
   if (!wynik.ok) throw new Error(wynik.powod);
-  return { kto: osoba === null ? 'konto usunięte' : (nazwy.get(osoba) ?? 'osoba spoza firmy'), kiedy: zapis.zatwierdzono_o, kwoty: wynik.kwoty };
+  return { kto: ktoTo(nazwy, osoba), kiedy: zapis.zatwierdzono_o, kwoty: wynik.kwoty };
+}
+
+async function czytajWyslane(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['wyslane']> {
+  if (rodzaj === 'spolka') return { ok: true, dane: [] };
+  return czesc('wysłane kwoty', 'Nie wiadomo, jaką kwotę ma klient, bo nie udało się jej odczytać.', async () => {
+    const wynik = await czytajWyslaneKwoty(client, tenantId, miesiac);
+    if (!wynik.ok) throw new Error(wynik.powod);
+    return wynik.kwoty;
+  });
 }
 
 /** RLS oddaje osoby, które mają wspólną aktywną firmę z zalogowanym (00058). */
@@ -328,7 +411,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
   return { miesiac: koszty.filter(wMiesiacu), historia: koszty.filter((k) => !wMiesiacu(k)) };
 }
 
-type WierszBezPrzyjecia = WierszDokumentu & Pick<WierszSprzedazy, 'invoice_kind' | 'invoice_type'> & { sale_date: string | null };
+type WierszBezPrzyjecia = WierszDokumentu & Pick<WierszSprzedazy, 'ksef_status' | 'invoice_kind' | 'invoice_type'> & { sale_date: string | null; created_at: string };
 
 interface WierszSprzedazy extends WierszDokumentu {
   ksef_status: string;
@@ -357,10 +440,11 @@ const KOLUMNY_DOKUMENTU = `id, issue_date, net_total, currency, amounts_unknown:
 
 /** Wystawione, ale nie szkice (00018). */
 const BEZ_PRZYJECIA = ['queued', 'sending', 'offline_queued', 'rejected', 'failed'];
+const SZKIC = 'draft';
 const STATUSY = ['accepted', ...BEZ_PRZYJECIA];
 
 /** Faktury tego i poprzedniego miesiąca po dacie wystawienia, tylko z bieżącego środowiska KSeF. */
-async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj']): Promise<DaneKlienta['sprzedaz']> {
+async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj'], teraz: Date): Promise<DaneKlienta['sprzedaz']> {
   const poprzedni = shiftMonth(miesiac, -1);
   const odczyt = await czesc('sprzedaż', 'Nie udało się odczytać faktur sprzedaży.', async () => {
     const srodowisko = requireConfiguredKsefEnvironment();
@@ -382,7 +466,7 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
     });
     const idZaliczek = wiersze.flatMap((w) => w.advance_invoice_ids ?? []);
     const [bezPrzyjecia, zaliczki, waluty] = await Promise.all([
-      rodzaj === 'spolka' ? [] : czytajBezPrzyjecia(client, tenantId, miesiac, srodowisko),
+      rodzaj === 'spolka' ? [] : czytajBezPrzyjecia(client, tenantId, miesiac, srodowisko, teraz),
       fetchSettledAdvancesTotals(client, tenantId, wiersze),
       readAllByIdInList<{ id: string; currency: string | null }>('waluty zaliczek', idZaliczek, (ids, afterId, limit) => {
         let q = client.from('invoices').select('id, currency').eq('tenant_id', tenantId).in('id', ids);
@@ -411,35 +495,60 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
       nieprzyjete: wszystkie.length - faktury.length,
     };
   };
-  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia) } };
+  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia, ({ szkic }) => ({ szkic })) } };
 }
 
 /**
  * Dzień przychodu jak w ewidencji (`dzienPrzychodu`): dzień sprzedaży, gdy był przed wystawieniem, a przy korekcie
  * dzień wystawienia. Faktura z grudnia za usługę z listopada jest więc w listopadzie. Granica: korekta z błędu
  * rachunkowego (D35) też stoi w dniu wystawienia, bo nieprzyjętej nie wiążemy tu z fakturą pierwotną.
+ *
+ * Szkic wchodzi po nieudanej wysyłce: `reset_ksef_send` (00131) czyści pola wysyłki, a ślad zostawia w dzienniku.
+ * Grudzień zatwierdza się już w następnym roku, gdy wpisu ze stycznia może nie być. Szkic starszy niż pamięć dziennika
+ * wchodzi więc zawsze: lepiej obejrzeć go raz niż zatwierdzić przychód bez niego.
  */
-async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, miesiac: string, srodowisko: string): Promise<WierszDokumentu[]> {
+async function czytajBezPrzyjecia(client: SupabaseClient, tenantId: string, miesiac: string, srodowisko: string, teraz: Date): Promise<(WierszBezPrzyjecia & Pick<FakturaBezPrzyjecia, 'szkic'>)[]> {
   const od = `${miesiac.slice(0, 4)}-01-01`;
   const doDnia = monthRange(miesiac).to;
   const wiersze = await readAllById<WierszBezPrzyjecia>('faktury bez przyjęcia w KSeF', (afterId, limit) => {
     let q = client
       .from('invoices')
-      .select(`${KOLUMNY_DOKUMENTU}, sale_date, invoice_kind, invoice_type`)
+      .select(`${KOLUMNY_DOKUMENTU}, ksef_status, created_at, sale_date, invoice_kind, invoice_type`)
       .eq('tenant_id', tenantId)
       .eq('direction', 'outgoing')
-      .in('ksef_status', BEZ_PRZYJECIA)
+      .in('ksef_status', [...BEZ_PRZYJECIA, SZKIC])
       .or(`ksef_environment.eq.${srodowisko},ksef_environment.is.null`)
       .gte('issue_date', od)
       .or(`issue_date.lte.${doDnia},sale_date.lte.${doDnia}`);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<WierszBezPrzyjecia[]>();
   });
-  return wiersze.filter((w) => {
+  const wOkresie = wiersze.filter((w) => {
     const korekta = rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta';
     const dzien = korekta ? w.issue_date : kpirSaleEventDate({ saleDate: w.sale_date, issueDate: w.issue_date });
     return dzien >= od && dzien <= doDnia;
   });
+  const cofniete = await czytajCofniete(client, tenantId, wOkresie.filter((w) => w.ksef_status === SZKIC).map((w) => w.id));
+  const pamietaOd = dziennikPamietaOd(teraz).getTime();
+  return wOkresie.flatMap((w): (WierszBezPrzyjecia & Pick<FakturaBezPrzyjecia, 'szkic'>)[] => {
+    if (w.ksef_status !== SZKIC) return [{ ...w, szkic: null }];
+    if (cofniete.has(w.id)) return [{ ...w, szkic: 'cofniety' }];
+    // Wpis o cofnięciu jest zawsze młodszy niż szkic. Bez czytelnej daty wieku nie znamy, więc szkic też jest `dawny`.
+    return Date.parse(w.created_at) >= pamietaOd ? [] : [{ ...w, szkic: 'dawny' }];
+  });
+}
+
+/**
+ * Szkice, które były już wysyłane: „Wróć do szkicu” klienta i operatora to ta sama `reset_ksef_send`, a ona cofa tylko fakturę
+ * `failed` albo `rejected`. Dziennik firmy z nagłówka czyta każdy jej członek (00008), także pracownik biura (test na bazie).
+ */
+async function czytajCofniete(client: SupabaseClient, tenantId: string, szkice: string[]): Promise<Set<string>> {
+  const wpisy = await readAllByIdInList<{ id: string; entity_id: string }>('faktury cofnięte do szkicu', szkice, (ids, afterId, limit) => {
+    let q = client.from('audit_logs').select('id, entity_id').eq('tenant_id', tenantId).eq('entity_type', 'invoice').eq('action', 'invoice.send_reset').in('entity_id', ids);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  return new Set(wpisy.map((w) => w.entity_id));
 }
 
 function korektyBezPrzyczyny(wiersze: readonly WierszSprzedazy[], miesiac: string): KorektaBezPrzyczyny[] {
@@ -448,10 +557,11 @@ function korektyBezPrzyczyny(wiersze: readonly WierszSprzedazy[], miesiac: strin
       .filter((w) => w.ksef_status === 'accepted' && w.issue_date.slice(0, 7) === miesiac)
       // Ta sama reguła co w ewidencji, więc także korekta z importu, która ma tylko `invoice_type`.
       .filter((w) => rodzajFaktury(w.invoice_kind, w.invoice_type) === 'korekta' && !w.correction_cause),
+    () => ({}),
   );
 }
 
-function dokumenty(wiersze: readonly WierszDokumentu[]): KorektaBezPrzyczyny[] {
+function dokumenty<W extends WierszDokumentu, T extends object>(wiersze: readonly W[], reszta: (w: W) => T): (FakturaDoObejrzenia & T)[] {
   return wiersze
     .map((w) => ({
       id: w.id,
@@ -459,6 +569,7 @@ function dokumenty(wiersze: readonly WierszDokumentu[]): KorektaBezPrzyczyny[] {
       dataWystawienia: w.issue_date,
       nettoGr: w.amounts_unknown === 'true' ? null : groszeZBazy(w.net_total),
       waluta: w.currency?.trim().toUpperCase() || 'PLN',
+      ...reszta(w),
     }))
     .sort((a, b) => a.dataWystawienia.localeCompare(b.dataWystawienia) || a.id.localeCompare(b.id));
 }
@@ -475,7 +586,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
   }
 }
 
-type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at'>;
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'executed_at'>;
 type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & { issue_date: string };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
@@ -498,7 +609,7 @@ async function czytajKarty(client: SupabaseClient, tenantId: string, status: 'op
   const karty = await readAllById<Karta>(`karty ${status}`, (afterId, limit) => {
     let q = client
       .from('flo_proposals')
-      .select('id, kind, status, expires_at, payload, title, created_at')
+      .select('id, kind, status, expires_at, payload, title, created_at, executed_at')
       .eq('tenant_id', tenantId)
       .eq('status', status)
       .in('kind', [...rodzaje]);
@@ -534,37 +645,15 @@ async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: 
     .map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at }));
 }
 
-interface WpisOdpowiedzi {
-  id: string;
-  entity_id: string;
-  created_at: string;
-  odpowiedz: string | null;
-}
-
-/** Przyjętą odpowiedź niesie najnowszy wpis o wykonaniu przy zamkniętej karcie (Z-020). */
+/** Odpowiedź ze zgody, która zamknęła kartę (Z-109). Karta otwarta i zamknięta drugi raz ma nową zgodę, więc liczy się ostatnia odpowiedź. */
 async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie): Promise<NieWiem[]> {
   const karty = (await czytajKarty(client, tenantId, 'done', RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi))).filter(
     // Koszt usunięty po odpowiedzi: nie ma już czego obejrzeć.
     ({ karta, koszt }) => (koszt !== null || idKosztu(karta) === null) && miesiacPytania(karta, koszt) === miesiac,
   );
-  const wpisy = await readAllByIdInList<WpisOdpowiedzi>('odpowiedzi klienta', karty.map(({ karta }) => karta.id), (ids, afterId, limit) => {
-    let q = client
-      .from('audit_logs')
-      .select('id, entity_id, created_at, odpowiedz:metadata->>odpowiedz')
-      .eq('tenant_id', tenantId)
-      .eq('entity_type', 'flo_proposal')
-      .eq('action', 'flo.proposal.executed')
-      .in('entity_id', ids);
-    if (afterId) q = q.gt('id', afterId);
-    return q.order('id', { ascending: true }).limit(limit).returns<WpisOdpowiedzi[]>();
-  });
-  const najnowszy = new Map<string, WpisOdpowiedzi>();
-  for (const w of wpisy) {
-    const dotad = najnowszy.get(w.entity_id);
-    if (!dotad || Date.parse(w.created_at) > Date.parse(dotad.created_at)) najnowszy.set(w.entity_id, w);
-  }
+  const zgody = await czytajZgody(client, tenantId, karty.map(({ karta }) => karta.id));
   return karty
-    .filter(({ karta }) => najnowszy.get(karta.id)?.odpowiedz === NIE_WIEM.id)
+    .filter(({ karta }) => odpowiedzZeZgody(zgodaZamkniecia(karta, zgody))?.id === NIE_WIEM.id)
     .map(({ karta, koszt }) => ({
       kartaId: karta.id,
       tytul: karta.title,
@@ -602,8 +691,13 @@ async function czytajWyliczenie(
     const { wlaczony } = await czyKsiegowoscWlaczona(client, tenantId, 'ten_miesiac');
     return wlaczony ? czytajTenMiesiac(client, tenantId, miesiac, { odbiorca: { biuro: userId } }) : null;
   });
-  if (odczyt.ok && odczyt.dane === null) {
-    return { ok: false, komunikat: 'Składek nie liczymy: moduł księgowości jest wyłączony dla tej firmy.' };
-  }
+  // Tu trafia też błąd odczytu wyłącznika: `czyKsiegowoscWlaczona` rzuca, gdy nie odczyta flagi firmy albo globalnego stopu (RP-WYL-01).
+  if (!odczyt.ok) return odczyt;
+  // Wyłączony moduł (także globalnym stopem) to stan, a nie błąd (Z-133): „brak” przy obu składkach, a kwoty wpisuje biuro.
+  // Terminu to nie zmienia: `zKwotamiBiura` bierze go z kalendarza (`terminDla`) samego miesiąca, nigdy z profilu ani z modułu. Firma jest tu
+  // osobą fizyczną, więc ma 20. dzień także przy zgłoszonych pracownikach (art. 47 ust. 1 pkt 4 ustawy o systemie ubezpieczeń społecznych,
+  // t.j. Dz.U. 2026 poz. 1474); 15. dzień (pkt 3) mają płatnicy z osobowością prawną, a spółka wyszła wyżej.
+  if (odczyt.dane === null) return { ok: true, dane: { ok: false, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [] } };
+  // Awarię, którą moduł zgłasza sam (`bladOdczytu`), oddajemy bez zmian: to „brak” z jego powodem. Kwoty biura od niej nie zależą (Z-117, `awariaOdczytu`).
   return odczyt;
 }

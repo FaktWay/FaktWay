@@ -5,9 +5,10 @@
  * „brak” to brak danych albo błąd odczytu, nigdy zero ani „ok”.
  */
 
-import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
+import { powodyBrakow } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { kosztyDoOpisania, PROGI } from '@/lib/biuro/wyjatki';
+import { skladkiMiesiaca, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
 import { shiftMonth } from '@/lib/expenses/month';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { formatTimestampDatePl } from '@/lib/format/iso-date';
@@ -157,11 +158,12 @@ const duzaZmiana = (teraz: number, przedtem: number) => Math.abs(teraz - przedte
 function wyliczenie(d: DaneKlienta): Ocena {
   if (!d.wyliczenie.ok) return ['brak', d.wyliczenie.komunikat];
   if (d.wyliczenie.dane === null) return ['brak', 'Składek właściciela nie liczymy dla spółki.'];
-  const skladki = kwotyKlienta(d.wyliczenie.dane).filter((p) => p.stan !== 'liczy_program');
-  const braki = skladki.flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
-  const policzone = skladki.length - braki.length;
-  if (braki.length === 0) return ['ok', `Policzone składki: ${policzone} z ${skladki.length}.`];
-  return [policzone > 0 ? 'uwaga' : 'brak', `Policzone składki: ${policzone} z ${skladki.length}. ${[...new Set(braki)].join(' ')}`];
+  const skladki = skladkiMiesiaca(d);
+  const policzone = skladki.filter((p) => p.stan === 'kwota').length;
+  const zBiura = skladkiZBiurem(d).filter((s) => s.biuro !== null).length;
+  const ile = `Policzone składki: ${policzone} z ${skladki.length}${zBiura > 0 ? `, w tym ${zBiura} z programu biura` : ''}.`;
+  if (policzone === skladki.length) return ['ok', ile];
+  return [policzone > 0 ? 'uwaga' : 'brak', `${ile} ${powodyBrakow(skladki).join(' ')}`];
 }
 
 function zatwierdzenie(d: DaneKlienta): Ocena {

@@ -4,6 +4,8 @@
  * `components/analizy/`. Kwoty w groszach, serie wykresów w złotych.
  */
 
+import type { PytanieOdBiura } from '../lib/api/kontrakt-pytania';
+
 export const MIESIACE_7 = ['maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis'];
 
 /** Finanse: zysk (przychód netto minus koszty) w ostatnich 7 miesiącach, zł. */
@@ -164,3 +166,38 @@ export function kalendarz(ziarno: number): number[] {
     return (i * 7 + ziarno * 3) % 5;
   });
 }
+
+/** Pytania od biura (Z-030). Pierwsze jest o koszt `k4` z `KOSZTY`, żeby „Popraw” miało co otworzyć. */
+export const PYTANIA_PRZYKLADOWE: PytanieOdBiura[] = [
+  {
+    id: 'q1',
+    wersja: 'przyklad',
+    rodzaj: 'expense.review',
+    pytanie: 'Czy to wydatek Twojej firmy, a sprzedawca, kwota i data się zgadzają?',
+    kwotaGr: 28_450,
+    waluta: 'PLN',
+    kontrahent: 'Stacja Paliw Rondo',
+    data: '2026-11-05',
+    kosztId: 'k4',
+    sprzedawcy: [],
+    odpowiedzi: [{ id: 'zgadza_sie', etykieta: 'Zgadza się' }],
+  },
+  {
+    id: 'q2',
+    wersja: 'przyklad',
+    rodzaj: 'payment.unknown',
+    pytanie: 'Za co był ten przelew?',
+    kwotaGr: 60_000,
+    waluta: 'PLN',
+    kontrahent: 'Jan Przykładowy',
+    data: '2026-11-04',
+    kosztId: null,
+    sprzedawcy: [],
+    odpowiedzi: [
+      { id: 'podwykonawca', etykieta: 'Podwykonawca, mam rachunek' },
+      { id: 'prywatne', etykieta: 'Prywatne' },
+      { id: 'inne', etykieta: 'Inne' },
+      { id: 'nie_wiem', etykieta: 'Nie wiem, zapytaj biuro' },
+    ],
+  },
+];

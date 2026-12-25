@@ -15,6 +15,7 @@ const admin: SupabaseClient = environment ? createClient(environment.url, enviro
 
 const uuid = (koniec: string) => `00265265-0000-4000-8000-0000000000${koniec}`;
 const [FIRMA, INNA, ZDJECIE, RECZNY, ZKSEF, CUDZY, FAKTURA] = ['01', '02', 'a1', 'a2', 'a3', 'a4', 'f1'].map(uuid) as [string, string, string, string, string, string, string];
+const [BIURO, EKSPORT] = [uuid('b1'), uuid('e1')];
 const PASS = 'RlsDubelKosztuPass2027Aa!';
 const OSOBY = ['owner', 'admin', 'ksiegowa', 'czlonek', 'obcy'] as const;
 type Osoba = (typeof OSOBY)[number];
@@ -115,6 +116,8 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
   afterAll(async () => {
     if (!hasDatabase) return;
     await sprzatnij();
+    bezBledu(await admin.from('export_jobs').delete().eq('tenant_id', FIRMA));
+    bezBledu(await admin.from('biura').delete().eq('id', BIURO));
     bezBledu(await admin.from('memberships').delete().in('organization_id', [FIRMA, INNA]));
   });
 
@@ -182,6 +185,31 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
     expect(await wKpir()).toEqual([RECZNY, ZKSEF]);
   });
 
+  it('równe brutto bez kosztu z KSeF: zostaje niższy VAT do odliczenia', async () => {
+    bezBledu(await admin.from('expenses').update({ gross_amount: 1230, vat_deductible_amount: 100 }).eq('id', RECZNY));
+    const kwoty = { zostaje: 123_000, wylaczany: 123_000 };
+    expect(await zapisz('owner', { dokument: 'ten_sam', wylacz: RECZNY, kwoty })).toEqual({ status: 'refused', code: 'changed' });
+    expect(await zapisz('owner', { dokument: 'ten_sam', wylacz: ZDJECIE, kwoty })).toEqual({ status: 'saved' });
+    expect(await wKpir()).toEqual([RECZNY, ZKSEF]);
+  });
+
+  it('złożony okres w firmie z biurem: odpowiedź robi to samo co zwykły przełącznik „Uwzględnij w KPiR”, a koszt ma swój ślad', async () => {
+    bezBledu(await admin.from('biura').upsert({ id: BIURO, nazwa: 'Biuro 00269' }));
+    bezBledu(await admin.from('biuro_klienci').upsert({ biuro_id: BIURO, tenant_id: FIRMA, rodzaj: 'dzialalnosc' }, { onConflict: 'tenant_id' }));
+    bezBledu(await admin.from('export_jobs').upsert({ id: EKSPORT, tenant_id: FIRMA, format: 'jpk_v7m', period_start: '2027-02-01', period_end: '2027-02-28', status: 'completed', completed_at: '2027-03-02T10:00:00Z', include_issued: true, include_received: true }));
+    expect((await admin.rpc('expense_period_filed', { p_tenant_id: FIRMA, p_okres: '2027-02-01' })).data).toBe(true);
+    // Zwykła droga: każda osoba z firmy, wprost przez RLS, także w złożonym okresie.
+    for (const is_deductible of [false, true]) {
+      const { data, error } = await klienci.czlonek.from('expenses').update({ is_deductible }).eq('id', RECZNY).select('is_deductible');
+      expect({ data, error }).toEqual({ data: [{ is_deductible }], error: null });
+    }
+    expect(await zapisz('czlonek', { dokument: 'ten_sam', wylacz: RECZNY })).toEqual({ status: 'refused', code: 'role' });
+    expect(await zapisz('owner', { dokument: 'ten_sam', wylacz: RECZNY })).toEqual({ status: 'saved' });
+    expect(await wKpir()).toEqual([ZDJECIE, ZKSEF]);
+    const { data } = await admin.from('audit_logs').select('user_id, entity_type, metadata').eq('tenant_id', FIRMA).eq('action', 'expense.excluded_as_duplicate').eq('entity_id', RECZNY).order('created_at', { ascending: false }).limit(1);
+    expect(data).toEqual([{ user_id: id.owner, entity_type: 'expense', metadata: { role: 'owner', zostaje: ZDJECIE, dokument: 'ten_sam', przed: { is_deductible: true }, po: { is_deductible: false } } }]);
+  });
+
   it('odmowy niczego nie zmieniają: rola, inna firma, cudzy koszt, koszt z KSeF i zła odpowiedź', async () => {
     const przed = (await slady()).length;
     for (const [osoba, z, code] of [
@@ -202,7 +230,7 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
     // Jak w scripts/ops/koszt-dwa-dokumenty.sh; `RLS_TEST_PSQL` jak w rls-koszt-dwa-razy-skrypt.test.ts.
     const [cmd, ...prefix] = (process.env.RLS_TEST_PSQL?.trim() || 'psql').split(/\s+/);
     const uruchom = (osoba: string, a: string, b: string) => {
-      const r = spawnSync(cmd!, [...prefix, '-X', '-q', '-At', '-v', `firma=${FIRMA}`, '-v', `osoba=${osoba}`, '-v', `a=${a}`, '-v', `b=${b}`, '-f', '-', process.env.RLS_TEST_DATABASE_URL!], {
+      const r = spawnSync(cmd!, [...prefix, '-X', '-q', '-At', '-v', `firma=${FIRMA}`, '-v', `osoba=${osoba}`, '-v', `a=${a}`, '-v', `b=${b}`, '-v', 'zgloszenie=POMOC-12', '-f', '-', process.env.RLS_TEST_DATABASE_URL!], {
         input: readFileSync('scripts/ops/koszt-dwa-dokumenty.sql', 'utf8'), encoding: 'utf8',
       });
       if (r.error) throw r.error;
@@ -215,7 +243,7 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
     expect(uruchom(id.owner, ZDJECIE, ZDJECIE)).toContain('ODMOWA: to nie są dwa różne dokumenty');
     expect(uruchom(id.ksiegowa, ZDJECIE, RECZNY)).toContain('ODMOWA: ta osoba');
     expect(await wBazie()).toEqual([{ rodzaj: 'dubel_kosztu', dotyczy: 'koszt', dotyczy_id: kluczPary(ZDJECIE, ZKSEF), odpowiedz: { dokument: 'rozne' }, odpowiedzial: id.owner }]);
-    expect((await slady()).slice(przed)).toMatchObject([{ user_id: id.owner, metadata: { zrodlo: 'operator', po: { dokument: 'rozne' } } }]);
+    expect((await slady()).slice(przed)).toMatchObject([{ user_id: id.owner, metadata: { zrodlo: 'operator', zgloszenie: 'POMOC-12', po: { dokument: 'rozne' } } }]);
     expect(uruchom(id.admin, FAKTURA, ZDJECIE)).toBe('Zapisane: dwa różne dokumenty.');
     expect(await wKpir()).toEqual([ZDJECIE, RECZNY, ZKSEF]);
 
@@ -237,6 +265,28 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
     for (const zle of [{ dotyczy: 'faktura' }, { dotyczy_id: ZDJECIE }, { odpowiedz: {} }, { odpowiedz: { dokument: 'ten_sam' } }, { odpowiedz: { dokument: 'ten_sam', wylacz: 'x' } }, { odpowiedz: { dokument: 'ten_sam', wylacz: null } }, { odpowiedz: { dokument: 'ten_sam', wylacz: ZKSEF } }, { odpowiedz: { dokument: 'rozne', x: 1 } }, { rodzaj: 'inne' }]) {
       expect((await admin.from('odpowiedzi_ksiegowe').insert({ ...wiersz, ...zle })).error?.code, JSON.stringify(zle)).toBe('23514');
     }
-    bezBledu(await admin.from('odpowiedzi_ksiegowe').insert({ ...wiersz, odpowiedz: { dokument: 'ten_sam', wylacz: RECZNY } }));
+  });
+
+  it('odpowiedź o parze zapisuje tylko jej własna funkcja: ogólny zapis z 00260 i zapis wprost do tabeli odpadają', async () => {
+    const zatrzymane = ({ error }: { error: { code: string; message: string } | null }) => {
+      expect(error?.code).toBe('42501');
+      expect(error?.message).toBe('dubel_kosztu is written only by dubel_kosztu_zapisz');
+    };
+    const przed = (await slady()).length;
+    const klucz = kluczPary(ZDJECIE, RECZNY);
+    const wiersz = { tenant_id: FIRMA, rodzaj: 'dubel_kosztu', dotyczy: 'koszt', dotyczy_id: klucz, odpowiedz: { dokument: 'rozne' } };
+    for (const osoba of ['owner', 'admin', 'czlonek'] as const) {
+      const ogolny = await klienci[osoba].rpc('odpowiedz_ksiegowa_zapisz', { p_firma: FIRMA, p_rodzaj: 'dubel_kosztu', p_dotyczy: 'koszt', p_dotyczy_id: klucz, p_odpowiedz: { dokument: 'rozne' } });
+      expect((ogolny.data as { status?: string } | null)?.status, osoba).not.toBe('saved');
+      expect((await klienci[osoba].from('odpowiedzi_ksiegowe').insert(wiersz)).error?.code, osoba).toBe('42501');
+    }
+    for (const odpowiedz of [{ dokument: 'rozne' }, { dokument: 'ten_sam', wylacz: RECZNY }]) zatrzymane(await admin.from('odpowiedzi_ksiegowe').insert({ ...wiersz, odpowiedz }));
+    expect(await wBazie()).toEqual([]);
+    expect(await slady()).toHaveLength(przed);
+    // Zapisanej odpowiedzi też nie da się podmienić obok funkcji, a usunięcie osoby, która odpowiedziała, przechodzi.
+    expect(await zapisz('owner', { dokument: 'ten_sam', wylacz: RECZNY })).toEqual({ status: 'saved' });
+    zatrzymane(await admin.from('odpowiedzi_ksiegowe').update({ odpowiedz: { dokument: 'rozne' } }).eq('tenant_id', FIRMA));
+    bezBledu(await admin.from('odpowiedzi_ksiegowe').update({ odpowiedzial: null }).eq('tenant_id', FIRMA));
+    expect(await wBazie()).toMatchObject([{ odpowiedz: { dokument: 'ten_sam', wylacz: RECZNY }, odpowiedzial: null }]);
   });
 });

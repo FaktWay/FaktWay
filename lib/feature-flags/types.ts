@@ -86,4 +86,9 @@ export type GlobalFlag =
    * WŁĄCZNIK biura rachunkowego: panel biura, nazwa i logo biura u klienta (Z-003). Wiersz
    * wyłączony z 00243; brak wiersza, `false` albo błąd odczytu = wyłączone.
    */
-  | 'biuroEnabled';
+  | 'biuroEnabled'
+  /**
+   * WŁĄCZNIK pytań od biura w aplikacji klienta (Z-007). Wiersz wyłączony z 00276; brak
+   * wiersza, `false` albo błąd odczytu = wyłączone. Odczyt: `lib/api/mobile/pytania.ts`.
+   */
+  | 'pytaniaKlientaEnabled';

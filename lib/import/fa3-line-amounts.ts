@@ -60,7 +60,7 @@ export interface ImportLineAmounts {
 // ── Odczyt ściśle jak XSD (żadnego cichego 0) ───────────────────────────────
 
 /** TKwotowy (2 miejsca) → grosze całkowite; `null` = nieczytelne. */
-function grosze(raw: string): number | null {
+export function grosze(raw: string): number | null {
   const m = /^(-?)(\d{1,16})(?:\.(\d{1,2}))?$/.exec(raw.trim());
   if (!m) return null;
   const value = Number(m[2]) * 100 + Number((m[3] ?? '').padEnd(2, '0'));

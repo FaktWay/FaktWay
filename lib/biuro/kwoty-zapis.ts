@@ -11,6 +11,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { readAllById } from '@/lib/pagination/keyset';
+
 /** Rodzaje z CHECK w 00245. Podatek dochodowy i VAT liczy biuro w swoim programie. */
 export const RODZAJE_KWOT = ['zus_spoleczne', 'zdrowotna'] as const;
 export type RodzajKwoty = (typeof RODZAJE_KWOT)[number];
@@ -261,4 +263,40 @@ export async function czyMozeOznaczycZaplate(client: SupabaseClient, tenantId: s
 /** Dla panelu biura: ostatnia zatwierdzona wersja, także niewysłana (`wyslano_o` puste). */
 export function czytajZatwierdzoneKwoty(client: SupabaseClient, tenantId: string, miesiac: string): Promise<WynikKwot> {
   return najnowszaWersja(client, tenantId, miesiac, false);
+}
+
+/** Z wiersza tyle, ile potrzebuje zdanie na tablicy klientów (Z-126). */
+export type WyslanaKwota = Pick<BiuroKwotaRow, 'id' | 'tenant_id' | 'wersja' | 'kwota_gr' | 'termin' | 'wyslano_o' | 'zaplacono_o'>;
+
+/**
+ * Dla tablicy biura: co ma teraz każdy klient, czyli ostatnia wysłana wersja miesiąca, według firmy.
+ * Firmy wybiera RLS (`moi_klienci_biura`). Jedno zapytanie dla wszystkich; następne dopiero, gdy strona jest pełna.
+ * Niepełna strona znaczy tu koniec, bo prosimy o najwyżej 500 wierszy, a PostgREST ucina dopiero przy 1000 (`POSTGREST_MAX_ROWS`).
+ */
+export async function czytajWyslaneKlientow(client: SupabaseClient, miesiac: string): Promise<{ ok: true; firmy: Map<string, WyslanaKwota[]> } | Odmowa> {
+  try {
+    let koniec = false;
+    const wiersze = await readAllById<WyslanaKwota>('wysłane kwoty', async (afterId, limit) => {
+      if (koniec) return { data: [], error: null };
+      let q = client
+        .from('biuro_kwoty')
+        .select('id, tenant_id, wersja, kwota_gr, termin, wyslano_o, zaplacono_o')
+        .eq('miesiac', `${miesiac}-01`)
+        .not('wyslano_o', 'is', null);
+      if (afterId) q = q.gt('id', afterId);
+      const strona = await q.order('id', { ascending: true }).limit(limit);
+      koniec = (strona.data?.length ?? limit) < limit;
+      return strona;
+    });
+    const firmy = new Map<string, WyslanaKwota[]>();
+    for (const w of wiersze) {
+      const dotad = firmy.get(w.tenant_id) ?? [];
+      const wersja = dotad[0]?.wersja ?? 0;
+      if (w.wersja > wersja) firmy.set(w.tenant_id, [w]);
+      else if (w.wersja === wersja) dotad.push(w);
+    }
+    return { ok: true, firmy };
+  } catch (e) {
+    return wyjatek('wysłane kwoty klientów', e);
+  }
 }

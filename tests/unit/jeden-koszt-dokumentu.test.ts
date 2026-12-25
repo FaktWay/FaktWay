@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -7,10 +8,17 @@ import {
   jestOdmowaDubla,
   kluczPary,
   komunikatPodejrzenia,
+  PodejrzanyDubelError,
   podejrzanePary,
+  RODZAJ_DUBLA,
+  sprawdzDubleKosztow,
+  ZdublowanyKosztError,
   zdublowanyDokument,
   type DokumentKosztu,
+  type KosztZId,
 } from '@/lib/expenses/jeden-koszt-dokumentu';
+
+import { memoryClient } from './helpers/baza-w-pamieci';
 
 /**
  * FZ-022 (RP-KOSZT-01): klucz dokumentu kosztu, kiedy grupa jest dublem
@@ -199,5 +207,34 @@ describe('Z-077: podejrzane pary (słabszy klucz: litery i cyfry numeru)', () =>
   it('odmowę rozpoznają historia eksportu i raport KPiR', () => {
     const tresc = komunikatPodejrzenia(para(zNumerem('FV-7-02-2027'), zKsef()));
     expect([jestOdmowaDubla(tresc), jestOdmowaDubla(`${ODMOWA_DUBLA_KOSZTU}x`), jestOdmowaDubla('Inny błąd')]).toEqual([true, true, false]);
+  });
+});
+
+describe('sprawdzDubleKosztow: droga wszystkich odczytów', () => {
+  const FIRMA = '00000000-0000-4000-8000-0000000000f1';
+  const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  const zdjecie: KosztZId = { ...faktura({ document_number: 'FV-7-02-2027', source: 'ocr_photo' }), id: id(1) };
+  const skrzynka: KosztZId = { ...faktura({ source: 'ksef_inbox', ksef_invoice_id: 'f' }), id: id(2) };
+  const klucz = kluczPary(id(1), id(2));
+  const sprawdz = (odpowiedzi: object[], wiersze = [zdjecie, skrzynka]) =>
+    sprawdzDubleKosztow(memoryClient({ odpowiedzi_ksiegowe: odpowiedzi.map((o, i) => ({ id: `o${i}`, tenant_id: FIRMA, rodzaj: RODZAJ_DUBLA, dotyczy: 'koszt', dotyczy_id: klucz, ...o })) }) as unknown as SupabaseClient, FIRMA, wiersze);
+
+  it('bez odpowiedzi odmowa z parą, a „dwa różne dokumenty” ją zdejmuje', async () => {
+    await expect(sprawdz([])).rejects.toBeInstanceOf(PodejrzanyDubelError);
+    expect(await sprawdz([{ odpowiedz: { dokument: 'rozne' } }])).toMatchObject([{ rozne: true, zKsef: true }]);
+  });
+
+  it('inna odpowiedź, inny kształt, inna firma albo inny rodzaj nie zdejmują podejrzenia', async () => {
+    for (const o of [
+      { odpowiedz: { dokument: 'ten_sam', wylacz: id(1) } }, { odpowiedz: { dokument: 'rozne', x: 1 } }, { odpowiedz: null }, { odpowiedz: { dokument: 'rozne' }, dotyczy: 'faktura' },
+      { odpowiedz: { dokument: 'rozne' }, tenant_id: 'inna' }, { odpowiedz: { dokument: 'rozne' }, rodzaj: 'korekta' }, { odpowiedz: { dokument: 'rozne' }, dotyczy_id: id(1) },
+    ]) await expect(sprawdz([o]), JSON.stringify(o)).rejects.toBeInstanceOf(PodejrzanyDubelError);
+  });
+
+  it('pewnego dubla żadna odpowiedź nie zdejmuje (R-0071-v4), a błąd ma dokument', async () => {
+    const blad = await sprawdz([{ odpowiedz: { dokument: 'rozne' } }], [{ ...zdjecie, document_number: skrzynka.document_number }, skrzynka]).catch((e: unknown) => e);
+    expect(blad).toBeInstanceOf(ZdublowanyKosztError);
+    expect(blad).not.toBeInstanceOf(PodejrzanyDubelError);
+    expect((blad as ZdublowanyKosztError).dokument).toMatchObject({ numer: 'FV/7/02/2027', zKsef: true });
   });
 });

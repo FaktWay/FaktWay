@@ -1,0 +1,197 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { getRlsTestEnvironment } from './helpers/rls-environment';
+
+/**
+ * Z-007 na prawdziwej bazie: lista pytań w aplikacji klienta czytana tokenem telefonu
+ * i licznik tych samych pytań, który widzi biuro (`biuro_stan_miesiaca`, 00254).
+ * Atrapa: tylko flaga, żeby nie przestawiać jej we wspólnej bazie.
+ */
+
+vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
+  ...(await orig<typeof import('@/lib/feature-flags/global-flags')>()),
+  getGlobalFlagForExecution: async () => true,
+}));
+
+import type { MobileCaller } from '@/lib/api/mobile/auth';
+import { createMobileDbClient } from '@/lib/api/mobile/db';
+import type { PytaniaOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
+import { officeQuestionsForMobile } from '@/lib/api/mobile/pytania';
+import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
+import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/functions/expense-review';
+import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
+import { NIE_WIEM } from '@/lib/flo/functions/pytanie-klienta';
+
+const hasDatabase = Boolean(
+  process.env.RLS_TEST_SUPABASE_URL?.trim() &&
+    process.env.RLS_TEST_SUPABASE_ANON_KEY?.trim() &&
+    process.env.RLS_TEST_SUPABASE_SERVICE_ROLE_KEY?.trim(),
+);
+const environment = hasDatabase ? getRlsTestEnvironment() : null;
+const BEZ_SESJI = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
+const admin: SupabaseClient = environment
+  ? createClient(environment.url, environment.serviceRoleKey, BEZ_SESJI)
+  : (null as unknown as SupabaseClient);
+
+const uuid = (n: number) => `00700700-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const BIURO = uuid(901);
+/** Obie firmy należą do tego samego klienta i tego samego biura. */
+const FIRMA = uuid(1);
+const DRUGA = uuid(2);
+const FIRMY = [FIRMA, DRUGA];
+const MIESIAC = '2026-11';
+const PASS = 'RlsMobilePytania2026Aa!';
+const OSOBY = ['klient', 'pracownik', 'obcy'] as const;
+type Osoba = (typeof OSOBY)[number];
+const id = {} as Record<Osoba, string>;
+const email = (o: Osoba) => `rls-mobile-pytania-${o}@ksef-saas.test`;
+
+async function userId(osoba: Osoba): Promise<string> {
+  const { data, error } = await admin.auth.admin.createUser({ email: email(osoba), password: PASS, email_confirm: true });
+  if (error || !data.user) throw error ?? new Error('createUser');
+  return data.user.id;
+}
+
+/** Zostawione przez przerwany przebieg konta przeszkodziłyby w założeniu nowych. */
+async function usunKonta() {
+  for (let page = 1; page < 50; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    for (const u of data.users) if (OSOBY.some((o) => email(o) === u.email)) await admin.auth.admin.deleteUser(u.id);
+    if (data.users.length < 1000) return;
+  }
+}
+
+async function zapisz(tabela: string, wiersze: Record<string, unknown>[]) {
+  const { error } = await admin.from(tabela).insert(wiersze);
+  if (error) throw new Error(`${tabela}: ${error.message}`);
+}
+
+async function wyczysc() {
+  for (const tabela of ['flo_proposals', 'expenses']) {
+    const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
+    if (error) throw new Error(`${tabela}: ${error.message}`);
+  }
+}
+
+async function sprzatnij() {
+  await admin.from('biura').delete().eq('id', BIURO);
+  await wyczysc();
+  await admin.from('memberships').delete().in('organization_id', FIRMY);
+  await usunKonta();
+}
+
+async function baza(osoba: Osoba, org: string): Promise<SupabaseClient> {
+  const c = createClient(environment!.url, environment!.anonKey, BEZ_SESJI);
+  const { data, error } = await c.auth.signInWithPassword({ email: email(osoba), password: PASS });
+  if (error || !data.session) throw error ?? new Error('signIn');
+  return createMobileDbClient(data.session.access_token, { activeOrg: org, target: { url: environment!.url, anonKey: environment!.anonKey } });
+}
+
+async function lista(osoba: Osoba, org: string): Promise<PytaniaOdpowiedz> {
+  const caller = { db: await baza(osoba, org), headers: {}, org: { tenantId: org, role: 'owner' } } as unknown as MobileCaller;
+  return (await (await officeQuestionsForMobile(caller)).json()) as PytaniaOdpowiedz;
+}
+
+let licznik = 100;
+async function koszt(tenant: string, pola: Record<string, unknown> = {}): Promise<string> {
+  const nowy = uuid(++licznik);
+  await zapisz('expenses', [{
+    id: nowy, tenant_id: tenant, created_by: id.klient, source: 'ocr_photo', seller_name: 'Stacja Testowa', issue_date: `${MIESIAC}-10`,
+    net_amount: 100, vat_amount: 23, gross_amount: 123, is_reviewed: false, ...pola,
+  }]);
+  return nowy;
+}
+
+/** Terminy na sztywno: rok 2099 albo 2020, więc wynik nie zależy od zegara. */
+async function karta(tenant: string, k: { kind: string; payload?: Record<string, unknown> }, pola: Record<string, unknown> = {}): Promise<string> {
+  const nowy = uuid(++licznik);
+  await zapisz('flo_proposals', [{
+    id: nowy, tenant_id: tenant, kind: k.kind, topic_key: `test:${nowy}`, title: 'Karta', body: 'Treść', fingerprint: 'x', payload: k.payload ?? {},
+    expires_at: '2099-01-01T00:00:00Z', created_at: `${MIESIAC}-20T10:00:00Z`, ...pola,
+  }]);
+  return nowy;
+}
+
+const przeglad = (tenantId: string, expenseId: string) =>
+  buildExpenseReviewProposal({
+    tenantId, expenseId, history: { count: 0, medianGross: 0 }, applied: { kpirColumn: 'other_expenses', categoryLabel: 'Paliwo' },
+    facts: { sellerName: 'Stacja Testowa', sellerNip: null, netAmount: 100, vatAmount: 23, grossAmount: 123, issueDate: `${MIESIAC}-10`, confidence: 0.5, categoryLabel: 'Paliwo' },
+  });
+const wybor = { kwotaGr: 230_000, waluta: 'PLN', kontrahent: null, data: `${MIESIAC}-28`, odpowiedzi: [{ id: 'a', label: 'Tak' }, NIE_WIEM] };
+const przelew = { kind: 'payment.unknown', payload: { ...wybor, month: MIESIAC } };
+
+/** Po jednej karcie każdego rodzaju pytania w miesiącu `MIESIAC`. */
+async function piecPytan(tenant: string): Promise<string[]> {
+  return [
+    await karta(tenant, przeglad(tenant, await koszt(tenant))),
+    await karta(tenant, buildRuleProposal({ tenantId: tenant, sellerName: 'Hosting', sellerNip: null, categoryLabel: 'Oprogramowanie', kpirColumn: 'other_expenses', amounts: [100, 120] })!),
+    await karta(tenant, buildMissingDocsProposal({ tenantId: tenant, month: MIESIAC, missing: [{ sellerName: 'Prąd', month: MIESIAC, typical: { amount: 180.5, currency: 'PLN' } }] })!),
+    await karta(tenant, przelew),
+    await karta(tenant, { kind: 'expense.vehicle', payload: { ...wybor, expenseId: await koszt(tenant) } }),
+  ];
+}
+
+/** Karty, które wyglądają podobnie, a pytaniem do klienta nie są. */
+async function niePytania(tenant: string) {
+  const zKsef = await koszt(tenant, { source: 'ksef_inbox' });
+  const kopia = await koszt(tenant);
+  await zapisz('expense_ksef_copies', [{ tenant_id: tenant, ksef_expense_id: zKsef, copy_expense_id: kopia, status: 'linked', copy_was_deductible: true }]);
+  await karta(tenant, przeglad(tenant, zKsef));
+  await karta(tenant, przeglad(tenant, kopia));
+  await karta(tenant, przeglad(tenant, uuid(999)));
+  await karta(tenant, buildOcrFailedProposal(tenant, uuid(998)));
+  await karta(tenant, { kind: 'payment.chase' });
+  await karta(tenant, przelew, { status: 'done' });
+  await karta(tenant, przelew, { expires_at: '2020-01-01T00:00:00Z' });
+}
+
+async function licznikBiura(tenant: string): Promise<number> {
+  const { data, error } = await (await baza('pracownik', tenant)).rpc('biuro_stan_miesiaca', { p_miesiac: `${MIESIAC}-01`, p_ksef_environment: 'test' });
+  if (error) throw error;
+  return (data as { tenant_id: string; pytania_otwarte: number }[]).find((w) => w.tenant_id === tenant)!.pytania_otwarte;
+}
+
+describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym PostgREST', () => {
+  beforeAll(async () => {
+    await sprzatnij();
+    for (const o of OSOBY) id[o] = await userId(o);
+    const osoby = await admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' });
+    if (osoby.error) throw osoby.error;
+    const firmy = await admin.from('tenants').upsert(FIRMY.map((f, i) => ({ id: f, nip: '1234567890', name: `Pytania ${i + 1}` })));
+    if (firmy.error) throw firmy.error;
+    await zapisz('memberships', FIRMY.flatMap((f) => [
+      { organization_id: f, user_id: id.klient, role: 'owner', status: 'active' },
+      { organization_id: f, user_id: id.pracownik, role: 'accountant', status: 'active' },
+    ]));
+    await zapisz('biura', [{ id: BIURO, nazwa: 'Biuro testowe pytań' }]);
+    await zapisz('biuro_pracownicy', [{ biuro_id: BIURO, user_id: id.pracownik, rola: 'pracownik' }]);
+    await zapisz('biuro_klienci', FIRMY.map((f) => ({ biuro_id: BIURO, tenant_id: f, rodzaj: 'dzialalnosc' })));
+  }, 60_000);
+
+  beforeEach(wyczysc);
+  afterAll(async () => {
+    if (hasDatabase) await sprzatnij();
+  }, 60_000);
+
+  it('klient widzi tyle samo pytań, ile liczy jego biuro w tym miesiącu', async () => {
+    const pytania = await piecPytan(FIRMA);
+    // Auto bez kosztu (usunięty): biuro i klient liczą je tak samo.
+    pytania.push(await karta(FIRMA, { kind: 'expense.vehicle', payload: { ...wybor, expenseId: uuid(997) } }));
+    await niePytania(FIRMA);
+    await karta(DRUGA, przelew);
+
+    const o = await lista('klient', FIRMA);
+    expect(o.pytania.map((p) => p.id).sort()).toEqual([...pytania].sort());
+    expect(o.pytania).toHaveLength(await licznikBiura(FIRMA));
+  });
+
+  it('lista jest tylko o firmie z nagłówka, a konto spoza firmy nie dostaje niczego', async () => {
+    const wPierwszej = await karta(FIRMA, przelew);
+    const wDrugiej = await karta(DRUGA, przelew);
+    expect((await lista('klient', FIRMA)).pytania.map((p) => p.id)).toEqual([wPierwszej]);
+    expect((await lista('klient', DRUGA)).pytania.map((p) => p.id)).toEqual([wDrugiej]);
+    expect((await lista('obcy', FIRMA)).pytania).toEqual([]);
+  });
+});

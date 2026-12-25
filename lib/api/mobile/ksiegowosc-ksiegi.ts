@@ -46,6 +46,7 @@ import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { NAZWY_RODZAJOW_WPISU, RODZAJE_WPISU } from '@/lib/ksiegowosc/wpisy-reczne';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
 import { zdaniaPominietych } from '@/lib/ksiegowosc/pominiete';
+import { zdanieCzekajacychZaliczek } from '@/lib/ksiegowosc/zaliczki';
 import { getKpirData, kpirTotals } from '@/lib/reports/kpir-data';
 
 /**
@@ -191,6 +192,12 @@ function zdaniePominietych(prefiks: 'Poza ewidencją' | 'Poza księgą', p: read
 function plik(p: Omit<PlikKsiegiTelefonu, 'mozna' | 'powod' | 'spis'> & { mozna?: boolean; spis?: string | null }, mozePobrac: boolean): PlikKsiegiTelefonu {
   const gotowy = p.mozna === true;
   return { ...p, mozna: gotowy && mozePobrac, powod: gotowy && !mozePobrac ? TYLKO_PLIK : null, spis: p.spis ?? null };
+}
+
+/** Z-107: zdanie o czekających zaliczkach, których w pliku nie ma, jak karta pliku strony; w `opis`, więc widzi je też starsza aplikacja. */
+function zCzekajacymi(p: PlikKsiegiTelefonu, ksiega: Ewidencja | Kpir, doDnia: string, dzis: string): PlikKsiegiTelefonu {
+  const zdanie = `${p.rok}-01-01` > dzis ? null : zdanieCzekajacychZaliczek(ksiega, doDnia < dzis ? doDnia : dzis);
+  return zdanie ? { ...p, opis: `${p.opis} ${zdanie}` } : p;
 }
 
 /** Formularze zapisów jak na stronie: dzień domyślny, stawka z ustawień, stawki ryczałtu i kolumny KPiR z tych samych stałych. */
@@ -375,7 +382,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
           szczegoly: `${NAZWY_RODZAJOW_WPISU[w.rodzaj]}, ${NAZWY_KOLUMN[w.kolumna]}, ${formatIsoDatePl(w.data)}: ${zl(w.kwotaGr)}${w.opis ? `. ${w.opis}` : ''}`,
         })),
       spisy: wynik.spisy.map((s): WpisRecznyTelefonu => ({ id: s.id, tytul: `Spis z natury z ${formatIsoDatePl(s.data)}`, szczegoly: `${zl(s.kwotaGr)}${s.opis ? `. ${s.opis}` : ''}` })),
-      plik: plikPkpir(kpir, wynik.spisy, rok, mies, doDnia, dzis, mozePobrac),
+      plik: zCzekajacymi(plikPkpir(kpir, wynik.spisy, rok, mies, doDnia, dzis, mozePobrac), kpir, doDnia, dzis),
       formularz: canEdit ? formularz(doDnia, dzis, null, wynik.spisy) : null,
     };
     return mobileJson(odpowiedz, 200, headers);
@@ -424,7 +431,7 @@ export async function ledgerForMobile(caller: MobileCaller, request: Request): P
         tytul: w.dokument,
         szczegoly: `${NAZWY_RODZAJOW_WPISU[w.rodzaj]}, wpis z ${formatIsoDatePl(w.dataWpisu)}, przychód z ${formatIsoDatePl(w.dataPrzychodu)}: ${zl(w.kwotaGr)}, stawka ${etykietaStawki(w.stawkaPb)}${w.opis ? `. ${w.opis}` : ''}`,
       })),
-    plik: plikEwp(ewidencja, rok, mies, doDnia, dzis, mozePobrac),
+    plik: zCzekajacymi(plikEwp(ewidencja, rok, mies, doDnia, dzis, mozePobrac), ewidencja, doDnia, dzis),
     formularz: canEdit ? formularz(doDnia, dzis, wynik.wersje, null) : null,
   };
   return mobileJson(odpowiedz, 200, headers);

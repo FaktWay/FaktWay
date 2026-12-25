@@ -54,11 +54,11 @@ drugie wyjście, a gdy dokumenty naprawdę są różne, zgłasza to w Pomocy. Op
 zapisuje wtedy odpowiedź „dwa różne dokumenty” za klienta, ze śladem w audycie:
 
 ```bash
-./scripts/ops/koszt-dwa-dokumenty.sh --firma <uuid> --osoba <uuid> <koszt 1> <koszt 2>
+./scripts/ops/koszt-dwa-dokumenty.sh --firma <uuid> --osoba <uuid> --zgloszenie <numer> <koszt 1> <koszt 2>
 ```
 
 `--osoba` to właściciel albo administrator firmy, który potwierdził, że to dwa
-dokumenty. Identyfikatory kosztów są w adresach ich stron. Karty kosztów porównują
+dokumenty, a `--zgloszenie` to numer zgłoszenia z Pomocy (zostaje w śladzie). Identyfikatory kosztów są w adresach ich stron. Karty kosztów porównują
 też fakturę z KSeF, która nie ma jeszcze kosztu: zamiast kosztu podaje się wtedy
 identyfikator tej faktury, a gdy koszt z niej powstanie, program zapyta o niego
 osobno. Ponowienie niczego nie zmienia. Gdy przy którymś koszcie „Uwzględnij
