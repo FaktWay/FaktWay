@@ -622,7 +622,8 @@ async function czytajWyliczenie(
   if (!odczyt.ok) return odczyt;
   // Wyłączony moduł (także globalnym stopem) to stan, a nie błąd (Z-133): „brak” przy obu składkach, a kwoty wpisuje biuro.
   if (odczyt.dane === null) return { ok: true, dane: { ok: false, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [] } };
-  // Moduł sam łapie błąd odczytu rozliczeń, ustawień i ksiąg; tu znaczy on to samo co wyjątek: nie wiemy, co liczy program.
+  // Moduł sam łapie błąd odczytu rozliczeń, ustawień i ksiąg tego miesiąca; tu znaczy on to samo co wyjątek: nie wiemy, co liczy program.
+  // Nieodczytana KPiR poprzedniego roku (styczeń) zabiera tylko zdrowotną od dochodu, a ta ma w biurze „brak” zawsze (Z-102).
   if (odczyt.dane?.ok === false && odczyt.dane.bladOdczytu) return { ok: false, komunikat: odczyt.dane.braki.join(' ') };
   return odczyt;
 }
