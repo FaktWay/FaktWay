@@ -17,6 +17,8 @@
 -- Wersję podaje wołający, jak w 00250. Wersja zatwierdzona i niewysłana daje pustą
 -- listę, tak samo jak nieistniejąca, a jako wcześniejsza jest pomijana.
 -- Firma tylko z aktywnego członkostwa zalogowanego (get_current_tenant_id, 00037).
+-- Działa też po odejściu biura, jak 00250 i RLS kwot: to dane tej samej firmy. Aplikacja
+-- ich wtedy nie dostaje, bo nie ma już biura, które można zapytać (lib/api/mobile/kwoty-biura.ts).
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE OR REPLACE FUNCTION public.moje_wczesniej_wyslane(p_miesiac DATE, p_wersja INTEGER)

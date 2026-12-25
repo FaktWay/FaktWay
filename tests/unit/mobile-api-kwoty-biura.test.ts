@@ -464,25 +464,32 @@ describe('wcześniejsze miesiące (Z-139)', () => {
     kwoty = [...LISTOPAD, ...miesiac('2026-10', 1, [43_258, 43_258], { termin: '2026-11-20' }), ...PAZDZIERNIK_V2];
     const o = await wyslane();
     expect(o.miesiac).toBe('2026-11');
-    expect(o.wczesniejsze).toEqual([{ miesiac: '2026-10', doZaplatyGr: 180_000, termin: '2026-11-20', zmienionaPoZaplacie: false }]);
+    expect(o.wczesniejsze).toEqual([{ miesiac: '2026-10', doZaplatyGr: 180_000, termin: '2026-11-20', zmiana: 'bez_oznaczenia' }]);
   });
 
   it('kwota zmieniona po zapłacie: znacznik, bez różnicy; po zapłacie miesiąc znika', async () => {
     kwoty = [...LISTOPAD, ...miesiac('2026-10', 1, [43_258, 43_258], { termin: '2026-11-20', zaplacono_o: ZAPLACONO }), ...PAZDZIERNIK_V2];
     poprzednie = ['zus_spoleczne', 'zdrowotna'].map((r) => ({ rodzaj: r, kwota_gr: 43_258, zaplacono_o: ZAPLACONO }));
     miesiacPoprzednich = '2026-10-01';
-    expect(await lista()).toMatchObject([{ miesiac: '2026-10', zmienionaPoZaplacie: true }]);
+    expect(await lista()).toMatchObject([{ miesiac: '2026-10', zmiana: 'po_zaplacie' }]);
     // 900,00 zł bez 432,58 zł to 467,42 zł.
     expect(JSON.stringify(await wyslane())).not.toMatch(/467|934/);
 
-    // Zmieniona społeczna jest już zapłacona, a zdrowotna nie: jej kwoty dotyczy to samo, więc znacznik zostaje.
+    // Zmieniona społeczna jest już zapłacona, a zdrowotna, też zmieniona, nie: znacznik zostaje.
     kwoty = kwoty.map((k) => (k.id === '26102a' ? { ...k, zaplacono_o: ZAPLACONO } : k));
-    expect(await lista()).toMatchObject([{ doZaplatyGr: 90_000, zmienionaPoZaplacie: true }]);
-    // Zdrowotna się nie zmieniła: po zapłaceniu zmienionej społecznej nie ma o co pytać biura.
-    poprzednie = poprzednie.slice(0, 1);
-    expect(await lista()).toMatchObject([{ doZaplatyGr: 90_000, zmienionaPoZaplacie: false }]);
+    expect(await lista()).toMatchObject([{ doZaplatyGr: 90_000, zmiana: 'po_zaplacie' }]);
     kwoty = kwoty.map((k) => ({ ...k, zaplacono_o: ZAPLACONO }));
     expect(await wyslane()).not.toHaveProperty('wczesniejsze');
+  });
+
+  it('zmiana, która nie dotyczy niezapłaconej kwoty, nie daje znacznika', async () => {
+    // Społeczna: zapłacona, zmieniona i nowa też zapłacona. Zdrowotna: ta sama w obu wersjach i dalej niezapłacona.
+    const [spoleczna1, zdrowotna1] = miesiac('2026-10', 1, [43_258, 43_258], { termin: '2026-11-20' });
+    const [spoleczna2, zdrowotna2] = miesiac('2026-10', 2, [90_000, 43_258], { termin: '2026-11-20' });
+    kwoty = [...LISTOPAD, { ...spoleczna1, zaplacono_o: ZAPLACONO }, zdrowotna1, { ...spoleczna2, zaplacono_o: ZAPLACONO }, zdrowotna2];
+    poprzednie = [{ rodzaj: 'zus_spoleczne', kwota_gr: 43_258, zaplacono_o: ZAPLACONO }];
+    miesiacPoprzednich = '2026-10-01';
+    expect(await lista()).toEqual([{ miesiac: '2026-10', doZaplatyGr: 43_258, termin: '2026-11-20', zmiana: null }]);
   });
 
   it('poprawka wysłana w trakcie odczytu nie daje połowy miesiąca: lista to jedno zapytanie, a pełna odpowiedź to 503', async () => {
@@ -531,15 +538,15 @@ describe('wcześniejsze miesiące (Z-139)', () => {
       ...miesiac('2026-09', 1, [555, 666], { wyslano_o: null }),
     ];
     for (const kto of ['owner', 'pracownik'] as const) {
-      expect(await lista(kto), kto).toEqual([{ miesiac: '2026-10', doZaplatyGr: 300, termin: '2026-11-20', zmienionaPoZaplacie: false }]);
+      expect(await lista(kto), kto).toEqual([{ miesiac: '2026-10', doZaplatyGr: 300, termin: '2026-11-20', zmiana: 'bez_oznaczenia' }]);
     }
     kwoty.push(skladka({ id: 'cudza', tenant_id: ORG_B, miesiac: '2026-08-01' }));
     expect((await lista('pracownik'))?.map((m) => m.miesiac)).toEqual(['2026-10']);
   });
 
   it.each([
-    ['listy', async (r: Request) => new URL(r.url).searchParams.getAll('miesiac').some((w) => w.startsWith('lt.'))],
-    ['poprzedniej zapłaty', async (r: Request) => r.url.includes('moje_poprzednio_zaplacone') && ((await r.json()) as { p_miesiac: string }).p_miesiac === '2026-10-01'],
+    ['listy', async (r: Request) => new URL(r.url).searchParams.getAll('miesiac').some((w) => w.startsWith('lt.'))] as const,
+    ...['moje_poprzednio_zaplacone', 'moje_wczesniej_wyslane'].map((f) => [f, async (r: Request) => r.url.includes(f) && ((await r.json()) as { p_miesiac: string }).p_miesiac === '2026-10-01'] as const),
   ])('nieudany odczyt %s to 503, a nie pusta lista', async (_n, toTenOdczyt) => {
     kwoty = [...LISTOPAD, ...PAZDZIERNIK_V2];
     expect((await pobierz()).status).toBe(200);
