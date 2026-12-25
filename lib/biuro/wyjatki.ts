@@ -6,9 +6,9 @@
  * `biuro_sprawdz_wyjatek` i do dziennika, więc nie ma w nim NIP-u ani nazw.
  */
 
-import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
-import { formatMoneyPlain } from '@/lib/flo/money';
-import { monthLabel } from '@/lib/expenses/month';
+import { kwotyKlienta, opisZaliczki, type ZaliczkaDoSprawdzenia } from '@/lib/biuro/kwoty-miesiaca';
+import { formatMoneyPlain, formatPlnPlain } from '@/lib/flo/money';
+import { monthLabel, monthRange } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 import { kwotaSlownie } from './dokumenty-po-zatwierdzeniu';
@@ -115,7 +115,7 @@ export function wyjatki(dane: DaneStanu): WynikWyjatkow {
     });
   }
 
-  lista.push(...wyjatkiSprzedazy(dane), ...wyjatekPrzychodu(dane));
+  lista.push(...wyjatkiSprzedazy(dane), ...wyjatekPrzychodu(dane), ...wyjatkiZaliczek(dane));
   return { otwarte: bezSprawdzonych(lista, dane.zapis), bledy };
 }
 
@@ -136,8 +136,8 @@ function bezSprawdzonych(lista: readonly Wyjatek[], zapis: DaneKlienta['zapis'])
 }
 
 /** Niesprawdzone faktury, przez które policzona składka może być za niska albo za wysoka, choć kwota się nie zmieniła. Nieodczytaną część wykrywa wołający. */
-export function sprzedazDoSprawdzenia(dane: Pick<DaneKlienta, 'rodzaj' | 'sprzedaz' | 'zapis'>): Wyjatek[] {
-  return bezSprawdzonych(wyjatkiSprzedazy(dane), dane.zapis);
+export function sprzedazDoSprawdzenia(dane: Pick<DaneKlienta, 'miesiac' | 'rodzaj' | 'sprzedaz' | 'zapis' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
+  return bezSprawdzonych([...wyjatkiSprzedazy(dane), ...wyjatkiZaliczek(dane)], dane.zapis);
 }
 
 /**
@@ -161,8 +161,7 @@ function wyjatekKorekty(k: KorektaBezPrzyczyny): Wyjatek {
  * (Z-103) zastępuje kwotę FaktWay, więc nie ma wtedy czego potwierdzać.
  */
 function wyjatekPrzychodu({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
-  if (!wyliczenie.ok || wyliczenie.dane === null) return [];
-  if (kwotyBiura.ok && kwotyBiura.dane.some((k) => k.rodzaj === 'zdrowotna')) return [];
+  if (!wyliczenie.ok || wyliczenie.dane === null || zdrowotnaBiura(kwotyBiura)) return [];
   return kwotyKlienta(wyliczenie.dane).flatMap((p) =>
     p.stan === 'brak' && p.doPotwierdzenia
       ? [{
@@ -175,6 +174,43 @@ function wyjatekPrzychodu({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta,
         }]
       : [],
   );
+}
+
+const zdrowotnaBiura = (kwotyBiura: DaneKlienta['kwotyBiura']) => kwotyBiura.ok && kwotyBiura.dane.some((k) => k.rodzaj === 'zdrowotna');
+
+/**
+ * Zaliczki bez dnia wykonania (Z-125), także te, które progu w tym miesiącu nie zmieniają: w następnym mogą. Nie ma ich, gdy
+ * kwotę zdrowotnej wpisało biuro i gdy „brak” ma inny powód, którego sprawdzenie zaliczki nie usunie.
+ */
+function wyjatkiZaliczek({ miesiac, wyliczenie, kwotyBiura }: Pick<DaneKlienta, 'miesiac' | 'wyliczenie' | 'kwotyBiura'>): Wyjatek[] {
+  if (!wyliczenie.ok || !wyliczenie.dane?.ok || wyliczenie.dane.zaliczkiBezDnia.stan !== 'odczytane' || zdrowotnaBiura(kwotyBiura)) return [];
+  const zdrowotna = kwotyKlienta(wyliczenie.dane).find((p) => p.rodzaj === 'zdrowotna');
+  const zalezy = zdrowotna?.stan === 'kwota' || (zdrowotna?.stan === 'brak' && (zdrowotna.zaliczki ?? zdrowotna.doPotwierdzenia) !== undefined);
+  return zalezy ? wyliczenie.dane.zaliczkiBezDnia.niesprawdzone.map((z) => wyjatekZaliczki(z, miesiac)) : [];
+}
+
+function wyjatekZaliczki(z: ZaliczkaDoSprawdzenia, miesiac: string): Wyjatek {
+  const poczatekRoku = `${miesiac.slice(0, 4)}-01-01`;
+  // Zamówienie wykonane w poprzednim roku to przychód tamtego roku, więc progu tego roku nie zmienia.
+  const wPoprzednimRoku = z.dzien < poczatekRoku ? `, wykonano je przed ${formatIsoDatePl(poczatekRoku)}` : '';
+  return {
+    klucz: z.klucz,
+    tytul: `Zaliczka bez dnia wykonania: ${z.numer}`,
+    powod:
+      `Nie wiemy, kiedy wykonano zamówienie z zaliczki ${opisZaliczki(z)}, więc nie ma jej w przychodzie, a od przychodu od początku roku zależy składka zdrowotna. ${skadDzien(z)} ` +
+      'Jeśli zamówienie wykonano, a dnia nie da się wpisać, wpisz przy składce zdrowotnej kwotę ze swojego programu. ' +
+      `Oznacz jako sprawdzone tylko wtedy, gdy do ${formatIsoDatePl(monthRange(miesiac).to)} zamówienia nie wykonano${wPoprzednimRoku} albo zaliczkę zwrócono.${z.trwa ? ' Miesiąc jeszcze trwa, więc po jego zakończeniu zapytamy jeszcze raz.' : ''}`,
+    link: `/invoices/${z.id}`,
+  };
+}
+
+/** Te same przypadki co pole na stronie faktury (`stanWykonania`): dzień wpisuje się tylko przy całej cenie w złotych. */
+function skadDzien({ waluta, calaCena, zamowienieGr, zImportu }: ZaliczkaDoSprawdzenia): string {
+  if (zImportu) return 'Zaliczka jest z importu, więc dnia wykonania nie da się wpisać, a wartości całego zamówienia nie znamy.';
+  if (waluta !== 'PLN') return 'Zaliczka jest w walucie obcej, więc dnia wykonania nie da się wpisać.';
+  if (calaCena) return 'Jeśli je wykonano, wpisz ten dzień na stronie faktury.';
+  const zamowienie = zamowienieGr === null ? 'Faktura nie podaje wartości zamówienia' : `To część ceny, całe zamówienie to ${formatPlnPlain(zamowienieGr / 100)} brutto`;
+  return `${zamowienie}, więc dzień wykonania poda faktura rozliczająca przyjęta w KSeF.${zamowienieGr === null ? '' : ' Gdy zaliczki razem obejmują całą cenę, wpisz go na stronie faktury.'}`;
 }
 
 const OPIS_BEZ_PRZYJECIA = {
