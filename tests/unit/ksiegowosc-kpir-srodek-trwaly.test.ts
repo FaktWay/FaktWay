@@ -392,6 +392,16 @@ it('kopia środka trwałego: ten sam dokument drugi raz dalej zatrzymuje księg�
   expect(await czytajKpir(klient(), FIRMA, 2027, { wersje: [profil('skala')] })).toMatchObject({ ok: false, komunikat: expect.stringContaining('w kosztach 2 razy') });
 });
 
+it('kopia środka trwałego z numerem zapisanym inaczej też zatrzymuje księgę do odpowiedzi klienta (Z-077)', async () => {
+  tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+  tabele.odpowiedzi_ksiegowe = [];
+  tabele.expenses = [
+    zakup(12_000, { document_number: 'FV/12/2027', seller_nip: '5260001246' }),
+    zakup(12_000, { document_number: 'FV 12/2027', seller_nip: '5260001246', id: 'kopia', category_label: 'Usługi obce', source: 'ocr_photo' }),
+  ];
+  await expect(kpir()).rejects.toThrow('Dwa koszty wyglądają na ten sam dokument: ');
+});
+
 it('przed częścią 2 przełącznik jest wyłączony: księga liczy jak dotąd, a karty nie ma', async () => {
   const { SRODKI_TRWALE_WLACZONE } = await vi.importActual<typeof import('@/lib/expenses/srodek-trwaly')>('@/lib/expenses/srodek-trwaly');
   m.przelacznik = SRODKI_TRWALE_WLACZONE;

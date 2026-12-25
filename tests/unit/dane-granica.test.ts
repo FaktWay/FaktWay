@@ -17,6 +17,8 @@ const ROOT = resolve(__dirname, '../..');
 /** Ścieżki w tym teście są z `join` i `resolve`, czyli z separatorem systemu (`\` na Windowsie): granica katalogu to `DEMO_DIR + sep`. */
 const DEMO_DIR = join(ROOT, 'lib/demo');
 const DOZWOLONY = join(DEMO_DIR, 'tryb-danych');
+/** Biuro demo (Z-041) to wiersze w bazie testowej, nie przykład na ekranie. Bierze je tylko to jedno zadanie w tle. */
+const RESET_DEMO = { plik: join(ROOT, 'lib/jobs/runners/biuro-demo-reset.ts'), katalog: join(DEMO_DIR, 'biuro') + sep };
 
 function pliki(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -49,6 +51,7 @@ describe('granica importów lib/demo', () => {
             dozwolone++;
             continue;
           }
+          if (file === RESET_DEMO.plik && target.startsWith(RESET_DEMO.katalog)) continue;
           naruszenia.push(`${relative(ROOT, file)} → ${spec}`);
         }
       }
