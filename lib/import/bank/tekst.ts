@@ -41,8 +41,10 @@ export function foldText(value: string): string {
 /** Skrót ulicy, alei, osiedla albo placu przed adresem („ul. Polna 3”); „sklep.pl” to nie plac. */
 const SKROT_ULICY = /(?:^|[\s,])(?:UL\.|UL\s|AL\.|OS\.|PL\.)\s*\S/iu;
 const KOD_POCZTOWY = /(?:^|[\s,])\d{2}-\d{3}(?![\d-])/u;
-/** Ulica z jednego słowa i numer domu na końcu: „POLNA 3”, „Długa 5A/12”. */
-const ULICA_I_NUMER = /[\s,]+[^\s,\d]+\s+\d+\s?\p{L}?(?:\/\d+\s?\p{L}?)?$/u;
+/** Ulica z jednego słowa, numer domu i lokalu na końcu: „POLNA 3”, „Długa 5A/12”, „Polna 3 m. 5,”. */
+const ULICA_I_NUMER = /[\s,]+[^\s,\d]+\s+\d+\s?\p{L}?(?:\/\d+\s?\p{L}?|\s*(?:M|LOK)\.?\s*\d+\p{L}?)?[\s,]*$/iu;
+/** Wspólnotę mieszkaniową odróżnia właśnie adres, więc zostaje cała. */
+const WSPOLNOTA = /^WSP[ÓO]LNOTA\s/iu;
 
 /**
  * Nazwa odbiorcy bez adresu. MT940 i CSV PKO BP mają „nazwę i adres” w jednym polu
@@ -51,7 +53,7 @@ const ULICA_I_NUMER = /[\s,]+[^\s,\d]+\s+\d+\s?\p{L}?(?:\/\d+\s?\p{L}?)?$/u;
  */
 export function nazwaBezAdresu(value: string | null | undefined): string | null {
   const nazwa = cleanText(value);
-  if (nazwa === null) return null;
+  if (nazwa === null || WSPOLNOTA.test(nazwa)) return nazwa;
   const ulica = SKROT_ULICY.exec(nazwa);
   const kod = KOD_POCZTOWY.exec(nazwa);
   if (ulica && (!kod || ulica.index < kod.index)) return bezPrzecinka(nazwa.slice(0, ulica.index));
@@ -61,5 +63,8 @@ export function nazwaBezAdresu(value: string | null | undefined): string | null 
   // „Jan Testowy 3 00-950”: jedno słowo to za mało na nazwę, więc nazwisko nie jest tu ulicą.
   return bezPrzecinka(/\S\s+\S/.test(bezUlicy) ? bezUlicy : przedKodem.replace(/\s+\d+\S*$/, ''));
 }
+
+/** Czy bank dokleił do nazwy adres z kodem pocztowym. */
+export const maKodPocztowy = (value: string | null): boolean => value !== null && KOD_POCZTOWY.test(value);
 
 const bezPrzecinka = (tekst: string) => cleanText(tekst.replace(/[\s,]+$/, ''));

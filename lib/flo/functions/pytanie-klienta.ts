@@ -81,7 +81,7 @@ export function czyPytanieDoKlienta(
 /** Zawsze ostatnia: klient ma wyjście, gdy nie zna odpowiedzi. */
 export const NIE_WIEM: FloAnswer = { id: 'nie_wiem', label: 'Nie wiem, zapytaj biuro' };
 
-/** Po tej odpowiedzi o przelewy do tego odbiorcy nie pytamy przez rok (Z-135). */
+/** Id odpowiedzi „Prywatne” przy przelewie. */
 export const ODPOWIEDZ_PRYWATNE = 'prywatne';
 
 const ODPOWIEDZI_PRZELEWU: readonly FloAnswer[] = [
@@ -96,6 +96,9 @@ const ODPOWIEDZI_PRZELEWU: readonly FloAnswer[] = [
  * zatwierdzenie miesiąca. Ta sama liczba co dzienny limit nowych kart.
  */
 export const MAX_OTWARTYCH_Z_WYBOREM = FLO_DAILY_NEW_CARDS_CAP;
+
+/** Karta w tych stanach zajmuje jedno z tych miejsc. */
+export const STANY_ZAJMUJACE_MIEJSCE = ['open', 'approved', 'executing'] as const;
 
 /** Temat karty przelewu: po kluczu operacji poznaje się, że pytanie już było. */
 export const tematPrzelewu = (operacjaId: string): string => `payment.unknown:${operacjaId}`;
@@ -147,7 +150,11 @@ export type WynikPytania =
   /** Odpowiedź jest właśnie zapisywana; przerwany zapis otwiera pytanie ponownie (`flo.tick`). */
   | { status: 'in_progress'; id: string }
   | { status: 'no_expense' }
-  /** Na odpowiedź czeka już `MAX_OTWARTYCH_Z_WYBOREM` innych pytań; tego nie zadaliśmy. */
+  /**
+   * Na odpowiedź czeka już `MAX_OTWARTYCH_Z_WYBOREM` innych pytań; tego nie zadaliśmy i nikt nie zada go sam.
+   * Wołający musi o tym powiedzieć i zapytać jeszcze raz po odpowiedzi. Zadania w tle tych pytań nie stawiają
+   * (`flo.tick` tylko otwiera przerwane): woła to skrypt biura demo, który przy `limit` kończy się błędem.
+   */
   | { status: 'limit' };
 
 /** Zapis przerwał się w środku: `wyniki` mówią o pytaniach sprzed błędu. */
@@ -303,7 +310,8 @@ async function zadajPytanie(tenantId: string, pytanie: Pytanie): Promise<WynikPy
 }
 
 /**
- * Liczone przed każdą kartą. Dwa te same żądania naraz dają te same karty (temat jest unikalny).
+ * Liczone przed każdą kartą, razem z odpowiedziami w trakcie zapisu: przerwany zapis otwiera pytanie ponownie.
+ * Dwa te same żądania naraz dają te same karty (temat jest unikalny).
  * Dwa różne w tej samej chwili mogą przekroczyć limit o jedno pytanie, bo odczyt i zapis to dwa kroki.
  * Otwarte pytanie na ten temat odświeża się zawsze.
  */
@@ -312,7 +320,7 @@ async function brakMiejsca(tenantId: string, topicKey: string): Promise<boolean>
     .from('flo_proposals')
     .select('topic_key')
     .eq('tenant_id', tenantId)
-    .eq('status', 'open')
+    .in('status', STANY_ZAJMUJACE_MIEJSCE)
     .in('kind', RODZAJE_Z_WYBOREM)
     .gt('expires_at', new Date().toISOString());
   if (error) throw new Error(error.message);

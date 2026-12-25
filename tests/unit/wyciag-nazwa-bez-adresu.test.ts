@@ -14,8 +14,15 @@ describe('nazwaBezAdresu', () => {
     // Bez skrótu ulicy: kod pocztowy, a przed nim ulica z numerem.
     ['JAN TESTOWY POLNA 3 00-950 WARSZAWA', 'JAN TESTOWY'],
     ['JAN TESTOWY DŁUGA 5A/12 00-950 WARSZAWA', 'JAN TESTOWY'],
+    ['ANNA WZORCOWA POLNA 3 M. 5 00-950 WARSZAWA', 'ANNA WZORCOWA'],
+    ['ANNA WZORCOWA POLNA 3 M.5 00-950 WARSZAWA', 'ANNA WZORCOWA'],
+    ['ANNA WZORCOWA POLNA 3 LOK. 5 00-950 WARSZAWA', 'ANNA WZORCOWA'],
+    ['Jan Testowy, Polna 3, 00-950 Warszawa', 'Jan Testowy'],
     ['JAN TESTOWY 00-950 WARSZAWA', 'JAN TESTOWY'],
     ['JAN TESTOWY 3 00-950 WARSZAWA', 'JAN TESTOWY'],
+    // Numeru w nazwie firmy nie da się odróżnić od numeru domu: znika sam numer.
+    ['FIRMA USŁUGI 24 00-950 WARSZAWA', 'FIRMA USŁUGI'],
+    ['WSPÓLNOTA MIESZKANIOWA UL. POLNA 3 00-950 WARSZAWA', 'WSPÓLNOTA MIESZKANIOWA UL. POLNA 3 00-950 WARSZAWA'],
     // Nazwy bez adresu zostają całe.
     ['Jan Testowy', 'Jan Testowy'],
     ['  JAN   TESTOWY ', 'JAN TESTOWY'],

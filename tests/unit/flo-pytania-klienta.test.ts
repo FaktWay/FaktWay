@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -105,6 +107,26 @@ describe('najwyżej 5 otwartych pytań o przelew i auto w firmie (Z-135)', () =>
     const [karta] = await listOpen(TENANT);
     expect(await odpowiedz(karta!, { value: NIE_WIEM.id })).toEqual({ ok: true });
     expect((await zapytajKlienta(TENANT, [przelewy(6)[5]!]))[0]!.status).toBe('created');
+  });
+
+  it('odpowiedź w trakcie zapisu dalej zajmuje miejsce, bo przerwany zapis otworzy pytanie ponownie', async () => {
+    await zapytajKlienta(TENANT, przelewy(5));
+    for (const status of ['approved', 'executing']) {
+      karty()[0]!.status = status;
+      expect((await zapytajKlienta(TENANT, [przelewy(6)[5]!]))[0]!.status).toBe('limit');
+    }
+  });
+
+  it('każdy, kto pyta o przelew albo auto, jest na tej liście, bo musi powiedzieć o wyniku `limit`', () => {
+    const pliki = ['app', 'lib', 'scripts', 'components'].flatMap((katalog) =>
+      readdirSync(katalog, { recursive: true, encoding: 'utf8' }).map((plik) => `${katalog}/${plik}`),
+    );
+    const wolajacy = pliki.filter((p) => /\.(ts|tsx|mjs)$/.test(p) && readFileSync(p, 'utf8').includes('zapytajKlienta('));
+    expect(wolajacy.sort()).toEqual([
+      'lib/flo/functions/pytanie-klienta.ts',
+      // Każdy wynik inny niż `created` i `updated` kończy skrypt błędem.
+      'scripts/demo/biuro-demo-pytania.ts',
+    ]);
   });
 
   it('pytania po terminie, innego rodzaju i innej firmy nie zajmują miejsca', async () => {
