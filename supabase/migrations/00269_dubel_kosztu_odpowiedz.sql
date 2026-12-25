@@ -131,10 +131,23 @@ BEGIN
     -- Bez kosztu z KSeF „ten sam dokument” zostawia niższą kwotę, a wyższą tylko potwierdzoną.
     IF v_drugi.source IS DISTINCT FROM 'ksef_inbox' AND v_drugi.ksef_invoice_id IS NULL
        AND ((p_dokument = 'ten_sam' AND v_wylaczany.gross_amount < v_drugi.gross_amount)
-            OR (p_dokument = 'ten_sam_wyzsza' AND v_wylaczany.gross_amount >= v_drugi.gross_amount)) THEN
+            OR (p_dokument = 'ten_sam_wyzsza' AND v_wylaczany.gross_amount >= v_drugi.gross_amount)
+            -- Równe brutto: zostaje niższy VAT do odliczenia, jak w `kolejnosc` (jeden-koszt-dokumentu.ts).
+            OR (v_wylaczany.gross_amount = v_drugi.gross_amount
+                AND COALESCE(v_wylaczany.vat_deductible_amount, 0) < COALESCE(v_drugi.vat_deductible_amount, 0))) THEN
       RETURN jsonb_build_object('status', 'refused', 'code', 'changed');
     END IF;
+    -- To samo „Uwzględnij w KPiR”, które przy koszcie spoza KSeF zmienia zwykły formularz: tam każda osoba z firmy robi
+    -- UPDATE przez RLS (00034), bez blokady okresu i bez różnicy przy firmie z biurem, więc nie ma tu czego ominąć. Ta
+    -- droga jest węższa (właściciel i administrator) i zostawia ślad. Złożony okres zatrzymuje tylko automat z 00215,
+    -- a nie decyzję klienta (`decide_ksef_expense_copy`). Wyzwalacze tabeli działają też tutaj.
     UPDATE public.expenses AS e SET is_deductible = false WHERE e.id = p_wylacz AND e.tenant_id = v_tenant;
+    INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
+    VALUES (
+      v_tenant, v_user, 'expense.excluded_as_duplicate', 'expense', p_wylacz,
+      jsonb_build_object('role', v_role, 'zostaje', v_drugi.id, 'dokument', p_dokument,
+                         'przed', jsonb_build_object('is_deductible', true), 'po', jsonb_build_object('is_deductible', false))
+    );
   END IF;
 
   SELECT o.odpowiedz INTO v_przed

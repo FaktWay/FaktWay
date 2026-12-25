@@ -68,6 +68,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'invoice_number_series.archived': 'Ukryto serię numeracji faktur',
   'invoice_number_series.restored': 'Przywrócono serię numeracji faktur',
   'invoice_number_series.deleted': 'Usunięto serię numeracji faktur',
+  'expense.excluded_as_duplicate': 'Wyłączono z KPiR koszt, który był drugi raz',
   'expense.marked_paid': 'Oznaczono koszt jako zapłacony',
   'expense.paid_undone': 'Cofnięto zapłatę kosztu',
   'expense.whitelist_checked': 'Sprawdzono rachunek w wykazie podatników VAT',

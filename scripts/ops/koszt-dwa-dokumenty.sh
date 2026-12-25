@@ -25,5 +25,8 @@ done
 source "$ENV_FILE"
 for v in K DB PGC; do [ -n "${!v:-}" ] || { echo "Brak zmiennej $v w $ENV_FILE." >&2; exit 1; }; done
 
-tr -d '\r' < "$ROOT/scripts/ops/koszt-dwa-dokumenty.sql" | ssh -i "$K" -o ConnectTimeout=15 -o BatchMode=yes "root@$DB" \
-  "docker exec -i $PGC psql -U postgres -d postgres -X -q -At -v firma=$2 -v osoba=$4 -v a=$7 -v b=$8 -v zgloszenie=$6"
+wynik=$(tr -d '\r' < "$ROOT/scripts/ops/koszt-dwa-dokumenty.sql" | ssh -i "$K" -o ConnectTimeout=15 -o BatchMode=yes "root@$DB" \
+  "docker exec -i $PGC psql -U postgres -d postgres -X -q -At -v firma=$2 -v osoba=$4 -v a=$7 -v b=$8 -v zgloszenie=$6")
+echo "$wynik"
+# Odmowa niczego nie zapisała, więc kod wyjścia inny niż 0.
+[[ "$wynik" != ODMOWA* ]] || exit 2

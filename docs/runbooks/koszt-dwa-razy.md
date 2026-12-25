@@ -36,6 +36,9 @@ dokumencie.
 
 ## Dwa podobne koszty: pytanie do klienta (Z-077, 00269)
 
+**Jeszcze nie działa u klienta:** odczyty i pytanie w aplikacji podłącza drugi PR Z-077.
+Do tego czasu odmawia tylko pewny dubel, a skryptu niżej się nie używa.
+
 Odmowa „Dwa koszty wyglądają na ten sam dokument: …” to podejrzenie, nie pewny
 dubel. Dają je te same litery i cyfry numeru przy tym samym NIP-ie i roku
 („FV 12/2027” ze zdjęcia i „FV/12/2027” z KSeF), a przy paragonach ten sam numer

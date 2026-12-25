@@ -33,7 +33,7 @@ import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
  * numeru, NIP-u z błędną cyfrą, dwóch kopii spoza KSeF z tym samym numerem,
  * a różną kwotą i kolumną (FZ-022; parę ze Skrzynką zamknie zapis przy drugim źródle).
  *
- * Podejrzenie (Z-077, R-0029-v4 i R-0070-v4): słabszy klucz to same litery
+ * Podejrzenie (Z-077, R-0029-v4 i R-0070-v4; odczyty podłącza drugi PR Z-077): słabszy klucz to same litery
  * i cyfry numeru („FV 12/2027” i „FV/12/2027”), a przy paragonach ten sam numer
  * i dzień z różnymi kwotami. Podejrzenie samo niczego nie łączy ani nie wyłącza:
  * odczyt odmawia jak przy pewnym dublu, a klient odpowiada w aplikacji
@@ -189,7 +189,7 @@ export function komunikatDublaKosztu(d: ZdublowanyDokument): string {
 }
 
 export class ZdublowanyKosztError extends Error {
-  /** Pewny dubel; przy samym podejrzeniu (`PodejrzanyDubelError`) go nie ma. */
+  /** Pewny dubel; przy samym podejrzeniu (`PodejrzanyDubelError`) go nie ma. Odczyty pokazują `message`, tego pola nikt nie czyta. */
   readonly dokument?: ZdublowanyDokument;
 
   constructor(dokument: ZdublowanyDokument | string) {
