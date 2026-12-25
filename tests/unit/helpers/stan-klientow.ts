@@ -20,7 +20,7 @@ export const kwotyZatwierdzone = (o: { wyslano_o?: string | null; biuro_id?: str
  */
 export function daneZWiersza(w: BiuroStanMiesiacaRow, miesiac = '2026-11', zmiany: Partial<DaneStanu> = {}): DaneStanu {
   const suma = (liczba: number) => ({ liczba, nettoGr: liczba * 100_000, bezKwoty: 0, nieprzyjete: 0 });
-  const { forma: _forma, bank: _bank, ...reszta } = dane();
+  const { forma: _forma, bank: _bank, wyslane: _wyslane, ...reszta } = dane();
   return {
     ...reszta,
     miesiac,

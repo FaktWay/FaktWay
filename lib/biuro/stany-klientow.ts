@@ -1,4 +1,7 @@
-/** Stany klientów biura dla „Dziś” i tablicy (Z-117), tylko serwer. Niczego nie zapisuje ani nie pamięta. */
+/**
+ * Stany klientów biura dla „Dziś” i tablicy (Z-117), tylko serwer. Niczego nie zapisuje ani nie pamięta: 45 działalności
+ * czyta się w 1,7 do 1,9 s (docs/budowa/postep/Z-117.md), a zadanie pozwala zapamiętywać dopiero powyżej 3 s.
+ */
 
 import 'server-only';
 

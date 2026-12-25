@@ -77,7 +77,7 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
     ['bez KSeF, ale biuro oznaczyło komplet', { ...bezKsef, ...komplet }, 'gotowy'],
     ['wygasły certyfikat KSeF', wygaslCertyfikat, 'do_decyzji'],
     ['wygasły certyfikat, ale biuro oznaczyło komplet', { ...wygaslCertyfikat, ...komplet }, 'gotowy'],
-    ['starsze pytania nie zmieniają stanu', { starsze_pytania: 3, najstarszy_miesiac_pytan: '2026-09-01' }, 'gotowy'],
+    ['spółka: dokumenty są, ale kompletu nikt nie oznaczył', { ...spolka, dokumenty: 12 }, 'brak_dokumentow'],
     ['spółka bez KSeF i bez kompletu', { ...spolka, ...bezKsef }, 'brak_dokumentow'],
     ['spółka bez KSeF z kompletem', { ...spolka, ...bezKsef, ...komplet }, 'gotowy'],
   ])('%s', (_opis, zmiana, oczekiwany) => {
@@ -98,7 +98,8 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
     expect(policz({ ...wyslany, ...pytanie }, '2026-11', zmiany)).toMatchObject({ stan: 'czeka', pozostale: s.pozostale + 1 });
   });
 
-  it('koniec miesiąca nie liczy się do powodów: wysłany przed nim zostaje zatwierdzony', () => {
+  it('koniec miesiąca nie liczy się do powodów, a wysłany przed nim zostaje zatwierdzony', () => {
+    expect(policz(wyslany, '2026-12')).toMatchObject({ stan: 'zatwierdzony', powod: null, pozostale: 0 });
     expect(policz({}, '2026-12')).toMatchObject({ stan: 'trwa', powod: null, pozostale: 0 });
     expect(policz(koszt, '2026-12')).toMatchObject({ stan: 'do_decyzji', pozostale: 0 });
   });
@@ -119,6 +120,19 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
     }
     expect(policz({ ...spolka, ...komplet }, '2026-11', { sprzedaz: awaria, wyliczenie: awaria }).stan).toBe('gotowy');
     expect(policz({ ...spolka, ...komplet }, '2026-11', { koszty: awaria }).stan).toBe('nieznany');
+  });
+
+  it('zatwierdzenie bez zapisanych kwot wymaga ponowienia, a nie wysłania', () => {
+    const zmiany = { zatwierdzone: ok({ ...kwotyZatwierdzone(), kwoty: [] }) };
+    expect(policz(niewyslany, '2026-11', zmiany)).toMatchObject({ stan: 'do_ponownego', etapy: { zatwierdzenie: 'otwarte', kwoty: 'otwarte' } });
+  });
+
+  it('faktura spółki bez przyjęcia w KSeF i korekta bez przyczyny nie trafiają na jej listę „Do obejrzenia”', () => {
+    const f = { id: 'f', numer: 'FV/1', dataWystawienia: '2026-11-10', nettoGr: 100, waluta: 'PLN' };
+    const pusto = { liczba: 1, nettoGr: 100, bezKwoty: 0, nieprzyjete: 1 };
+    const sprzedaz = ok({ miesiac: pusto, poprzedni: pusto, korektyBezPrzyczyny: [f], bezPrzyjeciaWRoku: [f] });
+    expect(policz({ ...spolka, ...komplet }, '2026-11', { sprzedaz })).toMatchObject({ stan: 'gotowy', powod: null });
+    expect(policz({}, '2026-11', { sprzedaz }).stan).toBe('do_decyzji');
   });
 
   it('awaria modułu przy obu kwotach wpisanych przez biuro niczego nie blokuje', () => {

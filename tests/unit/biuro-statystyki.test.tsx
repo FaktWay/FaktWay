@@ -131,8 +131,7 @@ describe('spójność liczb', () => {
     const rodzaj = (nazwa: string) => dane.czas.find((c) => c.nazwa === nazwa)!.klienci;
     const etap = (nazwa: string) => dane.etapy.find((e) => e.nazwa === nazwa)!.klienci;
     expect(etap('Brak dokumentów')).toBeLessThanOrEqual(rodzaj('Spółki'));
-    // Spółki nikt nie zatwierdza i nie wysyła jej kwot (Z-117).
-    expect(etap('Do ponownego zatwierdzenia') + etap('Do wysłania')).toBeLessThanOrEqual(rodzaj('Działalności'));
+    expect(etap('Bez połączenia z KSeF')).toBeLessThanOrEqual(rodzaj('Działalności'));
     expect(dane.terminy!.length).toBeGreaterThan(0);
     for (const t of dane.terminy!) expect(t.klienci).toBeLessThanOrEqual(rodzaj('Działalności'));
   });

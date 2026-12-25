@@ -13,7 +13,8 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { miesiacZakonczony, PO_KONCU_MIESIACA } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
 /**
- * Nieudany odczyt to nie powód do decyzji biura. Bez sprzedaży i składek stan spółki jest pełny.
+ * Nieudany odczyt to nie powód do decyzji biura. Spółce sprzedaż i składki niczego nie zmieniają: `wyjatki` pomija jej faktury,
+ * a kwot nie ma, więc awaria tych części nie zabiera jej stanu.
  * Moduł zasłania kwoty także wtedy, gdy nie potwierdzi pracownika biura (`widziKwotyBiura`, też przy awarii):
  * w panelu biura zasada „kwoty widzi biuro” znaczy więc tylko tyle, że sprawdzenie się nie udało.
  */
