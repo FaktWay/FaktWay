@@ -279,13 +279,15 @@ describe.skipIf(!hasDatabase)('decyzja o środku trwałym na prawdziwej bazie', 
     const klient = await jako('wlasciciel', KLIENT);
     const wpisz = async (p_document_number: string, p_category_label: string) => {
       const { error } = await klient.rpc('expense_create_manual', {
-        p_seller_name: 'Serwery sp. z o.o.', p_seller_nip: null, p_document_type: 'invoice', p_document_number, p_issue_date: '2027-01-12', p_net_amount: 12_000, p_vat_amount: 2_760,
+        p_seller_name: 'Serwery sp. z o.o.', p_seller_nip: null, p_document_type: 'invoice', p_document_number, p_issue_date: '2026-12-01', p_net_amount: 12_000, p_vat_amount: 2_760,
         p_gross_amount: 14_760, p_vat_deductible_amount: 2_760, p_kpir_column: 'col_13', p_category_label, p_notes: null, p_is_deductible: true,
       });
       if (error) throw error;
     };
     await wpisz('FV/usluga', 'Usługi obce');
     await wpisz('FV/serwer', 'Pozostałe wydatki');
+    // Baza nie przyjmuje ręcznego kosztu z datą z przyszłości, a próg działa od 2027 r., więc datę przestawia klucz serwera.
+    expect((await admin.from('expenses').update({ issue_date: '2027-01-12' }).eq('tenant_id', KLIENT)).error).toBeNull();
     const { data, error } = await klient.from('expenses').select('*').eq('tenant_id', KLIENT);
     if (error) throw error;
     const w = await kosztyBezSrodkow(klient, KLIENT, data as (KosztDoProgu & { document_number: string | null })[], [SKALA]);
