@@ -21,7 +21,7 @@ import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { attachKsefNumbers, type ExportExpense } from '@/lib/exports/data-fetcher';
 import { assertKsefExpensesReadyForPln, KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
-import { zdublowanyDokument, type ZdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
+import { sprawdzDubleKosztow, PodejrzanyDubelError, zdublowanyDokument, type ParaKosztow, type ZdublowanyDokument } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
 import { assertOcrExpensesReadyForPln, KosztBezPotwierdzonychZlotychError } from '@/lib/expenses/ocr-currency-review';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
@@ -39,8 +39,9 @@ import type { createAdminClient } from '@/lib/supabase/admin';
 import type { Json } from '@/types/database';
 
 export type WynikKpir =
-  | { ok: true; kpir: Kpir; wpisy: (WpisKpir & { rodzaj: RodzajWpisu })[]; wersje: WersjaProfilu[]; spisy: Spis[]; pytania: Pytanie[] }
-  | { ok: false; komunikat: string };
+  | { ok: true; kpir: Kpir; wpisy: (WpisKpir & { rodzaj: RodzajWpisu })[]; wersje: WersjaProfilu[]; spisy: Spis[]; pytania: Pytanie[]; paryKosztow?: ParaKosztow[] }
+  /** `paryKosztow`: o co zapytać, gdy zatrzymuje podejrzenie dubla (Z-077). */
+  | { ok: false; komunikat: string; paryKosztow?: readonly ParaKosztow[] };
 
 const KOLUMNY_KOSZTU =
   'id, source, ksef_invoice_id, issue_date, document_number, document_type, seller_name, seller_nip, seller_address, ' +
@@ -93,7 +94,7 @@ export const KOMUNIKAT_WALUTA_KOSZTU =
   'Część kosztów z KSeF jest w walucie obcej i czeka na przegląd kursu, więc KPiR teraz nie liczymy. Przegląd jest w Kosztach.';
 
 /** Koszty roku z KSeF i spoza KSeF, z numerem KSeF powiązanej faktury. */
-async function koszty(client: SupabaseClient, tenantId: string, rok: number, wersje: Promise<readonly WersjaProfilu[]>): Promise<{ koszty: KosztKpir[]; braki: BrakEwidencji[] } | { komunikat: string }> {
+async function koszty(client: SupabaseClient, tenantId: string, rok: number, wersje: Promise<readonly WersjaProfilu[]>): Promise<{ koszty: KosztKpir[]; braki: BrakEwidencji[]; pary: ParaKosztow[] } | { komunikat: string; pary?: readonly ParaKosztow[] }> {
   const srodowisko = requireConfiguredKsefEnvironment();
   const wiersze = await readCompletePagesByKey<WierszKosztu>('kpir: koszty', async ({ afterId, limit, count, head }) => {
     let q = client
@@ -140,6 +141,14 @@ async function koszty(client: SupabaseClient, tenantId: string, rok: number, wer
   // Szukany także wśród zakupów powyżej 10 000 zł (Z-106): kopia środka trwałego nie może wejść w koszty po cichu.
   const dubel = zdublowanyDokument(doKsiegi);
   if (dubel) return { komunikat: komunikatDublaKosztu(dubel) };
+  // Z-077: podejrzenie bez odpowiedzi klienta zatrzymuje księgę tym samym zdaniem co eksport i VAT. Zakres jak wyżej.
+  let pary: ParaKosztow[];
+  try {
+    pary = await sprawdzDubleKosztow(client, tenantId, doKsiegi);
+  } catch (e) {
+    if (e instanceof PodejrzanyDubelError) return { komunikat: e.message, pary: e.pary };
+    throw e;
+  }
 
   // Numer KSeF faktury, z której powstał koszt (K_3B), tą samą drogą co eksport.
   const zNumerem: ExportExpense[] = widoczne.map((w) => ({
@@ -174,7 +183,7 @@ async function koszty(client: SupabaseClient, tenantId: string, rok: number, wer
     kolumnaAplikacji: w.kpir_column,
     kwotaGr: doGroszy(kpirCostAmount(w)),
   }));
-  return { koszty: pozycje, braki: [...(await brakiPojazdow(client, tenantId, pojazdy)), ...drogie] };
+  return { koszty: pozycje, braki: [...(await brakiPojazdow(client, tenantId, pojazdy)), ...drogie], pary };
 }
 
 interface WierszZaplaty {
@@ -237,7 +246,7 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
     return { ok: false, komunikat: e instanceof Error && e.message.includes('environment') ? KOMUNIKAT_SRODOWISKO : KOMUNIKAT_ODCZYT };
   }
   const [k, wpisy, wersje, skladki, spisy] = odczyt.r;
-  if ('komunikat' in k) return { ok: false, komunikat: k.komunikat };
+  if ('komunikat' in k) return { ok: false, komunikat: k.komunikat, ...(k.pary ? { paryKosztow: k.pary } : {}) };
   const zaplatyFp = zaplatyFunduszuPracy(skladki);
   return {
     ok: true,
@@ -249,6 +258,7 @@ export async function czytajKpir(client: SupabaseClient, tenantId: string, rok: 
     wersje,
     spisy,
     pytania: faktury.pytania,
+    ...(k.pary.length > 0 ? { paryKosztow: k.pary } : {}),
   };
 }
 

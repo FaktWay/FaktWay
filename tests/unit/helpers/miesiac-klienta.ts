@@ -9,7 +9,8 @@ import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
 export const id = (n: number) => `00290290-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 export const koszt = (n: number, o: Partial<KosztKlienta> = {}): KosztKlienta => ({
-  id: id(n), dataWystawienia: '2026-11-10', dostawca: 'Hurtownia Testowa', nip: '5252241585', bruttoGr: 12_300, waluta: 'PLN', opisany: true, ...o,
+  id: id(n), dataWystawienia: '2026-11-10', dostawca: 'Hurtownia Testowa', nip: '5252241585', bruttoGr: 12_300, waluta: 'PLN', opisany: true,
+  utworzono: '2026-11-10T10:00:00Z', kopie: [], ...o,
 });
 
 export const zapis = (o: Partial<BiuroMiesiacRow> = {}): BiuroMiesiacRow => ({

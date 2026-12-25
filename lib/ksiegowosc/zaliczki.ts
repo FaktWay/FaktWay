@@ -219,7 +219,7 @@ export interface ZaliczkaBezDnia {
   zImportu: boolean;
   /** Zaliczka obejmuje całą cenę, więc dzień wykonania wpisuje się na jej stronie (Z-107). */
   calaCena: boolean;
-  /** Najwięcej, ile to zamówienie doda do przychodu w dniu wykonania, w groszach; `null`: nie wiadomo (waluta obca). */
+  /** Najwięcej, ile to zamówienie doda do przychodu w dniu wykonania, w groszach; `null`: nie wiadomo (waluta obca albo faktura bez wartości zamówienia). */
   przychodDoGr: number | null;
 }
 
@@ -493,10 +493,12 @@ function groszeAlboBrak(zl: number | string | null): number | null {
 
 /**
  * Netto całego zamówienia z proporcji zaliczki. Faktura podaje wartość zamówienia tylko brutto, a netto małej zaliczki jest
- * zaokrąglone do grosza, więc zaokrąglamy w górę: za niska kwota mogłaby ukryć przekroczony próg.
+ * zaokrąglone do grosza, więc zaokrąglamy w górę: za niska kwota mogłaby ukryć przekroczony próg. Bez wartości zamówienia
+ * zaliczka może być dowolnie małą jego częścią, więc granicy nie ma (`null`).
  */
-function nettoZamowienia(nettoGr: number, bruttoGr: number | null, zamowienieGr: number | null): number {
-  if (zamowienieGr === null || bruttoGr === null || bruttoGr <= 0 || zamowienieGr <= bruttoGr) return Math.max(0, nettoGr);
+function nettoZamowienia(nettoGr: number, bruttoGr: number | null, zamowienieGr: number | null): number | null {
+  if (zamowienieGr === null || bruttoGr === null || bruttoGr <= 0) return null;
+  if (zamowienieGr <= bruttoGr) return Math.max(0, nettoGr);
   return Math.min(zamowienieGr, Math.ceil((zamowienieGr * (nettoGr + 1)) / bruttoGr));
 }
 
@@ -507,6 +509,9 @@ function nettoZamowienia(nettoGr: number, bruttoGr: number | null, zamowienieGr:
  *
  * Zaliczka z importu ma `invoice_kind` zwykłej faktury i sam typ ZAL. W roku otrzymania brak daje przy niej ewidencja
  * (`bezPowiazania`), ale ewidencja następnego roku już jej nie widzi, więc tu jest na liście razem z pozostałymi.
+ *
+ * Korekt zaliczek tu nie ma: do zaliczki z FaktWay baza ich nie przyjmuje (00118), a zaliczka z importu nie podaje wartości
+ * zamówienia, więc `przychodDoGr` jest przy niej `null` i korekta, która ją zwiększa, niczego już nie dołoży.
  */
 export async function czytajZaliczkiBezDnia(client: SupabaseClient, tenantId: string, srodowisko: KsefEnvironment, doDnia: string): Promise<ZaliczkaBezDnia[]> {
   const przeczytane = await readCompletePagesByKey<WierszCzekajacej>('zaliczki bez dnia wykonania', async ({ afterId, limit, count, head }) => {

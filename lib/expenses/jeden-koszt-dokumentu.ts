@@ -33,7 +33,7 @@ import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
  * numeru, NIP-u z błędną cyfrą, dwóch kopii spoza KSeF z tym samym numerem,
  * a różną kwotą i kolumną (FZ-022; parę ze Skrzynką zamknie zapis przy drugim źródle).
  *
- * Podejrzenie (Z-077, R-0029-v4 i R-0070-v4; odczyty podłącza drugi PR Z-077): słabszy klucz to same litery
+ * Podejrzenie (Z-077, R-0029-v4 i R-0070-v4): słabszy klucz to same litery
  * i cyfry numeru („FV 12/2027” i „FV/12/2027”), a przy paragonach ten sam numer
  * i dzień z różnymi kwotami. Podejrzenie samo niczego nie łączy ani nie wyłącza:
  * odczyt odmawia jak przy pewnym dublu, a klient odpowiada w aplikacji
@@ -321,7 +321,7 @@ async function czytajRozne(client: SupabaseClient, tenantId: string): Promise<Se
   return new Set(wiersze.filter(toRozne).map((w) => w.dotyczy_id));
 }
 
-/** Rzuca `ZdublowanyKosztError`, gdy w wierszach jest pewny dubel. Odczyty przejdą na `sprawdzDubleKosztow` w następnym PR (Z-077). */
+/** Rzuca `ZdublowanyKosztError`, gdy w wierszach jest pewny dubel. Odczyty wołają `sprawdzDubleKosztow`, które zaczyna od tego. */
 export function assertJedenKosztNaDokument(wiersze: readonly DokumentKosztu[]): void {
   const dubel = zdublowanyDokument(wiersze);
   if (dubel) throw new ZdublowanyKosztError(dubel);
@@ -333,8 +333,7 @@ export function assertJedenKosztNaDokument(wiersze: readonly DokumentKosztu[]): 
  * Odpowiedzi czytamy tylko wtedy, gdy jest podejrzana para.
  */
 export async function sprawdzDubleKosztow(client: SupabaseClient, tenantId: string, wiersze: readonly KosztZId[]): Promise<ParaKosztow[]> {
-  const dubel = zdublowanyDokument(wiersze);
-  if (dubel) throw new ZdublowanyKosztError(dubel);
+  assertJedenKosztNaDokument(wiersze);
   return sprawdzPodejrzenia(client, tenantId, wiersze);
 }
 

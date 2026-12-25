@@ -642,12 +642,32 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
         return data;
       };
       const zatwierdzEkran = async () => zatwierdz(skrotMiesiaca(await czytaj())!);
+      const POWOD = 'Po zatwierdzeniu doszedł 1 koszt (599,92 zł). Sprawdź kwoty w swoim programie.';
 
       beforeEach(async () => {
         const { wpiszKwoteBiuraAction } = await import('@/app/actions/biuro-miesiac');
         for (const [rodzaj, kwota] of [['zus_spoleczne', '1200'], ['zdrowotna', '498,35']] as const) {
           expect(await wpiszKwoteBiuraAction({ tenantId: A1, miesiac: '2026-11', rodzaj, kwota })).toEqual({ success: true });
         }
+      });
+
+      it('koszt po zatwierdzeniu daje powód, a ponowne zatwierdzenie tych samych kwot go zamyka bez nowej wersji i zostawia wysłanie', async () => {
+        await faktura();
+        expect(await zatwierdzEkran()).toEqual({ success: true });
+        const { zatwierdzone_dokumenty: lista } = await miesiacWBazie();
+        expect(lista).toMatchObject({ koszty: [{ kwota_gr: 12_300, waluta: 'PLN' }], sprzedaz: [{ kwota_gr: 10_000 }] });
+        expect(powodPonowienia(await czytaj())).toBeNull();
+        const pracownik = await jako('pracownik');
+        await wyslijKwotyKlientom(pracownik, [A1], '2026-11');
+        const wyslano = async () => (await admin.from('biuro_kwoty').select('wersja, wyslano_o').eq('tenant_id', A1).order('rodzaj')).data;
+        const przed = await wyslano();
+
+        await koszt({ is_reviewed: true, gross_amount: 599.92 });
+        expect(powodPonowienia(await czytaj())).toBe(POWOD);
+        expect(await zatwierdzEkran()).toEqual({ success: true });
+        expect(powodPonowienia(await czytaj())).toBeNull();
+        expect(await wyslano()).toEqual(przed);
+        expect(przed!.every((k) => k.wersja === 1 && k.wyslano_o !== null)).toBe(true);
       });
 
       it('lista z ekranu zapisuje się razem z kwotami, z czasem tego zatwierdzenia', async () => {
@@ -688,6 +708,21 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
         const dziennik = await (await jako('wlasciciel')).from('audit_logs').select('*').eq('tenant_id', A1).gte('created_at', od);
         expect(dziennik.data!.map((w) => w.action)).toContain('biuro.month_approved');
         expect(JSON.stringify(dziennik.data)).not.toMatch(new RegExp(`${kosztId}|59992|koszty`));
+      });
+
+      it('dotychczasowa funkcja dalej zatwierdza, a miesiąc bez listy albo ze starą listą pokazuje dokumenty utworzone po zatwierdzeniu', async () => {
+        const dawna = async () => (await jako('pracownik')).rpc('biuro_zatwierdz_miesiac', { p_tenant: A1, p_miesiac: '2026-11-01', p_kwoty: KWOTY });
+        expect((await dawna()).error).toBeNull();
+        expect((await miesiacWBazie()).zatwierdzone_dokumenty).toBeNull();
+        expect(powodPonowienia(await czytaj())).toBeNull();
+        await koszt({ is_reviewed: true, gross_amount: 599.92 });
+        expect(powodPonowienia(await czytaj())).toBe(POWOD);
+
+        expect(await zatwierdzEkran()).toEqual({ success: true });
+        await koszt({ is_reviewed: true, gross_amount: 20 });
+        expect((await dawna()).error).toBeNull();
+        expect((await miesiacWBazie()).zatwierdzone_dokumenty).not.toBeNull();
+        expect(powodPonowienia(await czytaj())).toBeNull();
       });
 
       it('po zmianie biura w jedynym wierszu miesiąca jest lista nowego biura, a poprzednie go już nie widzi', async () => {

@@ -193,7 +193,7 @@ describe('kiedy próg może być inny', () => {
     ['razem równo 60 000 zł', [sprzedaz(20_000), zaliczka(40_000)], 'kwota'],
     ['razem o grosz ponad 60 000 zł', [sprzedaz(20_000), zaliczka(40_000.01)], 'brak'],
     ['zaliczka 10 000 zł na zamówienie za 45 000 zł', [sprzedaz(20_000), zaliczka(10_000, naZamowienie(45_000))], 'brak'],
-    ['zaliczka 10 000 zł, faktura bez wartości zamówienia', [sprzedaz(20_000), zaliczka(10_000, { fa3_data: {} })], 'kwota'],
+    ['zaliczka 10 000 zł, faktura bez wartości zamówienia: może ono być dowolnie większe', [sprzedaz(20_000), zaliczka(10_000, { fa3_data: {} })], 'brak'],
     ['dwie zaliczki, które dopiero razem przekraczają próg', [sprzedaz(20_000), zaliczka(25_000), { ...zaliczka(25_000), id: id(13), internal_number: 'ZAL/2' }], 'brak'],
     ['zaliczka w euro: kwoty w złotych nie znamy', [sprzedaz(20_000), zaliczka(1_000, { currency: 'EUR' })], 'brak'],
     ['400 000 zł sprzedaży, wyższego progu nie ma', [sprzedaz(400_000), zaliczka(40_000)], 'kwota'],
@@ -270,6 +270,13 @@ describe('zaliczka bez wyjątku', () => {
     expect(wyjatkiZaliczek(d)).toEqual([expect.objectContaining({ powod: expect.stringMatching(/z importu, więc dnia wykonania nie da się wpisać.*nie wykonano, wykonano je przed 01\.01\.2026 albo zaliczkę zwrócono/) })]);
     const po = await czytaj('2026-10', { faktury, tabele: sprawdzone('2026-10', [wyjatkiZaliczek(d)[0]!.klucz]) });
     expect(zdrowotna(po)).toMatchObject({ stan: 'kwota', kwotaGr: NIZSZA });
+  });
+
+  it('z importu powiększona korektą KOR_ZAL: „brak” także przy małych kwotach, bo wartości zamówienia nie znamy', async () => {
+    const korekta = dokument(id(14), '2025-12-20', 30_000, { invoice_type: 'KOR_ZAL', origin: 'ksef_import', fa3_data: { annotations: {} } });
+    const d = await czytaj('2026-10', { faktury: [sprzedaz(1_000), zImportu('2025-12-15', { net_total: 1_000, gross_total: 1_230 }), korekta] });
+    expect(zdrowotna(d)?.stan).toBe('brak');
+    expect(wyjatkiZaliczek(d)).toHaveLength(1);
   });
 
   it('z importu bez ustalonych kwot: „brak” także przy małej sprzedaży', async () => {
