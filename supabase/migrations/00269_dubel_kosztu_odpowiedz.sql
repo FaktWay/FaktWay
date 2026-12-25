@@ -17,6 +17,8 @@
 -- ostatnia wgrana skreśliłaby rodzaje poprzednich. Kształt odpowiedzi pilnuje osobny CHECK rodzaju, dodawany
 -- NOT VALID: nowe wiersze sprawdza od razu, a wiersz zapisany wcześniej przez funkcję z 00260 (nie zna
 -- rodzajów) nie zatrzyma nocnych migracji. Zapis w złym kształcie program czyta jak brak odpowiedzi.
+-- Samą listę rodzajów można sprawdzić od razu: jest nadzbiorem list z 00260, 00265 i 00266, więc nie ma wiersza,
+-- którego by nie przyjęła. Pilnuje tego tests/unit/odpowiedzi-rodzaje-migracje.test.ts.
 ALTER TABLE public.odpowiedzi_ksiegowe DROP CONSTRAINT IF EXISTS odpowiedzi_ksiegowe_rodzaj_check;
 ALTER TABLE public.odpowiedzi_ksiegowe ADD CONSTRAINT odpowiedzi_ksiegowe_rodzaj_check
   CHECK (rodzaj IN ('okres_uslugi', 'korekta', 'najem_warunki', 'najem_wlasnosc', 'najem_powiazanie',
@@ -30,6 +32,32 @@ ALTER TABLE public.odpowiedzi_ksiegowe ADD CONSTRAINT odpowiedzi_ksiegowe_dubel_
          OR (odpowiedz ->> 'dokument' IN ('ten_sam', 'ten_sam_wyzsza')
              AND odpowiedz ->> 'wylacz' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
              AND replace(odpowiedz ->> 'wylacz', '-', '') IN (left(dotyczy_id, 32), right(dotyczy_id, 32)))), false)) NOT VALID;
+
+-- Odpowiedź o parze zapisuje tylko `dubel_kosztu_zapisz` (i skrypt operatora z tymi samymi sprawdzeniami). Ogólna
+-- `odpowiedz_ksiegowa_zapisz` z 00260 nie sprawdza kosztów pary, a „dwa różne dokumenty” zdejmuje podejrzenie, więc
+-- zapis bez znacznika tej transakcji się wycofuje. Klient nie ustawi znacznika: PostgREST daje mu tylko funkcje
+-- z `public`, a do tabeli ma sam odczyt. Wyzwalacz zamiast zmiany funkcji z 00260, bo zmienia ją też Z-076. AFTER:
+-- najpierw CHECK. Usunięcie osoby (`odpowiedzial` na NULL) nie jest nową odpowiedzią i przechodzi.
+CREATE OR REPLACE FUNCTION public.dubel_kosztu_tylko_z_funkcji()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  IF current_setting('faktway.dubel_kosztu', true) IS DISTINCT FROM NEW.dotyczy_id THEN
+    RAISE EXCEPTION 'dubel_kosztu is written only by dubel_kosztu_zapisz' USING ERRCODE = '42501';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.dubel_kosztu_tylko_z_funkcji() FROM PUBLIC, anon, authenticated, service_role;
+
+DROP TRIGGER IF EXISTS odpowiedzi_ksiegowe_dubel_tylko_z_funkcji ON public.odpowiedzi_ksiegowe;
+CREATE TRIGGER odpowiedzi_ksiegowe_dubel_tylko_z_funkcji
+  AFTER INSERT OR UPDATE OF tenant_id, rodzaj, dotyczy, dotyczy_id, odpowiedz ON public.odpowiedzi_ksiegowe
+  FOR EACH ROW WHEN (NEW.rodzaj = 'dubel_kosztu')
+  EXECUTE FUNCTION public.dubel_kosztu_tylko_z_funkcji();
 
 -- Zwraca status: saved, unchanged albo refused z kodem (tenant, role, answer, changed).
 -- `p_brutto_zostaje` i `p_brutto_wylaczany`: kwoty brutto w groszach, które klient widział w pytaniu. Przy „ten sam
@@ -117,11 +145,13 @@ BEGIN
   IF v_przed = v_odpowiedz AND p_wylacz IS NULL THEN
     RETURN jsonb_build_object('status', 'unchanged');
   END IF;
+  PERFORM set_config('faktway.dubel_kosztu', v_klucz, true);
   INSERT INTO public.odpowiedzi_ksiegowe AS o (tenant_id, rodzaj, dotyczy, dotyczy_id, odpowiedz, odpowiedzial)
   VALUES (v_tenant, 'dubel_kosztu', 'koszt', v_klucz, v_odpowiedz, v_user)
   ON CONFLICT ON CONSTRAINT odpowiedzi_ksiegowe_jedna_unique
   DO UPDATE SET odpowiedz = EXCLUDED.odpowiedz, odpowiedzial = EXCLUDED.odpowiedzial, odpowiedziano_o = now()
   RETURNING o.id INTO v_id;
+  PERFORM set_config('faktway.dubel_kosztu', '', true);
 
   INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
   VALUES (

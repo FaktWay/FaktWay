@@ -302,18 +302,23 @@ export class PodejrzanyDubelError extends ZdublowanyKosztError {
   }
 }
 
+/** Dokładnie `{ dokument: 'rozne' }` przy kluczu pary; zapis w innym kształcie to brak odpowiedzi. */
+const toRozne = (w: { dotyczy_id: string; odpowiedz: Record<string, unknown> | null }) =>
+  /^[0-9a-f]{64}$/.test(w.dotyczy_id) && w.odpowiedz?.dokument === 'rozne' && Object.keys(w.odpowiedz).length === 1;
+
 /** Pary z odpowiedzią „dwa różne dokumenty”. Inny zapis niczego nie zdejmuje, a błąd odczytu rzuca. */
 async function czytajRozne(client: SupabaseClient, tenantId: string): Promise<Set<string>> {
-  const wiersze = await readCompletePagesByKey<{ id: string; dotyczy_id: string; odpowiedz: { dokument?: unknown } | null }>('odpowiedzi o kosztach', ({ afterId, limit, count, head }) => {
+  const wiersze = await readCompletePagesByKey<{ id: string; dotyczy_id: string; odpowiedz: Record<string, unknown> | null }>('odpowiedzi o kosztach', ({ afterId, limit, count, head }) => {
     let q = client
       .from('odpowiedzi_ksiegowe')
       .select('id, dotyczy_id, odpowiedz', count ? { count: 'exact', head } : undefined)
       .eq('tenant_id', tenantId)
-      .eq('rodzaj', RODZAJ_DUBLA);
+      .eq('rodzaj', RODZAJ_DUBLA)
+      .eq('dotyczy', 'koszt');
     if (afterId !== null) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
-  return new Set(wiersze.filter((w) => w.odpowiedz?.dokument === 'rozne').map((w) => w.dotyczy_id));
+  return new Set(wiersze.filter(toRozne).map((w) => w.dotyczy_id));
 }
 
 /** Rzuca `ZdublowanyKosztError`, gdy w wierszach jest pewny dubel. Odczyty przejdą na `sprawdzDubleKosztow` w następnym PR (Z-077). */

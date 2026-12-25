@@ -202,7 +202,7 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
     // Jak w scripts/ops/koszt-dwa-dokumenty.sh; `RLS_TEST_PSQL` jak w rls-koszt-dwa-razy-skrypt.test.ts.
     const [cmd, ...prefix] = (process.env.RLS_TEST_PSQL?.trim() || 'psql').split(/\s+/);
     const uruchom = (osoba: string, a: string, b: string) => {
-      const r = spawnSync(cmd!, [...prefix, '-X', '-q', '-At', '-v', `firma=${FIRMA}`, '-v', `osoba=${osoba}`, '-v', `a=${a}`, '-v', `b=${b}`, '-f', '-', process.env.RLS_TEST_DATABASE_URL!], {
+      const r = spawnSync(cmd!, [...prefix, '-X', '-q', '-At', '-v', `firma=${FIRMA}`, '-v', `osoba=${osoba}`, '-v', `a=${a}`, '-v', `b=${b}`, '-v', 'zgloszenie=POMOC-12', '-f', '-', process.env.RLS_TEST_DATABASE_URL!], {
         input: readFileSync('scripts/ops/koszt-dwa-dokumenty.sql', 'utf8'), encoding: 'utf8',
       });
       if (r.error) throw r.error;
@@ -215,7 +215,7 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
     expect(uruchom(id.owner, ZDJECIE, ZDJECIE)).toContain('ODMOWA: to nie są dwa różne dokumenty');
     expect(uruchom(id.ksiegowa, ZDJECIE, RECZNY)).toContain('ODMOWA: ta osoba');
     expect(await wBazie()).toEqual([{ rodzaj: 'dubel_kosztu', dotyczy: 'koszt', dotyczy_id: kluczPary(ZDJECIE, ZKSEF), odpowiedz: { dokument: 'rozne' }, odpowiedzial: id.owner }]);
-    expect((await slady()).slice(przed)).toMatchObject([{ user_id: id.owner, metadata: { zrodlo: 'operator', po: { dokument: 'rozne' } } }]);
+    expect((await slady()).slice(przed)).toMatchObject([{ user_id: id.owner, metadata: { zrodlo: 'operator', zgloszenie: 'POMOC-12', po: { dokument: 'rozne' } } }]);
     expect(uruchom(id.admin, FAKTURA, ZDJECIE)).toBe('Zapisane: dwa różne dokumenty.');
     expect(await wKpir()).toEqual([ZDJECIE, RECZNY, ZKSEF]);
 
@@ -237,6 +237,25 @@ describe.skipIf(!hasDatabase)('00269: dwa podobne koszty na prawdziwym PostgREST
     for (const zle of [{ dotyczy: 'faktura' }, { dotyczy_id: ZDJECIE }, { odpowiedz: {} }, { odpowiedz: { dokument: 'ten_sam' } }, { odpowiedz: { dokument: 'ten_sam', wylacz: 'x' } }, { odpowiedz: { dokument: 'ten_sam', wylacz: null } }, { odpowiedz: { dokument: 'ten_sam', wylacz: ZKSEF } }, { odpowiedz: { dokument: 'rozne', x: 1 } }, { rodzaj: 'inne' }]) {
       expect((await admin.from('odpowiedzi_ksiegowe').insert({ ...wiersz, ...zle })).error?.code, JSON.stringify(zle)).toBe('23514');
     }
-    bezBledu(await admin.from('odpowiedzi_ksiegowe').insert({ ...wiersz, odpowiedz: { dokument: 'ten_sam', wylacz: RECZNY } }));
+  });
+
+  it('odpowiedź o parze zapisuje tylko jej własna funkcja: ogólny zapis z 00260 i zapis wprost do tabeli odpadają', async () => {
+    const przed = (await slady()).length;
+    const klucz = kluczPary(ZDJECIE, RECZNY);
+    const wiersz = { tenant_id: FIRMA, rodzaj: 'dubel_kosztu', dotyczy: 'koszt', dotyczy_id: klucz, odpowiedz: { dokument: 'rozne' } };
+    for (const osoba of ['owner', 'admin', 'czlonek'] as const) {
+      const ogolny = await klienci[osoba].rpc('odpowiedz_ksiegowa_zapisz', { p_firma: FIRMA, p_rodzaj: 'dubel_kosztu', p_dotyczy: 'koszt', p_dotyczy_id: klucz, p_odpowiedz: { dokument: 'rozne' } });
+      expect((ogolny.data as { status?: string } | null)?.status, osoba).not.toBe('saved');
+      expect((await klienci[osoba].from('odpowiedzi_ksiegowe').insert(wiersz)).error?.code, osoba).toBe('42501');
+    }
+    for (const odpowiedz of [{ dokument: 'rozne' }, { dokument: 'ten_sam', wylacz: RECZNY }]) expect((await admin.from('odpowiedzi_ksiegowe').insert({ ...wiersz, odpowiedz })).error?.code).toBe('42501');
+    expect(await wBazie()).toEqual([]);
+    expect(await slady()).toHaveLength(przed);
+    // Zapisanej odpowiedzi też nie da się podmienić obok funkcji, a usunięcie osoby, która odpowiedziała, przechodzi.
+    expect(await zapisz('owner', { dokument: 'ten_sam', wylacz: RECZNY })).toEqual({ status: 'saved' });
+    const zapisane = admin.from('odpowiedzi_ksiegowe');
+    expect((await zapisane.update({ odpowiedz: { dokument: 'rozne' } }).eq('tenant_id', FIRMA)).error?.code).toBe('42501');
+    bezBledu(await admin.from('odpowiedzi_ksiegowe').update({ odpowiedzial: null }).eq('tenant_id', FIRMA));
+    expect(await wBazie()).toMatchObject([{ odpowiedz: { dokument: 'ten_sam', wylacz: RECZNY }, odpowiedzial: null }]);
   });
 });
