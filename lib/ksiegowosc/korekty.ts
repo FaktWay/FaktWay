@@ -62,6 +62,8 @@ export interface Kwoty {
   netto: number;
   vat: number;
   brutto: number;
+  /** Dokument nie ma zapisanej kwoty VAT albo brutto (stary import): to nie jest zero, więc porównuje się samo netto. */
+  niepelne?: boolean;
 }
 const suma = (a: Kwoty, b: Kwoty): Kwoty => ({ netto: a.netto + b.netto, vat: a.vat + b.vat, brutto: a.brutto + b.brutto });
 const zero = (k: Kwoty) => k.netto === 0 && k.vat === 0 && k.brutto === 0;
@@ -102,7 +104,7 @@ export interface DaneKorekty {
   przyczyna: PrzyczynaKorekty | null;
   odpowiedz: OdpowiedzKorekta | null;
   pierwotna: PierwotnaKorekty | null;
-  /** Ile faktur poprawia (korekta zbiorcza z pliku ma więcej niż jedną) i kiedy je wystawiono. */
+  /** Ile faktur poprawia (korekta zbiorcza z pliku ma więcej niż jedną); gdy faktury nie znamy, dni z możliwych miesięcy jej przychodu. */
   ilePoprawia: number;
   datyPoprawianych: readonly string[];
   /** `nieznane`: import nie mówi, które pozycje są stanem sprzed korekty, więc pytamy klienta. */
@@ -114,7 +116,7 @@ export interface DaneKorekty {
   /** Import bez pewnego dnia, kwoty albo rodzaju: brak przy tej korekcie daje już silnik w miesiącu jej wystawienia. */
   niepewna: boolean;
   /** Faktury, które mogą zastępować wyzerowaną (błędny NIP). */
-  noweFaktury: readonly { id: string; numer: string }[];
+  noweFaktury: readonly { id: string; numer: string; roznica?: string | null }[];
   /** Forma opodatkowania od miesiąca sprzedaży do miesiąca korekty; `nieznana`: ustawienia zaczynają się później. */
   forma: 'ta_sama' | 'zmieniona' | 'nieznana';
 }
@@ -158,7 +160,7 @@ const miesiac = (dzien: string) => dzien.slice(0, 7);
 /** Powody z danych, których żadna odpowiedź nie zmieni. */
 const PRZESZKODY = {
   zbiorcza: 'poprawia kilka faktur naraz',
-  nieznana: 'poprawia fakturę, której nie ma w FaktWay, więc nie wiadomo, kiedy powstał przychód',
+  nieznana: 'poprawia fakturę, której FaktWay nie rozpoznaje, więc nie wiadomo, kiedy powstał przychód',
   zaliczkowa: 'poprawia fakturę zaliczkową albo rozliczającą',
   paragon: 'poprawia fakturę do paragonu, a jej przychód wchodzi z raportu kasy',
   waluta: 'albo faktura, którą poprawia, jest w innej walucie niż złoty',
@@ -224,8 +226,8 @@ const DO_KSIEGOWEJ = 'Miesiąc przychodu z takiej korekty ustala biuro rachunkow
 const ZMIANA = 'Odpowiedź można zmienić na stronie tej korekty.';
 
 /**
- * Odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta): nie wiadomo, która obowiązuje. Aplikacja takiej odpowiedzi jeszcze nie
- * przyjmuje (`zapiszOdpowiedz` nie ma pytania o korektę), więc to zabezpieczenie na zapis samą funkcją bazy, dopóki VAT i księgi nie liczą z odpowiedzi.
+ * Odpowiedź podaje inną przyczynę niż kolumna faktury (także pusta): nie wiadomo, która obowiązuje. Dopóki VAT nie
+ * liczy według odpowiedzi, księgi dają wtedy brak, a VAT odmawia za te same miesiące (`korekta-przyczyna-miesiac`, `korekta-vat-z-odpowiedzi`).
  */
 export const sporPrzyczyn = (naKorekcie: string | null | undefined, odpowiedz: OdpowiedzKorekta | undefined): boolean =>
   odpowiedz !== undefined && odpowiedz.przyczyna !== przyczynaKorekty(naKorekcie);
@@ -262,7 +264,7 @@ export function ocenKorekte(k: DaneKorekty): OcenaKorekty {
   const cofana = cofa ? k.wczesniejsze[0] : null;
   const dzienCofanej = cofana && cofana.dzien !== 'poza' ? cofana.dzien : null;
   // Bez wcześniejszych korekt: faktura już raz poprawiona odpada wyżej w `przeszkoda` (`wczesniejsza`), więc zostaje brakiem.
-  const zeruje = p !== null && zero(suma(k.kwoty, p.kwoty)) && !zero(k.kwoty);
+  const zeruje = p !== null && !zero(k.kwoty) && (k.kwoty.niepelne || p.kwoty.niepelne ? k.kwoty.netto + p.kwoty.netto === 0 : zero(suma(k.kwoty, p.kwoty)));
   // Korekta samej daty przenosi przychód do miesiąca nowej daty.
   const nowaData = p && k.kwoty.netto === 0 && k.dataSprzedazy ? [k.dataSprzedazy] : [];
   const dni = new Map<string, string>();
@@ -299,7 +301,9 @@ export function ocenKorekte(k: DaneKorekty): OcenaKorekty {
           ? 'ma jako przyczynę błędny NIP, a nie zeruje faktury'
           : przyczyna === 'bledny_nip' && k.noweFaktury.length !== 1
             ? `ma jako przyczynę błędny NIP, a ${k.noweFaktury.length === 0 ? 'nie ma przyjętej w KSeF nowej faktury' : 'jest więcej niż jedna nowa faktura'} dla innego nabywcy na te same kwoty i z tym samym dniem sprzedaży, wystawionej razem z korektą albo po niej`
-            : null;
+            : przyczyna === 'bledny_nip' && k.noweFaktury[0].roznica
+              ? `ma jako przyczynę błędny NIP, a nowa faktura ${k.noweFaktury[0].numer} ${k.noweFaktury[0].roznica}`
+              : null;
   const innyMiesiac = dzienCofanej !== null && miesiac(dzienCofanej) !== miesiac(k.dataWystawienia);
   const pytanie: PytanieOKorekte = {
     rodzaj: 'korekta',
