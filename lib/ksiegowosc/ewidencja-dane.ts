@@ -383,8 +383,7 @@ async function pozycje(client: SupabaseClient, ids: readonly string[], tylkoZeSt
  * stawki trafia do pliku JPK_EWP. Z-018: potwierdzoną widzi na ekranie tylko
  * pracownik biura (`jawny`: on albo plik JPK_EWP, który powstaje jak dotąd).
  * Klient, z biurem czy bez, ma po podpisie ten sam ekran co przed nim: bez
- * wierszy najmu i sum. To zasada z planu, więc o biuro tu nie pytamy, a zdanie
- * o nim nie mówi (Z-131; ekrany mają `zdanieZaslonietych`); podpis
+ * wierszy najmu i sum. To zasada z planu, więc o biuro tu nie pytamy; podpis
  * niczego mu nie zabiera, dochodzi tylko plik.
  */
 export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {
@@ -398,6 +397,8 @@ export function progNajmuZParametrow(rok: number, jawny = false): ProgNajmu {
     return { brak: `Brak progu najmu w parametrach na ${rok} r., więc stawki nie ustalimy.` };
   }
   // Po sprawdzeniu liczb: bez nich pliku też nie będzie, więc to brak, a nie zasłonięcie.
+  // Tego zdania nie czyta żadna firma: strona i telefon pomijają braki z `zasloniety` i piszą `zdanieZaslonietych`,
+  // takie samo z biurem i bez biura (Z-131 go nie zmienia). Dlatego jest neutralne i nie wymaga pytania o biuro.
   if (!jawny) return { brak: brakDlaKlienta('ryczalt'), zasloniety: true };
   return { progGr, stawkaNajmuPb, stawkaPonadProgPb };
 }

@@ -330,7 +330,8 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
     try {
       const dane = { faktury: [faktura()], wersje: [{ ...PROFIL, stawka_domyslna: 850, najem: true }] };
       const klient = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn() });
-      expect(klient.ok && klient.ewidencja.braki.map((b) => b.komunikat)).toEqual([expect.stringContaining('(ryczałt) tutaj nie pokazujemy')]);
+      // `zasloniety`: ekrany pomijają ten komunikat i piszą `zdanieZaslonietych` (test niżej).
+      expect(klient.ok && klient.ewidencja.braki).toEqual([expect.objectContaining({ zasloniety: true, komunikat: expect.stringContaining('(ryczałt) tutaj nie pokazujemy') })]);
       const biuro = await czytajEwidencje(atrapa(dane).client, 'firma-1', 2026, { kurs: vi.fn(), kwotyDlaBiura: true });
       expect(biuro.ok && [biuro.ewidencja.braki, biuro.ewidencja.wiersze.map((w) => w.stawkaPb)]).toEqual([[], [850]]);
     } finally {
@@ -375,8 +376,11 @@ describe('próg najmu z podpisaną sekcją ryczałtu (Z-018)', () => {
         plik: { mozna: true, opis: expect.stringContaining('obejmuje też przychody z najmu') },
       });
       expect(telefon.wiersze.map((w: { dowod: string }) => w.dowod)).toEqual(['FV/0/2026']);
-      // Z-131: ewidencja o biurze nie mówi, a firma z biurem ma na stronie i w telefonie ten sam ekran.
-      expect(html + JSON.stringify(telefon)).not.toMatch(/biur/i);
+      // Z-131: zdanie ewidencji sprzed zmiany zostaje co do słowa, z biurem i bez biura; komunikatu braku nie widać nigdzie.
+      const zdanie = 'Stawek przychodów z najmu (FV/1/2026) nie pokazujemy na ekranie firmy, więc nie ma ich w tej ewidencji, a sum za ten miesiąc nie podajemy.';
+      expect(html).toContain(zdanie);
+      expect(telefon.uwaga).toBe(zdanie);
+      expect(html + JSON.stringify(telefon)).not.toMatch(/biur|z tej części/i);
       strona.zBiurem = true;
       strona.supabase = atrapa(dane).client;
       expect(renderToStaticMarkup(await EwidencjaPage({ searchParams: Promise.resolve({ month: '3', year: '2026' }) } as never))).toBe(html);
