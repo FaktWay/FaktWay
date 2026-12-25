@@ -19,7 +19,10 @@
  * - Miesiąc, który prowadzi biuro (Z-112): o składkach rozstrzyga ostatnia
  *   wersja kwot wysłana klientowi (`biuro_kwoty`), a podatek dochodowy, VAT
  *   i składki przed wysłaniem stoją w zdaniu, że kwotę podaje biuro. Kwot nie
- *   ma w treści nigdy.
+ *   ma w treści nigdy, a adresem jest Pulpit, bo kwot biura nie ma w „Ten
+ *   miesiąc” (Z-138).
+ * - Klient biura bez wyliczenia modułu (Z-138): same składki z ostatniej
+ *   wysłanej wersji (`niezaplaconeOdBiura`), a przed wysłaniem nic.
  * - Teksty bez trybu rozkazującego i bez porad (D8); kwoty z podpisem „według
  *   Twoich danych i stawek na {rok}”, jak na stronie (NZ-TRESC-02).
  */
@@ -124,6 +127,18 @@ export interface PozycjaPrzypomnienia {
 export type KwotyOdBiura = { wyslane: readonly Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'zaplacono_o'>[] };
 
 /**
+ * Nowa wersja z tą samą kwotą ma przeniesioną zapłatę (`biuro_wyslij_kwoty`, 00245), więc puste pole to naprawdę brak zapłaty.
+ * `zaplacono` bierze najwyższą zapłaconą wersję, nie sumę: ponowiony zapis zapłaty ręcznej dopisuje wersję.
+ */
+const zaplaconaOdBiura = (k: KwotyOdBiura['wyslane'][number], reczne: readonly Rozliczenie[]) =>
+  k.zaplacono_o !== null || zaplacono(reczne, k.rodzaj) >= k.kwota_gr;
+
+/** Z-138: składki z wysłanej wersji, które zostają do zapłaty; bez kwot, a składki 0 zł nie ma. `reczne`: zapłaty wpisane ręcznie w module. */
+export function niezaplaconeOdBiura({ wyslane }: KwotyOdBiura, reczne: readonly Rozliczenie[]): PozycjaPrzypomnienia[] {
+  return wyslane.filter((k) => !zaplaconaOdBiura(k, reczne)).map(({ rodzaj }) => ({ rodzaj, kwotaGr: null }));
+}
+
+/**
  * Rozliczenia grup bez oznaczonej zapłaty, a z zapłatą przy D32 (`poZaplacie`). Etap ZUS bez składek społecznych
  * (ulga na start, etat obok) pomija składki społeczne, chyba że silnik mówi
  * (`brakSkladekSpolecznych`), że są należne: ulga się skończyła (6 miesięcy),
@@ -159,13 +174,8 @@ export function niezaplacone(w: {
     return w.grupy.flatMap((grupa): PozycjaPrzypomnienia[] => {
       const odModulu = niezaplacone({ ...bezBiura, grupy: [grupa], ...(grupa === 'zus' ? { rozliczenia: reczne } : {}) });
       return RODZAJE_GRUPY[grupa].flatMap((rodzaj): PozycjaPrzypomnienia[] => {
-        // Nowa wersja z tą samą kwotą ma przeniesioną zapłatę (`biuro_wyslij_kwoty`, 00245), więc puste pole to naprawdę brak zapłaty.
         const kwota = biuro.wyslane.find((k) => k.rodzaj === rodzaj);
-        if (kwota) {
-          // `zaplacono` bierze najwyższą zapłaconą wersję, nie sumę: ponowiony zapis zapłaty ręcznej dopisuje wersję.
-          const zaplacona = kwota.zaplacono_o !== null || zaplacono(reczne, rodzaj) >= kwota.kwota_gr;
-          return zaplacona ? [] : [{ rodzaj, kwotaGr: null }];
-        }
+        if (kwota) return niezaplaconeOdBiura({ wyslane: [kwota] }, reczne);
         return odModulu.filter((p) => p.rodzaj === rodzaj).map((p) => ({ ...p, kwotaGr: null, zdanie: 'biuro' }));
       });
     });
@@ -233,10 +243,11 @@ const lista = (pozycje: readonly PozycjaPrzypomnienia[]) =>
 export interface Tresc {
   tytul: string;
   tresc: string;
-  /** Strona „Ten miesiąc” za ten miesiąc. */
+  /** Strona „Ten miesiąc” za ten miesiąc, a w miesiącu, który prowadzi biuro, Pulpit (Z-138). */
   adres: string;
 }
 
+const PULPIT = '/dashboard';
 const adres = (miesiac: string) => `/reports/ten-miesiac?month=${Number(miesiac.slice(5, 7))}&year=${miesiac.slice(0, 4)}`;
 
 /** Podpis kwot (NZ-TRESC-02), jak na stronie „Ten miesiąc”; treść bez kwot nie ma podpisu. Od formy zależy rok zdrowotnej (Z-021). */
@@ -248,7 +259,15 @@ function podpisKwot(miesiac: string, pozycje: readonly PozycjaPrzypomnienia[], f
 /** VAT 0 zł (F11-B5): nie ma czego zapłacić, więc idzie osobnym zdaniem o JPK_V7M. */
 const jestVatZero = (p: PozycjaPrzypomnienia) => p.rodzaj === 'vat' && p.kwotaGr === 0;
 
-export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed; pozycje: readonly PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma'] }): Tresc {
+export function trescTerminu(w: {
+  miesiac: string;
+  termin: Termin;
+  dni: DniPrzed;
+  pozycje: readonly PozycjaPrzypomnienia[];
+  forma?: WersjaProfilu['forma'];
+  /** Miesiąc prowadzi biuro, więc jego kwoty i zapłata są w aplikacji na telefonie, a nie w „Ten miesiąc” (Z-138). */
+  miesiacBiura?: boolean;
+}): Tresc {
   const data = formatIsoDatePl(w.termin.faktyczny);
   const kiedy = w.dni === 1 ? 'Jutro' : `Za ${w.dni} dni`;
   const poZaplacie = w.pozycje.filter((p) => p.poZaplacie && !p.zdanie);
@@ -271,7 +290,7 @@ export function trescTerminu(w: { miesiac: string; termin: Termin; dni: DniPrzed
   return {
     tytul: `Termin ${data}: rozliczenie za ${monthLabel(w.miesiac)}`,
     tresc: zdania.join(' '),
-    adres: adres(w.miesiac),
+    adres: w.miesiacBiura ? PULPIT : adres(w.miesiac),
   };
 }
 
