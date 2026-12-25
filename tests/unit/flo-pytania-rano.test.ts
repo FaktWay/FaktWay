@@ -26,6 +26,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
   },
 }));
 
+import { biuroPytaniaNotification } from '@/lib/app-notifications/texts';
 import type { ExpenseRecord } from '@/lib/flo/functions/expense-missing';
 import { runMissingDocsSweep } from '@/lib/flo/functions/expense-missing-producer';
 import { buildExpenseReviewProposal } from '@/lib/flo/functions/expense-review';
@@ -51,6 +52,8 @@ let db: ReturnType<typeof createFakeDb>;
 let awaria: { tabela?: string; biuroFirmy?: string };
 let odczyty: { tabela: string; firma?: unknown }[];
 const tabela = (nazwa: string) => (db.tables as unknown as Record<string, Wiersz[]>)[nazwa]!;
+/** Tytuł z modułu treści; samą odmianę sprawdza `biuro-powiadomienia.test.ts`. */
+const tytul = (liczba: number) => biuroPytaniaNotification({ tenantId: FIRMA, nazwaBiura: 'Wzorcowe', liczba, dzien: '2026-11-20' }).title;
 const wpisy = (firma?: string) =>
   tabela('app_notifications').filter((w) => !firma || w.tenant_id === firma).map((w) => [w.tenant_id, w.object_key, w.title]);
 
@@ -181,14 +184,14 @@ describe('poranny wpis o pytaniach, które powstały po cichu', () => {
     expect(db.tables.flo_proposals.map((k) => [k.kind, k.status])).toEqual([[rodzaj, 'open']]);
     expect(wpisy()).toEqual([]);
     expect((await przebieg(RANO)).pytania).toEqual({ firmy: 1, nieudane: 0 });
-    expect(wpisy()).toEqual([[FIRMA, '2026-11-20', 'Biuro Wzorcowe: 1 krótkie pytanie']]);
+    expect(wpisy()).toEqual([[FIRMA, '2026-11-20', tytul(1)]]);
   });
 
   it('wszystkie trzy: jeden wpis z liczbą 3; drugi przebieg i następny dzień nic nie dodają', async () => {
     await sprawdzenieKosztu();
     await stalyOpis();
     await brakujacyDokument();
-    const oczekiwane = [[FIRMA, '2026-11-20', 'Biuro Wzorcowe: 3 krótkie pytania']];
+    const oczekiwane = [[FIRMA, '2026-11-20', tytul(3)]];
     await przebieg(RANO);
     expect(wpisy()).toEqual(oczekiwane);
     expect((await przebieg(new Date(RANO.getTime() + 60_000))).pytania).toEqual({ firmy: 0, nieudane: 0 });
@@ -204,14 +207,14 @@ describe('poranny wpis o pytaniach, które powstały po cichu', () => {
     await sprawdzenieKosztu();
     await przebieg(NASTEPNE_RANO);
     expect(wpisy()).toEqual([
-      [FIRMA, '2026-11-20', 'Biuro Wzorcowe: 2 krótkie pytania'],
-      [FIRMA, '2026-11-21', 'Biuro Wzorcowe: 3 krótkie pytania'],
+      [FIRMA, '2026-11-20', tytul(2)],
+      [FIRMA, '2026-11-21', tytul(3)],
     ]);
   });
 
   it('przelew powiadamia od razu i rano się nie powtarza, a pytanie dołożone po nim już tak', async () => {
     await przelew(1);
-    const wieczorny = [FIRMA, '2026-11-19', 'Biuro Wzorcowe: 1 krótkie pytanie'];
+    const wieczorny = [FIRMA, '2026-11-19', tytul(1)];
     expect(wpisy()).toEqual([wieczorny]);
     await przebieg(RANO);
     expect(wpisy()).toEqual([wieczorny]);
@@ -219,7 +222,7 @@ describe('poranny wpis o pytaniach, które powstały po cichu', () => {
     vi.setSystemTime(new Date('2026-11-20T12:00:00.000Z'));
     await sprawdzenieKosztu();
     await przebieg(NASTEPNE_RANO);
-    expect(wpisy()).toEqual([wieczorny, [FIRMA, '2026-11-21', 'Biuro Wzorcowe: 2 krótkie pytania']]);
+    expect(wpisy()).toEqual([wieczorny, [FIRMA, '2026-11-21', tytul(2)]]);
   });
 
   it('drugi przelew tego samego dnia, bez własnego wpisu, trafia do porannego', async () => {
@@ -228,14 +231,14 @@ describe('poranny wpis o pytaniach, które powstały po cichu', () => {
     await przelew(2);
     expect(wpisy()).toHaveLength(1);
     await przebieg(RANO);
-    expect(wpisy().at(-1)).toEqual([FIRMA, '2026-11-20', 'Biuro Wzorcowe: 2 krótkie pytania']);
+    expect(wpisy().at(-1)).toEqual([FIRMA, '2026-11-20', tytul(2)]);
   });
 
   it('brakujący dokument, który postawił sam poranny przebieg, jest już w tym samym wpisie', async () => {
     await brakujacyDokument();
     db.tables.flo_proposals.length = 0;
     await przebieg(RANO);
-    expect(wpisy()).toEqual([[FIRMA, '2026-11-20', 'Biuro Wzorcowe: 1 krótkie pytanie']]);
+    expect(wpisy()).toEqual([[FIRMA, '2026-11-20', tytul(1)]]);
   });
 
   it('dwa przebiegi naraz dają jeden wpis', async () => {
@@ -256,7 +259,7 @@ describe('kto wpisu nie dostaje', () => {
     await przebieg(RANO, { listTenantIds: async () => [FIRMA, BEZ_BIURA] });
     expect(wpisy()).toEqual([]);
     await przebieg(RANO);
-    expect(wpisy()).toEqual([[DRUGA, '2026-11-20', 'Biuro Wzorcowe: 1 krótkie pytanie']]);
+    expect(wpisy()).toEqual([[DRUGA, '2026-11-20', tytul(1)]]);
     expect(sentry.captureException).not.toHaveBeenCalled();
   });
 
