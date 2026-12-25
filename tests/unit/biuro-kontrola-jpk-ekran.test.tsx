@@ -203,6 +203,32 @@ describe('spółka: 87 faktur, jednej nie ma w pliku', () => {
   });
 });
 
+describe('korekty (Z-092)', () => {
+  const pierwotna = faktura(1);
+  const korekta = faktura(2, {
+    nettoGr: -50_000, vatGr: -11_500, numerKsef: nr(2).replace('20261110', '20261120'), dataWystawienia: '2026-11-20', korekta: true, korygowaneNumeryKsef: [nr(1)],
+    tresc: { ...pierwotna.tresc!, rodzaj: 'KOR', dostawa: 'brak' }, zmianaPozycji: { stawki: ['23'], wDol: true, innaStawka: false },
+  });
+  const KOREKTY = 'Potwierdzam: o korektach';
+
+  it('o korekty ekran pyta tylko, gdy jakaś jest, a brak korekty w pliku to po potwierdzeniu błąd', async () => {
+    await strona();
+    await wgraj(odpowiedz([pierwotna], [pierwotna]));
+    expect(host.querySelector(`[aria-label="${KOREKTY}"]`)).toBeNull();
+
+    await wgraj(odpowiedz([pierwotna, korekta], [pierwotna]));
+    await potwierdz();
+    expect(tekst()).toContain('potwierdź jeszcze: o korektach.');
+    expect(sekcja('potwierdzenia')).toContain('nie cofnięto go za niezapłaconą fakturę');
+    expect(naLiscie('bledy')).toEqual([]);
+    await zaznacz(KOREKTY);
+    expect(naLiscie('bledy')).toEqual([korekta.numerKsef]);
+    expect(sekcja('bledy')).toContain('korekta należy do listopada 2026 r., bo wtedy przesłano ją do KSeF, a w pliku jej nie ma');
+    await zaznacz(wyjatek(2));
+    expect(naLiscie('bledy')).toEqual([]);
+  });
+});
+
 describe('pozostałe wyniki', () => {
   it('niezgodne kwoty z obiema kwotami, a informacje zwinięte na końcu', async () => {
     const f = faktura(1);
@@ -332,7 +358,7 @@ describe('zapis wyniku (Z-037)', () => {
     expect(wyslane).toHaveBeenCalledTimes(2);
     expect(wyslane.mock.calls[1]![0]).toBe(wyslane.mock.calls[0]![0]);
     expect((pole(1).get('plik') as File).name).toBe('jpk.xml');
-    expect(JSON.parse(String(pole(1).get('zapisz')))).toEqual({ spolka: true, sprzedaz: true, zakupy: true, wyjatki: [nr(2)], odcisk: 'odcisk 2' });
+    expect(JSON.parse(String(pole(1).get('zapisz')))).toEqual({ spolka: true, sprzedaz: true, zakupy: true, korekty: false, wyjatki: [nr(2)], odcisk: 'odcisk 2' });
     expect(zapis()).toContain('Wynik jest zapisany na liście kontrolnej klienta.');
     expect(przycisk().disabled).toBe(true);
   });
