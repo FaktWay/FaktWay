@@ -347,7 +347,7 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
   it.each<[string, Row, string]>([
     ['po 30 dniach, zanim poranny przebieg zmieni stan karty', przelew(), 'nie odpowiedział w terminie'],
     ['po 30 dniach, gdy karta już wygasła', przelew(PO_TERMINIE), 'nie odpowiedział w terminie'],
-    ['po „Nie teraz”', przelew(NIE_TERAZ), 'Klient odłożył pytanie'],
+    ['po „Nie teraz”', przelew(NIE_TERAZ), 'Klient zamknął pytanie'],
   ])('%s: „Do decyzji” na listach i pozycja „Do obejrzenia”, a „Sprawdzone” zamyka ją wszędzie', async (_opis, pytanie, powod) => {
     for (const rodzaj of ['dzialalnosc', 'spolka'] as const) {
       const otwarte = await ekrany(z([pytanie], { wiersz: { rodzaj } }));
@@ -369,7 +369,12 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
     ['po terminie, zanim poranny przebieg zmieni stan karty', { status: 'approved' }],
     ['po terminie, gdy karta już wygasła', PO_TERMINIE],
   ])('klient odpowiedział, ale zapis przepadł, %s: biuro nie czyta, że klient nie odpowiedział', async (_opis, o) => {
-    const { strona, dzis } = await ekrany(z([przelew({ approved_at: '2026-12-01T10:00:00Z', ...o })]));
+    // Zgoda jak w bazie: zużyta w chwili przejęcia karty. Przelewu i auta telefon po przerwaniu nie domyka (`domykaZgode`), więc to nie jest już pytanie.
+    const chwila = '2026-12-01T10:00:00Z';
+    const zgoda = { id: id(30), tenant_id: T, proposal_id: id(20), user_id: id(6), consumed_at: chwila, snapshot: { input: { value: 'prywatne' }, clickedAt: chwila } };
+    const { strona, dzis } = await ekrany(z([przelew({ approved_at: chwila, ...o })], { tabele: { flo_approvals: [zgoda] } }));
+    // Jedna karta to jedna sprawa: pozycja dla biura i żadnego „czeka na klienta” obok.
+    expect(strona.przeszkody).toEqual(['1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.']);
     expect(strona.doObejrzenia).toHaveLength(1);
     expect(strona.doObejrzenia[0]).toContain('Odpowiedź klienta się nie zapisała');
     expect(strona.doObejrzenia[0]).not.toContain('nie odpowiedział');
@@ -399,6 +404,12 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
     expect(strona).toMatchObject({ doObejrzenia: [], przeszkody: [] });
     expect(dzis.grupa).toBeNull();
     expect(tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+  });
+
+  it('data kosztu poprawiona na późniejszy miesiąc po zadaniu pytania: pozycja jest na ekranie nowego miesiąca', async () => {
+    const auto = karta('expense.vehicle', { expenseId: id(10) }, { topic_key: 'a', created_at: '2026-10-05T10:00:00Z', ...NIE_TERAZ });
+    const { strona } = await ekrany(z([auto], { tabele: { expenses: [koszt({ is_reviewed: true })] } }));
+    expect(strona.doObejrzenia[0]).toContain('Klient nie odpowiedział: Dostawca');
   });
 
   it('dwie karty tej samej sprawy z tą samą chwilą: jedna pozycja, bez względu na kolejność z bazy', async () => {

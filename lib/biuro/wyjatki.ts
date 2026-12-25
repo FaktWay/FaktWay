@@ -267,6 +267,6 @@ const WYJASNIJ = 'Wyjaśnij to z klientem i oznacz jako sprawdzone.';
 function zdanieNieWiem(n: NieWiem): string {
   const pytanie = `pytanie „${n.tytul}”${n.data ? ` (${formatIsoDatePl(n.data)})` : ''}`;
   if (n.brak === 'niezapisana') return `Klient odpowiedział na ${pytanie}, ale zapis się nie udał i odpowiedzi nie znamy. ${WYJASNIJ}`;
-  if (n.brak === 'odlozone') return `Klient odłożył ${pytanie} bez odpowiedzi. ${WYJASNIJ}`;
+  if (n.brak === 'odlozone') return `Klient zamknął ${pytanie} bez odpowiedzi. ${WYJASNIJ}`;
   return n.brak ? `Na ${pytanie} klient nie odpowiedział w terminie. ${WYJASNIJ}` : `Na ${pytanie} klient odpowiedział „Nie wiem, zapytaj biuro”.`;
 }

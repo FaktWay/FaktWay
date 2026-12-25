@@ -34,7 +34,7 @@ import {
   brakOdpowiedzi, czyPytanieDoKlienta, czytajZgodyPrzerwanych, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type BrakOdpowiedzi, type KosztPytania,
 } from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
-import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { todayInWarsaw, warsawMidnightIso } from '@/lib/format/warsaw-date';
 import { groszeZBazy, parseBankOperationsRpc } from '@/lib/import/bank/ekran';
 import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
 import { readTenantBusinessStart } from '@/lib/invoices/business-start';
@@ -661,15 +661,14 @@ export function miesiacPytania(karta: Pick<Karta, 'payload' | 'created_at'>, kos
   return todayInWarsaw(new Date(karta.created_at)).slice(0, 7);
 }
 
-/** Bez `stany`: także zamknięte. */
-async function czytajKarty(client: SupabaseClient, tenantId: string, rodzaje: readonly string[], stany?: readonly string[]) {
+async function czytajKarty(client: SupabaseClient, tenantId: string, rodzaje: readonly string[], zakres: { stany: readonly string[] } | { utworzoneOd: string }) {
   const karty = await readAllById<Karta>('karty pytań', (afterId, limit) => {
     let q = client
       .from('flo_proposals')
       .select('id, kind, status, topic_key, expires_at, payload, title, created_at, approved_at, executed_at, dismissed_reason')
       .eq('tenant_id', tenantId)
       .in('kind', [...rodzaje]);
-    if (stany) q = q.in('status', [...stany]);
+    q = 'stany' in zakres ? q.in('status', [...zakres.stany]) : q.gte('created_at', zakres.utworzoneOd);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<Karta[]>();
   });
@@ -695,7 +694,7 @@ export async function zKosztami<K extends Pick<Karta, 'payload'>>(
 const dokument = (koszt: KosztKarty | null, kopie: Kopie) => koszt && (kopie.get(koszt.id) ?? koszt.id);
 
 async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<PytanieKlienta[]> {
-  const karty = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE);
+  const karty = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA, { stany: STANY_CZEKAJACE });
   const zgody = await czytajZgodyPrzerwanych(client, tenantId, karty.map(({ karta }) => karta));
   return karty
     .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id)))
@@ -715,11 +714,14 @@ function zastapione(karty: readonly Karta[]): Set<string> {
  * Pytanie bez odpowiedzi (Z-124) zostaje, dopóki biuro nie zada go jeszcze raz albo nie oznaczy jako sprawdzonego.
  */
 async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<NieWiem[]> {
-  // Bez granicy czasu, jak dotąd przy „nie wiem”: miesiąc pytania bywa dużo starszy niż karta, a naraz czeka ich najwyżej 5 (Z-135). Odczyt idzie stronami, więc nic się nie urywa.
-  const wszystkie = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi));
+  // Pyta się o przelew i koszt, które już są, więc karta nie jest starsza niż miesiąc pytania. Miesiąc zapasu: datę kosztu można potem poprawić.
+  const wszystkie = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi), { utworzoneOd: warsawMidnightIso(`${shiftMonth(miesiac, -1)}-01`) });
   const stare = zastapione(wszystkie.map(({ karta }) => karta));
+  const przerwane = await czytajZgodyPrzerwanych(client, tenantId, wszystkie.map(({ karta }) => karta));
+  // Karta, która czeka na klienta (`czytajPytania`), nigdy nie jest też pozycją dla biura. Koszt rozstrzyga tylko przy `expense.review`.
+  const brakPrzy = (karta: Karta) => (stare.has(karta.id) || czyPytanieDoKlienta(karta, null, teraz, przerwane.get(karta.id)) ? null : brakOdpowiedzi(karta, teraz));
   const karty = wszystkie
-    .map((w) => ({ ...w, brak: stare.has(w.karta.id) ? null : brakOdpowiedzi(w.karta, teraz) }))
+    .map((w) => ({ ...w, brak: brakPrzy(w.karta) }))
     .filter(
       // Koszt usunięty po odpowiedzi: nie ma już czego obejrzeć.
       ({ karta, koszt, brak }) => (karta.status === 'done' || brak !== null) && (koszt !== null || idKosztu(karta) === null) && miesiacPytania(karta, koszt) === miesiac,
