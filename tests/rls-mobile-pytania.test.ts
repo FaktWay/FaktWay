@@ -14,6 +14,9 @@ vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
   getGlobalFlagForExecution: async () => true,
 }));
 
+const m = vi.hoisted(() => ({ admin: null as unknown }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.admin }));
+
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { createMobileDbClient } from '@/lib/api/mobile/db';
 import type { PytaniaOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
@@ -21,7 +24,7 @@ import { czytajPytania, officeQuestionsForMobile } from '@/lib/api/mobile/pytani
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/functions/expense-review';
 import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
-import { NIE_WIEM } from '@/lib/flo/functions/pytanie-klienta';
+import { NIE_WIEM, otwartePytania } from '@/lib/flo/functions/pytanie-klienta';
 
 const hasDatabase = Boolean(
   process.env.RLS_TEST_SUPABASE_URL?.trim() &&
@@ -33,6 +36,7 @@ const BEZ_SESJI = { auth: { persistSession: false, autoRefreshToken: false, dete
 const admin: SupabaseClient = environment
   ? createClient(environment.url, environment.serviceRoleKey, BEZ_SESJI)
   : (null as unknown as SupabaseClient);
+m.admin = admin;
 
 const uuid = (n: number) => `00700700-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const BIURO = uuid(901);
@@ -196,6 +200,9 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
       return proposal_id;
     };
     const zTelefonu = await przerwana('zawsze_tak');
+    // Ta sama reguła co u biura i w powiadomieniu (`czyPytanieDoKlienta`). Licznika `pytania_otwarte` z 00254 nie czyta od Z-117 żaden ekran.
+    const idKart = (lista: readonly { id: string }[]) => lista.map((k) => k.id);
+    expect(idKart((await lista('klient', FIRMA)).pytania)).toEqual(idKart(await otwartePytania(FIRMA, new Date())));
     // Dawna zgoda ze strony, bez wartości: telefon jej nie domyka, więc wiersz zgody naprawdę został odczytany.
     await przerwana(null);
     const { pytania } = await lista('klient', FIRMA);

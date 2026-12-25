@@ -404,6 +404,8 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     expect(await wynik(await odpowiedz(karta, 'zgadza_sie'))).toEqual(ZAPISANA);
     expect(wiersz(karta.id).status).toBe('done');
     expect(db.tables.expenses.find((k) => k.id === kosztId)).toMatchObject({ is_reviewed: true });
+    // Zgoda z przerwanej próby nie zostaje: nikt jej już nie zużyje drugi raz.
+    expect(db.tables.flo_approvals.filter((z) => z.consumed_at === null)).toEqual([]);
   });
 
   it('niezużyta zgoda ze strony na regułę blokuje domknięcie, także obok zużytej z telefonu', async () => {
