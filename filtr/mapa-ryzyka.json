@@ -917,6 +917,7 @@
       "sciezki": [
         "lib/jobs/runners/notify-user.ts",
         "lib/push/sender.ts",
+        "lib/push/nazwa-firmy.ts",
         "lib/email/send.ts",
         "lib/app-notifications/**",
         "lib/biuro/powiadomienia.ts",
