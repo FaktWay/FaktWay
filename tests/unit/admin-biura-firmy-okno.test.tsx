@@ -82,6 +82,17 @@ describe('podpięcie firmy', () => {
     expect(m.podepnij.mock.calls).toEqual([[BIURO, 'a', 'dzialalnosc'], [BIURO, 'a', 'dzialalnosc']]);
   });
 
+  it('w trakcie szukania NIP jest zablokowany, więc lista zawsze dotyczy numeru w polu', async () => {
+    let odpowiedz: (w: unknown) => void = () => {};
+    m.szukaj.mockReturnValue(new Promise((r) => (odpowiedz = r)));
+    const pole = host.querySelector<HTMLInputElement>('#firma-nip')!;
+    await kliknij(przycisk('Szukaj firmy'));
+    expect(pole.disabled).toBe(true);
+    await act(async () => odpowiedz({ success: true, firmy: [firma('a', 'Pierwsza', 'brak')] }));
+    expect(pole.disabled).toBe(false);
+    expect(host.textContent).toContain(`Pierwsza, NIP ${NIP}`);
+  });
+
   it('zmiana NIP chowa firmy znalezione dla poprzedniego', async () => {
     await wpisz(host.querySelector<HTMLInputElement>('#firma-nip')!, '1111111111');
     expect(wybor()).toEqual([]);

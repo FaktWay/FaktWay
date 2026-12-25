@@ -56,6 +56,8 @@ export function PodepnijFirme({ biuroId, odMiesiaca }: { biuroId: string; odMies
               setNip(e.target.value);
               pokaz([]);
             }}
+            // Zmiana w trakcie szukania pokazałaby firmy starego NIP pod nowym numerem.
+            disabled={trwa}
             required
           />
         </div>
@@ -80,7 +82,7 @@ export function PodepnijFirme({ biuroId, odMiesiaca }: { biuroId: string; odMies
                   required
                 />
                 <span>
-                  {f.nazwa}, założona {f.zalozona}, {f.ksef ? 'NIP potwierdzony w KSeF' : 'NIP bez potwierdzenia w KSeF'},{' '}
+                  {f.nazwa}, NIP {f.nip}, założona {f.zalozona}, {f.ksef ? 'NIP potwierdzony w KSeF' : 'NIP bez potwierdzenia w KSeF'},{' '}
                   {BIURO_FIRMY[f.biuro]}
                 </span>
               </label>
