@@ -239,8 +239,9 @@ export function doWiersza(tenantId: string, p: Profil) {
     zus_inne_osoby: p.inneOsoby ?? null,
     // Pytanie, które nie stoi przy etapie, nie ma odpowiedzi.
     zus_wylaczenie_ulg: pytaniaEtapu(p.zusEtap).some((q) => q.pole === 'wylaczenieUlg') ? (p.wylaczenieUlg ?? null) : null,
-    zus_wyzsza_podstawa: p.wyzszaPodstawa ?? null,
-    zus_najnizsza_pensja: p.najnizszaPensja ?? null,
+    // Formularz właściciela jeszcze o to nie pyta: bez pola kolumny nie ma w upsercie, więc odpowiedź tej samej wersji zostaje.
+    ...(p.wyzszaPodstawa === undefined ? {} : { zus_wyzsza_podstawa: p.wyzszaPodstawa }),
+    ...(p.najnizszaPensja === undefined ? {} : { zus_najnizsza_pensja: p.najnizszaPensja }),
     nrs_zus: p.nrsZus,
   };
 }

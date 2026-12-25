@@ -94,6 +94,7 @@
         "app/actions/ksiegowosc-profil.ts",
         "components/ksiegowosc/ustawienia-podatkowe-form.tsx",
         "supabase/migrations/00166_*.sql",
+        "supabase/migrations/00272_skladki_podstawa_i_pensja.sql",
         "supabase/migrations/00255_*.sql",
         "supabase/migrations/00253_*.sql"
       ]
@@ -1174,7 +1175,6 @@
       "poziom": "R1",
       "opis": "SQL: ustawienia podatkowe firmy.",
       "sciezki": [
-        "supabase/migrations/00272_skladki_podstawa_i_pensja.sql",
         "supabase/migrations/{00091,00092,00094,00153}_*.sql"
       ]
     },

@@ -138,6 +138,13 @@ describe('zapis profilu podatkowego', () => {
     ]);
   });
 
+  it('Z-111: zapis bez nowych pól nie rusza ich kolumn, więc odpowiedzi księgowej w tej samej wersji zostają', async () => {
+    await zapiszProfilPodatkowyAction(WEJSCIE);
+    expect(Object.keys(mocks.zapisy[0]!.wiersz).filter((k) => /podstawa|pensja/.test(k))).toEqual([]);
+    await zapiszProfilPodatkowyAction({ ...WEJSCIE, wyzszaPodstawa: 'tak', najnizszaPensja: null });
+    expect(mocks.zapisy[1]!.wiersz).toMatchObject({ zus_wyzsza_podstawa: 'tak', zus_najnizsza_pensja: null });
+  });
+
   it('zmiana formy w trakcie roku: odmowa przed zapisem', async () => {
     mocks.istniejace = [
       { id: 'p1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null },
@@ -158,7 +165,7 @@ describe('zapis profilu podatkowego', () => {
         wiersz: {
           tenant_id: 'firma-1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200,
           zus_etap: 'pelny', zus_od: null, chorobowe: false, najem: false, nrs_zus: null,
-          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null, zus_wyzsza_podstawa: null, zus_najnizsza_pensja: null,
+          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null,
         },
         opcje: { onConflict: 'tenant_id,valid_from' },
       },

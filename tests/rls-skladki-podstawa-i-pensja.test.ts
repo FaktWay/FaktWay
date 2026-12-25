@@ -124,6 +124,14 @@ describe.skipIf(!hasDatabase)('Z-111: odpowiedzi o podstawie składek i o pensji
     ]);
   });
 
+  it('zapis właściciela bez nowych pól zostawia odpowiedź księgowej w tej samej wersji', async () => {
+    expect((await zapisz('ksiegowa', PENSJA)).error).toBeNull();
+    const { zus_najnizsza_pensja: _bez, ...bezOdpowiedzi } = Z_ODPOWIEDZIA;
+    const { error } = await klient.wlasciciel.from('tax_profiles').upsert({ ...bezOdpowiedzi, stawka_domyslna: 1200 }, { onConflict: 'tenant_id,valid_from' });
+    expect(error).toBeNull();
+    expect((await wersje())[1]).toMatchObject({ stawka_domyslna: 1200, zus_najnizsza_pensja: 'tak' });
+  });
+
   it('księgowa zapisuje obie odpowiedzi przez funkcję, ze śladem poprzednich i nowych', async () => {
     expect((await zapisz('ksiegowa', PENSJA)).data).toMatchObject({ status: 'saved', wersja: { zus_najnizsza_pensja: 'tak', zus_wyzsza_podstawa: null } });
     expect((await zapisz('ksiegowa', PENSJA)).data).toMatchObject({ status: 'exists' });
