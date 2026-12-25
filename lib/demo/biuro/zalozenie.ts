@@ -8,7 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroRow } from '@/lib/biuro/db-types';
 
-import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, PROFIL_OD } from './dane';
+import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, POWIAZANIE_O, PROFIL_OD } from './dane';
 import { sprawdz } from './dokumenty';
 
 export function wymagana(nazwa: string): string {
@@ -102,4 +102,7 @@ export async function przywrocFirmy(admin: SupabaseClient): Promise<void> {
   );
   sprawdz('Zapis do memberships', dostep.error);
   await uzupelnij(admin, 'biuro_klienci', FIRMY_DEMO.map((f) => ({ biuro_id: BIURO_ID, tenant_id: f.id, rodzaj: f.rodzaj })), 'tenant_id');
+  // Osobno, bo firmy z biura założonego przed Z-121 mają dzień pierwszego uruchomienia.
+  const powiazanie = await admin.from('biuro_klienci').update({ created_at: POWIAZANIE_O }).eq('biuro_id', BIURO_ID).in('tenant_id', FIRMY_DEMO.map((f) => f.id));
+  sprawdz('Zapis dnia powiązania firm', powiazanie.error);
 }

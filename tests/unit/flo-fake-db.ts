@@ -174,8 +174,9 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
         makeQuery(rows, [...filters, (r) => columnValue(r, col) === value], mode, patch, options),
       neq: (col: string, value: unknown) =>
         makeQuery(rows, [...filters, (r) => r[col] !== value], mode, patch, options),
-      not: (col: string, operator: 'like', pattern: string) => {
-        if (operator !== 'like') throw new Error('Unsupported fake filter');
+      not: (col: string, operator: 'like' | 'is', pattern: string | null) => {
+        if (operator === 'is' && pattern === null) return makeQuery(rows, [...filters, (r) => (r[col] ?? null) !== null], mode, patch, options);
+        if (operator !== 'like' || pattern === null) throw new Error('Unsupported fake filter');
         const escaped = pattern.split('').map((char) => char === '%' ? '.*' : char === '_' ? '.' : '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')).join('');
         const matches = new RegExp('^' + escaped + '$');
         return makeQuery(rows, [...filters, (r) => {
@@ -332,6 +333,12 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
             if (table === 'flo_approvals' && incoming.some((row) =>
               rows.some((existing) => existing.proposal_id === row.proposal_id && existing.consumed_at == null))) {
               return { data: null, error: { code: '23505', message: 'duplicate approval' } };
+            }
+            // `flo_proposals_topic_live` z 00061: jeden temat to najwyżej jedna żywa karta.
+            const zywa = (r: Row) => ['open', 'approved'].includes(String(r.status ?? 'open'));
+            if (table === 'flo_proposals' && incoming.some((row) => row.topic_key !== undefined &&
+              rows.some((r) => zywa(r) && zywa(row) && r.tenant_id === row.tenant_id && r.topic_key === row.topic_key))) {
+              return { data: null, error: { code: '23505', message: 'duplicate topic' } };
             }
             // UNIQUE (tenant_id, match_type, match_value) z 00034.
             if (table === 'categorization_rules' && incoming.some((row) =>

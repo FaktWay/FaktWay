@@ -21,6 +21,8 @@ export const NR_SPOLKI_JPK = 46;
 
 /** Profil podatkowy firm: od pierwszego dnia, który przyjmuje baza (00166). */
 export const PROFIL_OD = '2026-01-01';
+/** Dzień powiązania firm z biurem: przed rokiem każdego pokazu (od `PROFIL_OD`), więc przychód ryczałtu od stycznia jest znany (Z-121). */
+export const POWIAZANIE_O = '2025-12-01T09:00:00Z';
 
 /**
  * Początek NIP-u to kod urzędu, który go nadał. Kodu 999 nie ma w opublikowanych

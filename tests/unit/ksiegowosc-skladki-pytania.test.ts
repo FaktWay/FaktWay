@@ -13,6 +13,7 @@ import type { RodzajRozliczenia } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
 import { STOPA_FUNDUSZU_PRACY_PB, zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
+import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
 
 /**
  * Z-099: składki społeczne tylko przy odpowiedzi „nie” na pytania z ustawień podatkowych.
@@ -94,7 +95,7 @@ async function policz(miesiac = '2026-11') {
   if (!dane.ok) throw new Error(dane.braki.join(' '));
   const pozycja = (rodzaj: RodzajRozliczenia) => dane.pozycje.find((x) => x.rodzaj === rodzaj);
   const spoleczne = pozycja('zus_spoleczne')!;
-  return { dane, pozycja, spoleczne, klient: kwotyKlienta(dane).find((p) => p.rodzaj === 'zus_spoleczne') };
+  return { dane, pozycja, spoleczne, klient: kwotyKlienta(zeStanemPrzychodu(dane)).find((p) => p.rodzaj === 'zus_spoleczne') };
 }
 const brak = async (miesiac?: string) => {
   const { spoleczne, klient } = await policz(miesiac);
@@ -258,7 +259,7 @@ describe('Mały ZUS plus', () => {
 /** Faktury roku w złotych; dzień 10. każdego miesiąca. */
 const sprzedaz = (zl: Record<string, number>) =>
   void (m.faktury = Object.entries(zl).map(([miesiac, kwotaZl]) => ({ ...(m.faktury[0] as FakturaEwidencji), id: miesiac, numer: miesiac, dataWystawienia: `${miesiac}-10`, dataSprzedazy: `${miesiac}-10`, nettoGr: Math.round(kwotaZl * 100) })));
-const zdrowotna = async (miesiac: string) => kwotyKlienta((await policz(miesiac)).dane).find((p) => p.rodzaj === 'zdrowotna')!;
+const zdrowotna = async (miesiac: string) => kwotyKlienta(zeStanemPrzychodu((await policz(miesiac)).dane)).find((p) => p.rodzaj === 'zdrowotna')!;
 const powodZdrowotnej = async (miesiac: string) => {
   const p = await zdrowotna(miesiac);
   if (p.stan !== 'brak') throw new Error('kwota zamiast braku');
@@ -417,7 +418,7 @@ describe('najniższa pensja na etacie (Z-111)', () => {
     sprzedaz({ '2026-03': 30_000, '2026-10': 2_000 });
     const lista = async (odpowiedz: string | null) => {
       ustaw({ ...z, forma, stawka_domyslna: forma === 'ryczalt' ? 1200 : null, zus_najnizsza_pensja: odpowiedz });
-      return kwotyKlienta((await policz('2026-10')).dane);
+      return kwotyKlienta(zeStanemPrzychodu((await policz('2026-10')).dane));
     };
     const wzor = await lista(null);
     expect(wzor.find((p) => p.rodzaj === 'zdrowotna')).toMatchObject(forma === 'ryczalt' ? KWOTA : { stan: 'brak' });

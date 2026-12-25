@@ -36,7 +36,10 @@ export const INVARIANT_LABELS: Record<string, string> = {
   I1: 'queued bez zlecenia w pg-boss (ponad 15 min)',
   I2: 'sending dłużej niż dzierżawa (ponad 30 min) albo bez znacznika przejęcia',
   // 00155 (decyzja Bartosza 22.10.2026): UPO wymagane tylko, gdy `ksef_upo_expected`.
-  I3: 'accepted bez numeru KSeF, środowiska, pliku XML albo UPO (UPO tylko dla faktur wysłanych z FaktWay)',
+  I3: 'accepted bez numeru KSeF, środowiska, pliku XML albo UPO (UPO tylko dla faktur wysłanych z FaktWay, od 24 h po przyjęciu)',
+  // 00286 (Z-011)
+  I3W: 'przyjęta krócej niż 24 h temu, jeszcze bez wpisu UPO (ostrzeżenie; po 24 h to I3)',
+  I3X: 'UPO po limicie prób: na karcie faktury „Pobierz UPO ponownie”; automat próbuje najwyżej raz na dobę, a po błędzie trwałym wcale',
   I4: 'failed / rejected bez kodu z katalogu albo z trzymanym przejęciem',
   // 00156 (PR C): dopisek — faktflow-original bez oceny pliku albo do ponownego sprawdzenia też stoi w I5, a cron sam robi nowy werdykt.
   I5: 'otwarty wpis sent albo zamiar intent starszy niż 48 h, w tym faktflow-original bez oceny pliku albo do ponownego sprawdzenia (recheck-needed) — cron sam robi nowy werdykt',
@@ -56,15 +59,20 @@ export const CLIENT_DECISION_INVARIANT = 'I5D';
  * osobno: I5D to stan (klient decyduje; e-mail idzie raz i nie jest
  * ponawiany), nie praca operatora od razu. Wyjątek — faktura, o której
  * klient nie dostał powiadomienia (tabela I5D: „nie”): operator, „Przypomnij
- * klientowi”.
+ * klientowi”. I3W (00286) też osobno: świeża faktura czeka na UPO, to nie naruszenie.
  */
 export function splitClientDecisionPending<T extends { invariant: string }>(
   rows: readonly T[],
-): { violations: T[]; clientPending: T[] } {
+): { violations: T[]; clientPending: T[]; awaitingUpo: T[] } {
   const violations: T[] = [];
   const clientPending: T[] = [];
-  for (const row of rows) (row.invariant === CLIENT_DECISION_INVARIANT ? clientPending : violations).push(row);
-  return { violations, clientPending };
+  const awaitingUpo: T[] = [];
+  for (const row of rows) {
+    if (row.invariant === CLIENT_DECISION_INVARIANT) clientPending.push(row);
+    else if (row.invariant === 'I3W') awaitingUpo.push(row);
+    else violations.push(row);
+  }
+  return { violations, clientPending, awaitingUpo };
 }
 
 export interface ClientDecisionRow {
@@ -204,7 +212,7 @@ export async function listLifecycleViolations(): Promise<LifecycleViolation[]> {
   });
 }
 
-/** Naruszenia strażnika na KPI panelu — BEZ I5D (faktury czekające na decyzję klienta, 00148). */
+/** Naruszenia strażnika na KPI panelu — BEZ I5D (faktury czekające na decyzję klienta, 00148) i I3W (00286). */
 export async function countLifecycleViolations(): Promise<number> {
   await requireAdmin();
   const { data, error } = await createAdminClient().rpc('ksef_lifecycle_violations');
