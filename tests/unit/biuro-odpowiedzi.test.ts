@@ -236,7 +236,7 @@ describe('miesiąc pytania', () => {
       odpowiedz(22, KOSZT_LISTOPADA, '2026-12-02T10:00:00Z'),
     );
     expect(skrot((await biuro('2026-11')).odpowiedzi)).toEqual([[id(20), '2026-10'], [id(22), '2026-11']]);
-    // Do Z-124 odpowiedzi na pytanie z listopada nie było na stronie października.
+    // Z-124, punkt 4 opisu: „Strona ma pokazywać każdą odpowiedź daną od początku miesiąca z ekranu”. Dotąd odpowiedzi na pytanie z listopada tu nie było.
     expect(skrot((await biuro('2026-10')).odpowiedzi)).toEqual([[id(20), '2026-10'], [id(22), '2026-11'], [id(21), '2026-10']]);
   });
 

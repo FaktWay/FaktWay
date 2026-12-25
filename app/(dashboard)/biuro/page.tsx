@@ -54,7 +54,7 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
     czytajPojazdyBiura(supabase as unknown as KlientRpc),
   ]);
   const wiersze = wynik.ok ? wynik.wiersze : [];
-  // Pusta lista to biuro bez klientów albo osoba bez dostępu do żadnego: rozstrzyga ta sama liczba co na „Klientach” (Z-080).
+  // Pusta lista to biuro bez klientów albo osoba bez dostępu do żadnego: rozstrzyga ta sama liczba i ten sam `BrakListy` co na „Klientach” (Z-080); `null` to „nie wiadomo”.
   const bezDostepu = wynik.ok && wiersze.length === 0 ? await czytajKlientowBezDostepu(supabase as unknown as KlientRpc) : 0;
   // Bez `await`: strona pokazuje firmy, zanim policzą się stany. Ta obietnica nigdy się nie odrzuca: cała awaria to `nieznany` przy każdej firmie.
   const firmy: Firmy = { wiersze, stany: czytajStanyKlientow(supabase as unknown as SupabaseClient, wiersze, wybrany, teraz), trwa: miesiacTrwa(wybrany, teraz) };

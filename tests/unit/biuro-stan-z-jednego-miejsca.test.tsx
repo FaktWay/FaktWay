@@ -406,10 +406,15 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
     expect(tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
   });
 
-  it('data kosztu poprawiona na późniejszy miesiąc po zadaniu pytania: pozycja jest na ekranie nowego miesiąca', async () => {
-    const auto = karta('expense.vehicle', { expenseId: id(10) }, { topic_key: 'a', created_at: '2026-10-05T10:00:00Z', ...NIE_TERAZ });
-    const { strona } = await ekrany(z([auto], { tabele: { expenses: [koszt({ is_reviewed: true })] } }));
-    expect(strona.doObejrzenia[0]).toContain('Klient nie odpowiedział: Dostawca');
+  it.each<[string, Row, Row[], string]>([
+    ['„Nie teraz”', NIE_TERAZ, [], 'Klient nie odpowiedział: Dostawca'],
+    ['„Nie wiem”', { status: 'done', executed_at: CZAS }, [
+      { id: id(30), tenant_id: T, proposal_id: id(20), user_id: id(6), consumed_at: CZAS, snapshot: { input: { value: 'nie_wiem' }, payload: { odpowiedzi: ['pojazd_1', 'nie_wiem'].map((o) => ({ id: o, label: o })) } } },
+    ], 'Klient nie zna odpowiedzi: Dostawca'],
+  ])('pytanie z marca, a data kosztu poprawiona potem na listopad, %s: pozycja jest na ekranie listopada', async (_opis, o, flo_approvals, tytul) => {
+    const auto = karta('expense.vehicle', { expenseId: id(10) }, { topic_key: 'a', created_at: '2026-03-05T10:00:00Z', ...o });
+    const { strona } = await ekrany(z([auto], { tabele: { expenses: [koszt({ is_reviewed: true })], flo_approvals } }));
+    expect(strona.doObejrzenia[0]).toContain(tytul);
   });
 
   it('dwie karty tej samej sprawy z tą samą chwilą: jedna pozycja, bez względu na kolejność z bazy', async () => {
