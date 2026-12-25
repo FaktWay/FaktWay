@@ -668,6 +668,13 @@ describe('terminy miesiąca z ekranu', () => {
     await otworz([wiersz()]);
     expect(terminy()[0]).toBe(`21.12.2026${DOCHODOWY}${MINAL}`);
     expect(poTerminie()).not.toBeNull();
+    // Dzień terminu VAT tak samo jeszcze się liczy.
+    dnia('2026-12-28');
+    await otworz([wiersz()]);
+    expect(terminy()[1]).toBe(`28.12.2026${VAT}`);
+    dnia('2026-12-29');
+    await otworz([wiersz()]);
+    expect(terminy()[1]).toBe(`28.12.2026${VAT}${MINAL}`);
   });
 
   describe('ile działalności nie ma wysłanych kwot', () => {
@@ -710,8 +717,8 @@ describe('terminy miesiąca z ekranu', () => {
     });
 
     it.each([
-      ['obok niewysłanych', () => [wiersz(), ...ile(2, ZATWIERDZONY)], '1 z 5 bez wysłanych kwot, 2 bez sprawdzonego stanu'],
-      ['gdy reszta ma kwoty', () => ile(3, ZATWIERDZONY), '2 z 5 bez sprawdzonego stanu'],
+      ['obok niewysłanych', () => [wiersz(), ...ile(2, ZATWIERDZONY)], '1 z 5 bez wysłanych kwot, 2 nie udało się sprawdzić'],
+      ['gdy reszta ma kwoty', () => ile(3, ZATWIERDZONY), '2 z 5 nie udało się sprawdzić'],
     ])('firmy z nieznanym stanem są nazwane osobno, %s', async (_, reszta, zdanie) => {
       // Druga ma też otwarte pytanie, więc jest „Czeka na klienta”, ale o jej kwotach dalej nic nie wiadomo.
       const nieznane = [wiersz(ZATWIERDZONY), wiersz({ ...ZATWIERDZONY, ...CZEKA })];

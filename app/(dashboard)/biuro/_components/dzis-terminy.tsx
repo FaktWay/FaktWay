@@ -41,15 +41,16 @@ export function minionyTerminSkladek(miesiac: string, dzis: string): string | nu
 
 /**
  * „12 z 45 bez wysłanych kwot” z etapu „Kwoty”, tego samego, który ma tablica, więc kwoty do ponownego zatwierdzenia też się liczą.
- * Bez spółek: im kwot się nie wysyła. Firma bez sprawdzonego stanu ma osobną liczbę. `null`: wszyscy mają kwoty.
+ * Bez spółek: im kwot się nie wysyła. Firma z nieznanymi etapami ma osobną liczbę i inne słowa niż
+ * „bez sprawdzonego stanu” w podsumowaniu, bo może mieć stan „Czeka na klienta”. `null`: wszyscy mają kwoty.
  */
 function ileBezKwot(firmy: readonly FirmaZeStanem[]): string | null {
   const dzialalnosci = firmy.filter((f) => f.rodzaj === 'dzialalnosc');
   const nieznane = dzialalnosci.filter((f) => f.s.etapy === null).length;
   const bez = dzialalnosci.filter((f) => f.s.etapy !== null && f.s.etapy.kwoty !== 'zrobione').length;
   const zIlu = `z ${dzialalnosci.length}`;
-  if (bez === 0) return nieznane === 0 ? null : `${nieznane} ${zIlu} bez sprawdzonego stanu`;
-  return `${bez} ${zIlu} bez wysłanych kwot${nieznane === 0 ? '' : `, ${nieznane} bez sprawdzonego stanu`}`;
+  if (bez === 0) return nieznane === 0 ? null : `${nieznane} ${zIlu} nie udało się sprawdzić`;
+  return `${bez} ${zIlu} bez wysłanych kwot${nieznane === 0 ? '' : `, ${nieznane} nie udało się sprawdzić`}`;
 }
 
 /** Przed terminem: zdanie przy terminie składek. */
