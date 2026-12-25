@@ -357,6 +357,17 @@ describe('strona „Ten miesiąc”', () => {
     expect(t).toContain('Zatwierdzone (wersja 2: 1556,00 zł); wcześniejsza wersja jest zapłacona (1500,00 zł). Według bieżących danych tej pozycji nie liczymy (powód wyżej), więc dopłaty też nie.');
   });
 
+  it('Z-148: brak w ewidencji z miesiącem ma u klienta ten sam tekst co bez niego i żadnego przycisku', async () => {
+    const brak = 'Ewidencja przychodów ma braki w miesiącach: marzec 2026. Dopóki są, ryczałtu i progu zdrowotnej nie liczymy; lista jest w zakładce „Ewidencja”.';
+    const zBrakiem = (reszta: object) => dane([], [{ ok: false, rodzaj: 'ryczalt', termin, brak, ...reszta }, POZYCJE[1], POZYCJE[2]]);
+    mocks.dane = zBrakiem({});
+    const przed = await strona();
+    mocks.dane = zBrakiem({ miesiacBraku: '2026-03' });
+    expect(await strona()).toBe(przed);
+    expect(tekst(przed)).toContain(brak);
+    expect(przed).not.toContain('Otwórz Ewidencję');
+  });
+
   it('brak jednej pozycji: komunikat zamiast kwoty, kafel z wyjaśnieniem, reszta do zatwierdzenia', async () => {
     const pozycje = [POZYCJE[0], { ok: false, rodzaj: 'zus_spoleczne', termin, brak: 'Etap „Ulga na start” kończy się w trakcie miesiąca (wrzesień 2026).' }, POZYCJE[2]];
     mocks.dane = dane([], pozycje);

@@ -8,6 +8,7 @@ import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
+import { adresWydatkow } from '@/lib/biuro/powrot';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { powodPonowienia, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
@@ -118,6 +119,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
         <OtworzFirme
           organizationId={tenantId}
           nazwa={nazwa}
+          cel={adresWydatkow(miesiac)}
           tekst="Otwórz dokumenty klienta"
           etykieta={`Otwórz dokumenty klienta: ${nazwa}`}
         />
@@ -138,7 +140,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
           {pytaniaKlienta}
           <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} />
           {kontrolaJpk}
-          <Kwoty tenantId={tenantId} dane={dane} />
+          <Kwoty tenantId={tenantId} nazwa={nazwa} dane={dane} />
           {/* Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa. */}
           <Zatwierdzenie
             key={`zatwierdzenie-${tenantId}-${miesiac}-${skrot}`}

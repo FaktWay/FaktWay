@@ -98,7 +98,7 @@ export default async function ExpenseDetailPage({
         }
         paymentSection={await paymentSection(expense, ksefInvoice)}
       />
-      <ExpenseAcceptance expenseId={expense.id} />
+      <ExpenseAcceptance expenseId={expense.id} tenantId={expense.tenant_id} opisany={expense.is_reviewed} />
       <ExpenseThread expenseId={expense.id} />
     </>
   );
