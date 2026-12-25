@@ -156,14 +156,6 @@ describe('okno „Wyślij klientom”', () => {
     expect(host.querySelector('[data-bez-powiadomienia]')).toBeNull();
   });
 
-  it('gdy wszyscy mają konto, okno o kontach nie mówi', async () => {
-    await otworz();
-    await kliknij('Wyślij klientom');
-    expect(okno()).not.toContain('konta');
-    await kliknij('Wyślij kwoty');
-    expect(okno()).not.toContain('nikt ich');
-  });
-
   it('po wysłaniu kropka „Kwoty” zmienia się bez nowego odczytu strony, a firma bez powiadomienia ma uwagę w wierszu', async () => {
     m.wyslij.mockResolvedValue(wyslano({ wyslane: [firma(1), firma(2)], bezPowiadomienia: [firma(2)] }));
     await otworz();

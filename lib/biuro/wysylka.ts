@@ -209,10 +209,12 @@ export async function wyslijWedlugPlanu(client: SupabaseClient, { miesiac, doWys
     const kwoty = wyslaneKwoty.ok ? wyslaneKwoty.kwoty : [];
     const poprawka = await czyPoprawka(client, kwoty);
     // Bez pewności, czy to poprawka, wpisu nie ma: zostaje zaległy, a nie z nieprawdziwym tekstem.
-    if (kwoty[0] === undefined || poprawka === null) return { firma, ok: false, bezKonta: false };
-    const wynik = await powiadomOKwotach(firma.tenantId, miesiac, { wersja: kwoty[0].wersja, poprawka });
-    // Zero nowych wpisów przy koncie klienta znaczy, że ten sam wpis dodało już drugie kliknięcie. Kto dołączył po ułożeniu planu, dostał swój.
-    return { firma, ok: wynik.status === 'zapisane', bezKonta: wynik.status === 'zapisane' && wynik.nowe === 0 && bezKonta.has(firma.tenantId) };
+    const wynik = kwoty[0] === undefined || poprawka === null ? null : await powiadomOKwotach(firma.tenantId, miesiac, kwoty[0].wersja, poprawka);
+    const zapisane = wynik?.status === 'zapisane' ? wynik : null;
+    // Firma bez konta nie ma komu ponawiać, także gdy zapis padł. Kto dołączył po ułożeniu planu, dostał wpis (`nowe`) i już się tu nie liczy.
+    // Zero nowych wpisów przy koncie klienta znaczy, że ten sam wpis dodało drugie kliknięcie.
+    const nikt = bezKonta.has(firma.tenantId) && !zapisane?.nowe;
+    return { firma, ok: nikt || zapisane !== null, bezKonta: nikt };
   };
   const nowe = await partiami(wyslane, zawiadom);
   const zalegle = await partiami(bezPowiadomienia, zawiadom);

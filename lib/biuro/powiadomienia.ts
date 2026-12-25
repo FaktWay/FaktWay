@@ -38,7 +38,7 @@ export function powiadomOPytaniach(tenantId: string, policz: () => Promise<numbe
 }
 
 /** Jedno na wersję kwot wysłaną klientowi. `miesiac`: RRRR-MM, `poprawka`: wynik `czyPoprawka` dla tej wersji. */
-export function powiadomOKwotach(tenantId: string, miesiac: string, { wersja, poprawka }: { wersja: number; poprawka: boolean }): Promise<WynikPowiadomienia> {
+export function powiadomOKwotach(tenantId: string, miesiac: string, wersja: number, poprawka = false): Promise<WynikPowiadomienia> {
   return powiadom(tenantId, async (nazwaBiura) => {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(miesiac) || !Number.isSafeInteger(wersja) || wersja < 1) {
       throw new Error('Powiadomienie o kwotach wymaga miesiąca RRRR-MM i numeru wersji');

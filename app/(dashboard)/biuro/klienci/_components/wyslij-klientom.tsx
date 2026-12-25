@@ -75,19 +75,17 @@ export function WyslijKlientom({ miesiac, onWyslane }: { miesiac: string; onWysl
             <DialogDescription>Dotyczy wszystkich działalności z listy klientów, bez względu na filtry.</DialogDescription>
           </DialogHeader>
           {/* Przewija się tylko treść, więc przy 45 firmach przyciski widać od razu. `tabIndex`: przewijanie z klawiatury. */}
-          <div data-przewijane tabIndex={0} role="group" aria-label="Kwoty i klienci" className="min-h-0 overflow-y-auto">
-            <div role="status" className="flex flex-col gap-3 [overflow-wrap:anywhere]">
-              {krok.etap === 'sprawdza' ? <p>Sprawdzam, które kwoty można wysłać…</p> : null}
-              {krok.etap === 'wysyla' ? <p>Wysyłam…</p> : null}
-              {krok.etap === 'blad' ? <p>{krok.tekst}</p> : null}
-              {krok.etap === 'podsumowanie' ? (
-                <>
-                  {krok.uwaga ? <p className="font-medium">{krok.uwaga}</p> : null}
-                  <TrescPodsumowania dane={krok.dane} />
-                </>
-              ) : null}
-              {krok.etap === 'wynik' ? <TrescWyniku dane={krok.dane} /> : null}
-            </div>
+          <div data-przewijane tabIndex={0} role="status" aria-label="Kwoty i klienci" className="flex min-h-0 flex-col gap-3 overflow-y-auto [overflow-wrap:anywhere]">
+            {krok.etap === 'sprawdza' ? <p>Sprawdzam, które kwoty można wysłać…</p> : null}
+            {krok.etap === 'wysyla' ? <p>Wysyłam…</p> : null}
+            {krok.etap === 'blad' ? <p>{krok.tekst}</p> : null}
+            {krok.etap === 'podsumowanie' ? (
+              <>
+                {krok.uwaga ? <p className="font-medium">{krok.uwaga}</p> : null}
+                <TrescPodsumowania dane={krok.dane} />
+              </>
+            ) : null}
+            {krok.etap === 'wynik' ? <TrescWyniku dane={krok.dane} /> : null}
           </div>
           <DialogFooter>
             {krok.etap === 'wysyla' ? null : (

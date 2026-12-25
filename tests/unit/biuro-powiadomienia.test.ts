@@ -224,7 +224,7 @@ describe('powiadomienie o pytaniach', () => {
 
 describe('powiadomienie o kwotach', () => {
   it('jedno na wersję; poprawka dostaje własne, z innym tekstem i bez kwoty (Z-145)', async () => {
-    const wyslij = (wersja: number, poprawka: boolean) => powiadomOKwotach(TENANT, '2026-11', { wersja, poprawka });
+    const wyslij = (wersja: number, poprawka: boolean) => powiadomOKwotach(TENANT, '2026-11', wersja, poprawka);
     expect(await wyslij(1, false)).toEqual({ status: 'zapisane', nowe: 1 });
     expect(await wyslij(1, false)).toEqual({ status: 'zapisane', nowe: 0 });
     expect(await wyslij(2, true)).toEqual({ status: 'zapisane', nowe: 1 });
@@ -241,16 +241,16 @@ describe('powiadomienie o kwotach', () => {
 
   it('firma bez biura nie dostaje wpisu, a błąd zapisu wraca jako wynik', async () => {
     m.biuro = null;
-    expect(await powiadomOKwotach(TENANT, '2026-11', { wersja: 1, poprawka: false })).toEqual({ status: 'bez_biura' });
+    expect(await powiadomOKwotach(TENANT, '2026-11', 1)).toEqual({ status: 'bez_biura' });
     Object.assign(m, { biuro: 'Wzorcowe', bladZapisu: true });
-    expect(await powiadomOKwotach(TENANT, '2026-11', { wersja: 1, poprawka: false })).toEqual({ status: 'blad' });
+    expect(await powiadomOKwotach(TENANT, '2026-11', 1)).toEqual({ status: 'blad' });
     expect(m.wpisy).toEqual([]);
   });
 
   it.each([['2026-13', 1], ['2026-11-01', 1], ['2026-11', 0], ['2026-11', 1.5]])(
     'miesiąc %s i wersja %s: błąd bez zapisu',
     async (miesiac, wersja) => {
-      expect(await powiadomOKwotach(TENANT, miesiac, { wersja, poprawka: false })).toEqual({ status: 'blad' });
+      expect(await powiadomOKwotach(TENANT, miesiac, wersja)).toEqual({ status: 'blad' });
       expect(m.proby).toBe(0);
     },
   );
@@ -277,8 +277,8 @@ describe('treść', () => {
 
   it('oba rodzaje bez kwoty i nazwy kontrahenta, z pustym linkiem', async () => {
     await zapytajKlienta(TENANT, [przelew(1), AUTO]);
-    await powiadomOKwotach(TENANT, '2026-11', { wersja: 1, poprawka: false });
-    await powiadomOKwotach(TENANT, '2026-11', { wersja: 2, poprawka: true });
+    await powiadomOKwotach(TENANT, '2026-11', 1);
+    await powiadomOKwotach(TENANT, '2026-11', 2, true);
     expect(m.wpisy.map((w) => w.p_kind)).toEqual(['biuro_pytania', 'biuro_kwoty', 'biuro_kwoty']);
     for (const w of m.wpisy) {
       const tekst = `${w.p_title} ${w.p_body}`;

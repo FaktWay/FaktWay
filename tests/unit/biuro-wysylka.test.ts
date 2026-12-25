@@ -253,6 +253,8 @@ describe('co idzie i czy ktoś to zobaczy (Z-145)', () => {
   it('trzy firmy, w dwóch klient nie ma konta: widać to przed wysłaniem, a wynik liczy je osobno; po założeniu konta czeka zaległe powiadomienie', async () => {
     for (const firma of [A, B, C]) zatwierdz(firma);
     bezOdbiorcy = new Set([B, C]);
+    // Także nieudany zapis u firmy bez konta nie jest zaległością: nie ma komu go ponowić.
+    padaPowiadomienie.add(C);
     const p = await podsumuj();
     expect(p.doWyslania.map((f) => [f.nazwa, f.maKonto])).toEqual([['Firma A', true], ['Firma B', false], ['Firma C', false]]);
     expect(await wyslij(p.skrot)).toMatchObject({
