@@ -234,7 +234,7 @@ describe('koszty i pytania', () => {
 
   it('Z-106: zakup powyżej 10 000 zł czeka na decyzję, ale nie samochód z UE (ma swoją sprawę) ani koszt poza KPiR', async () => {
     const drogi = (n: number, o: Row = {}) => koszt(n, { issue_date: '2027-01-12', is_reviewed: true, is_deductible: true, net_amount: '12000.00', vat_amount: '2760.00', gross_amount: '14760.00', vat_deductible_amount: '2760.00', document_type: 'invoice', kpir_column: 'col_13', category_label: null, ...o });
-    baza({
+    const tabele: MemoryTables = {
       tenants: [{ id: T, vat_exemption_basis: null }],
       tax_profiles: [{ id: id(30), tenant_id: T, valid_from: '2026-01-01', forma: 'liniowy' }],
       expenses: [drogi(10), drogi(11), drogi(12, { is_deductible: false }), drogi(13)],
@@ -242,10 +242,16 @@ describe('koszty i pytania', () => {
         { id: id(31), tenant_id: T, expense_id: id(11), stan: 'czeka', srodek_trwaly: null },
         { id: id(32), tenant_id: T, expense_id: id(13), stan: 'zwykly', srodek_trwaly: 'srodek_trwaly', srodek_trwaly_brutto: '14760.00' },
       ],
-    });
+    };
+    baza(tabele);
     const w = await czytajMiesiacKlienta(T, '2027-01', new Date('2027-02-10T12:00:00Z'));
     expect(w.ok && w.dane.koszty.ok && w.dane.koszty.dane.miesiac.map((k) => k.srodekTrwaly)).toEqual([{ stan: 'czeka', korekta: false }, undefined, undefined, { stan: 'srodek_trwaly', korekta: false }]);
     expect(w.ok && wyjatki(w.dane).otwarte.map((x) => [x.tytul, x.link])).toEqual([['Czeka na decyzję: Hurtownia', `/expenses/${id(10)}`]]);
+
+    // Korekta z lutego do środka trwałego ze stycznia: zakup jest poza okresem, a luty i tak ma wyjątek.
+    tabele.expenses!.push(drogi(14, { issue_date: '2027-02-05', net_amount: '-1000.00', vat_amount: '-230.00', gross_amount: '-1230.00', vat_deductible_amount: '-230.00' }));
+    const luty = await czytajMiesiacKlienta(T, '2027-02', new Date('2027-03-10T12:00:00Z'));
+    expect(luty.ok && luty.dane.koszty.ok && luty.dane.koszty.dane.miesiac.map((k) => k.srodekTrwaly)).toEqual([{ stan: 'czeka', korekta: true }]);
   });
 
   it('miesiąc pytania: koszt, potem month z ładunku, potem utworzenie w Polsce', () => {

@@ -5,7 +5,7 @@ import { KSEF_INVOICE_CATEGORY, KSEF_INVOICE_COST_SOURCE } from '@/lib/dashboard
 import { assertKsefExpensesReadyForPln } from '@/lib/expenses/ksef-currency-review';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
-import { srodkiTrwale } from '@/lib/expenses/srodek-trwaly-dane';
+import { srodkiTrwale, type KosztDoProgu } from '@/lib/expenses/srodek-trwaly-dane';
 import { kosztyZObcymVat } from '@/lib/expenses/zakup-z-zagranicy';
 import { sprawdzDubleKosztow, sprawdzPodejrzenia, type KosztZId } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environment';
@@ -387,7 +387,8 @@ function purchaseCost(row: PurchaseRow, vatExempt: boolean): CostEntry {
  * - faktury zakupu z KSeF w aktywnym środowisku (`direction = 'incoming'`,
  *   przyjęte, pochodzenie Skrzynka albo historia), do których nie ma
  *   wydatku (`purchasesWithExpense`): kategoria „Faktury z KSeF”, koszt
- *   netto do wyniku (`cost`), brutto do przepływów (`outflow`).
+ *   netto do wyniku (`cost`), brutto do przepływów (`outflow`); powyżej
+ *   10 000 zł koszt 0, jak czekający wydatek (Z-106).
  *
  * Posortowane po dacie dokumentu, potem `id`. Wyjątki kart jak w `getCosts`
  * oraz `KsefPurchaseCurrencyError` (faktura w walucie obcej bez wydatku).
@@ -437,6 +438,24 @@ export async function getCostsWithKsefPurchases(
   await sprawdzPodejrzenia(supabase, tenantId, [...remaining.map(jakKoszt), ...wOkresie]);
 
   const vatExempt = isSubjectiveVatExemption(await czytajZwolnienie(supabase, tenantId));
-  return [...expenses, ...remaining.map((purchase) => purchaseCost(purchase, vatExempt))]
+  const zFaktur = remaining.map((purchase) => ({ purchase, wpis: purchaseCost(purchase, vatExempt) }));
+  // Z-106: w KPiR takiej faktury nie ma, dopóki nie powstanie z niej koszt, więc powyżej 10 000 zł do tego czasu też nie jest tu kosztem.
+  const drogie = await srodkiTrwale(supabase, tenantId, zFaktur.map(({ purchase, wpis }): KosztDoProgu => ({
+    id: purchase.id,
+    ksef_invoice_id: purchase.id,
+    issue_date: purchase.issue_date,
+    net_amount: purchase.net_total,
+    vat_amount: purchase.vat_total,
+    gross_amount: purchase.gross_total,
+    vat_deductible_amount: wpis.vatDeductible,
+    document_type: 'invoice',
+    seller_nip: wpis.sellerNip,
+    seller_name: wpis.sellerName,
+    kpir_column: null,
+    category_label: null,
+    categorization_method: null,
+    ocr_extracted_data: null,
+  })));
+  return [...expenses, ...zFaktur.map(({ purchase, wpis }) => (drogie.has(purchase.id) ? { ...wpis, cost: 0 } : wpis))]
     .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || a.id.localeCompare(b.id));
 }

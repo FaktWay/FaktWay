@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getCosts } from '@/lib/dashboard/costs';
+import { getCosts, getCostsWithKsefPurchases } from '@/lib/dashboard/costs';
 import { czytajDecyzjePrzyKoszcie } from '@/lib/expenses/srodek-trwaly-dane';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { exportScopeFor } from '@/lib/exports/export-scope';
@@ -535,6 +535,31 @@ describe('raport KPiR, eksport KPiR i Pulpit mówią to samo co księga', () => 
       if (czekaTu) await expect(eksport(tylkoWybrane())).rejects.toThrow('Zakup powyżej 10 000 zł: koszt FV/serwer');
       else expect((await eksport(tylkoWybrane())).expenses.map((e) => e.netAmount)).toEqual([12_000]);
     }
+  });
+
+  it('korekta z lutego do środka trwałego ze stycznia: luty czeka w raporcie, eksporcie i na Pulpicie, choć zakup jest poza okresem', async () => {
+    const korekta = { ...zakup(-1_000, { document_number: 'KOR/2', issue_date: '2027-02-15' }), id: 'korekta' };
+    tabele.expenses = [zakup(12_000), korekta];
+    tabele.pojazdy_z_ue = [decyzja('srodek_trwaly')];
+    const luty = { from: '2027-02-01', toExclusive: '2027-03-01' };
+    const eksportLuty = () => fetchInvoicesForExport({ tenantId: FIRMA, periodStart: '2027-02-01', periodEnd: '2027-02-28', direction: 'both', includeExpenses: true, includeCorrections: true }, klient() as never);
+    expect((await getKpirData(klient() as never, FIRMA, { month: '2', year: '2027' })).currencyBlocked).toContain('korekta KOR/2 z 15.02.2027');
+    await expect(eksportLuty()).rejects.toThrow('korekta KOR/2 z 15.02.2027');
+    expect((await getCosts(klient() as never, FIRMA, luty)).map((k) => [k.id, k.cost])).toEqual([['korekta', 0]]);
+    // Bez wcześniejszego zakupu powyżej progu korekta liczy się od razu.
+    tabele.expenses = [korekta];
+    expect((await eksportLuty()).expenses.map((e) => e.netAmount)).toEqual([-1_000]);
+    expect((await getCosts(klient() as never, FIRMA, luty)).map((k) => k.cost)).toEqual([-1_000]);
+  });
+
+  it('faktura z KSeF bez wydatku powyżej progu nie jest na Pulpicie kosztem, jak w KPiR, ale jest wydatkiem i ma VAT', async () => {
+    const faktura = (id: string, netto: number, pola: Row = {}) => ({ id, tenant_id: FIRMA, direction: 'incoming', origin: 'ksef_import', invoice_type: 'VAT', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', ksef_number: null, internal_number: id, seller_nip: '5252241585', seller_data: null, issue_date: '2027-01-12', net_total: netto, vat_total: netto * 0.23, gross_total: netto * 1.23, fa3_data: { invoiceType: 'Vat' }, linked_expenses: [], ...pola });
+    tabele.expenses = [];
+    tabele.invoices = [faktura('duza', 12_000), faktura('mala', 10_000), faktura('z2026', 12_000, { issue_date: '2026-12-31' })];
+    const karty = async () => (await getCostsWithKsefPurchases(klient() as never, FIRMA, { from: '2026-12-01', toExclusive: '2027-02-01' })).map((k) => [k.id, k.cost, k.outflow, k.vatDeductible]);
+    expect(await karty()).toEqual([['z2026', 12_000, 14_760, 2_760], ['duza', 0, 14_760, 2_760], ['mala', 10_000, 12_300, 2_300]]);
+    tabele.tax_profiles![0]!.forma = 'ryczalt';
+    expect((await karty()).map((k) => k[1])).toEqual([12_000, 12_000, 10_000]);
   });
 
   it('zakup od innego sprzedawcy bez środowiska KSeF, z innego miesiąca, nie zatrzymuje okresu', async () => {
