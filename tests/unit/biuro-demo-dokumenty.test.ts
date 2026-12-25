@@ -6,7 +6,7 @@ import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
 import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP, PROFIL_OD } from '@/lib/demo/biuro/dane';
 import {
-  dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, profilZus, SPOLECZNE_DEMO_GR, stanDocelowy, type DokumentyFirmy,
+  dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, profilZus, SPOLECZNE_DEMO, stanDocelowy, type DokumentyFirmy,
 } from '@/lib/demo/biuro/dokumenty';
 import { PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
@@ -40,16 +40,17 @@ describe('kwoty z programu biura (Z-117)', () => {
     expect(new Set(spoleczne)).toEqual(new Set([podpisane ? undefined : 42_086]));
   });
 
-  it('kwota społecznych to dokładnie wynik silnika dla ustawień firm demo, w każdym miesiącu roku', () => {
-    expect(Object.keys(SPOLECZNE_DEMO_GR)).toEqual(['2026']);
-    for (let m = 4; m <= 12; m += 1) {
-      const miesiac = `2026-${String(m).padStart(2, '0')}`;
+  it('kwota społecznych to dokładnie wynik silnika dla ustawień firm demo, a miesiąc bez niej to miesiąc bez stawek', () => {
+    const miesiace = ['2026', '2027'].flatMap((rok) => Array.from({ length: 12 }, (_, i) => `${rok}-${String(i + 1).padStart(2, '0')}`)).slice(3);
+    const zSilnika = miesiace.map((miesiac) => {
       const profil = zWiersza({
         id: 'demo', valid_from: PROFIL_OD, forma: 'ryczalt', stawka_domyslna: null, chorobowe: false, nrs_zus: null, ...profilZus(miesiac),
       });
-      const wynik = skladkiSpoleczne(miesiac, profil, parametryRoku(2026)!.zus.liczby);
-      expect(wynik.ok && wynik.skladki.razemGr, miesiac).toBe(SPOLECZNE_DEMO_GR[2026]);
-    }
+      const wynik = skladkiSpoleczne(miesiac, profil, parametryRoku(Number(miesiac.slice(0, 4)))!.zus.liczby);
+      return [miesiac, wynik.ok ? wynik.skladki.razemGr : undefined];
+    });
+    expect(miesiace.map((m) => [m, SPOLECZNE_DEMO.find((k) => k.od <= m && m <= k.do)?.kwotaGr])).toEqual(zSilnika);
+    expect(zSilnika.find(([m]) => m === '2027-01')).toEqual(['2027-01', 43_347]);
   });
 
   it('rok bez stawek zatrzymuje skrypt z powodem', () => {

@@ -99,13 +99,16 @@ export const profilZus = (miesiac: string) => ({
 });
 
 /**
- * Społeczne z programu biura: jedna kwota na rok, ta sama, którą po podpisie stawek poda FaktWay (test liczy ją silnikiem).
- * Rok bez kwoty zatrzymuje skrypt i reset przed usuwaniem.
+ * Społeczne z programu biura, od miesiąca do miesiąca: te same kwoty, które po podpisie stawek poda FaktWay (test liczy
+ * je silnikiem). Miesiąc bez kwoty zatrzymuje skrypt i reset przed usuwaniem. Od kwietnia 2027 r. brakuje stawki wypadkowej.
  */
-export const SPOLECZNE_DEMO_GR: Readonly<Record<string, number>> = { 2026: 42_086 };
+export const SPOLECZNE_DEMO: ReadonlyArray<{ od: string; do: string; kwotaGr: number }> = [
+  { od: '2026-04', do: '2026-12', kwotaGr: 42_086 },
+  { od: '2027-01', do: '2027-03', kwotaGr: 43_347 },
+];
 
 function spoleczneDemoGr(miesiac: string): number {
-  const kwota = SPOLECZNE_DEMO_GR[miesiac.slice(0, 4)];
+  const kwota = SPOLECZNE_DEMO.find((k) => k.od <= miesiac && miesiac <= k.do)?.kwotaGr;
   if (kwota === undefined) throw new Error(`Składek społecznych firm demo za ${miesiac} nie da się policzyć, więc żadna działalność nie byłaby gotowa. Dokumentów nie zmieniam. Podaj wcześniejszy --miesiac.`);
   return kwota;
 }
