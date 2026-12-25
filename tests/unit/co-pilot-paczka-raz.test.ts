@@ -59,7 +59,9 @@ vi.mock('@/lib/supabase/admin', () => ({
           return { data: db.exportJobs.filter(matches).map((r) => ({ ...r })), error: null };
         }
         if (table === 'export_files') {
-          return { data: [{ filename: 'kpir.xlsx', r2_path: 'r2/kpir.xlsx', size_bytes: 10 }], error: null };
+          // Jeden plik na eksport, jak w bazie: `emailed_at` dostają tylko eksporty z plikiem (Z-140).
+          const ids = ins.find(([k]) => k === 'export_job_id')?.[1] ?? [];
+          return { data: ids.map((id) => ({ export_job_id: id, filename: 'kpir.xlsx', r2_path: 'r2/kpir.xlsx', size_bytes: 10 })), error: null };
         }
         return { data: null, error: null };
       };

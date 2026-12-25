@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
-import { Stack, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
 import { Share, StyleSheet } from 'react-native';
 
 import { VAT_MIESIACA } from '@/dane-przykladowe/ksiegowosc';
@@ -21,6 +21,7 @@ import { udostepnijXml } from '@/lib/plik-jpk';
 import { dzienZnacznika } from '@/lib/wiecej';
 import { useKontoFirmy, type KontoFirmy } from '@/stan/dane';
 import { nazwaMiesiaca } from '@/stan/ksiegowosc';
+import { useDrogaVat } from '@/stan/kwoty-biura';
 import { useOdczyt } from '@/stan/odczyt';
 import { IKONY_PASKA } from '@/wyglad/ikony-paska';
 import { useKoloryPaska } from '@/wyglad/naglowki';
@@ -29,8 +30,35 @@ import { MARGINES, ODSTEP } from '@/wyglad/odstepy';
 export default function EkranVat() {
   const konto = useKontoFirmy();
   // Klucz firmy: wpisana nadwyżka i dane osoby nie przechodzą na inną firmę wybraną w Więcej.
-  if (konto) return <EkranVatZBazy key={konto.firma?.id ?? ''} konto={konto} />;
+  if (konto) return <VatKonta key={konto.firma?.id ?? ''} konto={konto} />;
   return <EkranVatPrzyklad />;
+}
+
+/**
+ * Firma z biurem nie ma tego ekranu (Z-036): kwotę VAT podaje biuro, a tu stałoby wyliczenie
+ * z pominięciem biura. Otwarty z linku wraca do „Ten miesiąc”, a do odpowiedzi, czy firma ma
+ * biuro, i po nieudanym odczycie nie pyta o VAT.
+ */
+function VatKonta({ konto }: { konto: KontoFirmy }) {
+  const router = useRouter();
+  const { droga, odswiez } = useDrogaVat();
+  const wroc = droga.rodzaj === 'ten-miesiac';
+  useEffect(() => {
+    if (wroc) router.dismissTo('/ksiegowosc');
+  }, [wroc, router]);
+  if (droga.rodzaj === 'vat') return <EkranVatZBazy konto={konto} />;
+  return (
+    <EkranListy>
+      {droga.rodzaj === 'blad' ? (
+        <StanPusty ikona="error-warning-line" tytul="Nie udało się wczytać VAT" opis={droga.zdanie} akcja={{ tytul: 'Spróbuj ponownie', onPress: () => void odswiez() }} />
+      ) : (
+        <>
+          <SzkieletKwoty />
+          <SzkieletListy wiersze={4} etykieta="Wczytujemy VAT" />
+        </>
+      )}
+    </EkranListy>
+  );
 }
 
 /** Nadwyżka w pełnych złotych, bez znaku, jak `nadwyzkaZAdresu` strony (sam kształt; kwoty liczy serwer). */
