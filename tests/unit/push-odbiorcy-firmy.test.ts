@@ -215,6 +215,17 @@ describe('Z-129 (2) i (3): nazwa firmy i tag', () => {
     ]);
   });
 
+  it('nazwa firmy z HTML: w treści maila stoją encje (React Email koduje `{tytul}`), a w temacie i w pushu zwykły tekst w jednej linii', async () => {
+    dwieFirmy();
+    m.tabele.tenants![0]!.name = '<a href="https://zly.test">Alfa</a> & "Spółka"\r\nBcc: x@zly.test';
+    await wyslijTermin(FIRMA);
+    const nazwa = '<a href="https://zly.test">Alfa</a> & "Spółka" Bcc: x@zly.test';
+    expect(m.maile[0]!.subject).toBe(`${nazwa} · Termin 20.11.2026: rozliczenie za październik 2026`);
+    expect(naUrzadzeniu('wlasciciel')[0]!.title).toBe(m.maile[0]!.subject);
+    expect(m.maile[0]!.html).toContain('&lt;a href=&quot;https://zly.test&quot;&gt;Alfa&lt;/a&gt; &amp; &quot;Spółka&quot; Bcc: x@zly.test · Termin');
+    expect(m.maile[0]!.html).not.toContain('<a href="https://zly.test"');
+  });
+
   it.each(OBA)('powtórka w jednej firmie zastępuje poprzednią: %s', async (_n, wyslij) => {
     dwieFirmy();
     await wyslij(FIRMA);
