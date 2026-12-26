@@ -215,6 +215,7 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
   const wpisane = typeof v.vatDeductibleAmount === 'number' ? v.vatDeductibleAmount : null;
   const odliczenie = wpisane ?? v.vatAmount;
   const deduction = vatDeductionForDocument({ documentType: v.documentType, issueDate: v.issueDate, grossAmount: v.grossAmount });
+  const odlicza = !vatExempt && deduction.deductible;
   const row: Database['public']['Tables']['expenses']['Insert'] = {
     tenant_id: tenantId,
     created_by: userId,
@@ -227,7 +228,7 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     net_amount: v.netAmount,
     vat_amount: v.vatAmount,
     gross_amount: v.grossAmount,
-    vat_deductible_amount: !vatExempt && deduction.deductible ? odliczenie : 0,
+    vat_deductible_amount: odlicza ? odliczenie : 0,
     kpir_column: v.kpirColumn,
     category_label: v.categoryLabel,
     categorization_method: 'manual',
@@ -252,5 +253,5 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     p_is_deductible: v.isDeductible,
   });
   if (error || typeof data !== 'string' || data === '') return { success: false, error: saveFailedMessage(error) };
-  return { success: true, expenseId: data, duplicate: false, row, ...(wpisane !== null ? { odliczenieWpisane: true as const } : {}) };
+  return { success: true, expenseId: data, duplicate: false, row, ...(odlicza && wpisane !== null ? { odliczenieWpisane: true as const } : {}) };
 }

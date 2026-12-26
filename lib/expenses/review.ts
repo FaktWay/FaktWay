@@ -525,6 +525,8 @@ export async function reviewExpense(
   if (refusal) return refuse('refused', refusal);
 
   // Ślad decyzji przed zapisem kosztu, tylko gdy kwota różni się od tej, którą program policzyłby sam. Nieudany wpis to odmowa.
+  // Kolejność celowa: wpis o zapisie, który się potem nie udał, niczego nie zmienia, a kwota od człowieka bez wpisu wyglądałaby jak z programu.
+  // `review_ksef_expense` przyjmuje `vat_deductible_amount` od migracji 00127.
   const bezDecyzji = odliczeniePoZmianieVat({ vat: vatBefore, deductible: Number(existing.vat_deductible_amount ?? 0) }, updates.vat_amount ?? vatBefore, obcaWaluta);
   if (odliczenie !== undefined && odliczenie !== bezDecyzji) {
     const zapisany = await logAuditWithResult({
