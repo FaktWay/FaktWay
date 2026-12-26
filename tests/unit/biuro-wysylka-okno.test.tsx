@@ -261,7 +261,7 @@ describe('„Wyślij klientowi” na stronie klienta (Z-144)', () => {
   const strona = (wyslano: string | null) =>
     act(async () => root.render(
       <Zatwierdzenie
-        tenantId={uuid(1)} miesiac={MIESIAC} nazwa="Firma 1" skrot={SKROT} przeszkody={[]} pytania={[]} bezOdpowiedzi=""
+        tenantId={uuid(1)} miesiac={MIESIAC} nazwa="Firma 1" skrot={SKROT} przeszkody={[]} pytania={[]} dokumentyKompletne={null} bezOdpowiedzi=""
         zatwierdzony={{ kto: 'Osoba Testowa', kiedy: '5 grudnia 2026', ponowienie: null, granica: null, wyslano, uKlienta: 'Klient nie ma jeszcze tych kwot.' }}
       />,
     ));

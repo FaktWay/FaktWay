@@ -54,6 +54,7 @@ export async function oznaczDokumentyAction(wejscie: z.input<typeof wejscieSchem
     return { success: false, error: BLAD_ZAPISU };
   }
   revalidatePath('/biuro/klienci');
+  revalidatePath(`/biuro/klient/${tenantId}`);
   return { success: true };
 }
 

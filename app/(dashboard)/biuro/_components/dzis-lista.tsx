@@ -11,6 +11,7 @@ import { countLabel, plural } from '@/lib/i18n/plural';
 import { czegoBrakuje, iJeszcze, LICZYMY } from '../klienci/_components/braki';
 import { DzisGrupa } from './dzis-grupa';
 import type { FirmaZeStanem } from './dzis-podsumowanie';
+import { LinkKontroliJpk } from './link-kontroli-jpk';
 
 /** Grupa to stan firmy, więc firma jest na liście najwyżej raz. Kolejność grup to kolejność pracy. */
 const GRUPY: readonly { id: StanKlienta; nazwa: string }[] = [
@@ -91,7 +92,7 @@ function PustaLista({ firmy, miesiac, trwa, inneSprawy }: Omit<DzisListaProps, '
 }
 
 /** Firma z linkiem do jej miesiąca i jednym zdaniem. */
-function Wiersz({ w, miesiac, zdanie }: { w: BiuroStanMiesiacaRow; miesiac: string; zdanie: string }) {
+function Wiersz({ w, miesiac, zdanie, doKontroliJpk = false }: { w: BiuroStanMiesiacaRow; miesiac: string; zdanie: string; doKontroliJpk?: boolean }) {
   return (
     <li className="hover:bg-muted/50 relative flex flex-col gap-0.5 px-4 py-3">
       <Link
@@ -102,6 +103,7 @@ function Wiersz({ w, miesiac, zdanie }: { w: BiuroStanMiesiacaRow; miesiac: stri
         {w.nazwa}
       </Link>
       <p className="text-muted-foreground text-sm">{zdanie}</p>
+      {doKontroliJpk ? <p className="text-sm"><LinkKontroliJpk tenantId={w.tenant_id} nazwa={w.nazwa} miesiac={miesiac} /></p> : null}
     </li>
   );
 }
@@ -158,7 +160,7 @@ export function DzisLista({ firmy: wszystkie, miesiac, trwa, dzis, inneSprawy }:
             id={g.id}
             nazwa={g.nazwa}
             pozycje={g.firmy.map((w) => (
-              <Wiersz key={w.tenant_id} w={w} miesiac={miesiac} zdanie={g.id === 'czeka' ? zdaniePytan(w, dzis) : czegoBrakuje(w, w.s)} />
+              <Wiersz key={w.tenant_id} w={w} miesiac={miesiac} zdanie={g.id === 'czeka' ? zdaniePytan(w, dzis) : czegoBrakuje(w, w.s)} doKontroliJpk={w.s.doKontroliJpk} />
             ))}
           />
           {/* Kwoty wysyła się wszystkim naraz, a przycisk jest tylko na liście klientów. */}

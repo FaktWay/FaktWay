@@ -4,6 +4,7 @@ import { act, useSyncExternalStore, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { zapiszKontroleJpk } from '@/lib/biuro/kontrola-jpk-zapis';
 import { wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { StanKlienta } from '@/lib/biuro/stan-miesiaca';
@@ -201,6 +202,35 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       expect(zdania.get(f.nazwa)).toBe('Na razie niczego nie brakuje, miesiąc jeszcze trwa.');
     }
     expect((await strona(GOTOWA.id, MIESIAC)).powody).toEqual(['Miesiąc zatwierdza się po jego zakończeniu, gdy są już wszystkie przychody.']);
+  });
+
+  it('błąd kontroli JPK: listy pokazują wynik tego biura, a wyniku poprzedniego nie widzą (Z-167)', async () => {
+    const admin = createClient(environment!.url, environment!.serviceRoleKey, { auth: { persistSession: false } });
+    const POPRZEDNIE_BIURO = '01670167-0000-4000-8000-000000000001';
+    const spolka = demo('gotowy', 'spolka');
+    const bezBledu = async (zapytanie: PromiseLike<{ error: unknown }>) => expect((await zapytanie).error).toBeNull();
+    const sprzatnij = async () => {
+      await bezBledu(admin.from('biuro_kontrole_jpk').delete().in('tenant_id', [spolka.id, GOTOWA.id]));
+      await bezBledu(admin.from('biura').delete().eq('id', POPRZEDNIE_BIURO));
+    };
+    await sprzatnij();
+    try {
+      // Spółkę sprawdza zalogowane biuro, a GOTOWĄ sprawdziło biuro, które już jej nie prowadzi. Oba wyniki mają jeden błąd.
+      const liczby = { razem: 1, zgodne: 0, brakWPliku: 1, zlyMiesiac: 0, zaWczesnie: 0, niezgodneKwoty: 0, informacje: 0, doSprawdzenia: 0, wierszeDoSprawdzenia: 0 };
+      expect(await zapiszKontroleJpk(m.sesja as SupabaseClient, spolka.id, MIESIAC, { ocena: { tryb: 'ocena', liczby }, fakturMiesiaca: 1, plikSha256: 'a'.repeat(64) })).toBe('zapisano');
+      await bezBledu(admin.from('biura').insert([{ id: POPRZEDNIE_BIURO, nazwa: 'Poprzednie biuro testowe' }]));
+      await bezBledu(admin.from('biuro_kontrole_jpk').insert([{
+        biuro_id: POPRZEDNIE_BIURO, tenant_id: GOTOWA.id, miesiac: `${MIESIAC}-01`, tryb: 'ocena', faktur: 1, zgodnych: 0, bledow: 1, niezgodnych_kwot: 0,
+        do_sprawdzenia: 0, informacji: 0, wierszy_do_sprawdzenia: 0, faktur_miesiaca: 1, plik_sha256: 'b'.repeat(64),
+      }]));
+      const { grupy } = await grupyDzis(MIESIAC);
+      expect([grupy.get(spolka.nazwa), grupy.get(GOTOWA.nazwa)]).toEqual(['Do decyzji', undefined]);
+      const { zdania } = await tablica(MIESIAC, []);
+      expect(zdania.get(spolka.nazwa)).toMatch(/^Kontrola JPK_V7M: błędy: 1\./);
+      expect(zdania.get(GOTOWA.nazwa)).toMatch(/^Niczego nie brakuje/);
+    } finally {
+      await sprzatnij();
+    }
   });
 
   describe('starsze miesiące 5 stycznia (Z-168)', () => {

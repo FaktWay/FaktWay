@@ -14,7 +14,7 @@ import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { adresWydatkow } from '@/lib/biuro/powrot';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { sprawdzoneWyjatki, wyjatki } from '@/lib/biuro/wyjatki';
-import { BEZ_ODPOWIEDZI, ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
+import { BEZ_ODPOWIEDZI, kompletBezKsef, ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
 import { monthLabel } from '@/lib/expenses/month';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 
@@ -178,6 +178,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
             nazwa={nazwa}
             skrot={skrot}
             przeszkody={przeszkody(dane)}
+            dokumentyKompletne={kompletBezKsef(dane)}
             pytania={pytaniaDoBiura(dane)}
             bezOdpowiedzi={BEZ_ODPOWIEDZI}
             zatwierdzony={zatwierdzone && {
