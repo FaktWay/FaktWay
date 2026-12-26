@@ -550,6 +550,14 @@ describe('CaptureButton — odczyt w toku po przeładowaniu strony', () => {
     expect(buttonText()).toContain('Dodaj wydatek');
   });
 
+  it('po przeładowaniu listy otwartej z miesiąca klienta rozpoznany koszt dalej ma powrót', async () => {
+    mocks.getStatus.mockResolvedValue(job('processing'));
+    await renderAndUpload('2026-11');
+    mocks.getStatus.mockResolvedValue(job('completed', EXPENSE_ID));
+    await reload(<CaptureButton miesiacPowrotu="2026-11" />);
+    expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${EXPENSE_ID}?miesiac=2026-11`);
+  });
+
   it('po nowym wdrożeniu przeładowana strona wraca do odczytu', async () => {
     mocks.getStatus.mockRejectedValue(UNRECOGNIZED());
     await renderAndUpload();

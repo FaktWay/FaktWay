@@ -17,6 +17,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { adresKosztu } from '@/lib/biuro/stan-miesiaca';
+import { monthLabel } from '@/lib/expenses/month';
+import { czyPytacOSprzedawce } from '@/lib/expenses/zakup-z-zagranicy';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
 import { MANUAL_EXPENSE_CATEGORIES, manualExpenseSchema, type ManualExpenseInput } from '@/lib/expenses/manual-expense';
 
@@ -53,8 +56,8 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
   tenantId: string;
   today: string;
   vatExempt: boolean;
-  /** Adres „Miesiąca klienta”, z którego biuro dodaje koszt; bez niego zapis otwiera koszt, a „Anuluj” listę. */
-  powrot?: string;
+  /** „Miesiąc klienta”, z którego biuro dodaje koszt; bez niego zapis otwiera koszt, a „Anuluj” listę. */
+  powrot?: { href: string; miesiac: string };
   /** Lista, na której dodaje się zdjęcie; z miesiącem klienta, gdy koszt dodaje biuro. */
   lista?: string;
   /** Ostatni dzień zakończonego miesiąca klienta; bez niego formularz proponuje dzisiaj. */
@@ -128,7 +131,12 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
         }
         if (result.uwaga) toast.warning(result.uwaga, { duration: 15_000 });
         else toast.success(result.duplicate ? 'Ten koszt jest już zapisany.' : 'Koszt zapisany.');
-        router.push(powrot ?? `/expenses/${result.expenseId}`);
+        // Pytanie o sprzedawcę spoza Polski jest tylko na stronie kosztu (Z-101), a bez odpowiedzi VAT kupującego po cichu by wypadł.
+        // Biuro idzie więc najpierw tam, a stamtąd do miesiąca klienta.
+        const pytanieOSprzedawce = czyPytacOSprzedawce({
+          source: 'manual', ksef_invoice_id: null, seller_nip: values.sellerNip, vat_amount: values.vatAmount, vat_rate: null, ocr_extracted_data: null,
+        });
+        router.push(powrot && !pytanieOSprzedawce ? powrot.href : adresKosztu(result.expenseId, powrot?.miesiac));
       } catch {
         setServerError(SAVE_FAILED);
       } finally {
@@ -205,7 +213,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
                 <FieldContent>
                   <Input id="manual-expense-date" type="date" max={today} {...describe('manual-expense-date', !!errors.issueDate)} {...register('issueDate')} />
                   {proponowanaData ? (
-                    <FieldDescription>Podpowiadamy ostatni dzień tego miesiąca. Na dokumencie może być inna data.</FieldDescription>
+                    <FieldDescription>Podpowiadamy ostatni dzień miesiąca: {monthLabel(proponowanaData.slice(0, 7))}. Na dokumencie może być inna data.</FieldDescription>
                   ) : null}
                   <FieldError id={errId('manual-expense-date')} errors={[errors.issueDate]} />
                 </FieldContent>
@@ -362,7 +370,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
               {isPending ? <RiLoader4Line className="animate-spin" aria-hidden /> : null}
               Zapisz koszt
             </Button>
-            <Link href={powrot ?? lista} className="text-muted-foreground text-sm underline underline-offset-4">
+            <Link href={powrot?.href ?? lista} className="text-muted-foreground text-sm underline underline-offset-4">
               Anuluj
             </Link>
           </div>

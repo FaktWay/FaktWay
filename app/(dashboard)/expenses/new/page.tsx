@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic';
  * tylko do podpowiedzi o odliczeniu; zapis liczy to samo po stronie serwera.
  *
  * `?miesiac=RRRR-MM`: biuro dodaje koszt z „Miesiąca klienta”. Formularz proponuje dzień z tego miesiąca,
- * a po zapisie i „Anuluj” wraca do niego.
+ * a po zapisie i „Anuluj” wraca do niego. Koszt z pytaniem o sprzedawcę otwiera się najpierw, z tym samym powrotem.
  */
 export default async function NewManualExpensePage({ searchParams }: { searchParams?: ParametryPowrotu }) {
   const { supabase, tenantId } = await getPageContext();
@@ -36,7 +36,7 @@ export default async function NewManualExpensePage({ searchParams }: { searchPar
         tenantId={tenantId}
         today={dzis}
         vatExempt={vatExempt}
-        powrot={powrot?.href}
+        powrot={powrot ?? undefined}
         lista={powrot ? adresWydatkow(powrot.miesiac) : undefined}
         proponowanaData={proponowana}
       />

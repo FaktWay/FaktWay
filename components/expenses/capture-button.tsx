@@ -93,7 +93,6 @@ export function CaptureButton({
               description="Opłata bez faktury, składka, zakup bez zdjęcia"
               onClick={() => {
                 setShowSheet(false);
-                // `/expenses/new`, z miesiącem klienta, gdy listę otworzyło biuro.
                 router.push(adresNowegoKosztu(miesiacPowrotu));
               }}
             />
