@@ -1069,6 +1069,117 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     });
   });
 
+  it('błąd kontroli JPK nie wstrzymuje zatwierdzenia (Z-167)', async () => {
+    const biuro_kontrole_jpk = [kontrola({ tryb: 'dopasowanie', zgodnych: 2, bledow: 1, faktur_miesiaca: 0 })] as unknown as Row[];
+    ustawBaze({ tabele: gotowy({ biuro_kontrole_jpk }) });
+    expect(await zatwierdz()).toEqual({ success: true });
+    expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
+  });
+
+  describe('„Dokumenty kompletne” na stronie klienta bez KSeF (Z-167)', () => {
+    const POWOD = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.';
+    const KOMPLETNE = 'Dokumenty tego miesiąca są oznaczone jako kompletne.';
+    const oznacz = () => przycisk('Dokumenty kompletne', sekcjaZatwierdzenia());
+    const cofnij = () => przycisk('Cofnij komplet', sekcjaZatwierdzenia());
+    /** Baza z prawdziwym skutkiem `biuro_oznacz_dokumenty`: wiersz miesiąca pamięta komplet. Zwraca odświeżenie strony, które po akcji robi Next. */
+    const otworzBezKsef = async (miesiac: Row = zapisMiesiaca(), o: MemoryTables = {}) => {
+      const tabele = gotowy({ biuro_miesiace: [miesiac], ...o });
+      m.zapisz.mockImplementation(async (nazwa: string, a: Row) => {
+        if (nazwa === 'biuro_oznacz_dokumenty') miesiac.dokumenty_komplet_o = a.p_komplet ? '2026-12-10T12:00:00Z' : null;
+        return { data: 1, error: null };
+      });
+      await otworz({ tabele, ksef: false });
+      return async () => {
+        const element = await strona();
+        await act(async () => root.render(element));
+      };
+    };
+
+    it('po kliknięciu powód znika i miesiąc da się zatwierdzić, a cofnięcie przywraca powód', async () => {
+      const odswiez = await otworzBezKsef();
+      expect(sekcjaZatwierdzenia().textContent).toContain(POWOD);
+      expect(sekcjaZatwierdzenia().textContent).not.toContain('na liście klientów');
+      for (const nr of [0, 1, 2]) await zaznacz('Nie', nr);
+      expect(zatwierdzPrzycisk()!.disabled).toBe(true);
+
+      await kliknij(oznacz());
+      expect(m.zapisz).toHaveBeenCalledWith('biuro_oznacz_dokumenty', { p_tenant: T, p_miesiac: '2026-11-01', p_komplet: true });
+      expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
+      expect(m.revalidate).toHaveBeenCalledWith('/biuro/klienci');
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).not.toContain(POWOD);
+      expect(sekcjaZatwierdzenia().textContent).toContain(KOMPLETNE);
+      expect(oznacz()).toBeNull();
+      // Odpowiedzi biura zostały, więc nie ma drugiego klikania.
+      expect(zatwierdzPrzycisk()!.disabled).toBe(false);
+
+      vi.setSystemTime(new Date('2026-12-10T12:01:00Z'));
+      await kliknij(cofnij());
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).toContain(POWOD);
+      expect(zatwierdzPrzycisk()!.disabled).toBe(true);
+
+      vi.setSystemTime(new Date('2026-12-10T12:02:00Z'));
+      await kliknij(oznacz());
+      await odswiez();
+      await kliknij(zatwierdzPrzycisk());
+      expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
+    });
+
+    it('po zatwierdzeniu komplet dalej da się cofnąć i oznaczyć, jak na liście', async () => {
+      const kwota = (rodzaj: string, kwota_gr: number, n: number): Row => ({
+        id: id(n), biuro_id: id(3), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr, termin: '2026-12-21',
+        zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: null, zaplacono_o: null, zaplacil: null,
+      });
+      const miesiac = zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4), dokumenty_komplet_o: '2026-12-04T10:00:00Z' });
+      const odswiez = await otworzBezKsef(miesiac, { biuro_kwoty: [kwota('zus_spoleczne', 42_086, 70), kwota('zdrowotna', 49_835, 71)] });
+      expect(sekcjaZatwierdzenia().textContent).not.toContain('Po zatwierdzeniu doszło:');
+      await kliknij(cofnij());
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).toContain(`Po zatwierdzeniu doszło:${POWOD}`);
+      expect(oznacz()).not.toBeNull();
+      expect(zatwierdzPrzycisk()).toBeNull();
+    });
+
+    it('kliknięcie tuż po odświeżeniu strony nie cofa kompletu, choć odpowiedź akcji przyszła dawno', async () => {
+      const odswiez = await otworzBezKsef();
+      await kliknij(oznacz());
+      vi.setSystemTime(new Date('2026-12-10T12:00:05Z'));
+      await odswiez();
+      await kliknij(cofnij());
+      expect(m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_oznacz_dokumenty')).toHaveLength(1);
+      vi.setSystemTime(new Date('2026-12-10T12:00:06Z'));
+      await kliknij(cofnij());
+      expect(m.zapisz).toHaveBeenLastCalledWith('biuro_oznacz_dokumenty', { p_tenant: T, p_miesiac: '2026-11-01', p_komplet: false });
+    });
+
+    it('przycisk jest też przy „Zatwierdź ponownie”', async () => {
+      const kwoty = ['zus_spoleczne', 'zdrowotna'].map((rodzaj, i) => ({
+        id: id(70 + i), biuro_id: id(9), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr: 40_000, termin: '2026-12-21',
+        zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: null, zaplacono_o: null, zaplacil: null,
+      }));
+      await otworzBezKsef(zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4) }), { biuro_kwoty: kwoty });
+      expect(zatwierdzPrzycisk()!.textContent).toBe('Zatwierdź ponownie');
+      expect(oznacz()).not.toBeNull();
+    });
+
+    it('odmowa bazy zostawia powód i przycisk z komunikatem', async () => {
+      await otworz({ tabele: gotowy(), ksef: false });
+      m.zapisz.mockResolvedValue({ data: null, error: { message: 'insufficient_role', code: '42501' } });
+      await kliknij(oznacz());
+      expect(m.blad).toHaveBeenCalledWith('Nie masz już dostępu do tej firmy. Odśwież stronę.');
+      expect(sekcjaZatwierdzenia().textContent).toContain(POWOD);
+      expect((oznacz() as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('przycisku nie ma przy firmie z KSeF ani wtedy, gdy nie wiadomo, czy jest komplet', async () => {
+      await otworz({ tabele: gotowy() });
+      expect([oznacz(), cofnij()]).toEqual([null, null]);
+      await otworz({ tabele: gotowy(), ksef: false, pada: ['biuro_miesiace'] });
+      expect([oznacz(), cofnij()]).toEqual([null, null]);
+    });
+  });
+
   describe('przeszkody, także przy wywołaniu akcji wprost', () => {
     const przeszkoda = async (u: Ustawienia, powod: string, miesiac = '2026-11') => {
       ustawBaze(u);
@@ -1085,8 +1196,8 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       ['otwarte pytanie do klienta', { tabele: gotowy({ flo_proposals: [karta('payment.unknown', { month: '2026-11' })] }) }, '1 pytanie do klienta czeka na odpowiedź.'],
       ['nieopisany koszt z KSeF', { tabele: gotowy({ expenses: [koszt(10, { source: 'ksef_inbox', ksef_invoice_id: id(510), faktura: { currency: 'PLN' } })] }) }, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
       ['odrzucona faktura sprzedaży z marca', { tabele: gotowy({ invoices: [odrzucona] }) }, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
-      ['wygasły certyfikat', { tabele: gotowy(), wygaslO: WYGASL_O }, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.'],
-      ['firma niepołączona z KSeF', { tabele: gotowy(), ksef: false }, 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.'],
+      ['wygasły certyfikat', { tabele: gotowy(), wygaslO: WYGASL_O }, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.'],
+      ['firma niepołączona z KSeF', { tabele: gotowy(), ksef: false }, 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.'],
       ['nieodczytane koszty', { tabele: gotowy(), pada: ['expenses'] }, 'Nie udało się odczytać kosztów.'],
       ['nieodczytana sprzedaż', { tabele: gotowy(), pada: ['invoices'] }, 'Nie udało się odczytać faktur sprzedaży.'],
       ['nieodczytane pytania', { tabele: gotowy(), pada: ['flo_proposals'] }, 'Nie udało się odczytać pytań do klienta.'],
@@ -1359,7 +1470,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     it('sprawa, która doszła po zatwierdzeniu, stoi na stronie z powodem, bez przycisku i bez „nie można zatwierdzić” (Z-117)', async () => {
       await otworz({ tabele: zatwierdzony(), ksef: false });
       expect([...sekcjaZatwierdzenia().querySelectorAll('li')].map((li) => li.textContent)).toEqual([
-        'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.',
+        'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.',
       ]);
       expect(sekcjaZatwierdzenia().textContent).toContain('Po zatwierdzeniu doszło:');
       expect(sekcjaZatwierdzenia().textContent).not.toContain('Nie można jeszcze zatwierdzić');

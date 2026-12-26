@@ -178,6 +178,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
             nazwa={nazwa}
             skrot={skrot}
             przeszkody={przeszkody(dane)}
+            dokumentyKompletne={dane.firma.ok && !dane.firma.dane.ksefPodlaczony && dane.zapis.ok ? Boolean(dane.zapis.dane?.dokumenty_komplet_o) : null}
             pytania={pytaniaDoBiura(dane)}
             bezOdpowiedzi={BEZ_ODPOWIEDZI}
             zatwierdzony={zatwierdzone && {

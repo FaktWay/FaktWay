@@ -12,6 +12,7 @@ import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { szukajFirm } from '@/lib/dashboard/szukaj-firm';
 import { countLabel } from '@/lib/i18n/plural';
 
+import { LinkKontroliJpk } from '../../_components/link-kontroli-jpk';
 import { czegoBrakuje, etapyWiersza } from './braki';
 import { Filtry, RODZAJE, STANY, filtrZAdresu } from './filtry';
 import { ETAPY, EtapNieDotyczy, EtapNieznany, KropkaEtapu } from './kropka-etapu';
@@ -139,6 +140,7 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, miesiac, trwa }: {
     href: `/biuro/klient/${w.tenant_id}?${PARAMETR_MIESIACA}=${miesiac}`,
     etapy: etapyWiersza(w, w.s, w.komplet),
     braki: czegoBrakuje(w, w.s),
+    kontrolaJpk: w.s?.doKontroliJpk ? <LinkKontroliJpk tenantId={w.tenant_id} nazwa={w.nazwa} miesiac={miesiac} /> : null,
     // Po wysłaniu w tej karcie zdanie z serwera mówi jeszcze o poprzednich kwotach.
     uKlienta: wyslane.includes(w.tenant_id) ? undefined : uKlientow?.[w.tenant_id],
     bezPowiadomienia: bezPowiadomienia.miesiac === miesiac && bezPowiadomienia.firmy.includes(w.tenant_id),
@@ -218,6 +220,8 @@ interface Pozycja {
   /** Bez policzonego stanu tylko dokumenty. */
   etapy: Pick<EtapyFirmy, 'dokumenty'> & Partial<EtapyFirmy>;
   braki: string;
+  /** Link przy powodzie z kontroli JPK. */
+  kontrolaJpk: ReactNode;
   uKlienta: string | undefined;
   /** Kwoty poszły, ale zapis powiadomienia się nie udał. */
   bezPowiadomienia: boolean;
@@ -270,7 +274,7 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {pozycje.map(({ w, href, etapy: stany, braki, uKlienta, bezPowiadomienia, przycisk }) => (
+          {pozycje.map(({ w, href, etapy: stany, braki, kontrolaJpk, uKlienta, bezPowiadomienia, przycisk }) => (
             <TableRow key={w.tenant_id} className="h-14 cursor-pointer" onClick={(e) => otworz(e, href)}>
               <TableCell className="min-w-52 whitespace-normal">
                 <Link href={href} prefetch={false} className="font-medium [overflow-wrap:anywhere] hover:underline">
@@ -290,6 +294,7 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
                       {braki}
                       {bezPowiadomienia ? <BezPowiadomienia /> : null}
                     </span>
+                    {kontrolaJpk}
                     <UKlienta zdanie={uKlienta} />
                   </div>
                   {przycisk}
@@ -306,7 +311,7 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
 function Karty({ pozycje }: { pozycje: readonly Pozycja[] }) {
   return (
     <ul aria-label="Klienci" className="flex flex-col gap-3 lg:hidden">
-      {pozycje.map(({ w, href, etapy: stany, braki, uKlienta, bezPowiadomienia, przycisk }) => (
+      {pozycje.map(({ w, href, etapy: stany, braki, kontrolaJpk, uKlienta, bezPowiadomienia, przycisk }) => (
         <li key={w.tenant_id} className="bg-card relative flex flex-col gap-3 border p-4 text-sm">
           <div className="min-w-0">
             <Link href={href} prefetch={false} className="font-medium break-words after:absolute after:inset-0">
@@ -315,6 +320,7 @@ function Karty({ pozycje }: { pozycje: readonly Pozycja[] }) {
             <OpisFirmy w={w} />
           </div>
           <p data-braki>{braki}</p>
+          {kontrolaJpk}
           <UKlienta zdanie={uKlienta} />
           {bezPowiadomienia ? <BezPowiadomienia /> : null}
           <ul aria-label="Etapy" className="grid gap-x-4 gap-y-1 sm:grid-cols-2">

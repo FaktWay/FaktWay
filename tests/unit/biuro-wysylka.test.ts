@@ -7,7 +7,7 @@ import { ActionAuthError } from '@/lib/supabase/auth-context';
 
 import { fakePostgrest } from '../helpers/fake-postgrest';
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, powiazanie, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
+import { id, kontrola, powiazanie, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-054: wysłanie kwot klientom od wierszy bazy do wyniku akcji. Atrapą jest baza (z regułami `biuro_wyslij_kwoty`
@@ -477,6 +477,15 @@ describe('kto nie dostanie kwot', () => {
     expect(wyslaneWersje()).toEqual([]);
     tabele.biuro_miesiace![0]!.sprawdzone_wyjatki = [klucz];
     expect(nazwy(await podsumuj())).toEqual(['Firma A']);
+  });
+
+  it('błąd kontroli JPK nie wstrzymuje wysłania kwot (Z-167)', async () => {
+    zatwierdz(A);
+    tabele.biuro_kontrole_jpk = [{ ...kontrola({ tryb: 'dopasowanie', zgodnych: 2, bledow: 1 }), tenant_id: A }];
+    const p = await podsumuj();
+    expect(nazwy(p)).toEqual(['Firma A']);
+    await wyslij(p.skrot);
+    expect(wyslaneWersje()).toEqual([[A, 1]]);
   });
 
   it('poprawka zatwierdzona w trakcie układania planu: nic nie wychodzi, bo biuro potwierdziło inną wersję', async () => {

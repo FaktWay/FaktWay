@@ -475,7 +475,7 @@ describe('odczyty', () => {
     expect(plan).toMatchObject({ success: true, podsumowanie: { juzWyslane: 0, pominieci: [{ powod: expect.stringContaining(powod) }] } });
   });
 
-  it('stan firmy na „Dziś” czyta tyle samo razy co przed Z-149', async () => {
+  it('stan firmy na „Dziś” ma stałą liczbę odczytów, bez dodatkowych od Z-149', async () => {
     await zatwierdzIWyslij();
     odczyty = [];
     await czytajStanyKlientow(m.baza as never, [wiersz()], MIESIAC, new Date());
@@ -489,5 +489,5 @@ describe('odczyty', () => {
   });
 });
 
-/** Zmierzone na kodzie sprzed Z-149 tym samym testem. */
-const ODCZYTOW_NA_FIRME = 16;
+/** 16 zmierzone na kodzie sprzed Z-149 tym samym testem i ostatnia kontrola JPK (Z-167). */
+const ODCZYTOW_NA_FIRME = 17;

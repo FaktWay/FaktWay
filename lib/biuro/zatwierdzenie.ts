@@ -79,7 +79,8 @@ export function skrotMiesiaca(dane: DaneKlienta): string | null {
 
 export const SPOLKA = 'Miesiąca spółki nie zatwierdza się w FaktWay, bo składek właściciela dla spółki nie liczymy.';
 const WPISZ_KWOTE = 'Możesz wpisać kwotę z programu biura w części „Kwoty”.';
-const OZNACZ_KOMPLET = 'Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.';
+/** Prawdziwe wszędzie, gdzie stoi ten powód: przycisk „Dokumenty kompletne” jest na stronie klienta i na liście (Z-167). */
+const OZNACZ_KOMPLET = 'Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.';
 
 export const pytaniaCzekaja = (n: number) => `${countLabel(n, ['pytanie', 'pytania', 'pytań'])} do klienta ${plural(n, ['czeka', 'czekają', 'czeka'])} na odpowiedź.`;
 export const doObejrzeniaCzeka = (n: number) =>
