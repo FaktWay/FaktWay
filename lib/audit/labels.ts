@@ -70,7 +70,6 @@ export const ACTION_LABELS: Record<string, string> = {
   'invoice_number_series.restored': 'Przywrócono serię numeracji faktur',
   'invoice_number_series.deleted': 'Usunięto serię numeracji faktur',
   'expense.excluded_as_duplicate': 'Wyłączono z KPiR koszt, który był drugi raz',
-  'expense.vat_deduction_corrected': 'Program poprawił VAT do odliczenia po odczytaniu faktury z KSeF',
   'expense.vat_deduction_set': 'Ustalono VAT do odliczenia przy koszcie',
   'expense.marked_paid': 'Oznaczono koszt jako zapłacony',
   'expense.paid_undone': 'Cofnięto zapłatę kosztu',

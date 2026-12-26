@@ -14,7 +14,7 @@
  *   rozliczenia liczy się tylko dopłata (przyrost między zapłaconymi wersjami).
  * - Próg zdrowotnej: przychód od początku roku pomniejszony o zapłacone
  *   składki społeczne bez FP (sekcja 5, pewność średnia). Ponad niższym progiem
- *   kwota jest tylko przy znanej podstawie tych składek (Z-111, `brakProguZdrowotnej`).
+ *   kwota jest tylko przy znanej podstawie tych składek (Z-111) i bez innych osób w ZUS (`brakProguZdrowotnej`).
  * - Okres składek społecznych, którego zapłacone wersje różnie dzielą kwotę
  *   między FP i część bez FP (`zmianyPodzialu`, FZ-027), to brak każdej kwoty
  *   liczonej z odliczeń od miesiąca pierwszej jego zapłaty (ryczałt, próg
@@ -124,6 +124,8 @@ export interface WynikMiesiaca {
   profil: WersjaProfilu;
   /** Przychód miesiąca z ewidencji; `null`, gdy ewidencja ma w tym miesiącu braki. */
   przychodGr: number | null;
+  /** Ryczałt: ten sam przychód bez oznaczonej sprzedaży rzeczy używanych w firmie (Z-087), tylko do zwolnienia przy etacie w kwotach biura. Brak pola: przychód jest z nią taki sam albo nieznany. */
+  przychodBezMajatkuGr?: number;
   /** Skala i liniowy: koszty miesiąca z KPiR; przy ryczałcie null. */
   kosztyGr: number | null;
   skladki: SkladkiSpoleczne | null;
@@ -448,13 +450,18 @@ export function tenMiesiac(w: WejscieMiesiaca): TenMiesiac {
       : { ok: false, rodzaj: 'zdrowotna', termin: termin('zus'), ...powodBraku(zdrowotna) },
   ];
 
+  const wierszeMiesiaca = wierszeOkresu(ewidencja, od, koniec);
+  const przychodGr = brakiOkresu(ewidencja, od, koniec).length === 0 ? sumyOkresu(wierszeMiesiaca).razemGr : null;
+  const bezMajatkuGr = sumyOkresu(wierszeMiesiaca.filter(doZdrowotnej(w.pozaZdrowotna))).razemGr;
+
   return {
     ok: true,
     brakSpolecznych,
     wynik: zVatem({
       miesiac: w.miesiac,
       profil: wersja,
-      przychodGr: brakiOkresu(ewidencja, od, koniec).length === 0 ? sumyOkresu(wierszeOkresu(ewidencja, od, koniec)).razemGr : null,
+      przychodGr,
+      ...(przychodGr === null || bezMajatkuGr === przychodGr ? {} : { przychodBezMajatkuGr: bezMajatkuGr }),
       kosztyGr: null,
       skladki: zus.ok ? zus.skladki : null,
       zdrowotna: zdrowotna.ok ? zdrowotna.zdrowotna : null,

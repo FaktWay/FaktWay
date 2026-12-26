@@ -3,7 +3,6 @@ import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
@@ -207,8 +206,8 @@ const BEZ_ZDROWOTNEJ = [SKLADKI[0], { ok: false, rodzaj: 'zdrowotna', termin: nu
 
 describe('„Do decyzji” z tym samym pierwszym powodem co na stronie klienta', () => {
   it.each<[string, Ustawienia, () => void, string]>([
-    ['brak kwoty składki', {}, () => m.tenMiesiac.mockResolvedValue(wyliczenie(BEZ_ZDROWOTNEJ)), 'Składka zdrowotna: brak kwoty. Brakuje przychodu.'],
-    ['wyłączony moduł', {}, () => { m.modul = false; }, `Składki społeczne ZUS: brak kwoty. ${BEZ_WYLICZENIA}`],
+    ['brak kwoty składki', {}, () => m.tenMiesiac.mockResolvedValue(wyliczenie(BEZ_ZDROWOTNEJ)), 'Wpisz kwotę: składka zdrowotna.'],
+    ['wyłączony moduł', {}, () => { m.modul = false; }, 'Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.'],
     ['faktura z marca odrzucona przez KSeF', { tabele: { invoices: [faktura(), ODRZUCONA] } }, () => {}, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
     ['brak połączenia z KSeF', { wiersz: { ksef_podlaczony: false } }, () => {}, 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają.'],
   ])('%s', async (_opis, u, ustaw, powod) => {
@@ -994,6 +993,6 @@ describe('miesiąc, który trwa', () => {
     m.tenMiesiac.mockResolvedValue(wyliczenie(BEZ_ZDROWOTNEJ));
     const zBrakiem = await ekrany({}, '2026-12');
     expect(zBrakiem.dzis.grupa).toBe('Do decyzji');
-    expect(zBrakiem.tablica).toContain('Składka zdrowotna: brak kwoty.');
+    expect(zBrakiem.tablica).toContain('Wpisz kwotę: składka zdrowotna.');
   });
 });

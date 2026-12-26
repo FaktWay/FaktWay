@@ -512,8 +512,10 @@ export async function reviewExpense(
   // bez wpisu wyglądałaby jak z programu. `review_ksef_expense` przyjmuje `vat_deductible_amount` od migracji 00127.
   const vat = updates.vat_amount ?? vatBefore;
   if (
-    odliczenie !== undefined && (odliczenie !== bezDecyzji || vat === vatBefore) &&
-    await czyDecyzjaCzlowieka(supabase, tenantId, existing, { kwota: odliczenie, vat, sprzedawca: updates.seller_name ?? existing.seller_name })
+    odliczenie !== undefined &&
+    await czyDecyzjaCzlowieka(supabase, tenantId, existing, {
+      kwota: odliczenie, vat, sprzedawca: updates.seller_name ?? existing.seller_name, zProporcji: vat === vatBefore ? null : bezDecyzji,
+    })
   ) {
     const zapisany = await logAuditWithResult({
       action: AKCJA_ODLICZENIA, tenantId, userId, entityType: 'expense', entityId: expenseId,

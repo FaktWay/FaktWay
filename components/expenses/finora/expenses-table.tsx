@@ -243,7 +243,7 @@ export function ExpensesTable({
       searchId='expense-search'
       searchPlaceholder='Szukaj: sprzedawca, NIP, numer…'
       searchText={searchExpenseText}
-      action={<CaptureButton triggerClassName='max-lg:hidden' />}
+      action={<CaptureButton triggerClassName='max-lg:hidden' miesiacPowrotu={miesiacPowrotu} />}
       emptyState={<ExpensesEmptyState variant={listVariant} />}
       renderCards={(pageRows, filteredRows) => {
         const dayTotals = new Map<string, number>()

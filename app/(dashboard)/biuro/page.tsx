@@ -30,7 +30,7 @@ const useFirmyZeStanem = ({ wiersze, stany }: Firmy) => {
   const policzone = use(stany);
   return wiersze.map((w) => ({ ...w, s: policzone[w.tenant_id] ?? NIEZNANY }));
 };
-const Podsumowanie = (p: Firmy) => <DzisPodsumowanie firmy={useFirmyZeStanem(p)} trwa={p.trwa} />;
+const Podsumowanie = ({ miesiac, ...p }: Firmy & { miesiac: string }) => <DzisPodsumowanie firmy={useFirmyZeStanem(p)} miesiac={miesiac} trwa={p.trwa} />;
 const Lista = ({ miesiac, dzis, inneSprawy, ...p }: Firmy & { miesiac: string; dzis: string; inneSprawy: boolean }) => (
   <DzisLista firmy={useFirmyZeStanem(p)} miesiac={miesiac} trwa={p.trwa} dzis={dzis} inneSprawy={inneSprawy} />
 );
@@ -82,7 +82,7 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
           <div className="flex flex-col gap-1">
             {/* Klucz: inny miesiąc zaczyna od samych firm, a odświeżenie zostawia poprzednie stany do czasu nowych. */}
             <Suspense key={wybrany} fallback={<p role="status">Liczymy stan klientów…</p>}>
-              <Podsumowanie {...firmy} />
+              <Podsumowanie {...firmy} miesiac={wybrany} />
               <StarszeMiesiace {...firmy} />
             </Suspense>
           </div>

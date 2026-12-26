@@ -134,6 +134,7 @@ vi.mock('@/lib/expenses/review', () => ({ reviewExpense: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createAdminClient: vi.fn() }));
 
 import { createManualExpenseAction } from '@/app/actions/expenses';
+import { czyPytacOSprzedawce } from '@/lib/expenses/zakup-z-zagranicy';
 import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 
@@ -173,9 +174,30 @@ beforeEach(() => {
 });
 
 describe('koszt wpisany ręcznie: zapis', () => {
+  // Z-101: biuro wraca po zapisie do miesiąca klienta tylko wtedy, gdy strona kosztu nie ma o co pytać.
+  it.each<[string, Record<string, unknown>, boolean, boolean]>([
+    ['bez NIP i bez VAT', {}, false, true],
+    ['polski NIP', { sellerNip: '5252241585' }, false, false],
+    ['polski NIP z myślnikami', { sellerNip: '525-224-15-85' }, false, false],
+    ['VAT na dokumencie, bez NIP', { vatAmount: 23, grossAmount: 123 }, false, false],
+    ['VAT na fakturze w firmie zwolnionej', { documentType: 'invoice', vatAmount: 23, grossAmount: 123 }, true, false],
+    ['bez VAT w firmie zwolnionej', { documentType: 'invoice' }, true, true],
+  ])('pytanie o sprzedawcę spoza Polski, %s: ta sama odpowiedź co na stronie zapisanego kosztu', async (_n, pola, zwolniona, pyta) => {
+    m.exempt = zwolniona ? 'art. 113 ust. 1 ustawy o VAT' : null;
+    const r = await createManualExpenseAction({ ...OK, ...pola }, TENANT);
+    expect(r).toMatchObject({ success: true });
+    expect(r.success && r.pytanieOSprzedawce === true).toBe(pyta);
+    expect(czyPytacOSprzedawce({ ksef_invoice_id: null, vat_rate: null, ocr_extracted_data: null, ...wiersze()[0] } as never)).toBe(pyta);
+  });
+
+  it.each(['PL5252241585', 'DE123456789'])('numer %s: pole przyjmuje tylko polski NIP, więc kosztu nie ma i nie ma dokąd przejść', async (sellerNip) => {
+    expect(await createManualExpenseAction({ ...OK, sellerNip }, TENANT)).toEqual({ success: false, error: expect.stringContaining('NIP') });
+    expect(wiersze()).toEqual([]);
+  });
+
   it('zapisuje koszt ze źródłem „manual”, osobą i firmą z sesji, bez zdjęcia i bez odczytu', async () => {
     const r = await createManualExpenseAction(OK, TENANT);
-    expect(r).toEqual({ success: true, expenseId: 'exp-1', duplicate: false });
+    expect(r).toEqual({ success: true, expenseId: 'exp-1', duplicate: false, pytanieOSprzedawce: true });
     expect(wiersze()[0]).toMatchObject({
       tenant_id: TENANT,
       created_by: 'user-1',
@@ -226,10 +248,11 @@ describe('koszt wpisany ręcznie: zapis', () => {
     m.audit.mockClear();
     await createManualExpenseAction({ ...HOTEL, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 10 }, TENANT);
     m.exempt = 'art. 113 ust. 1 ustawy o VAT';
-    await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/4', vatDeductibleAmount: 24 }, TENANT);
-    expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
+    await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/4', vatDeductibleAmount: 10 }, TENANT);
+    await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/9', vatDeductibleAmount: 24 }, TENANT);
+    expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0, 0]);
     // Kwota nie została użyta, więc w dzienniku jest sam zapis kosztu, bez wpisu o decyzji.
-    expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually', 'expense.created_manually']);
+    expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(Array(3).fill('expense.created_manually'));
   });
 
   it('funkcja w bazie pilnuje zakresu sama: od 0,00 zł do VAT, w groszach, poza fakturą 0,00 zł', () => {
@@ -462,7 +485,7 @@ describe('koszt wpisany ręcznie: ponowienie', () => {
   it('ten sam koszt wysłany drugi raz w ciągu 2 minut zwraca istniejący, bez drugiego wiersza i audytu', async () => {
     await createManualExpenseAction(OK, TENANT);
     const drugi = await createManualExpenseAction(OK, TENANT);
-    expect(drugi).toEqual({ success: true, expenseId: 'exp-1', duplicate: true });
+    expect(drugi).toEqual({ success: true, expenseId: 'exp-1', duplicate: true, pytanieOSprzedawce: true });
     expect(wiersze()).toHaveLength(1);
     expect(m.audit).toHaveBeenCalledTimes(1);
   });
@@ -507,12 +530,12 @@ describe('pytanie o brakujący dokument (Z-151)', () => {
   it('błąd zamykania: koszt zapisany, klient widzi sukces, błąd jest w Sentry, a ponowienie zamyka pytanie', async () => {
     pytanie('2026-11');
     m.klucz = memoryClient(tables, { failUpdateOf: ['flo_proposals'] });
-    expect(await createManualExpenseAction(OK, TENANT)).toEqual({ success: true, expenseId: 'exp-1', duplicate: false });
+    expect(await createManualExpenseAction(OK, TENANT)).toEqual({ success: true, expenseId: 'exp-1', duplicate: false, pytanieOSprzedawce: true });
     expect(stan()).toEqual([['2026-11', 'open', null]]);
     expect(m.sentry).toHaveBeenCalledTimes(1);
 
     m.klucz = memoryClient(tables);
-    expect(await createManualExpenseAction(OK, TENANT)).toEqual({ success: true, expenseId: 'exp-1', duplicate: true });
+    expect(await createManualExpenseAction(OK, TENANT)).toEqual({ success: true, expenseId: 'exp-1', duplicate: true, pytanieOSprzedawce: true });
     expect(stan()).toEqual([['2026-11', 'expired', 'stale']]);
   });
 });

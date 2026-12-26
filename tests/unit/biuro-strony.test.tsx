@@ -58,6 +58,7 @@ vi.mock('@/lib/dashboard-shell-data', () => ({
 
 const { default: Dzis } = await import('@/app/(dashboard)/biuro/page');
 const { default: Klienci } = await import('@/app/(dashboard)/biuro/klienci/page');
+const { default: Nastepny } = await import('@/app/(dashboard)/biuro/klient/nastepny/page');
 const { default: Statystyki } = await import('@/app/(dashboard)/biuro/statystyki/page');
 const { default: BiuroLayout } = await import('@/app/(dashboard)/biuro/layout');
 const { ProfileMenu } = await import('@/components/dashboard/profile-menu');
@@ -67,6 +68,7 @@ const adres = (miesiac?: string) => ({ searchParams: Promise.resolve(miesiac ? {
 const STRONY = [
   ['/biuro', () => Dzis(adres())],
   ['/biuro/klienci', () => Klienci(adres())],
+  ['/biuro/klient/nastepny', () => Nastepny(adres())],
   ['/biuro/statystyki', () => Statystyki(adres())],
   ['ramka', () => BiuroLayout({ children: null })],
 ] as const;

@@ -303,8 +303,9 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
  * Wiersze czyta to samo żądanie tuż przed tą funkcją, więc połączenie z KSeF jest tak świeże jak lista na ekranie.
  * `moi_klienci_biura` pyta o `auth.uid()`, a nie o firmę z nagłówka, więc jedno wywołanie daje tę samą odpowiedź co `otworzKlienta`
  * dla każdej firmy osobno. Firma spoza niej nie dostaje klienta, więc nic z niej nie czytamy (test na bazie: „odmowa na liście wielu firm”).
+ * `koniec` przerywa czytanie po partii, po której dalszych firm już nie trzeba (Z-173).
  */
-export async function czytajDaneKlientow(client: SupabaseClient, wiersze: readonly BiuroStanMiesiacaRow[], miesiac: string, teraz: Date): Promise<(DaneNaLiscie | null)[]> {
+export async function czytajDaneKlientow(client: SupabaseClient, wiersze: readonly BiuroStanMiesiacaRow[], miesiac: string, teraz: Date, koniec?: (partia: readonly (DaneNaLiscie | null)[]) => boolean): Promise<(DaneNaLiscie | null)[]> {
   const moje = await firmyZalogowanego(client);
   if (!moje.ok) return wiersze.map(() => null);
   const firmy = new Map(moje.firmy.map((f) => [f.tenant_id, f]));
@@ -322,7 +323,7 @@ export async function czytajDaneKlientow(client: SupabaseClient, wiersze: readon
       console.error('[biuro] stan klienta:', e instanceof Error ? e.message : e);
       return null;
     }
-  });
+  }, koniec);
 }
 
 async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tenantId: string, miesiac: string, teraz: Date, czytajNazweIKsef: () => Promise<FirmaKlientaBiura>): Promise<{ stan: Omit<DaneStanu, 'kontrolaJpk'>; starsze: () => Promise<OdczytStarszych> }> {

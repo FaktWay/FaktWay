@@ -13,6 +13,7 @@ import type { ZmianaDokumentu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca';
 import type { OdpowiedziBiura, Ponowienie, PytanieDoBiura } from '@/lib/biuro/zatwierdzenie';
 
+import { LinkNastepnego } from './link-nastepnego';
 import { useNiezapisaneKwoty, useZglosZasilek } from './niezapisane-kwoty';
 
 /** Tyle dokumentów zmienionych po zatwierdzeniu stoi na liście; dalej jest sama liczba. */
@@ -30,10 +31,12 @@ interface DaneFormularza {
 }
 
 /** „Zatwierdzenie miesiąca”: zatwierdzenie z powodami, dla których jeszcze nie można, a po nim wysłanie kwot klientowi. */
-export function Zatwierdzenie({ nazwa, zatwierdzony, dokumentyKompletne, ...formularz }: DaneFormularza & {
+export function Zatwierdzenie({ nazwa, zatwierdzony, dokumentyKompletne, nastepny, ...formularz }: DaneFormularza & {
   nazwa: string;
   /** `kompletBezKsef`: czy biuro oznaczyło komplet firmy, której faktury nie spływają z KSeF. `null`: bez przycisku. */
   dokumentyKompletne: boolean | null;
+  /** Adres przejścia do następnego gotowego klienta (Z-173); `null` w miesiącu, który trwa. */
+  nastepny: string | null;
   zatwierdzony: {
     kto: string;
     kiedy: string;
@@ -92,6 +95,7 @@ export function Zatwierdzenie({ nazwa, zatwierdzony, dokumentyKompletne, ...form
             zatrzymuje={niezapisane.length > 0 ? `${id}-przed-wyslaniem` : undefined}
             bezPrzycisku={!doWyslania}
           />
+          {doZatwierdzenia || nastepny === null ? null : <LinkNastepnego href={nastepny} />}
         </div>
       </div>
     </section>

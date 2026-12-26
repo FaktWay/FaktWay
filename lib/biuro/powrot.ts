@@ -25,6 +25,13 @@ export async function powrotDoMiesiacaKlienta(tenantId: string, parametry: Param
   return `/biuro/klient/${tenantId}?${PARAMETR_MIESIACA}=${zAdresu}`;
 }
 
+/** To samo z miesiącem: formularz nowego kosztu proponuje z niego datę. */
+export async function powrotZDokumentu(tenantId: string, parametry: ParametryPowrotu): Promise<{ href: string; miesiac: string } | null> {
+  const href = await powrotDoMiesiacaKlienta(tenantId, parametry);
+  const miesiac = (await parametry)?.[PARAMETR_MIESIACA];
+  return href === null || typeof miesiac !== 'string' ? null : { href, miesiac };
+}
+
 const zPowrotem = (miesiac: string) => `${PARAMETR_POWROTU}=${miesiac}`;
 
 /** Wydatki klienta za miesiąc z ekranu biura. */
@@ -45,7 +52,6 @@ export interface PowrotZListy {
 
 /** Ta sama reguła co przy dokumencie; `null`: zwykły ekran. */
 export async function powrotZListy(tenantId: string, parametry: { [PARAMETR_POWROTU]?: string | string[] }): Promise<PowrotZListy | null> {
-  const miesiac = parametry[PARAMETR_POWROTU];
-  const href = await powrotDoMiesiacaKlienta(tenantId, Promise.resolve({ [PARAMETR_MIESIACA]: miesiac }));
-  return href === null || typeof miesiac !== 'string' ? null : { href, miesiac, parametr: zPowrotem(miesiac) };
+  const powrot = await powrotZDokumentu(tenantId, Promise.resolve({ [PARAMETR_MIESIACA]: parametry[PARAMETR_POWROTU] }));
+  return powrot && { ...powrot, parametr: zPowrotem(powrot.miesiac) };
 }

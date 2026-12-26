@@ -44,12 +44,13 @@ import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import type { KsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import type { ReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
 import { uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
-import { bladOdliczenia, proponowaneOdliczenie, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA, type PoleOdliczenia } from '@/lib/expenses/odliczenie-vat';
+import { bladOdliczenia, czyZeroDoSprawdzenia, proponowaneOdliczenie, zdanieMinionyMiesiac, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA, ZDANIE_SPRAWDZ_ZERO, type PoleOdliczenia } from '@/lib/expenses/odliczenie-vat';
 import { costDocumentType, documentAllowsVatDeduction, vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { ocrAmountsAwaitingPln, ocrDocumentGross, ocrForeignCurrency } from '@/lib/expenses/ocr-currency-review';
 import { isAutoCategorized, nazwaMetody } from '@/lib/categorization/methods';
 import { companyInitials, shortenLegalForm } from '@/lib/format/legal-form';
 import { formatPlMoney } from '@/lib/format/pl';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { cn } from '@/lib/utils';
 import type { ExpenseRow } from '@/components/expenses/expenses-list';
 import type { Database } from '@/types/database';
@@ -191,19 +192,21 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   const vatPrzed = Number(expense.vat_amount);
   const zapisaneOdliczenie = Number(expense.vat_deductible_amount ?? 0);
   const wyliczoneOdliczenie = !poleOdliczenia || ocrCurrency !== null ? 0 : proponowaneOdliczenie(
-    { vat: vatPrzed, deductible: zapisaneOdliczenie, sprzedawca: expense.seller_name },
+    { vat: vatPrzed, deductible: zapisaneOdliczenie },
     { vat: form.vat_amount, sprzedawca: form.seller_name },
     // Faktura z KSeF w walucie: kwotę ustala przegląd, więc program niczego nie proponuje.
     { ...odliczenie, ustalone: odliczenie.ustalone || foreignKsef }, obcaWaluta,
   );
   const odliczenieTekst = wpisaneOdliczenie ?? String(wyliczoneOdliczenie);
   const kwotaOdliczenia = odliczenieTekst.trim() === '' ? NaN : Number(odliczenieTekst);
-  const wysylaOdliczenie = poleOdliczenia && (wpisaneOdliczenie !== null || wyliczoneOdliczenie !== zapisaneOdliczenie || form.vat_amount !== vatPrzed);
+  const wysylaOdliczenie = poleOdliczenia && (wpisaneOdliczenie !== null || (ocrCurrency === null && wyliczoneOdliczenie !== zapisaneOdliczenie) || form.vat_amount !== vatPrzed);
   const bladPolaOdliczenia = wysylaOdliczenie ? bladOdliczenia(kwotaOdliczenia, form.vat_amount) : null;
   const bezOdliczenia = poleOdliczenia && uslugaBezOdliczenia({ sprzedawca: form.seller_name, pozycje: odliczenie.pozycje }) !== null;
   const zdanieOdliczenia = kwotaOdliczenia !== 0 || form.vat_amount === 0
     ? null
-    : obcaWaluta || foreignKsef ? ZDANIE_OBCA_WALUTA : bezOdliczenia ? ZDANIE_BEZ_ODLICZENIA : null;
+    : obcaWaluta || foreignKsef ? ZDANIE_OBCA_WALUTA : bezOdliczenia ? ZDANIE_BEZ_ODLICZENIA
+      : poleOdliczenia && czyZeroDoSprawdzenia(expense.seller_name, form.seller_name, odliczenie) ? ZDANIE_SPRAWDZ_ZERO : null;
+  const zdanieOkresu = wysylaOdliczenie && kwotaOdliczenia !== zapisaneOdliczenie ? zdanieMinionyMiesiac(expense.issue_date, todayInWarsaw()) : null;
 
   const handleSave = () => {
     if (bladPolaOdliczenia) {
@@ -638,6 +641,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
                   <div id="expense-vat-deductible-opis" className="space-y-1 text-sm">
                     {bladPolaOdliczenia ? <p role="alert" className="text-destructive">{bladPolaOdliczenia}</p> : null}
                     {zdanieOdliczenia ? <p className="text-muted-foreground">{zdanieOdliczenia}</p> : null}
+                    {zdanieOkresu ? <p className="text-muted-foreground">{zdanieOkresu}</p> : null}
                   </div>
                 </div>
               ) : null}

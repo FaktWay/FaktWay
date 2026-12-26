@@ -702,7 +702,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
             vat_rate: data.vat_rate,
             // Waluta obca: VAT z dokumentu nie idzie do odliczenia automatycznie.
             vat_deductible_amount:
-              cost.kind === 'missing_rate' ? 0 : (cost.vatDeductible ?? (bezOdliczenia ? 0 : data.vat_amount)),
+              cost.kind === 'missing_rate' ? 0 : (bezOdliczenia ? 0 : cost.vatDeductible ?? data.vat_amount),
             // Bez kursu kwoty są w walucie dokumentu — nie wolno ich liczyć do KPiR.
             ...(cost.kind === 'missing_rate' ? { is_deductible: false } : {}),
             notes: cost.note,

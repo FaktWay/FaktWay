@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { BRAK_ZDROWOTNEJ_OD_DOCHODU } from '@/lib/biuro/kwoty-miesiaca';
 import { listaKontrolna, type IdWiersza, type StanWiersza } from '@/lib/biuro/lista-kontrolna';
 import type { DaneKlienta, FakturaBezPrzyjecia } from '@/lib/biuro/miesiac-klienta-dane';
 
@@ -160,24 +159,23 @@ const PRZYPADKI: Przypadek[] = [
   ['kontrola_jpk', 'błąd', { kontrolaJpk: blad('Błąd kontroli.') }, 'brak', 'Błąd kontroli.'],
 
   ['wyliczenie', 'obie składki', {}, 'ok', 'Policzone składki: 2 z 2.'],
-  ['wyliczenie', 'jedna składka', { wyliczenie: ok(wyliczenie([SKLADKI[0], brakZdrowotnej])) }, 'uwaga', 'Policzone składki: 1 z 2. Brak przychodu.'],
-  // Z-102: kwota silnika jest, ale biuro jej nie dostaje, więc wiersz podaje powód.
+  ['wyliczenie', 'jedna składka', { wyliczenie: ok(wyliczenie([SKLADKI[0], brakZdrowotnej])) }, 'uwaga', 'Policzone składki: 1 z 2.'],
+  // Z-102: kwota silnika jest, ale biuro jej nie dostaje. Powód stoi w „Kwotach” (Z-169).
   [
     'wyliczenie', 'skala: zdrowotną zna tylko program biura', { wyliczenie: ok(wyliczenie(SKLADKI, { ...WYNIK_RYCZALTU, profil: { forma: 'skala' }, zdrowotna: null })) },
-    'uwaga', `Policzone składki: 1 z 2. ${BRAK_ZDROWOTNEJ_OD_DOCHODU}`,
+    'uwaga', 'Policzone składki: 1 z 2.',
   ],
   [
     'wyliczenie', 'ryczałt blisko progu', { wyliczenie: ok(wyliczenie(SKLADKI, { ...WYNIK_RYCZALTU, zdrowotna: { przychodNarastajacoGr: 6_500_000 } })) },
     'uwaga',
-    'Policzone składki: 1 z 2. Przychód od stycznia po odjęciu znanych nam składek społecznych to 65 000,00 zł, czyli ponad próg 60 000,00 zł. ' +
-      'Klient mógł zapłacić ich więcej, a wtedy przychód może zmieścić się w tym progu, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.',
+    'Policzone składki: 1 z 2.',
   ],
   // Z-103: kwota z programu biura zastępuje „brak” programu, ale tylko przy swojej składce.
   ['wyliczenie', 'zdrowotna z programu biura', { wyliczenie: ok(wyliczenie([SKLADKI[0], brakZdrowotnej])), kwotyBiura: ok([zBiura('zdrowotna')]) }, 'ok', 'Policzone składki: 2 z 2, w tym 1 z programu biura.'],
   ['wyliczenie', 'obie z programu biura', { wyliczenie: ok(wyliczenie([brakZus, brakZdrowotnej])), kwotyBiura: ok([zBiura('zdrowotna'), zBiura('zus_spoleczne')]) }, 'ok', 'Policzone składki: 2 z 2, w tym 2 z programu biura.'],
-  ['wyliczenie', 'ZUS z programu biura, zdrowotna bez kwoty', { wyliczenie: ok(wyliczenie([brakZus, brakZdrowotnej])), kwotyBiura: ok([zBiura('zus_spoleczne')]) }, 'uwaga', 'Policzone składki: 1 z 2, w tym 1 z programu biura. Brak przychodu.'],
-  ['wyliczenie', 'nieodczytane kwoty biura', { kwotyBiura: blad('Błąd kwot biura.') }, 'brak', 'Policzone składki: 0 z 2. Błąd kwot biura.'],
-  ['wyliczenie', 'żadna', { wyliczenie: ok(wyliczenie([brakZus, brakZdrowotnej])) }, 'brak', 'Policzone składki: 0 z 2. Brak profilu. Brak przychodu.'],
+  ['wyliczenie', 'ZUS z programu biura, zdrowotna bez kwoty', { wyliczenie: ok(wyliczenie([brakZus, brakZdrowotnej])), kwotyBiura: ok([zBiura('zus_spoleczne')]) }, 'uwaga', 'Policzone składki: 1 z 2, w tym 1 z programu biura.'],
+  ['wyliczenie', 'nieodczytane kwoty biura', { kwotyBiura: blad('Błąd kwot biura.') }, 'brak', 'Błąd kwot biura.'],
+  ['wyliczenie', 'żadna', { wyliczenie: ok(wyliczenie([brakZus, brakZdrowotnej])) }, 'brak', 'Policzone składki: 0 z 2.'],
   ['wyliczenie', 'spółka', { rodzaj: 'spolka', wyliczenie: ok(null) }, 'brak', 'Składek właściciela nie liczymy dla spółki.'],
   ['wyliczenie', 'błąd', { wyliczenie: blad('Błąd wyliczenia.') }, 'brak', 'Błąd wyliczenia.'],
 

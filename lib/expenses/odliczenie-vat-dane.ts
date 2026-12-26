@@ -30,7 +30,9 @@ export function dziennikPamietaDecyzje(utworzono: string, teraz: Date): boolean 
 
 type Koszt = CostDocumentRow & { id: string; tenant_id: string; created_at: string };
 
-/** Nazwy pozycji: ze zdjęcia z zapisanego odczytu, z KSeF z pliku w archiwum. `null`: pliku nie udało się odczytać. */
+/** Nazwy pozycji: ze zdjęcia z zapisanego odczytu, z KSeF z pliku w archiwum. `null`: nie wiadomo, więc
+ * bez propozycji. Tak jest przy błędzie odczytu i wtedy, gdy ta osoba nie widzi faktury (`wczytajWarunkiPlatnosciKsef`: brak wiersza to
+ * `blad`, a `brak-pliku` znaczy widoczną fakturę bez pliku w archiwum). */
 export async function pozycjeKosztu(supabase: SupabaseClient, tenantId: string, koszt: CostDocumentRow): Promise<string[] | null> {
   if (!koszt.ksef_invoice_id) return pozycjeZOdczytu(koszt.ocr_extracted_data);
   const plik = await wczytajWarunkiPlatnosciKsef(supabase, { tenantId, invoiceId: koszt.ksef_invoice_id });
@@ -50,15 +52,18 @@ async function czyOdlicza(supabase: SupabaseClient, tenantId: string, pojazd: St
 }
 
 /**
- * Czy kwotę ustalił człowiek. Kwotę zapisują tylko: zadania zdjęcia i skrzynki razem z poprawką po odczycie pliku (program), wpis ręczny i `reviewExpense`; listy tych
+ * Czy kwotę ustalił człowiek. Kwotę zapisują tylko: zadania zdjęcia i skrzynki (program), wpis ręczny i `reviewExpense`; listy tych
  * miejsc pilnuje `tests/unit/koszt-odliczenie-vat-pole.test.tsx`. `reviewExpense` bez wpisu odmawia, a wpis ręczny niesie decyzję
  * także w `expense.created_manually`. Ręczny koszt bez żadnego wpisu znaczy, że dziennik wtedy zawiódł: nie wiadomo, więc `true`.
  *
  * Klucz serwisowy, bo pusty wynik z sesji mógłby znaczyć „tej osobie nie wolno czytać dziennika”, a nie „nikt nie ustalił”, i formularz
- * nadpisałby decyzję. Koszt pokazała tej osobie baza (RLS), a zapytanie dotyczy tylko jego i jego firmy; na ekran idzie samo tak albo nie.
+ * nadpisałby decyzję. Najpierw klient z sesji musi widzieć ten koszt w tej firmie (RLS), inaczej wynik to „nie wiadomo” i dziennika
+ * nikt nie czyta. Na ekran idzie samo tak albo nie.
  */
-async function czyUstalone(koszt: Koszt, teraz: Date): Promise<boolean> {
+async function czyUstalone(supabase: SupabaseClient, koszt: Koszt, teraz: Date): Promise<boolean> {
   if (!dziennikPamietaDecyzje(koszt.created_at, teraz)) return true;
+  const widoczny = await supabase.from('expenses').select('id').eq('id', koszt.id).eq('tenant_id', koszt.tenant_id).maybeSingle();
+  if (widoczny.error || !widoczny.data) return true;
   const { data, error } = await createAdminClient().from('audit_logs').select('action, metadata')
     .eq('tenant_id', koszt.tenant_id).eq('entity_type', 'expense').eq('entity_id', koszt.id).in('action', [AKCJA_ODLICZENIA, 'expense.created_manually']).limit(50);
   if (error) {
@@ -74,7 +79,7 @@ export async function wczytajPoleOdliczenia(
   supabase: SupabaseClient, koszt: Koszt, pojazd: StanPrzyKoszcie | 'blad' | null, zapis: ZapisZakupu | null | 'blad', teraz = new Date(),
 ): Promise<PoleOdliczenia | null> {
   if (!(await czyOdlicza(supabase, koszt.tenant_id, pojazd, zapis))) return null;
-  const [pozycje, ustalone] = await Promise.all([pozycjeKosztu(supabase, koszt.tenant_id, koszt), czyUstalone(koszt, teraz)]);
+  const [pozycje, ustalone] = await Promise.all([pozycjeKosztu(supabase, koszt.tenant_id, koszt), czyUstalone(supabase, koszt, teraz)]);
   return { pozycje, ustalone: ustalone || pozycje === null };
 }
 
@@ -95,10 +100,16 @@ export async function odmowaOdliczenia(
   return odlicza ? null : 'Przy tym koszcie VAT się nie odlicza: firma jest zwolniona z VAT, VAT jest z innego kraju albo to samochód z innego kraju UE.';
 }
 
-/** Czy kwota to decyzja człowieka: inna niż ta, którą program wpisałby sam. Bez odczytanego pliku nie wiadomo, więc tak. */
+/**
+ * Czy kwota to decyzja człowieka: inna niż ta, którą program wpisałby sam. Przy zwykłym dokumencie kwota w dotychczasowej proporcji
+ * po zmianie VAT (`zProporcji`) nią nie jest, a przy noclegu i gastronomii każda kwota inna niż 0,00 zł jest. Bez odczytanego pliku
+ * nie wiadomo, więc tak.
+ */
 export async function czyDecyzjaCzlowieka(
-  supabase: SupabaseClient, tenantId: string, koszt: CostDocumentRow, zapis: { kwota: number; vat: number; sprzedawca: string },
+  supabase: SupabaseClient, tenantId: string, koszt: CostDocumentRow, zapis: { kwota: number; vat: number; sprzedawca: string; zProporcji: number | null },
 ): Promise<boolean> {
   const pozycje = await pozycjeKosztu(supabase, tenantId, koszt);
-  return pozycje === null || zapis.kwota !== odliczenieNowegoKosztu(zapis.vat, { sprzedawca: zapis.sprzedawca, pozycje });
+  if (pozycje === null) return true;
+  const zProgramu = odliczenieNowegoKosztu(zapis.vat, { sprzedawca: zapis.sprzedawca, pozycje });
+  return zapis.kwota !== zProgramu && (zProgramu === 0 || zapis.kwota !== zapis.zProporcji);
 }

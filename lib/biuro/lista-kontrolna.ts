@@ -5,7 +5,6 @@
  * „brak” to brak danych albo błąd odczytu, nigdy zero ani „ok”.
  */
 
-import { powodyBrakow } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { prosbaOPlik } from '@/lib/biuro/powod-kontroli-jpk';
 import { kosztyDoOpisania, PROGI } from '@/lib/biuro/wyjatki';
@@ -198,12 +197,14 @@ function kontrolaJpk(d: DaneKlienta): Ocena {
 function wyliczenie(d: DaneKlienta): Ocena {
   if (!d.wyliczenie.ok) return ['brak', d.wyliczenie.komunikat];
   if (d.wyliczenie.dane === null) return ['brak', 'Składek właściciela nie liczymy dla spółki.'];
+  // Nieudany odczyt to nie „0 z 2”.
+  if (!d.kwotyBiura.ok) return ['brak', d.kwotyBiura.komunikat];
   const skladki = skladkiMiesiaca(d);
   const policzone = skladki.filter((p) => p.stan === 'kwota').length;
   const zBiura = skladkiZBiurem(d).filter((s) => s.biuro !== null).length;
   const ile = `Policzone składki: ${policzone} z ${skladki.length}${zBiura > 0 ? `, w tym ${zBiura} z programu biura` : ''}.`;
-  if (policzone === skladki.length) return ['ok', ile];
-  return [policzone > 0 ? 'uwaga' : 'brak', `${ile} ${powodyBrakow(skladki).join(' ')}`];
+  // Same liczby (Z-169): powód braku stoi raz, w „Kwotach”, przy polu tej składki.
+  return [policzone === skladki.length ? 'ok' : policzone > 0 ? 'uwaga' : 'brak', ile];
 }
 
 function zatwierdzenie(d: DaneKlienta): Ocena {

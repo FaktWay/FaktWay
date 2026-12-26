@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 
 import { getOcrJobStatusAction } from '@/app/actions/expenses';
 import { useFirmaKarty } from '@/components/dashboard/firma-karty';
+import { adresKosztu } from '@/lib/biuro/stan-miesiaca';
 import { sendExpenseFile } from '@/lib/expenses/photo-upload';
 import { OCR_POLL, nextPollDelay } from '@/lib/polling/poll-loop';
 import { postExpenseUpload } from '@/lib/uploads/client';
@@ -153,9 +154,12 @@ export type CaptureState =
  */
 export function useExpenseCapture({
   onFileChosen,
+  miesiacPowrotu,
 }: {
   /** Plik wybrany — np. zamknięcie arkusza z wyborem źródła. */
   onFileChosen?: () => void;
+  /** Miesiąc „Miesiąca klienta”, do którego biuro wraca z rozpoznanego kosztu (RRRR-MM). */
+  miesiacPowrotu?: string;
 } = {}) {
   const router = useRouter();
   const firma = useFirmaKarty();
@@ -289,7 +293,7 @@ export function useExpenseCapture({
           toast.success('Wydatek rozpoznany!');
           // Powrót po czasie: klient robi już coś innego, więc go nie przenosimy.
           if (resumed === 'stay') router.refresh();
-          else router.push(`/expenses/${status.job.expense_id}`);
+          else router.push(adresKosztu(status.job.expense_id, miesiacPowrotu));
         }
         setState({ kind: 'idle' });
         return;
@@ -350,7 +354,7 @@ export function useExpenseCapture({
       clearTimeout(timers.refresh);
       clearTimeout(timers.retry);
     };
-  }, [processingJobId, resumed, retry, router]);
+  }, [processingJobId, resumed, retry, router, miesiacPowrotu]);
 
   const handleFile = (file: File) => {
     onFileChosen?.();

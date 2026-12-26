@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 
 import { readOcrJobStatus, OCR_JOB_MISSING } from '@/lib/expenses/ocr-status';
 import { logAudit, logAuditWithResult } from '@/lib/audit/log';
+import { czyPytacOSprzedawce } from '@/lib/expenses/zakup-z-zagranicy';
 import { createManualExpense } from '@/lib/expenses/manual-expense';
 import { AKCJA_ODLICZENIA } from '@/lib/expenses/odliczenie-vat-dane';
 import { closeFoundDocsAfterSave } from '@/lib/flo/functions/expense-missing-close';
@@ -104,7 +105,14 @@ export async function deleteExpenseAction(expenseId: string) {
  */
 export type ManualExpenseActionResult =
   /** `uwaga`: koszt jest zapisany, ale o czymś człowiek musi wiedzieć. */
-  | { success: true; expenseId: string; duplicate: boolean; uwaga?: string }
+  | {
+      success: true;
+      expenseId: string;
+      duplicate: boolean;
+      uwaga?: string;
+      /** Strona kosztu pyta o sprzedawcę spoza Polski (Z-101). Też wtedy, gdy koszt już był i nie wiemy, co w nim jest. */
+      pytanieOSprzedawce?: true;
+    }
   | { success: false; error: string };
 
 export async function createManualExpenseAction(
@@ -154,5 +162,13 @@ export async function createManualExpenseAction(
     }
     revalidatePath('/expenses');
   }
-  return { success: true, expenseId: result.expenseId, duplicate: result.duplicate, ...(uwaga ? { uwaga } : {}) };
+  // Z zapisanego wiersza, a nie z pól formularza: ta sama reguła co na stronie kosztu.
+  const { row } = result;
+  const pytanie = row === null || czyPytacOSprzedawce({
+    source: row.source, ksef_invoice_id: null, seller_nip: row.seller_nip ?? null, vat_amount: row.vat_amount ?? 0, vat_rate: null, ocr_extracted_data: null,
+  });
+  return {
+    success: true, expenseId: result.expenseId, duplicate: result.duplicate,
+    ...(uwaga ? { uwaga } : {}), ...(pytanie ? { pytanieOSprzedawce: true as const } : {}),
+  };
 }

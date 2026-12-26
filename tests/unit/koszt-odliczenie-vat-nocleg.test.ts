@@ -8,7 +8,7 @@ import type { MemoryTables, Row } from './helpers/baza-w-pamieci';
  * Prawdziwe: zadania skrzynki i zdjęcia, odczyt pozycji z pliku KSeF, `getCosts`, eksport, deklaracja VAT.
  * Atrapy: baza w pamięci, magazyn plików, model AI, klasyfikator, powiadomienia. Nazwy firm są zmyślone.
  */
-const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: null as string | null, awaria: false, doc: {} as Record<string, unknown> }));
+const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: null as string | null, awaria: false, pewnosc: 0.75, doc: {} as Record<string, unknown> }));
 
 vi.mock('@/lib/supabase/admin', async () => {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
@@ -24,7 +24,11 @@ vi.mock('@/lib/storage/r2', () => ({ downloadFromR2: async () => {
   return Buffer.from(m.xml ?? '');
 } }));
 vi.mock('@/lib/categorization', () => ({
-  categorizeExpense: async () => ({ kpir_column: 'col_13', category_label: 'Podróże służbowe', method: 'ml_heuristic', confidence: 0.75 }),
+  categorizeExpense: async () => ({ kpir_column: 'col_13', category_label: 'Podróże służbowe', method: 'ml_heuristic', confidence: m.pewnosc }),
+}));
+vi.mock('@/lib/nbp/client', async (orig) => ({
+  ...(await orig<object>()),
+  nbpRateForCost: async () => ({ found: true, rate: { currency: 'EUR', mid: 4.25, tableNo: '218/A/NBP/2026', effectiveDate: '2026-11-10' }, gapDays: 1 }),
 }));
 vi.mock('@/lib/ai/tenant-ai-budget', () => ({ checkTenantAiBudget: async () => ({ allowed: true }), recordTenantAiUsage: async () => undefined }));
 vi.mock('@/lib/ocr/engine', () => ({ extractInvoiceFromImage: async () => ({ success: true, data: m.doc, inputTokens: 1, outputTokens: 1, processingTimeMs: 1 }) }));
@@ -38,7 +42,6 @@ import { kpirCostAmount, type KpirCostInput } from '@/lib/categorization/kpir-co
 import { getCosts } from '@/lib/dashboard/costs';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
-import { proponowaneOdliczenie } from '@/lib/expenses/odliczenie-vat';
 import { runAutoCategorizeInbox } from '@/lib/jobs/runners/auto-categorize-inbox';
 import { runProcessOcr } from '@/lib/jobs/runners/process-ocr';
 import { vatMiesiaca } from '@/lib/ksiegowosc/vat';
@@ -71,7 +74,7 @@ const plikKsef = (...pozycje: string[]) =>
 
 beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
-  Object.assign(m, { xml: null, awaria: false });
+  Object.assign(m, { xml: null, awaria: false, pewnosc: 0.75 });
   m.tables = {
     invoices: [], expenses: [], invoice_line_items: [{ id: 'li-1', invoice_id: 'inv-s', tenant_id: T, ordinal: 1, name: 'Usługa', unit: 'usł.', quantity: 1, unit_price_net: 10_000, net_amount: 10_000, vat_rate: '23', vat_amount: 2300 }],
     tenants: [{ id: T, vat_exemption_basis: null }],
@@ -115,6 +118,12 @@ it('faktura z KSeF od hotelu: 0,00 zł do odliczenia, nie ma jej w JPK_V7M, do z
   expect(await vatListopada()).toEqual({ doZaplaty: 230_000, zakupy: 0 });
 });
 
+it('hotel w euro z kursem NBP: 0,00 zł ze skrzynki i ze zdjęcia', async () => {
+  expect(await zeSkrzynki(zakup('Hotel Testowy', { currency: 'EUR' }))).toMatchObject({ vat_deductible_amount: 0 });
+  m.tables.expenses = [];
+  expect(await zeZdjecia('Hotel Testowy', ['Nocleg'], { currency: 'EUR' })).toMatchObject({ gross_amount: 1377, vat_deductible_amount: 0 });
+});
+
 it('zwykła faktura z KSeF dalej się odlicza', async () => {
   expect(await zeSkrzynki(zakup('Drukarnia Testowa'))).toMatchObject({ vat_deductible_amount: 24 });
   expect(await vatListopada()).toEqual({ doZaplaty: 227_600, zakupy: 1 });
@@ -154,43 +163,14 @@ it('firma zwolniona z VAT ma 0,00 zł przy każdym koszcie', async () => {
   expect((await zeSkrzynki(zakup('Drukarnia Testowa'))).vat_deductible_amount).toBe(0);
 });
 
-describe('pliku z KSeF nie dało się odczytać przy pierwszym przebiegu', () => {
-  const ponowienie = async (sprzedawca: string, pozycja: string, miedzy: Row = {}, ustaw: () => void = () => {}) => {
-    m.xml = plikKsef(pozycja);
-    m.awaria = true;
-    const pierwszy = (await zeSkrzynki(zakup(sprzedawca))).vat_deductible_amount;
-    Object.assign(m.tables.expenses![0]!, { payment_terms: null }, miedzy);
-    ustaw();
-    m.tables.invoices![0]!.expenses = [{ id: m.tables.expenses![0]!.id }];
-    m.awaria = false;
-    await runAutoCategorizeInbox({ invoiceId: F, tenantId: T, environment: 'test' }, ctx);
-    expect(m.tables.expenses).toHaveLength(1);
-    return [pierwszy, m.tables.expenses![0]!.vat_deductible_amount];
-  };
+it('faktura bez pliku w archiwum (nic nie zawiodło) zostaje opisana przy pewnej kategorii', async () => {
+  m.pewnosc = 0.95;
+  expect(await zeSkrzynki(zakup('Drukarnia Testowa'))).toMatchObject({ vat_deductible_amount: 24, is_reviewed: true });
+});
 
-  it.each([
-    ['Hotel Testowy', 'Wynajem sali', 0, 24],
-    ['Willa Testowa', 'Nocleg', 24, 0],
-  ])('%s, „%s”: ponowienie z plikiem poprawia kwotę raz, z wpisem w dzienniku', async (sprzedawca, pozycja, zNazwy, zPliku) => {
-    expect(await ponowienie(sprzedawca, pozycja)).toEqual([zNazwy, zPliku]);
-    expect(m.tables.audit_logs).toMatchObject([{ action: 'expense.vat_deduction_corrected', tenant_id: T, metadata: { vatDeductibleAmount: zPliku, before: zNazwy } }]);
-    Object.assign(m.tables.expenses![0]!, { vat_deductible_amount: zNazwy });
-    await runAutoCategorizeInbox({ invoiceId: F, tenantId: T, environment: 'test' }, ctx);
-    expect(m.tables.expenses![0]!.vat_deductible_amount).toBe(zNazwy); // plik był już odczytany
-  });
-
-  it.each([
-    ['koszt opisany', { is_reviewed: true }, () => {}],
-    ['opisany, z pewną kategorią', { is_reviewed: true, categorization_confidence: 0.95 }, () => {}],
-    ['kwota od człowieka', { vat_deductible_amount: 10 }, () => {}],
-    ['decyzja w dzienniku', { id: 'k-1' }, () => { m.tables.audit_logs = [{ id: 'a', tenant_id: T, entity_type: 'expense', entity_id: 'k-1', action: 'expense.vat_deduction_set' }]; }],
-    ['koszt zaakceptowany przez księgową', { id: 'k-1' }, () => { m.tables.expense_acceptances = [{ expense_id: 'k-1', tenant_id: T, decision: 'accepted' }]; }],
-    ['firma zwolniona z VAT', {}, () => { m.tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT' }]; }],
-    ['faktura w euro', {}, () => { m.tables.invoices![0]!.currency = 'EUR'; }],
-  ])('ponowienie nie zmienia: %s', async (_opis, zmiana, ustaw) => {
-    const [przed, po] = await ponowienie('Hotel Testowy', 'Wynajem sali', zmiana, ustaw);
-    expect(po).toBe((zmiana as Row).vat_deductible_amount ?? przed);
-    // Właściwą kwotę proponuje wtedy formularz, dopóki nie ustalił jej człowiek.
-    expect(proponowaneOdliczenie({ vat: 24, deductible: 0, sprzedawca: 'Hotel Testowy' }, { vat: 24, sprzedawca: 'Hotel Testowy' }, { pozycje: ['Wynajem sali'], ustalone: false }, false)).toBe(24);
-  });
+it.each([[true, false], [false, true]])('pewna kategoria, awaria magazynu %s: koszt opisany %s', async (awaria, opisany) => {
+  m.pewnosc = 0.95;
+  m.xml = plikKsef('Wynajem sali');
+  m.awaria = awaria;
+  expect(await zeSkrzynki(zakup('Hotel Testowy'))).toMatchObject({ vat_deductible_amount: awaria ? 0 : 24, is_reviewed: opisany });
 });

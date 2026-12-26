@@ -211,10 +211,11 @@ function TrescWyniku({ dane }: { dane: WynikWyslania }) {
   return (
     <>
       {zawiadomieni.length > 0 ? <Grupa naglowek={`Kwoty wysłane, klient dostał powiadomienie: ${zawiadomieni.length}`} firmy={zawiadomieni} /> : null}
+      {/* Bez polecenia na później (Z-169): po założeniu konta klient sam widzi kwoty na Pulpicie, a przed terminem dostaje przypomnienie. */}
       {bezKonta.length > 0 ? (
         <div>
           <Grupa naglowek={`Kwoty wysłane, ale nikt ich jeszcze nie zobaczy: ${bezKonta.length}`} firmy={bezKonta.map((f) => f.nazwa)} />
-          <p>{BEZ_KONTA} Wtedy kliknij „Wyślij klientom” na liście klientów, żeby dostał też powiadomienie.</p>
+          <p>{BEZ_KONTA}</p>
         </div>
       ) : null}
       {ponowione > 0 ? <p>Zaległe powiadomienia wysłane: {ponowione}.</p> : null}
