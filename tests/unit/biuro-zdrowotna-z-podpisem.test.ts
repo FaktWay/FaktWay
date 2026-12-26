@@ -198,7 +198,7 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
   });
 
   // Art. 82 ust. 9b ustawy o świadczeniach, t.j. Dz.U. 2025 poz. 1461: przychody „w wysokości nie wyższej niż 50 % minimalnego wynagrodzenia”.
-  it('zdrowotna przy etacie obok: do połowy płacy minimalnej (2 403,00 zł) może jej nie być (ust. 9b), grosz dalej kwota', async () => {
+  it('zdrowotna przy etacie obok: do połowy płacy minimalnej (2 403,00 zł) może jej nie być, grosz dalej kwota', async () => {
     Object.assign(m, { etap: 'etat_obok', zusOd: null, przychodGr: 240_300 });
     expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('najniższej pensji na etacie') });
     m.przychodGr = 240_301;
@@ -263,9 +263,9 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     expect(JSON.stringify(dane)).not.toMatch(/83058|830,58/);
   });
 
-  it('zaliczka bez dnia wykonania (Z-125): brak, gdy z wartością zamówienia próg byłby inny; ten sam przychód już w ewidencji to kwota', async () => {
+  it('zaliczka bez dnia wykonania (Z-125): brak, gdy z wartością zamówienia próg byłby inny; w ewidencji to kwota', async () => {
     m.przychodGr = 5_000_000;
-    const zaliczka = { id: 'z1', numer: 'ZAL/1', dzien: '2026-05-10', nettoGr: 4_000_000, waluta: 'PLN', przychodDoGr: 4_000_000, klucz: 'k', trwa: false };
+    const zaliczka = { id: 'z1', numer: 'ZAL/1', dzien: '2026-05-10', nettoGr: 4_000_000, waluta: 'PLN', zamowienieGr: 4_000_000, zImportu: false, calaCena: true, przychodDoGr: 4_000_000, klucz: 'k', trwa: false };
     const czeka: ZaliczkiBezDnia = { stan: 'odczytane', niesprawdzone: [zaliczka] };
     expect((await odczyt('2026-10', 'pracownik', { zaliczki: czeka })).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringMatching(/ZAL\/1.*nie ma dnia wykonania/) });
     m.przychodGr = 9_000_000;
