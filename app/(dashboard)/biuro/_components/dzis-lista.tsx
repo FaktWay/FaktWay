@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
-import { adresGotowych } from '@/lib/biuro/adresy';
 import { PARAMETR_MIESIACA, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { monthLabel } from '@/lib/expenses/month';
@@ -77,7 +76,7 @@ function PustaLista({ firmy, miesiac, trwa, inneSprawy }: Omit<DzisListaProps, '
     const czeka = plural(doZatwierdzenia, ['czeka', 'czekają', 'czeka']);
     tytul = `${countLabel(doZatwierdzenia, ['działalność', 'działalności', 'działalności'])} ${czeka} na zatwierdzenie`;
     opis = (
-      <Link href={adresGotowych(miesiac)} prefetch={false}>
+      <Link href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}&stan=gotowy&rodzaj=dzialalnosc`} prefetch={false}>
         Pokaż na liście klientów
       </Link>
     );

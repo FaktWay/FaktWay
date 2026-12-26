@@ -89,25 +89,22 @@ function ustawBaze(firmy: Partial<Record<Litera, Stan>>, { listaPada = false } =
   const prowadzone = wpisy.filter(([, stan]) => stan !== 'bez_membership').map(([l, stan]) => ({ tenant_id: firma(l), biuro_id: BIURO, rodzaj: stan === 'spolka' ? 'spolka' : 'dzialalnosc' }));
   const pamiec = memoryClient(tabele, { maxRows: 1000 });
   const wynik = (data: unknown) => Promise.resolve({ data, error: null });
-  const ZAPISY = ['insert', 'update', 'delete', 'upsert'];
   m.baza = {
     auth: { getUser: async () => ({ data: { user: { id: id(800) } }, error: null }) },
     rpc: (nazwa: string) => {
-      // Zapisują tylko funkcje spoza tej listy odczytów.
-      const odczyt = ['moje_biura', 'moi_klienci_biura', 'biuro_stan_miesiaca', 'biuro_klienci_bez_dostepu', 'bank_operations', 'moje_poprzednio_zaplacone', 'biuro_firmy_z_odbiorca'];
-      zapytania.push({ co: nazwa, firma: null, zapis: !odczyt.includes(nazwa) });
+      // Przejście woła trzy funkcje i wszystkie tylko czytają.
+      zapytania.push({ co: nazwa, firma: null, zapis: !['moje_biura', 'moi_klienci_biura', 'biuro_stan_miesiaca'].includes(nazwa) });
       if (nazwa === 'moje_biura') return wynik([BIURO]);
       if (nazwa === 'moi_klienci_biura') return memoryClient({ w: prowadzone }).from('w').select();
       if (nazwa === 'biuro_stan_miesiaca') return listaPada ? Promise.resolve({ data: null, error: { message: 'awaria' } }) : wynik(lista);
       if (nazwa === 'biuro_klienci_bez_dostepu') return wynik(0);
-      if (nazwa === 'bank_operations') return wynik({ pending: [], decided: [], accounts: [], pending_total: 0, confirmed_total: 0, skipped_total: 0 });
       return wynik([]);
     },
     from: (tabela: string) => {
       const q = pamiec.from(tabela) as unknown as Record<string, (...a: unknown[]) => unknown>;
       const zapytanie = { co: tabela, firma: null as unknown, zapis: false };
       q.returns = () => q;
-      for (const nazwa of ZAPISY) {
+      for (const nazwa of ['insert', 'update', 'delete', 'upsert']) {
         const oryginal = q[nazwa];
         q[nazwa] = (...a) => { zapytanie.zapis = true; return oryginal!(...a); };
       }
