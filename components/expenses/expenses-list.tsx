@@ -11,6 +11,7 @@ import {
   sourceLabel,
   sourceStyle,
 } from '@/components/expenses/finora/labels';
+import { adresKosztu } from '@/lib/biuro/stan-miesiaca';
 import { amountUnit, expenseAmountsCurrency } from '@/lib/expenses/ocr-currency-review';
 import { formatPlMoney } from '@/lib/format/pl';
 import { shortenLegalForm } from '@/lib/format/legal-form';
@@ -79,9 +80,12 @@ function dayHeading(date: string): string {
 export function ExpenseDayCards({
   expenses,
   dayTotals,
+  miesiacPowrotu,
 }: {
   expenses: ExpenseRow[];
   dayTotals: ReadonlyMap<string, number>;
+  /** Miesiąc „Miesiąca klienta”, z którego biuro otworzyło listę (RRRR-MM). */
+  miesiacPowrotu?: string;
 }) {
   const order: string[] = [];
   const groups = new Map<string, ExpenseRow[]>();
@@ -106,7 +110,7 @@ export function ExpenseDayCards({
           </div>
           <div className="divide-y">
             {(groups.get(date) ?? []).map((expense) => (
-              <ExpenseCard key={expense.id} expense={expense} />
+              <ExpenseCard key={expense.id} expense={expense} miesiacPowrotu={miesiacPowrotu} />
             ))}
           </div>
         </section>
@@ -115,13 +119,13 @@ export function ExpenseDayCards({
   );
 }
 
-function ExpenseCard({ expense }: { expense: ExpenseRow }) {
+function ExpenseCard({ expense, miesiacPowrotu }: { expense: ExpenseRow; miesiacPowrotu?: string }) {
   const status = expense.is_reviewed ? 'reviewed' : 'unreviewed';
   const seller = shortenLegalForm(expense.seller_name);
   const category = expense.category_label?.trim() || NO_CATEGORY;
 
   return (
-    <Link href={`/expenses/${expense.id}`} className="hover:bg-muted/50 flex items-start gap-3 px-4 py-3 transition-colors">
+    <Link href={adresKosztu(expense.id, miesiacPowrotu)} className="hover:bg-muted/50 flex items-start gap-3 px-4 py-3 transition-colors">
       <Avatar className="after:border-none">
         <AvatarFallback className={REVIEW_STYLES[status]}>
           {expense.is_reviewed ? <RiCheckLine className="size-4" /> : <RiTimeLine className="size-4" />}

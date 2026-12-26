@@ -15,6 +15,10 @@ export const PARAMETR_MIESIACA = 'miesiac' as const;
 /** Miesiąc powrotu z „Ewidencji” i „Wydatków” (Z-148): te listy mają w adresie własny miesiąc. */
 export const PARAMETR_POWROTU = 'powrot';
 
+/** Adres kosztu z listy; z miesiącem powrotu strona kosztu prowadzi do „Miesiąca klienta” (Z-166), bez niego adres jest zwykły. */
+export const adresKosztu = (id: string, miesiacPowrotu?: string): string =>
+  miesiacPowrotu ? `/expenses/${id}?${PARAMETR_MIESIACA}=${miesiacPowrotu}` : `/expenses/${id}`;
+
 const MIESIAC = /^20\d{2}-(0[1-9]|1[0-2])$/;
 
 export function biezacyMiesiac(teraz: Date = new Date()): string {
