@@ -29,6 +29,7 @@ vi.mock('next/navigation', () => ({
 
 import BiuroPage from '@/app/admin/biura/[id]/page';
 import { odepnijFirmeAction, podepnijFirmeAction, przelaczModulAction, szukajFirmyAction } from '@/app/admin/biura/actions';
+import { firmyBiura } from '@/lib/admin/biuro-firmy';
 import { ACTION_LABELS } from '@/lib/audit/labels';
 import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import { RODZAJE_KWOT } from '@/lib/biuro/kwoty-zapis';
@@ -400,7 +401,7 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
     expect(wpisy()).toEqual([
       expect.objectContaining({
         action: 'admin.biuro.client_detached',
-        metadata: { rodzaj: 'dzialalnosc', podpieta_od: '2026-12-01T10:00:00Z', wlaczone: false, zamkniete_pytania: 2 },
+        metadata: { rodzaj: 'dzialalnosc', podpieta_od: '2026-12-01T10:00:00Z', wlaczone: false, zamkniete_pytania: 3 },
       }),
     ]);
   });
@@ -422,7 +423,7 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
       const zmienione = miejsce === 'flo_proposals:update' || miejsce === 'biuro_klienci:delete';
       expect(wpisy().map((w) => w.action)).toEqual(zmienione ? ['admin.biuro.questions_changed'] : []);
       // Liczba zamkniętych pytań nie ginie, gdy pada dopiero samo odpięcie.
-      if (miejsce === 'biuro_klienci:delete') expect(wpisy()[0]!.metadata).toEqual({ wlaczone: false, powod: 'Odpięcie firmy od biura', zamkniete_pytania: 2 });
+      if (miejsce === 'biuro_klienci:delete') expect(wpisy()[0]!.metadata).toEqual({ wlaczone: false, powod: 'Odpięcie firmy od biura', zamkniete_pytania: 3 });
 
       m.audyt.mockClear();
       delete db.failures[miejsce];
@@ -433,6 +434,11 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
       expect(wpisy().map((w) => w.action)).toEqual(['admin.biuro.client_detached']);
     },
   );
+
+  it('okno odpięcia dostaje tę samą liczbę co dziennik, razem z przerwanym zapisem, a wyłączenie pytań liczy bez niego', async () => {
+    const [firma] = await firmyBiura(BIURO);
+    expect(firma).toMatchObject({ tenantId: PODPIETA, czekajacePytania: 2, pytaniaPrzyOdpieciu: 3 });
+  });
 
   it('odpięcie czeka na odpowiedź, która się właśnie zapisuje, także w firmie bez wpisów o rodzajach', async () => {
     const zapisywana = db.tables.flo_proposals![2]!;

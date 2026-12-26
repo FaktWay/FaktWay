@@ -139,7 +139,7 @@ export function FirmaAkcje({ biuroId, firma }: { biuroId: string; firma: FirmaBi
     const wylacza = firma.pytania === 'wlaczone' || firma.pytania === 'niepelne';
     const pytanie =
       `Odpiąć firmę ${firma.nazwa} od biura? Kwoty, które biuro już wysłało, klient dalej zobaczy w aplikacji, ale tylko do odczytu.\n\n` +
-      `${wylacza ? 'Odpięcie wyłącza pytania do klienta. ' : ''}${zdanieOPytaniach(firma.czekajacePytania)}\n\n` +
+      `${wylacza ? 'Odpięcie wyłącza pytania do klienta. ' : ''}${zdanieOPytaniach(firma.pytaniaPrzyOdpieciu)}\n\n` +
       'Zapisane miesiące i kwoty zostają w bazie. Moduł składek zostaje tak, jak jest. Osoby z biura dalej mają dostęp ' +
       'do firmy, jeśli go dostały: odbiera go właściciel albo administrator tej firmy, w ustawieniach zespołu.';
     if (!window.confirm(pytanie)) return;

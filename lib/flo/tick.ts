@@ -44,7 +44,7 @@ import {
   runPaymentConfirmSweep,
   type PaymentConfirmSources,
 } from '@/lib/flo/functions/payment-confirm-producer';
-import { expireStale, isUniqueViolation, RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
+import { expireStale, isUniqueViolation, RODZAJE_Z_WYBOREM, STUCK_AFTER_MS } from '@/lib/flo/proposals';
 import { emptySweep, type FloSweepResult } from '@/lib/flo/sweep';
 import type { JobLogger } from '@/lib/jobs/logger';
 import type { JobContext } from '@/lib/jobs/registry';
@@ -52,17 +52,6 @@ import { inListChunks, readAllByIdInList } from '@/lib/pagination/in-list';
 import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { FloProposalKind } from '@/types/flo';
-
-/**
- * Po tylu minutach propozycja w stanie „wykonuję” jest uznana za porzuconą.
- *
- * Wykonawca zwalnia ją sam, gdy coś pójdzie nie tak — ale jeśli worker
- * zginie w połowie (restart kontenera, OOM), nie ma kto tego zrobić.
- * Bez tego strażnika karta zostałaby zablokowana na zawsze, a klient
- * patrzyłby na „wykonuję” do końca świata. Cisza jest stanem zabronionym,
- * więc i wieczne „w toku” też.
- */
-const STUCK_AFTER_MS = 15 * 60_000;
 
 /**
  * Co JEDNA reguła zrobiła w jednym przebiegu.

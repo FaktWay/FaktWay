@@ -347,7 +347,7 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
       await karta(DRUGA, przelew);
       const wDrugiej = await karty(DRUGA);
 
-      expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
+      expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: otwarte.length } } });
 
       const po = await karty(FIRMA);
       for (const k of otwarte) expect(po.get(k)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });

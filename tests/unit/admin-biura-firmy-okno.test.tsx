@@ -90,7 +90,7 @@ describe('podpięcie firmy', () => {
   });
 });
 
-const podpieta = { tenantId: 'a', nazwa: 'Pierwsza', nip: NIP, rodzaj: 'dzialalnosc' as const, podpietaOd: '1.12.2026', zDostepem: 1, modul: true, pytania: 'wlaczone' as const, czekajacePytania: 0 as number | null, usunieta: false };
+const podpieta = { tenantId: 'a', nazwa: 'Pierwsza', nip: NIP, rodzaj: 'dzialalnosc' as const, podpietaOd: '1.12.2026', zDostepem: 1, modul: true, pytania: 'wlaczone' as const, czekajacePytania: 0 as number | null, pytaniaPrzyOdpieciu: 0 as number | null, usunieta: false };
 
 it('okno odpięcia mówi, co zostaje, a rezygnacja niczego nie wywołuje', async () => {
   const okno = vi.spyOn(window, 'confirm').mockReturnValue(false);
@@ -115,10 +115,10 @@ const ZDANIA = [
   [null, 'Nie udało się odczytać, ile pytań czeka na klienta. Zamkną się wszystkie.'],
 ] as const;
 
-it.each(ZDANIA)('okno odpięcia przy liczbie pytań %s: „%s”, a odpiąć można zawsze', async (czekajacePytania, zdanie) => {
+it.each(ZDANIA)('okno odpięcia przy liczbie pytań %s: „%s”, a odpiąć można zawsze', async (pytaniaPrzyOdpieciu, zdanie) => {
   const okno = vi.spyOn(window, 'confirm').mockReturnValue(true);
   m.odepnij.mockResolvedValue({ success: true, message: 'Firma odpięta' });
-  await act(async () => root.render(<FirmaAkcje biuroId={BIURO} firma={{ ...podpieta, czekajacePytania }} />));
+  await act(async () => root.render(<FirmaAkcje biuroId={BIURO} firma={{ ...podpieta, pytaniaPrzyOdpieciu }} />));
   await kliknij(przycisk('Odepnij'));
   expect(String(okno.mock.calls[0]![0])).toContain(zdanie);
   expect(m.odepnij.mock.calls).toEqual([[BIURO, 'a']]);

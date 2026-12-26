@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 
 import { normalizujNip } from '@/lib/accountant/uprawnienia-ksef';
 import { UUID, awaria, odmowa, przeszkodaZapisu, type KlientAdmina, type Odmowa, type Slad, type WynikZapisu } from '@/lib/admin/biura';
-import { policzCzekajace, stanPytan, wpisyPytan, zamknijPytaniaPrzyOdpieciu, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
+import { policzPytania, stanPytan, wpisyPytan, zamknijPytaniaPrzyOdpieciu, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { hasConfiguredKsefProof } from '@/lib/ksef/claim-environment';
@@ -67,8 +67,10 @@ export interface FirmaBiura {
   modul: boolean;
   /** Pięć rodzajów pytań do klienta razem (Z-127). */
   pytania: StanPytan;
-  /** Ile pytań do klienta zamknie ich wyłączenie albo odpięcie firmy (Z-152). `null`: nie udało się odczytać. */
+  /** Ile pytań do klienta zamknie ich wyłączenie (Z-152). `null`: nie udało się odczytać. */
   czekajacePytania: number | null;
+  /** Jak wyżej przy odpięciu firmy: razem z odpowiedziami, których zapis się przerwał. */
+  pytaniaPrzyOdpieciu: number | null;
   usunieta: boolean;
 }
 
@@ -100,7 +102,7 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
       klient.from('tenant_feature_flags').select('tenant_id, ksiegowosc_enabled').in('tenant_id', porcja),
     ),
     porcjami<WpisRodzaju>('flo_kind_flags', ids, (porcja) => wpisyPytan(klient, porcja)),
-    policzCzekajace(klient, ids),
+    policzPytania(klient, ids),
     czlonkostwaOsob(klient, osoby.map((o) => o.user_id)),
   ]);
 
@@ -113,6 +115,7 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
 
   return powiazania
     .flatMap((p) => {
+      const ile = czekajace?.get(p.tenant_id);
       // Bez wiersza firmy: usunięto ją na stałe między odczytami, a powiązanie znika razem z nią (kaskada w 00243).
       const firma = dane.get(p.tenant_id);
       if (!firma) return [];
@@ -125,7 +128,8 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
         zDostepem: zDostepem.get(p.tenant_id)?.size ?? 0,
         modul: zModulem.has(p.tenant_id),
         pytania: stanPytan(pytania.filter((w) => w.tenant_id === p.tenant_id)),
-        czekajacePytania: czekajace?.get(p.tenant_id) ?? null,
+        czekajacePytania: ile ? ile.czekaja : null,
+        pytaniaPrzyOdpieciu: ile ? ile.czekaja + ile.przerwane : null,
         usunieta: firma.deleted_at !== null,
       };
     })
