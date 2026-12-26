@@ -118,6 +118,8 @@ beforeEach(() => {
     memberships: [],
     tenant_feature_flags: [{ tenant_id: PODPIETA, ksiegowosc_enabled: true, exports_enabled: true }],
     biuro_miesiace: [{ id: id(41), biuro_id: BIURO, tenant_id: PODPIETA, miesiac: '2026-11-01' }],
+    flo_kind_flags: [],
+    flo_proposals: [],
     biuro_kwoty: [{ id: id(42), tenant_id: PODPIETA, miesiac: '2026-11-01' }],
   });
   m.guard.mockResolvedValue(OPERATOR);
@@ -342,7 +344,7 @@ describe('odpięcie firmy', () => {
     expect(wpisy()).toEqual([
       {
         action: 'admin.biuro.client_detached', tenantId: PODPIETA, userId: OPERATOR.userId, entityType: 'biuro', entityId: BIURO,
-        metadata: { rodzaj: 'dzialalnosc', podpieta_od: '2026-12-01T10:00:00Z' },
+        metadata: { rodzaj: 'dzialalnosc', podpieta_od: '2026-12-01T10:00:00Z', zamkniete_pytania: 0 },
       },
     ]);
   });
@@ -352,7 +354,7 @@ describe('odpięcie firmy', () => {
     await expectOdmowa(() => odepnijFirmeAction(BIURO, 'zly'), /nie ma już w tym biurze/i);
     await expectOdmowa(() => odepnijFirmeAction(DEMO, PODPIETA), /biuro demo/i);
     db.failures['biuro_klienci:delete'] = AWARIA;
-    await expectOdmowa(() => odepnijFirmeAction(BIURO, PODPIETA), /spróbuj ponownie/i);
+    await expectOdmowa(() => odepnijFirmeAction(BIURO, PODPIETA), /dalej podpięta/i);
   });
 
   it('dwa kliknięcia naraz dają jeden wpis, a zgubiona odpowiedź go nie gubi', async () => {
@@ -363,6 +365,77 @@ describe('odpięcie firmy', () => {
     zgubOdpowiedz = 'delete';
     expect(await odepnijFirmeAction(INNE_BIURO, ZAJETA)).toMatchObject({ success: true });
     expect(m.audyt).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('pytania do klienta przy odpięciu (Z-152)', () => {
+  const RODZAJE = ['expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle'];
+  const ustaw = (tenant: string, enabled: boolean, rodzaje = RODZAJE) =>
+    (db.tables.flo_kind_flags ??= []).push(...rodzaje.map((kind) => ({ tenant_id: tenant, kind, enabled, reason: 'wcześniejszy powód' })));
+  const rodzajeFirmy = (tenant: string) => (db.tables.flo_kind_flags ?? []).filter((w) => w.tenant_id === tenant).map((w) => w.enabled);
+  const karta = (n: number, tenant_id: string, o: Row = {}): Row => ({ id: id(n), tenant_id, kind: 'payment.unknown', status: 'open', dismissed_reason: null, ...o });
+  const stany = () => db.tables.flo_proposals!.map((k) => [k.status, k.dismissed_reason]);
+  const STALE = ['expired', 'stale'];
+
+  beforeEach(() => {
+    db.tables.flo_proposals = [
+      karta(201, PODPIETA), karta(202, PODPIETA, { kind: 'expense.review', status: 'approved' }),
+      karta(203, PODPIETA, { status: 'executing' }), karta(204, PODPIETA, { status: 'done' }), karta(205, PODPIETA, { kind: 'payment.chase' }), karta(206, ZAJETA),
+    ];
+  });
+  const NIETKNIETE = [['executing', null], ['done', null], ['open', null], ['open', null]];
+
+  it.each([
+    ['wszystkie włączone', RODZAJE],
+    ['włączona część', RODZAJE.slice(0, 2)],
+  ])('%s: wyłącza rodzaje, zamyka pytania jako stale i odpina, z jednym wpisem', async (_opis, wlaczone) => {
+    ustaw(PODPIETA, true, wlaczone);
+    ustaw(ZAJETA, true);
+    expect(await odepnijFirmeAction(BIURO, PODPIETA)).toEqual({ success: true, message: 'Firma odpięta od biura' });
+    expect(powiazaniaFirmy(PODPIETA)).toEqual([]);
+    expect(rodzajeFirmy(PODPIETA)).toEqual(RODZAJE.map(() => false));
+    expect(rodzajeFirmy(ZAJETA)).toEqual(RODZAJE.map(() => true));
+    expect(stany()).toEqual([STALE, STALE, ...NIETKNIETE]);
+    expect(wpisy()).toEqual([
+      expect.objectContaining({
+        action: 'admin.biuro.client_detached',
+        metadata: { rodzaj: 'dzialalnosc', podpieta_od: '2026-12-01T10:00:00Z', zamkniete_pytania: 2 },
+      }),
+    ]);
+  });
+
+  it('firma bez wpisów o rodzajach dalej ich nie ma, a pytania i tak gasną', async () => {
+    expect(await odepnijFirmeAction(BIURO, PODPIETA)).toMatchObject({ success: true });
+    expect(rodzajeFirmy(PODPIETA)).toEqual([]);
+    expect(stany()).toEqual([STALE, STALE, ...NIETKNIETE]);
+  });
+
+  it.each(['flo_kind_flags:select', 'flo_kind_flags:upsert', 'flo_proposals:update', 'biuro_klienci:delete'])(
+    'błąd przed usunięciem powiązania (%s) zostawia firmę podpiętą, a ponowienie kończy odpięcie',
+    async (miejsce) => {
+      ustaw(PODPIETA, true);
+      db.failures[miejsce] = AWARIA;
+      expect(await odepnijFirmeAction(BIURO, PODPIETA)).toEqual({ success: false, error: expect.stringMatching(/firma jest dalej podpięta.*jeszcze raz/i) });
+      expect(powiazaniaFirmy(PODPIETA)).toHaveLength(1);
+      // Dziennik nie mówi o odpięciu, którego nie było, tylko o pytaniach, gdy ich stan się zmienił.
+      const zmienione = miejsce === 'flo_proposals:update' || miejsce === 'biuro_klienci:delete';
+      expect(wpisy().map((w) => w.action)).toEqual(zmienione ? ['admin.biuro.questions_changed'] : []);
+
+      m.audyt.mockClear();
+      delete db.failures[miejsce];
+      expect(await odepnijFirmeAction(BIURO, PODPIETA)).toMatchObject({ success: true });
+      expect(powiazaniaFirmy(PODPIETA)).toEqual([]);
+      expect(rodzajeFirmy(PODPIETA)).toEqual(RODZAJE.map(() => false));
+      expect(stany()).toEqual([STALE, STALE, ...NIETKNIETE]);
+      expect(wpisy().map((w) => w.action)).toEqual(['admin.biuro.client_detached']);
+    },
+  );
+
+  it('liczba zamkniętych pytań nie ginie, gdy pada dopiero samo odpięcie', async () => {
+    ustaw(PODPIETA, true);
+    db.failures['biuro_klienci:delete'] = AWARIA;
+    await odepnijFirmeAction(BIURO, PODPIETA);
+    expect(wpisy()).toEqual([expect.objectContaining({ tenantId: PODPIETA, metadata: { wlaczone: false, powod: 'Odpięcie firmy od biura', zamkniete_pytania: 2 } })]);
   });
 });
 
@@ -411,6 +484,7 @@ describe('lista firm na stronie biura', () => {
       expect(html).toContain('Podpięcie nie włącza ani nie wyłącza modułu składek');
       expect(html).toContain('od miesiąca: listopad 2026');
       expect(html).toContain('Odpięcie nie wyłącza modułu');
+      expect(html).toContain('Pytania do klienta odpięcie wyłącza');
       expect(html).toContain('href="/admin/flags"');
     } finally {
       vi.useRealTimers();

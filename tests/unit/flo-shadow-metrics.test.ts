@@ -297,6 +297,10 @@ describe('cisza, która nie jest odmową (Z-052)', () => {
   });
 });
 
+it('pytanie zamknięte, bo operator wyłączył pytania (Z-152), nie jest zignorowane: klient nie miał już jak odpowiedzieć', () => {
+  expect(countProposals([{ status: 'expired', dismissed_reason: 'questions_off' }])).toMatchObject({ total: 1, accepted: 0, dismissed: 0, expired: 0, staleBlocked: 0 });
+});
+
 describe('sześć liczb panelu', () => {
   const proposals = [
     { kind: 'payment.chase', status: 'done', dismissed_reason: null },

@@ -90,20 +90,45 @@ describe('podpięcie firmy', () => {
   });
 });
 
-const podpieta = { tenantId: 'a', nazwa: 'Pierwsza', nip: NIP, rodzaj: 'dzialalnosc' as const, podpietaOd: '1.12.2026', zDostepem: 1, modul: true, pytania: 'wlaczone' as const, usunieta: false };
+const podpieta = { tenantId: 'a', nazwa: 'Pierwsza', nip: NIP, rodzaj: 'dzialalnosc' as const, podpietaOd: '1.12.2026', zDostepem: 1, modul: true, pytania: 'wlaczone' as const, czekajacePytania: 0 as number | null, usunieta: false };
 
 it('okno odpięcia mówi, co zostaje, a rezygnacja niczego nie wywołuje', async () => {
   const okno = vi.spyOn(window, 'confirm').mockReturnValue(false);
   await act(async () => root.render(<FirmaAkcje biuroId={BIURO} firma={podpieta} />));
   await kliknij(przycisk('Odepnij'));
   const tekst = String(okno.mock.calls[0]![0]);
-  for (const zdanie of ['Odpiąć firmę Pierwsza', 'tylko do odczytu', 'miesiące i kwoty zostają', 'Moduł składek zostaje', 'pytania do klienta też', 'dalej mają dostęp']) expect(tekst).toContain(zdanie);
+  for (const zdanie of ['Odpiąć firmę Pierwsza', 'tylko do odczytu', 'miesiące i kwoty zostają', 'Moduł składek zostaje', 'wyłącza pytania do klienta', 'dalej mają dostęp']) expect(tekst).toContain(zdanie);
   expect(m.odepnij).not.toHaveBeenCalled();
 
   okno.mockReturnValue(true);
   m.odepnij.mockResolvedValue({ success: true, message: 'Firma odpięta' });
   await kliknij(przycisk('Odepnij'));
   expect(m.odepnij.mock.calls).toEqual([[BIURO, 'a']]);
+});
+
+/** Zdania o pytaniach, które zamknie zmiana (Z-152): te same w obu oknach. */
+const ZDANIA = [
+  [0, 'Żadne pytanie nie czeka teraz na klienta.'],
+  [1, 'Zamknie się 1 pytanie, które czeka na klienta.'],
+  [2, 'Zamkną się 2 pytania, które czekają na klienta.'],
+  [5, 'Zamknie się 5 pytań, które czekają na klienta.'],
+  [null, 'Nie udało się odczytać, ile pytań czeka na klienta. Zamkną się wszystkie.'],
+] as const;
+
+it.each(ZDANIA)('okno odpięcia przy liczbie pytań %s: „%s”, a odpiąć można zawsze', async (czekajacePytania, zdanie) => {
+  const okno = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  m.odepnij.mockResolvedValue({ success: true, message: 'Firma odpięta' });
+  await act(async () => root.render(<FirmaAkcje biuroId={BIURO} firma={{ ...podpieta, czekajacePytania }} />));
+  await kliknij(przycisk('Odepnij'));
+  expect(String(okno.mock.calls[0]![0])).toContain(zdanie);
+  expect(m.odepnij.mock.calls).toEqual([[BIURO, 'a']]);
+});
+
+it('okno odpięcia nie obiecuje wyłączenia pytań, których nikt nie włączył', async () => {
+  const okno = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  await act(async () => root.render(<FirmaAkcje biuroId={BIURO} firma={{ ...podpieta, pytania: 'bez_wpisow' }} />));
+  await kliknij(przycisk('Odepnij'));
+  expect(String(okno.mock.calls[0]![0])).not.toContain('wyłącza pytania');
 });
 
 describe('przełącznik „Licz składki w FaktWay”', () => {
@@ -140,8 +165,34 @@ describe('przełącznik „Licz składki w FaktWay”', () => {
 describe('przełącznik „Zadawaj pytania klientowi” (Z-127)', () => {
   const przelacznik = () => host.querySelector<HTMLElement>('[role=switch]')!;
   const powod = () => host.querySelector<HTMLInputElement>('input[id^=powod-pytan]')!;
-  const pokaz = (pytania: 'wlaczone' | 'wylaczone' | 'niepelne' | 'bez_wpisow') =>
-    act(async () => root.render(<PrzelacznikPytan biuroId={BIURO} firma={{ ...podpieta, pytania }} />));
+  const pokaz = (pytania: 'wlaczone' | 'wylaczone' | 'niepelne' | 'bez_wpisow', czekajacePytania: number | null = 0) =>
+    act(async () => root.render(<PrzelacznikPytan biuroId={BIURO} firma={{ ...podpieta, pytania, czekajacePytania }} />));
+
+  it.each(ZDANIA)('wyłączenie przy liczbie pytań %s: „%s”, a wyłączyć można zawsze', async (ile, zdanie) => {
+    m.pytania.mockResolvedValue({ success: true, message: 'ok' });
+    await pokaz('wlaczone', ile);
+    await kliknij(przelacznik());
+    expect(host.textContent).toContain(zdanie);
+    await wpisz(powod(), 'Klient prosił o przerwę');
+    await kliknij(przycisk('Wyłącz pytania'));
+    expect(m.pytania.mock.calls).toEqual([[BIURO, 'a', false, 'Klient prosił o przerwę']]);
+  });
+
+  it('włączenie nie mówi o zamykaniu pytań', async () => {
+    await pokaz('wylaczone', 2);
+    await kliknij(przelacznik());
+    expect(host.textContent).not.toContain('Zamkną się');
+  });
+
+  it('wyłączone pytania, z których część dalej czeka, da się domknąć po odświeżeniu strony', async () => {
+    m.pytania.mockResolvedValue({ success: true, message: 'ok' });
+    await pokaz('wylaczone', 2);
+    await kliknij(przycisk('Zamknij pytania'));
+    expect(host.textContent).toContain('Zamkną się 2 pytania');
+    await wpisz(powod(), 'Dokończenie zmiany');
+    await kliknij(przycisk('Zamknij pytania'));
+    expect(m.pytania.mock.calls).toEqual([[BIURO, 'a', false, 'Dokończenie zmiany']]);
+  });
 
   it('włączenie czeka na powód', async () => {
     m.pytania.mockResolvedValue({ success: true, message: 'ok' });
@@ -159,13 +210,13 @@ describe('przełącznik „Zadawaj pytania klientowi” (Z-127)', () => {
 
   it('po niepełnej zmianie formularz zostaje, a drugie kliknięcie ponawia to samo', async () => {
     m.pytania.mockResolvedValueOnce({ success: false, error: 'niepełna' }).mockResolvedValueOnce({ success: true, message: 'ok' });
-    await pokaz('wlaczone');
+    await pokaz('wlaczone', 2);
     await kliknij(przelacznik());
-    expect(host.textContent).toContain('większości odpowiedzi program już nie');
+    expect(host.textContent).toContain('Zamkną się 2 pytania, które czekają na klienta. Klient już na nie nie odpowie, a ponowne włączenie ich nie otworzy.');
     await wpisz(powod(), 'Klient prosił o przerwę');
     await kliknij(przycisk('Wyłącz pytania'));
     // Lista po odświeżeniu pokazuje już stan niepełny, a cel zostaje ten sam.
-    await pokaz('niepelne');
+    await pokaz('niepelne', 2);
     await kliknij(przycisk('Wyłącz pytania'));
     expect(m.pytania.mock.calls).toEqual([[BIURO, 'a', false, 'Klient prosił o przerwę'], [BIURO, 'a', false, 'Klient prosił o przerwę']]);
   });
@@ -181,7 +232,10 @@ describe('przełącznik „Zadawaj pytania klientowi” (Z-127)', () => {
   });
 
   it('pełny stan ma sam przełącznik, bez „Wyłącz wszystkie”', async () => {
-    await pokaz('wlaczone');
-    expect(przycisk('Wyłącz wszystkie')).toBeUndefined();
+    for (const stan of ['wlaczone', 'wylaczone'] as const) {
+      await pokaz(stan);
+      expect(przycisk('Wyłącz wszystkie')).toBeUndefined();
+      expect(przycisk('Zamknij pytania')).toBeUndefined();
+    }
   });
 });

@@ -36,7 +36,20 @@ let db: MemoryDb;
 let bladZapisu: { ktory: number; weszlo: boolean } | null;
 let poBledzie: () => void;
 let zapisy: number;
+/** Zamknięcie kart weszło, a zginęła odpowiedź bazy. */
+let zgubOdpowiedzKart: boolean;
 
+const karty = () => (db.tables.flo_proposals ??= []);
+/** Karta firmy; domyślnie otwarte pytanie o przelew. */
+const karta = (n: number, tenant_id = FIRMA, o: Row = {}): string => {
+  karty().push({ id: id(n), tenant_id, kind: 'payment.unknown', status: 'open', dismissed_reason: null, ...o });
+  return id(n);
+};
+const stanKarty = (k: string) => {
+  const { status, dismissed_reason } = karty().find((w) => w.id === k)!;
+  return [status, dismissed_reason];
+};
+const ZGASZONA = ['expired', 'questions_off'];
 const wpisyRodzajow = () => (db.tables.flo_kind_flags ??= []);
 const ustaw = (tenant: string, enabled: boolean, rodzaje: readonly string[] = RODZAJE) =>
   rodzaje.forEach((kind) => wpisyRodzajow().push({ tenant_id: tenant, kind, enabled, reason: 'wcześniejszy powód' }));
@@ -53,6 +66,7 @@ beforeEach(() => {
   bladZapisu = null;
   poBledzie = () => {};
   zapisy = 0;
+  zgubOdpowiedzKart = false;
   const firma = (n: string, name: string, deleted_at: string | null = null): Row => ({ id: n, name, nip: '1234567890', deleted_at });
   const powiazanie = (n: number, biuro_id: string, tenant_id: string, rodzaj = 'dzialalnosc'): Row => ({
     id: id(n), biuro_id, tenant_id, rodzaj, created_at: '2026-12-01T10:00:00Z',
@@ -76,6 +90,15 @@ beforeEach(() => {
   m.klient.mockImplementation(() => ({
     from: (tabela: string) => {
       const q = fakeSupabase(db).from(tabela);
+      if (tabela === 'flo_proposals' && zgubOdpowiedzKart) {
+        const update = q.update;
+        q.update = (w, o) => {
+          const wynik = update(w, o);
+          const czekaj = wynik.then;
+          wynik.then = (ok, zle) => czekaj(() => ({ data: null, count: null, error: AWARIA })).then(ok, zle);
+          return wynik;
+        };
+      }
       if (tabela !== 'flo_kind_flags') return q;
       const upsert = q.upsert;
       q.upsert = (w, o) => {
@@ -118,7 +141,7 @@ describe('przełączenie pytań', () => {
     expect(dziennik()).toEqual([
       {
         action: 'admin.biuro.questions_changed', tenantId: tenant, userId: OPERATOR.userId, entityType: 'biuro', entityId: BIURO,
-        metadata: { wlaczone: wlacz, powod: POWOD },
+        metadata: { wlaczone: wlacz, powod: POWOD, ...(wlacz ? {} : { zamkniete_pytania: 0 }) },
       },
     ]);
   });
@@ -172,7 +195,7 @@ describe('błąd zapisu', () => {
     m.audyt.mockClear();
     expect(await przelaczPytaniaAction(BIURO, FIRMA, wlacz, POWOD)).toMatchObject({ success: true });
     expect(stan(FIRMA)).toEqual(wszystkie(wlacz));
-    expect(dziennik()).toEqual([expect.objectContaining({ metadata: { wlaczone: wlacz, powod: POWOD } })]);
+    expect(dziennik()).toEqual([expect.objectContaining({ metadata: { wlaczone: wlacz, powod: POWOD, ...(wlacz ? {} : { zamkniete_pytania: 0 }) } })]);
   });
 
   it('ponowienie, które znowu pada w tym samym miejscu, dalej mówi „niepełna”, ale drugiego wpisu nie ma', async () => {
@@ -209,6 +232,88 @@ describe('błąd zapisu', () => {
     poBledzie = () => (db.failures['flo_kind_flags:select'] = AWARIA);
     expect(await przelaczPytaniaAction(BIURO, FIRMA, true, POWOD)).toEqual({ success: false, error: expect.stringMatching(/nie wiemy, czy/i) });
     expect(dziennik()).toEqual([expect.objectContaining({ tenantId: FIRMA, metadata: { wlaczone: true, powod: POWOD, wynik_nieznany: true } })]);
+  });
+});
+
+describe('pytania, które już czekają (Z-152)', () => {
+  const wylacz = () => przelaczPytaniaAction(BIURO, FIRMA, false, POWOD);
+
+  it('wyłączenie zamyka otwarte i zatwierdzone karty pięciu rodzajów tylko tej firmy, a liczba jest w dzienniku', async () => {
+    ustaw(FIRMA, true);
+    const zgasna = [...RODZAJE.map((kind, i) => karta(200 + i, FIRMA, { kind })), karta(210, FIRMA, { kind: 'expense.rule', status: 'approved' })];
+    karta(220, FIRMA, { status: 'executing' });
+    karta(221, FIRMA, { status: 'done' });
+    karta(222, FIRMA, { status: 'dismissed', dismissed_reason: 'not_now' });
+    karta(223, FIRMA, { status: 'expired', dismissed_reason: 'stale' });
+    karta(224, FIRMA, { kind: 'payment.chase' });
+    karta(225, INNEGO_BIURA);
+    const zostana = structuredClone(karty().slice(6));
+
+    expect(await wylacz()).toEqual({ success: true, message: 'Pytania do klienta wyłączone' });
+    for (const k of zgasna) expect(stanKarty(k)).toEqual(ZGASZONA);
+    expect(karty().slice(6)).toEqual(zostana);
+    expect(dziennik()).toEqual([expect.objectContaining({ tenantId: FIRMA, metadata: { wlaczone: false, powod: POWOD, zamkniete_pytania: 6 } })]);
+
+    // Ponowne włączenie niczego nie otwiera.
+    expect(await przelaczPytaniaAction(BIURO, FIRMA, true, POWOD)).toMatchObject({ success: true });
+    for (const k of zgasna) expect(stanKarty(k)).toEqual(ZGASZONA);
+  });
+
+  it('karty gasną dopiero po wyłączeniu wszystkich rodzajów, a włączenie żadnej nie rusza', async () => {
+    ustaw(FIRMA, true);
+    const k = karta(200);
+    bladZapisu = { ktory: 5, weszlo: false };
+    expect(await wylacz()).toEqual({ success: false, error: expect.stringMatching(/niepełna/i) });
+    expect(stanKarty(k)).toEqual(['open', null]);
+    bladZapisu = null;
+    expect(await przelaczPytaniaAction(BIURO, FIRMA, true, POWOD)).toMatchObject({ success: true });
+    expect(stanKarty(k)).toEqual(['open', null]);
+  });
+
+  it('nieudane zamknięcie to zmiana niepełna: lista to pokazuje, a ponowienie kończy resztę', async () => {
+    ustaw(FIRMA, true);
+    const k = [karta(200), karta(201)];
+    db.failures['flo_proposals:update'] = AWARIA;
+    expect(await wylacz()).toEqual({ success: false, error: expect.stringMatching(/niepełna.*mogą dalej czekać.*jeszcze raz/i) });
+    expect(stan(FIRMA)).toEqual(wszystkie(false));
+    expect(dziennik()).toEqual([expect.objectContaining({ metadata: { wlaczone: false, powod: POWOD, niepelna: true } })]);
+    const w = await wiersz('Pracownia Testowa');
+    expect(w).toContain('wyłączone, ale na klienta dalej czekają 2 pytania');
+    expect(w).toContain('Zamknij pytania');
+
+    // Druga nieudana próba niczego już nie zmieniła, więc nie ma wpisu.
+    m.audyt.mockClear();
+    expect(await wylacz()).toMatchObject({ success: false });
+    expect(m.audyt).not.toHaveBeenCalled();
+
+    delete db.failures['flo_proposals:update'];
+    expect(await wylacz()).toMatchObject({ success: true });
+    for (const jedna of k) expect(stanKarty(jedna)).toEqual(ZGASZONA);
+    expect(dziennik()).toEqual([expect.objectContaining({ metadata: { wlaczone: false, powod: POWOD, zamkniete_pytania: 2 } })]);
+    expect(await wiersz('Pracownia Testowa')).not.toContain('Zamknij pytania');
+    // Nie ma już czego kończyć.
+    m.audyt.mockClear();
+    await expectOdmowa(wylacz, /mają już ten stan/i);
+  });
+
+  it('zgubiona odpowiedź na zamknięcie: zmiana jest udana, a dziennik mówi, że liczby nie zna', async () => {
+    ustaw(FIRMA, true);
+    const k = karta(200);
+    zgubOdpowiedzKart = true;
+    expect(await wylacz()).toMatchObject({ success: true });
+    expect(stanKarty(k)).toEqual(ZGASZONA);
+    expect(dziennik()).toEqual([expect.objectContaining({ metadata: { wlaczone: false, powod: POWOD, zamkniete_pytania: 'nieznane' } })]);
+  });
+
+  it('nieodczytana liczba pytań nie zabiera listy firm ani przełącznika', async () => {
+    ustaw(FIRMA, true);
+    karta(200);
+    expect(await wiersz('Pracownia Testowa')).toContain('>włączone');
+    db.failures['flo_proposals:select'] = AWARIA;
+    const w = await wiersz('Pracownia Testowa');
+    expect(w).toContain('Zadawaj pytania klientowi');
+    delete db.failures['flo_proposals:select'];
+    expect(await wylacz()).toMatchObject({ success: true });
   });
 });
 
