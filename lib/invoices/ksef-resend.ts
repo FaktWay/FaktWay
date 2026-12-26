@@ -15,6 +15,7 @@ import {
   describeResetError,
   KSEF_SEND_MESSAGES,
 } from '@/lib/invoices/ksef-send-policy';
+import { loadKsefOutages } from '@/lib/ksef/offline-awarie-odczyt';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { ActionAuthError, type requireUserAndActiveOrg, type UserRole } from '@/lib/supabase/auth-context';
@@ -103,7 +104,8 @@ export async function resendInvoice(
     const row = data as unknown as ResendRow;
     const env = configuredKsefEnvironment();
     const now = new Date();
-    const facts = ksefResendFacts(row, env, now);
+    const outages = await loadKsefOutages(env, now);
+    const facts = ksefResendFacts(row, env, now, outages);
     const decision = decideResend({
       direction: row.direction,
       status: row.ksef_status,
@@ -124,7 +126,7 @@ export async function resendInvoice(
       return { success: false, error: decision.message };
     }
 
-    const built = ksefSendPayloadFromRow(row, { environment: env, reconcileOnly: false, now });
+    const built = ksefSendPayloadFromRow(row, { environment: env, reconcileOnly: false, now, outages });
     if (!built.ok) {
       // Nieosiągalne: decyzja wyżej odmówiła braku danych, rodzaju i daty na tych samych faktach.
       throw new Error(`resend: decyzja i dane zdarzenia się rozjechały (${built.reason})`);

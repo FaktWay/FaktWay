@@ -4,7 +4,8 @@
  */
 import * as Sentry from '@sentry/nextjs';
 import { NonRetriableError, RetryAfterError } from '../../errors';
-import { assertIssueDateSendable, IssueDatePassedError, issueDateRuleOf } from '@/lib/ksef/special-issue-date';
+import { assertSendDeadline } from '@/lib/ksef/offline-awarie-odczyt';
+import { IssueDatePassedError, issueDateRuleOf } from '@/lib/ksef/special-issue-date';
 import type { JobContext } from '@/lib/jobs/registry';
 import { submitInvoiceFullFlow } from '@/lib/ksef/submit-invoice-full';
 import { assertSubmitReferences } from '@/lib/ksef/submit-reference-boundary';
@@ -94,7 +95,7 @@ export async function submitToKsef(ctx: SubmitRunContext): Promise<SubmitOutcome
   // wysyła, więc działa dalej. Drugie sprawdzenie — w haku sesji tuż przed
   // plikiem (`IssueDatePassedError`, zamiana na `NonRetriableError` niżej).
   try {
-    assertIssueDateSendable(issueDateRuleOf(documentKind), invoice.issueDate);
+    await assertSendDeadline(issueDateRuleOf(documentKind), invoice.issueDate, env);
   } catch (error) {
     if (error instanceof IssueDatePassedError) throw new NonRetriableError(error.message, { cause: error });
     throw error;

@@ -14,6 +14,7 @@ import { assertSpecialInvoiceData } from '@/lib/ksef/special-invoice-data';
 import { isRozSubmission, ROZ_SUBMISSION_HOLD_MESSAGE } from '@/lib/ksef/roz-submission-hold';
 import { CENY_BRUTTO_WYLACZONE, czyCenyBruttoWlaczone, czyFakturaWCenachBrutto } from '@/lib/invoices/ceny-brutto-wylacznik';
 import { RECEIPT_ONLY_REGULAR_MESSAGE } from '@/lib/invoices/receipt-invoice';
+import { assertSendDeadline } from '@/lib/ksef/offline-awarie-odczyt';
 import { assertIssueDateSendable } from '@/lib/ksef/special-issue-date';
 import { InvoiceXmlSchemaError, validateInvoiceXml } from '@/lib/xml/validator';
 import { describeFa3SchemaErrors } from '@/lib/xml/fa3-pola';
@@ -188,7 +189,7 @@ export async function submitInvoiceFullFlow(
         // B2a: zwykła faktura do końca następnego dnia roboczego po nim) — drugie
         // sprawdzenie tuż przed plikiem i przed zamiarem (uwierzytelnienie i sesja
         // trwają do kilkudziesięciu sekund). Błąd = bez wysyłki, sesja zamykana.
-        if (regularInvoice) assertIssueDateSendable('regular', invoice.issueDate);
+        if (regularInvoice) await assertSendDeadline('regular', invoice.issueDate, configuredEnv);
         else if (specialIssueDate !== undefined) assertIssueDateSendable('special', specialIssueDate);
         await recordKsefSubmissionIntent({
           tenantId,

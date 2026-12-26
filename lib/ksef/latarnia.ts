@@ -28,6 +28,21 @@ const statusSchema = z.object({
     .nullish(),
 });
 
+const messagesSchema = z.array(
+  z.object({
+    id: z.string(),
+    category: z.string(),
+    type: z.string(),
+    start: z.string().nullish(),
+    end: z.string().nullish(),
+    published: z.string().nullish(),
+    eventId: z.number().nullish(),
+    version: z.number().nullish(),
+  }),
+);
+
+export type LatarniaMessage = z.infer<typeof messagesSchema>[number];
+
 export type KsefOfficialStatusCode = z.infer<typeof statusSchema>['status'];
 
 export interface KsefOfficialStatus {
@@ -37,24 +52,40 @@ export interface KsefOfficialStatus {
 }
 
 export async function fetchKsefOfficialStatus(env: KsefEnvironment): Promise<KsefOfficialStatus | null> {
+  const parsed = statusSchema.safeParse(await getLatarnia(env, '/status'));
+  if (!parsed.success) return null;
+  const { status, messages } = parsed.data;
+  const end = messages?.find((message) => message.category === status)?.end ?? null;
+  return { status, end };
+}
+
+/**
+ * Komunikaty MF o przerwach i awariach (trzymane 30 dni po końcu zdarzenia);
+ * `null` = brak odpowiedzi, `'unreadable'` = odpowiedź o nieznanym kształcie.
+ */
+export async function fetchKsefMessages(env: KsefEnvironment): Promise<LatarniaMessage[] | 'unreadable' | null> {
+  const body = await getLatarnia(env, '/messages');
+  if (body === null) return null;
+  const parsed = messagesSchema.safeParse(body);
+  return parsed.success ? parsed.data : 'unreadable';
+}
+
+/** Odpowiedź Latarni jako JSON; `null` przy każdym błędzie i poza produkcją. */
+async function getLatarnia(env: KsefEnvironment, path: '/status' | '/messages'): Promise<unknown> {
   const baseUrl = LATARNIA_URLS[env];
   if (!baseUrl) return null;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const response = await fetch(`${baseUrl}/status`, {
+    const response = await fetch(`${baseUrl}${path}`, {
       method: 'GET',
       signal: controller.signal,
       headers: { Accept: 'application/json' },
       redirect: 'error',
     });
     if (!response.ok) return null;
-    const parsed = statusSchema.safeParse(await response.json());
-    if (!parsed.success) return null;
-    const { status, messages } = parsed.data;
-    const end = messages?.find((message) => message.category === status)?.end ?? null;
-    return { status, end };
+    return await response.json();
   } catch {
     return null;
   } finally {

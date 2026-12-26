@@ -28,6 +28,7 @@
 import type { JobEvent } from '@/lib/jobs/enqueue';
 import type { AdvanceInvoiceSettlementRow } from '@/lib/ksef/fa3-advance-generator';
 import { isKindHeldForEnv } from '@/lib/ksef/kind-holds';
+import type { KsefOutage } from '@/lib/ksef/offline-awarie';
 import { issueDateRuleOf, issueDateSendable } from '@/lib/ksef/special-issue-date';
 import type { Invoice } from '@/types/invoice';
 import type { AdvanceInvoiceData, CorrectionInvoiceData, FinalInvoiceData } from '@/types/invoice-types';
@@ -129,7 +130,13 @@ export function ksefSendDataStatus(row: KsefResendSourceRow): 'stored' | 'missin
   return storedSendPayload(row) ? 'stored' : 'missing';
 }
 
-export function ksefResendFacts(row: KsefResendSourceRow, env: KsefEnvironment | null, now: Date = new Date()): KsefResendFacts {
+export function ksefResendFacts(
+  row: KsefResendSourceRow,
+  env: KsefEnvironment | null,
+  now: Date = new Date(),
+  /** Awarie z Latarni (B2b-3, `loadKsefOutages`); bez nich krótszy termin zwykły. */
+  outages: readonly KsefOutage[] = [],
+): KsefResendFacts {
   const payload = storedSendPayload(row);
   // Lustro bezpiecznika daty przy zleceniu (`lib/ksef/special-issue-date.ts`): runner
   // czyta fa3_data.issueDate, hak sesji datę P_1 (dokument specjalny: z jego danych,
@@ -143,18 +150,18 @@ export function ksefResendFacts(row: KsefResendSourceRow, env: KsefEnvironment |
   return {
     sendData: payload ? 'stored' : 'missing',
     kindHeld: isKindHeldForEnv(row.invoice_kind, env),
-    issueDatePassed: !dates.every((date) => issueDateSendable(rule, date, now)),
+    issueDatePassed: !dates.every((date) => issueDateSendable(rule, date, now, outages)),
   };
 }
 
 /** Dane zdarzenia albo powód odmowy — kolejność: dane → rodzaj wstrzymany → data (bez uzgodnienia). */
 export function ksefSendPayloadFromRow(
   row: KsefResendSourceRow,
-  options: { environment: KsefEnvironment | null; reconcileOnly: boolean; now?: Date },
+  options: { environment: KsefEnvironment | null; reconcileOnly: boolean; now?: Date; outages?: readonly KsefOutage[] },
 ): { ok: true; payload: KsefSendPayload } | { ok: false; reason: Exclude<KsefRequeueRefusal, 'no-nip'> } {
   const payload = storedSendPayload(row);
   if (!payload) return { ok: false, reason: row.invoice_kind === 'regular' ? 'incomplete' : 'missing-special-data' };
-  const facts = ksefResendFacts(row, options.environment, options.now);
+  const facts = ksefResendFacts(row, options.environment, options.now, options.outages);
   // Także uzgodnienie: runner zatrzymuje hamulec przed uzgodnieniem i nadpisuje kod.
   if (facts.kindHeld) return { ok: false, reason: 'kind-held' };
   if (facts.issueDatePassed && !options.reconcileOnly) return { ok: false, reason: 'issue-date' };
@@ -165,12 +172,12 @@ export function buildKsefRequeueEvent(
   row: KsefRequeueSourceRow,
   environment: KsefEnvironment,
   sendAttemptId: string,
-  options: { reconcileOnly: boolean; now?: Date },
+  options: { reconcileOnly: boolean; now?: Date; outages?: readonly KsefOutage[] },
 ): KsefRequeueEventResult {
   if (typeof row.id !== 'string' || typeof row.tenant_id !== 'string') {
     throw new Error('KSEF_RESEND_SOURCE_COLUMNS: wiersz bez id albo tenant_id');
   }
-  const built = ksefSendPayloadFromRow(row, { environment, reconcileOnly: options.reconcileOnly, now: options.now });
+  const built = ksefSendPayloadFromRow(row, { environment, reconcileOnly: options.reconcileOnly, now: options.now, outages: options.outages });
   if (!built.ok) return built;
   const { invoice, correctionData, advanceData, finalData, finalAdvanceSettlementRows } = built.payload;
   const tenant = Array.isArray(row.tenants) ? row.tenants[0] : row.tenants;
