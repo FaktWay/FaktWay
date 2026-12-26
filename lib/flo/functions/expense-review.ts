@@ -23,6 +23,9 @@
 
 import * as Sentry from '@sentry/nextjs';
 
+import { isAlwaysAskCategory } from '@/lib/categorization/always-ask';
+import { shiftMonth } from '@/lib/expenses/month';
+import { addDaysToIsoDate } from '@/lib/format/warsaw-date';
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { renderCopyVariant } from '@/lib/flo/copy';
 import { floDb } from '@/lib/flo/db-types';
@@ -64,16 +67,11 @@ const HISTORY_MIN = 3;
  */
 const UNKNOWN_SELLER_LIMIT_PLN = 500;
 
+/** Dokument sprzed pierwszego dnia miesiąca, który był tyle miesięcy przed wysłaniem zdjęcia, daje pytanie o datę (Z-175). */
+const USUAL_AGE_MONTHS = 6;
+
 /** Po tylu minutach odczyt uznajemy za porzucony. */
 export const OCR_STUCK_AFTER_MS = 3 * 60_000;
-
-/**
- * Kategorie, w których pytamy ZAWSZE, niezależnie od reguł i pewności.
- * Nie dlatego, że OCR sobie nie radzi — dlatego, że to są zakupy, przy
- * których granica między firmowym a prywatnym jest cienka, a konsekwencje
- * pomyłki ponosi wyłącznie klient.
- */
-const ALWAYS_ASK_CATEGORIES = new Set(['spozywcze', 'odziez', 'elektronika']);
 
 // ═══════════════════════════════════════════════════════════════
 // Ocena odczytu — funkcja czysta
@@ -86,6 +84,8 @@ export interface OcrFacts {
   vatAmount: number | null;
   grossAmount: number | null;
   issueDate: string | null;
+  /** Dzień wysłania zdjęcia w Warszawie, RRRR-MM-DD. Bez niego daty dokumentu nie ma z czym porównać. */
+  sentOn?: string;
   confidence: number | null;
   categoryLabel: string | null;
   /**
@@ -132,6 +132,7 @@ export type ExpenseIssue =
   | 'missing_rate'
   | 'low_confidence'
   | 'missing_field'
+  | 'unusual_date'
   | 'arithmetic'
   | 'magnitude'
   | 'unknown_seller'
@@ -152,6 +153,7 @@ const ISSUE_REASON: Record<ExpenseIssue, string> = {
     'Kwota jest w obcej walucie, a kursu NBP do niej nie mam — do KPiR wejdzie dopiero z kwotą w złotych.',
   low_confidence: 'Zdjęcie jest słabo czytelne, więc nie ufam swojemu odczytowi.',
   missing_field: 'Nie odczytałem wszystkiego, czego potrzebuję.',
+  unusual_date: 'Data na dokumencie jest późniejsza niż dzień wysłania zdjęcia albo sprzed ponad pół roku.',
   arithmetic: 'Kwoty na paragonie mi się nie sumują.',
   magnitude: 'Ta kwota mocno odbiega od tego, co zwykle płacisz u tego sprzedawcy.',
   unknown_seller: 'Pierwszy raz widzę tego sprzedawcę, a kwota jest niemała.',
@@ -174,8 +176,15 @@ export function assessExpense(
     issues.push('missing_rate');
   }
 
-  if (!facts.sellerName || facts.grossAmount === null || !facts.issueDate) {
+  if (!facts.sellerName?.trim() || facts.grossAmount === null || !facts.issueDate) {
     issues.push('missing_field');
+  }
+
+  // Koszt ze źle odczytaną datą stanąłby w miesiącu, którego nikt nie otworzy.
+  if (facts.issueDate && facts.sentOn) {
+    const oldest = `${shiftMonth(facts.sentOn.slice(0, 7), -USUAL_AGE_MONTHS)}-01`;
+    const realDay = addDaysToIsoDate(facts.issueDate, 0) !== null;
+    if (!realDay || facts.issueDate > facts.sentOn || facts.issueDate < oldest) issues.push('unusual_date');
   }
 
   if (facts.confidence !== null && facts.confidence < CONFIDENCE_MIN) {
@@ -222,7 +231,7 @@ export function assessExpense(
     issues.push('unknown_seller');
   }
 
-  if (facts.categoryLabel && ALWAYS_ASK_CATEGORIES.has(facts.categoryLabel)) {
+  if (facts.categoryLabel && isAlwaysAskCategory(facts.categoryLabel)) {
     issues.push('sensitive_category');
   }
 
@@ -307,7 +316,8 @@ export function buildExpenseReviewProposal(
   // Ta sama kwota na karcie i w odcisku — taka, jaką zapisała baza.
   const gross = storedCents(input.facts.grossAmount ?? 0);
 
-  const seller = input.facts.sellerName ?? 'Nieznany sprzedawca';
+  // Pusta nazwa z odczytu wywracała układanie karty, więc klient nie dostawał pytania o taki koszt.
+  const seller = input.facts.sellerName?.trim() || 'Nieznany sprzedawca';
   const amount = formatMoneyPlain(gross, currency);
   const category = input.applied.categoryLabel ?? 'do decyzji';
 
