@@ -10,6 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
 import { liczbaFakturMiesiaca, type OcenaJpk } from '@/lib/biuro/ocena-jpk';
+import { maBledy } from '@/lib/biuro/powod-kontroli-jpk';
 
 /** Wiersz `biuro_kontrole_jpk`; widzi go tylko biuro, które go zapisało. */
 export interface BiuroKontrolaJpkRow {
@@ -39,7 +40,7 @@ export interface BiuroKontrolaJpkRow {
 export interface KontrolaJpkMiesiaca {
   /** Ostatnia zapisana kontrola tego miesiąca. */
   wynik: BiuroKontrolaJpkRow;
-  /** O ile faktur miesiąca jest teraz więcej niż przy kontroli (ujemna: mniej); `null`: nie udało się policzyć. */
+  /** O ile faktur miesiąca jest teraz więcej niż przy kontroli (ujemna: mniej); `null`: nie udało się policzyć albo nikt o to nie pytał (`liczZmiany`). */
   doszlo: number | null;
 }
 
@@ -79,8 +80,11 @@ export async function zapiszKontroleJpk(
   throw new Error(`Nie można zapisać kontroli JPK: ${error.message}`);
 }
 
-/** `null`: tego miesiąca nikt jeszcze nie sprawdzał. Faktury liczymy od nowa tylko wtedy, gdy jest z czym je porównać. */
-export async function czytajKontroleJpk(client: SupabaseClient, tenantId: string, miesiac: string): Promise<KontrolaJpkMiesiaca | null> {
+/**
+ * `null`: tego miesiąca nikt jeszcze nie sprawdzał. Faktury liczymy od nowa tylko wtedy, gdy jest z czym je porównać,
+ * a na liście wielu firm (`przy_bledach`) dopiero przy błędach: bez nich stan firmy od tej liczby nie zależy, a to kilka zapytań na firmę.
+ */
+export async function czytajKontroleJpk(client: SupabaseClient, tenantId: string, miesiac: string, liczZmiany: 'zawsze' | 'przy_bledach' = 'zawsze'): Promise<KontrolaJpkMiesiaca | null> {
   const { data, error } = await client
     .from('biuro_kontrole_jpk')
     .select('*')
@@ -93,6 +97,7 @@ export async function czytajKontroleJpk(client: SupabaseClient, tenantId: string
   if (error) throw new Error(error.message);
   if (!data) return null;
   const wynik = data as BiuroKontrolaJpkRow;
+  if (liczZmiany === 'przy_bledach' && !maBledy(wynik)) return { wynik, doszlo: null };
   try {
     const teraz = liczbaFakturMiesiaca(await czytajFakturyFirmy(client, tenantId, miesiac, { sprzedaz: [], zakupy: [] }));
     return { wynik, doszlo: teraz - wynik.faktur_miesiaca };

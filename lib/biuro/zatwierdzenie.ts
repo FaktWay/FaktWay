@@ -79,11 +79,20 @@ export function skrotMiesiaca(dane: DaneKlienta): string | null {
 
 export const SPOLKA = 'Miesiąca spółki nie zatwierdza się w FaktWay, bo składek właściciela dla spółki nie liczymy.';
 const WPISZ_KWOTE = 'Możesz wpisać kwotę z programu biura w części „Kwoty”.';
-const OZNACZ_KOMPLET = 'Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.';
+/** Prawdziwe wszędzie, gdzie stoi ten powód: przycisk „Dokumenty kompletne” jest na stronie klienta i na liście (Z-167). */
+const OZNACZ_KOMPLET = 'Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.';
 
 export const pytaniaCzekaja = (n: number) => `${countLabel(n, ['pytanie', 'pytania', 'pytań'])} do klienta ${plural(n, ['czeka', 'czekają', 'czeka'])} na odpowiedź.`;
 export const doObejrzeniaCzeka = (n: number) =>
   `${countLabel(n, ['pozycja', 'pozycje', 'pozycji'])} z listy „Do obejrzenia” ${plural(n, ['czeka', 'czekają', 'czeka'])} na sprawdzenie.`;
+
+/**
+ * Komplet dokumentów, gdy faktury klienta nie spływają z KSeF; `null`: spływają albo nie wiadomo. Jeden warunek dla powodu w `przeszkody`
+ * i przycisku na stronie klienta (Z-167), więc zawsze stoją razem. Przy wygasłym certyfikacie baza też oddaje `ksef_podlaczony = false` (00254).
+ */
+export function kompletBezKsef({ firma, zapis }: Pick<DaneStanu, 'firma' | 'zapis'>): boolean | null {
+  return firma.ok && !firma.dane.ksefPodlaczony && zapis.ok ? Boolean(zapis.dane?.dokumenty_komplet_o) : null;
+}
 
 /** Powody, dla których miesiąca nie można teraz zatwierdzić, każdy z tym, co zrobić. Nieodczytana część też blokuje. */
 export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] {
@@ -109,7 +118,7 @@ export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] 
     }
   }
 
-  if (dane.firma.ok && !dane.firma.dane.ksefPodlaczony && dane.zapis.ok && !dane.zapis.dane?.dokumenty_komplet_o) {
+  if (dane.firma.ok && kompletBezKsef(dane) === false) {
     const wygaslO = dane.firma.dane.certyfikatWygaslO;
     lista.push(
       wygaslO === null

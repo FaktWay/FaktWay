@@ -7,7 +7,7 @@ import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, powiazanie, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
+import { id, kontrola, powiazanie, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-117: „Dziś”, tablica i strona klienta mówią to samo o tej samej firmie, od wierszy bazy do trzech ekranów.
@@ -147,6 +147,9 @@ async function pokaz(element: ReactElement) {
   await act(async () => root.render(element));
 }
 
+/** Adres linku do kontroli JPK w wierszu firmy. */
+const linkKontroli = (wiersz: Element | null | undefined) => wiersz?.querySelector('a[href*="/kontrola-jpk"]')?.getAttribute('href') ?? null;
+
 /** Co o firmie `T` mówi każdy z trzech ekranów. */
 async function ekrany(u: Ustawienia = {}, miesiac = MIESIAC) {
   m.adres = `miesiac=${miesiac}${u.adres ?? ''}`;
@@ -158,6 +161,7 @@ async function ekrany(u: Ustawienia = {}, miesiac = MIESIAC) {
   const dzis = {
     grupa: wiersz?.closest('section')?.querySelector('h2')?.textContent?.replace(/ \(\d+\)$/, '') ?? null,
     zdanie: wiersz?.querySelector('p')?.textContent ?? null,
+    kontrola: linkKontroli(wiersz),
     tekst: host.textContent!,
   };
 
@@ -166,15 +170,17 @@ async function ekrany(u: Ustawienia = {}, miesiac = MIESIAC) {
   const tablica = wierszTablicy?.querySelector('[data-braki]')?.textContent ?? null;
   const druga = [...host.querySelectorAll('tbody tr')].find((tr) => tr.textContent!.includes('Druga firma'))?.querySelector('[data-braki]')?.textContent ?? null;
   const firmy = [...host.querySelectorAll('tbody tr a')].map((a) => a.textContent);
+  const kontrolaNaTablicy = linkKontroli(wierszTablicy);
 
   await pokaz((await Klient({ params: Promise.resolve({ tenantId: T }), searchParams })) as ReactElement);
   const strona = {
     przeszkody: [...host.querySelectorAll('section[aria-labelledby="zatwierdzenie"] li')].map((li) => li.textContent!),
     doObejrzenia: [...host.querySelectorAll('section[aria-labelledby="wyjatki"] li')].map((li) => li.textContent!),
     zatwierdzenie: host.querySelector('section[aria-labelledby="zatwierdzenie"]')?.textContent ?? '',
+    kontrola: host.querySelector('[data-wiersz="kontrola_jpk"]')?.textContent ?? '',
     sprzedaz: host.querySelector('[data-wiersz="sprzedaz"]')?.textContent ?? '',
   };
-  return { dzis, tablica, druga, firmy, strona };
+  return { dzis, tablica, kontrolaNaTablicy, druga, firmy, strona };
 }
 
 /** Stan w filtrze tablicy: firma jest na liście tylko przy swoim. */
@@ -237,6 +243,60 @@ describe('„Do decyzji” z tym samym pierwszym powodem co na stronie klienta',
     expect(strona.przeszkody).toEqual([expect.stringContaining('Firma nie jest połączona z KSeF')]);
     expect(tablica).toBe(`Miesiąc jest już zatwierdzony. ${strona.przeszkody[0]}`);
     expect(strona.zatwierdzenie).toContain('Po zatwierdzeniu doszło:');
+  });
+});
+
+describe('wynik kontroli JPK_V7M na listach (Z-167)', () => {
+  const LINK = `/biuro/klient/${T}/kontrola-jpk?miesiac=${MIESIAC}`;
+  const GOTOWY = 'Niczego nie brakuje, miesiąc czeka na zatwierdzenie.';
+  const zBledem = (o: Row = {}): Row => ({ ...kontrola({ faktur: 2, zgodnych: 1, bledow: 1, faktur_miesiaca: 0 }), tenant_id: T, biuro_id: BIURO, ...o });
+  const dzialalnosc = (...kontrole: Row[]): Ustawienia => ({ tabele: { expenses: [koszt({ is_reviewed: true })], biuro_kontrole_jpk: kontrole } });
+  const spolka = (...kontrole: Row[]): Ustawienia => ({
+    tabele: { biuro_kontrole_jpk: kontrole, biuro_miesiace: [zapisMiesiaca(T, { dokumenty_komplet_o: CZAS })] }, wiersz: { rodzaj: 'spolka', dokumenty_komplet_o: CZAS },
+  });
+
+  it.each<[string, Ustawienia]>([
+    ['działalność gotowa do zatwierdzenia', dzialalnosc(zBledem({ tryb: 'dopasowanie' }))],
+    ['spółka z kompletem', spolka(zBledem())],
+  ])('%s z jednym błędem: „Do decyzji” z powodem i linkiem do kontroli', async (_opis, u) => {
+    const { dzis, tablica, kontrolaNaTablicy, druga } = await ekrany(u);
+    expect(dzis).toMatchObject({ grupa: 'Do decyzji', zdanie: expect.stringMatching(/^Kontrola JPK_V7M: błędy: 1\./), kontrola: LINK });
+    expect(tablica).toBe(dzis.zdanie);
+    expect(kontrolaNaTablicy).toBe(LINK);
+    expect(druga).toBe('Miesiąc jest zatwierdzony, kwoty są wysłane.');
+    expect(await przyFiltrze(u, 'do_decyzji')).toBe(true);
+    expect(await przyFiltrze(u, 'gotowy')).toBe(false);
+  });
+
+  it('miesiąca nie wstrzymuje: na stronie działalności nie ma przeszkody, a błąd stoi na liście kontrolnej', async () => {
+    const { strona } = await ekrany(dzialalnosc(zBledem({ tryb: 'dopasowanie' })));
+    expect(strona.przeszkody).toEqual([]);
+    expect(strona.zatwierdzenie).not.toContain('Nie można jeszcze zatwierdzić');
+    expect(strona.kontrola).toContain('Błędy: 1.');
+  });
+
+  it('znika po kontroli poprawionego pliku', async () => {
+    const poprawiony = zBledem({ id: id(921), tryb: 'dopasowanie', kiedy: '2026-12-02T10:00:00Z', zgodnych: 2, bledow: 0 });
+    const { tablica, kontrolaNaTablicy } = await ekrany(dzialalnosc(zBledem({ tryb: 'dopasowanie' }), poprawiony));
+    expect([tablica, kontrolaNaTablicy]).toEqual([GOTOWY, null]);
+    // Faktury po kontroli liczymy tylko przy błędach: inaczej każda firma na liście miałaby kilka zapytań więcej.
+    ustawBaze(dzialalnosc(poprawiony));
+    await Klienci({ searchParams: Promise.resolve({ miesiac: MIESIAC }) }).then((e) => pokaz(e as ReactElement));
+    expect(zapytaniaFirmy.filter((t) => t === 'tenants')).toEqual([]);
+  });
+
+  it('przy innym powodzie stoi po nim, bez linku', async () => {
+    const u = dzialalnosc(zBledem({ tryb: 'dopasowanie' }));
+    const { tablica, kontrolaNaTablicy } = await ekrany({ ...u, wiersz: { ksef_podlaczony: false } });
+    expect(tablica).toMatch(/^Firma nie jest połączona z KSeF.* I jeszcze 1 powód\.$/);
+    expect(kontrolaNaTablicy).toBeNull();
+  });
+
+  it('nieudany odczyt nie udaje ani błędu, ani zgodności, a miesiąc dalej da się zatwierdzić', async () => {
+    const { dzis, tablica, strona } = await ekrany({ ...dzialalnosc(), pada: ['biuro_kontrole_jpk'] });
+    expect(dzis.grupa).toBe('Nie udało się sprawdzić');
+    expect(tablica).toBe('Nie udało się sprawdzić. Odśwież stronę za chwilę.');
+    expect(strona.przeszkody).toEqual([]);
   });
 });
 

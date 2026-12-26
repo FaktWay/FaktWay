@@ -7,6 +7,7 @@
 
 import { powodyBrakow } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { prosbaOPlik } from '@/lib/biuro/powod-kontroli-jpk';
 import { kosztyDoOpisania, PROGI } from '@/lib/biuro/wyjatki';
 import { powodPonowienia, skladkiMiesiaca, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
 import { shiftMonth } from '@/lib/expenses/month';
@@ -186,15 +187,12 @@ function kontrolaJpk(d: DaneKlienta): Ocena {
     .flatMap(([co, ile]) => (ile > 0 ? [`${co}: ${ile}`] : []))
     .join(', ');
   if (szczegoly) zdania.push(`${szczegoly[0]!.toUpperCase()}${szczegoly.slice(1)}.`);
-  // Spółkę i działalność sprawdza inna reguła i inaczej liczy faktury miesiąca, więc `doszlo` też nic by nie znaczyło.
-  const innaRegula = (d.rodzaj === 'spolka') !== (w.tryb === 'ocena');
-  if (innaRegula) zdania.push('Od tej kontroli zmienił się rodzaj klienta, wgraj plik jeszcze raz.');
+  const prosba = prosbaOPlik(d.rodzaj, d.kontrolaJpk.dane);
+  if (prosba !== null) zdania.push(prosba);
   else if (doszlo === null) zdania.push('Nie udało się sprawdzić, czy po kontroli doszły faktury.');
-  else if (doszlo > 0) zdania.push(`Po kontroli ${plural(doszlo, ['doszła', 'doszły', 'doszło'])} ${countLabel(doszlo, FAKTURY)}, wgraj plik jeszcze raz.`);
-  else if (doszlo < 0) zdania.push('Po kontroli zmieniła się lista faktur tego miesiąca, wgraj plik jeszcze raz.');
   // Każda faktura musi być zgodna albo, w ocenie spółki, mieć samą informację. Zerowe liczby różnic to za mało.
   const bezRoznic = w.faktur > 0 && w.zgodnych + (w.tryb === 'ocena' ? w.informacji : 0) === w.faktur && w.wierszy_do_sprawdzenia === 0;
-  return [bezRoznic && doszlo === 0 && !innaRegula ? 'ok' : 'uwaga', zdania.join(' ')];
+  return [bezRoznic && doszlo === 0 && prosba === null ? 'ok' : 'uwaga', zdania.join(' ')];
 }
 
 function wyliczenie(d: DaneKlienta): Ocena {
