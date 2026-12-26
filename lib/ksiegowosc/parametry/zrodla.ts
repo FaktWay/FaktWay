@@ -44,6 +44,11 @@ export const USTAWA_ZDROWOTNA =
 
 export const PRAWO_PRZEDSIEBIORCOW = 'Prawo przedsiębiorców (t.j. Dz.U. 2026 poz. 1484)';
 
+/** Odczyt 25.12.2026, s. 9-10. Wskazówka, nie przepis: ustawa nie mówi, co z niepełnym miesiącem startu. */
+export const PORADNIK_ZUS_ULGA =
+  'ZUS, poradnik o ubezpieczeniach osób prowadzących pozarolniczą działalność, Warszawa 2026, ' +
+  'https://www.zus.pl/documents/10182/167567/Poradnik_pozarolnicza_dzialalnosc.pdf/253af031-8550-40d2-b261-29e5fe81769c';
+
 export const PLACA_MINIMALNA_2026 = 'Rozporządzenie Rady Ministrów z 11.09.2025, Dz.U. 2025 poz. 1242, § 1';
 
 export const PLACA_MINIMALNA_2027 =

@@ -319,6 +319,10 @@
       "powod": "opis źródła"
     },
     {
+      "symbol": "lib/ksiegowosc/parametry/zrodla.ts#PORADNIK_ZUS_ULGA",
+      "powod": "opis źródła"
+    },
+    {
       "symbol": "lib/ksiegowosc/parametry/zrodla.ts#PLACA_MINIMALNA_2026",
       "powod": "opis źródła"
     },

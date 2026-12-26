@@ -257,7 +257,13 @@ describe('kiedy kwot nie ma', () => {
       const przySkladkach = ['Składki społeczne', 'Składka zdrowotna'].map((nazwa) => s.pozycja(nazwa).includes(zdanie));
       expect(przySkladkach, zdanie).toEqual([zdanie === oczekiwane, zdanie === oczekiwane]);
     }
-    expect(/\((składki ZUS|składka zdrowotna)\) (czekają|tutaj nie pokazujemy|pokazujemy tylko biuru)/.test(s.tekst)).toBe(oczekiwane === JAK_DZIS);
+    // Obie sekcje mają podpis, więc powodem jest ukrycie przed klientem, a nie czekanie na księgową.
+    const zBiurem = m.tabele.biuro_klienci!.length > 0 && m.tabele.global_feature_flags!.length > 0;
+    for (const sekcja of ['składki ZUS', 'składka zdrowotna']) {
+      const powod = zBiurem ? `Kwoty z tej części (${sekcja}) pokazujemy tylko biuru rachunkowemu` : `Kwot z tej części (${sekcja}) tutaj nie pokazujemy.`;
+      expect(s.tekst.includes(powod), powod).toBe(oczekiwane === JAK_DZIS);
+      expect(s.tekst).not.toContain(`(${sekcja}) czekają`);
+    }
     expect(s.pozycje).toHaveLength(oczekiwane === JAK_DZIS ? 0 : oczekiwane === NIE_WYSLALO ? 3 : 2);
     // Ani wysłanej, ani zatwierdzonej kwoty.
     expect(s.tekst).not.toMatch(/1200,00|612,20/);

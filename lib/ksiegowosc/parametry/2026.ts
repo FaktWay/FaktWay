@@ -7,6 +7,7 @@ import {
   ODLICZENIE_ZDROWOTNEJ,
   PIT_STAWKI_I_LIMITY,
   PLACA_MINIMALNA_2026,
+  PORADNIK_ZUS_ULGA,
   PRAWO_PRZEDSIEBIORCOW,
   USTAWA_SUS,
   USTAWA_WYPADKOWA,
@@ -187,7 +188,8 @@ export const PARAMETRY_2026: ParametryRoku = {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           '„nie podlega obowiązkowym ubezpieczeniom społecznym przez okres 6 miesięcy od dnia podjęcia działalności gospodarczej”. ' +
-          'Składka zdrowotna jest płatna.',
+          'Składka zdrowotna jest płatna. Start w trakcie miesiąca: „miesiąca tego się nie wliczasz”, ulga od 5 maja trwa do 30 listopada ' +
+          `(${PORADNIK_ZUS_ULGA}).`,
       }),
       preferencyjnyMiesiecy: liczba(24, 'mies', `${USTAWA_SUS}, art. 18a ust. 1`, 'wysoka', {
         odczyt: ODCZYT_SKLADEK,

@@ -2117,6 +2117,11 @@
         {
           "akt": "Prawo przedsiębiorców",
           "przepis": "art. 18 ust. 1 (t.j. Dz.U. 2026 poz. 1484)"
+        },
+        {
+          "akt": "ZUS, poradnik o ubezpieczeniach osób prowadzących pozarolniczą działalność (wskazówka, nie przepis)",
+          "przepis": "Warszawa 2026, s. 9-10, przykład 1",
+          "url": "https://www.zus.pl/documents/10182/167567/Poradnik_pozarolnicza_dzialalnosc.pdf/253af031-8550-40d2-b261-29e5fe81769c"
         }
       ],
       "obowiazuje": {
@@ -2144,7 +2149,7 @@
       ],
       "pewnosc": "srednia",
       "wzorzec": null,
-      "interpretacja": null,
+      "interpretacja": "Ustawa mówi o 6 miesiącach od dnia podjęcia działalności i nie rozstrzyga niepełnego miesiąca startu. Program liczy pełne miesiące, tak jak ZUS w poradniku na 2026 r. o starcie w trakcie miesiąca: „miesiąca tego się nie wliczasz”. W przykładzie ZUS przy starcie 5 maja ulga trwa do 30 listopada, a pierwsze składki społeczne są za grudzień.",
       "do_rozstrzygniecia": {
         "kto": "księgowa",
         "pytanie": "Jak liczyć składki, gdy klient zrezygnował z ulgi na start przed jej końcem albo zawiesił w jej czasie działalność. Prawnik: potwierdzić numery artykułów (art. 18 ust. 1 w nowym tekście jednolitym).",
@@ -2157,7 +2162,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Ulga na start”",
       "stan": "dziala",
-      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0001-v1 (6 miesięcy) i R-0047-v2 (start w trakcie miesiąca, tak samo liczy ZUS w poradniku). Program liczy tak od Z-155. O inną działalność i byłego pracodawcę pyta w ustawieniach (Z-099), a o zawieszenie przed zatwierdzeniem miesiąca (Z-103). O rezygnację z ulgi i o KRUS nie pyta."
+      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0001-v1 (6 miesięcy) i R-0047-v2 (start w trakcie miesiąca). Poradnik ZUS odczytany 25.12.2026. Program liczy tak od Z-155. O inną działalność i byłego pracodawcę pyta w ustawieniach (Z-099), a o zawieszenie przed zatwierdzeniem miesiąca (Z-103). O rezygnację z ulgi i o KRUS nie pyta."
     },
     {
       "id": "RP-ZUS-ETAP-01",

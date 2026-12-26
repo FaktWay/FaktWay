@@ -83,6 +83,17 @@ describe('składki społeczne: kwoty z przykładów reguł', () => {
     expect([s.podstawaGr, s.emerytalnaGr, s.rentoweGr, s.wypadkowaGr, s.chorobowaGr, s.razemGr]).toEqual(oczekiwane);
   });
 
+  it('R-0047-v2: po uldze od 5.05.2026 preferencyjne trwają od grudnia 2026 do listopada 2028', () => {
+    // Lat 2027 i 2028 bez podpisu to nie dotyczy: sprawdzamy samą granicę 24 miesięcy na liczbach 2026.
+    const w = (miesiac: string, z: Partial<WersjaProfilu>) => skladkiSpoleczne(miesiac, profil(z), PARAMETRY[2026]!.zus.liczby);
+    const ulga = { zusEtap: 'ulga_na_start', zusOd: '2026-05-05' } as const;
+    const poUldze = { zusEtap: 'preferencyjny', zusOd: '2026-12-01' } as const;
+    expect(w('2026-11', ulga)).toMatchObject({ ok: true, skladki: { razemGr: 0 } });
+    expect(w('2026-12', ulga)).toMatchObject({ ok: false, brak: expect.stringContaining('zaczyna się 01.12.2026') });
+    for (const miesiac of ['2026-12', '2028-11']) expect(w(miesiac, poUldze)).toMatchObject({ ok: true, skladki: { razemGr: 45_618 } });
+    expect(w('2028-12', poUldze)).toMatchObject({ ok: false, brak: expect.stringContaining('trwał do 30.11.2028') });
+  });
+
   it('z samym plikiem: preferencyjne mają kwotę, a pełnych bez stopy Funduszu Pracy nie ma', () => {
     const zPliku = (wersja: WersjaProfilu) => skladkiSpoleczne('2026-12', wersja, PARAMETRY[2026]!.zus.liczby);
     expect(zPliku(preferencyjny(true))).toMatchObject({ ok: true, skladki: { razemGr: 45_618, funduszPracyGr: 0 } });
