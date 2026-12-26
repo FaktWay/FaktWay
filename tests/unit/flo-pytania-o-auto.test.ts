@@ -173,6 +173,11 @@ describe('koszt „Paliwo” w firmie z dwoma autami', () => {
     db.tables.expense_ksef_copies.push({ id: 'kopia-1', tenant_id: FIRMA, copy_expense_id: 'paliwo', ksef_expense_id: 'ksef', status: 'linked' });
     await przebieg(dzienPozniej(2));
     expect(oKoszty()).toEqual(['paliwo']);
+
+    // Pytanie o zdjęcie zamknęło odpięcie firmy (Z-152): nowe jest jedno, o fakturę, a nie dwa.
+    Object.assign(pytania()[0]!, { status: 'expired', dismissed_reason: 'stale' });
+    for (const dni of [3, 4]) await przebieg(dzienPozniej(dni));
+    expect(oKoszty()).toEqual(['paliwo', 'ksef']);
   });
 });
 

@@ -136,6 +136,18 @@ describe.skipIf(!hasDatabase)('pytania biura z wyborem odpowiedzi na bazie (Z-02
     if (hasDatabase) await cleanup();
   });
 
+  it('pytanie zamknięte przy odpięciu firmy (`stale`, Z-152) można zadać od nowa: druga karta obok starej, a trzeciej nie ma', async () => {
+    const pytania: Pytanie[] = [PRZELEW, { rodzaj: 'expense.vehicle', expenseId: await koszt(), pojazdy: ['Skoda WA 12345', 'Bus WB 54321'] }];
+    expect((await zapytajKlienta(ORG, pytania)).map((w) => w.status)).toEqual(['created', 'created']);
+    await ok(admin.from('flo_proposals').update({ status: 'expired', dismissed_reason: 'stale' }).eq('tenant_id', ORG));
+    expect((await zapytajKlienta(ORG, pytania)).map((w) => w.status)).toEqual(['created', 'created']);
+    expect((await zapytajKlienta(ORG, pytania)).map((w) => w.status)).toEqual(['updated', 'updated']);
+    const karty = (await wiersze('flo_proposals'))!;
+    expect(karty.filter((k) => k.dismissed_reason === 'stale')).toHaveLength(2);
+    expect(new Set(karty.filter((k) => k.status === 'open').map((k) => k.topic_key))).toEqual(new Set(karty.map((k) => k.topic_key)));
+    expect(karty).toHaveLength(4);
+  });
+
   it('odpowiedzi zamykają karty i nie zmieniają kosztów, reguł ani „Ten miesiąc”; druga odpowiedź odrzucona', async () => {
     await ok(
       admin.from('tax_profiles').insert({

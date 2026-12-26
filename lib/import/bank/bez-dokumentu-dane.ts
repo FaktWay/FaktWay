@@ -188,7 +188,10 @@ async function czytajPytania(tenantId: string, teraz: Date): Promise<{ przekazan
   const zajmujace = karty.filter((k) => (STANY_ZAJMUJACE_MIEJSCE as readonly string[]).includes(k.status) && Date.parse(k.expires_at) > teraz.getTime());
   const klucze = (lista: readonly Karta[]) => new Set(lista.map((k) => k.topic_key.slice(tematPrzelewu('').length)));
   return {
-    // `stale` ma tu karta zamknięta przy odpięciu firmy (Z-152). Biuro jej nie widzi, więc przelew można przekazać jeszcze raz.
+    // Bez `stale`. Karta przelewu dostaje ten powód tylko w dwóch przypadkach: przy odpięciu firmy (`zamknijPytaniaPrzyOdpieciu`, Z-152),
+    // a wtedy biuro jej nie widzi i przelew można przekazać jeszcze raz, albo gdy tę samą sprawę prowadzi inna karta (`zadajPytanie`,
+    // `expireSuperseded`), a wtedy blokuje ona. Re-walidacja jej nie gasi: odcisk przelewu liczy się z samej karty (`kartaPrzelewu`).
+    // Drugą kartę wpuszcza `flo_proposals_topic_live` (00061), bo obejmuje tylko `open` i `approved`. `prywatni` liczą się z kart `done`.
     przekazane: klucze(przelewy.filter((k) => k.dismissed_reason !== 'stale')),
     czekaja: klucze(zajmujace.filter((k) => k.kind === 'payment.unknown' && k.status === 'open')),
     prywatni: new Set(prywatni.filter((n): n is string => n !== null)),

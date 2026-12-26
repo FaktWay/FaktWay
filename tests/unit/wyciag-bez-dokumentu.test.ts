@@ -383,6 +383,14 @@ describe('drugie wczytanie', () => {
     expect(await lista(camt([JANA]))).toMatchObject({ przelewy: [], pominiete: { wczesniej: 1 } });
   });
 
+  it('karta `stale` obok karty z odpowiedzią na ten sam przelew: przelew nie wraca', async () => {
+    await przekaz(camt([JANA]));
+    await odpowiedz('inne');
+    const [odpowiedziana] = pytania();
+    db.tables.flo_proposals.push({ ...odpowiedziana!, id: 'karta-obok', status: 'expired', dismissed_reason: 'stale' });
+    expect(await lista(camt([JANA]))).toMatchObject({ przelewy: [], pominiete: { wczesniej: 1 } });
+  });
+
   it('odbiorca z odpowiedzią „Prywatne” nie wraca przez 12 miesięcy, potem znów jest na liście', async () => {
     vi.setSystemTime(new Date('2026-02-20T10:00:00Z'));
     tabela('biuro_klienci')[0]!.created_at = '2026-01-05T10:00:00Z';
