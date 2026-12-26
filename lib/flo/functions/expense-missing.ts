@@ -20,6 +20,7 @@
 import { fingerprintOf } from '@/lib/flo/fingerprint';
 import { formatMoneyPlain } from '@/lib/flo/money';
 import type { CreateProposalInput } from '@/lib/flo/proposals';
+import { warsawMidnightIso } from '@/lib/format/warsaw-date';
 import { HOME_CURRENCY } from '@/lib/ocr/currency';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
 
@@ -76,9 +77,12 @@ export function monthsBefore(month: string, count: number): string {
 }
 
 /** Po czym poznajemy tego samego sprzedawcę: w cyklu i na liście zapomnianych. */
-function sellerKey(sellerName: string): string {
+export function sellerKey(sellerName: string): string {
   return sellerName.trim().toLowerCase();
 }
+
+/** Korekta zmniejszająca od sprzedawcy to nie dokument, o który pytamy: faktury za ten miesiąc dalej może nie być. */
+const isPurchase = ({ grossAmount }: ExpenseRecord): boolean => grossAmount > 0;
 
 function hasMonthsInRow(months: readonly string[], count: number): boolean {
   return months.some((month) =>
@@ -133,7 +137,7 @@ export function detectRecurringCycles(
   const bySeller = new Map<string, ExpenseRecord[]>();
 
   for (const expense of expenses) {
-    if (!expense.sellerName) continue;
+    if (!expense.sellerName || !isPurchase(expense)) continue;
     const key = sellerKey(expense.sellerName);
     const list = bySeller.get(key) ?? [];
     list.push(expense);
@@ -211,14 +215,48 @@ export function findMissingThisMonth(
     .sort(byLoss);
 }
 
+/**
+ * Sprzedawcy z otwartej karty, których dokumentu dalej nie ma, choć rytm kosztów już ich nie wskazuje,
+ * np. bo ktoś poprawił kwotę przy starszym koszcie. Pytanie znika z dokumentem, nie z rytmem.
+ * Sprzedawca bez żadnego kosztu odpada: to dawna nazwa, zmieniona we wszystkich kosztach, a nowa jest na liście sama.
+ */
+export function withStillMissing(
+  missing: readonly MissingDocument[],
+  asked: readonly MissingDocument[],
+  expenses: readonly ExpenseRecord[],
+): MissingDocument[] {
+  const known = new Set(missing.map(({ sellerName }) => sellerKey(sellerName)));
+  const still = asked.filter(({ sellerName, month }) => {
+    if (known.has(sellerKey(sellerName))) return false;
+    const own = expenses.filter((e) => e.sellerName !== null && sellerKey(e.sellerName) === sellerKey(sellerName) && isPurchase(e));
+    return own.length > 0 && !own.some((e) => monthKey(e.issueDate) === month);
+  });
+  return [...missing, ...still].sort(byLoss);
+}
+
 // ═══════════════════════════════════════════════════════════════
 // Karta
 // ═══════════════════════════════════════════════════════════════
+
+/** Tyle dni żyje pytanie w firmie bez biura. */
+const WAZNOSC_DNI = 21;
+
+/** W firmie, którą prowadzi biuro, pytanie czeka do tego dnia następnego miesiąca włącznie (Z-151): do ostatniego dnia na składki. */
+const OSTATNI_DZIEN_Z_BIUREM = 20;
+
+/** Koniec pytania w firmie z biurem. Zależy tylko od miesiąca pytania, więc odświeżanie karty go nie przesuwa. */
+export function biuroCardExpiry(month: string): Date {
+  return new Date(warsawMidnightIso(`${monthsBefore(month, -1)}-${OSTATNI_DZIEN_Z_BIUREM + 1}`));
+}
 
 export function buildMissingDocsProposal(input: {
   tenantId: string;
   missing: readonly MissingDocument[];
   month: string;
+  /** Firmę prowadzi biuro. */
+  zBiurem?: boolean;
+  /** Zdjęci z tej karty, bo ich dokument jest. Klient ich nie widzi; wracają, gdy dokument okaże się z innego miesiąca. */
+  found?: readonly MissingDocument[];
   now?: Date;
 }): CreateProposalInput | null {
   const now = input.now ?? new Date();
@@ -253,17 +291,15 @@ export function buildMissingDocsProposal(input: {
       month: input.month,
       sellers: input.missing.map((m) => m.sellerName).join('|'),
     }),
-    expiresAt: new Date(now.getTime() + 21 * 86_400_000),
+    expiresAt: input.zBiurem ? biuroCardExpiry(input.month) : new Date(now.getTime() + WAZNOSC_DNI * 86_400_000),
     priority: 75,
     payload: {
       month: input.month,
       // Nazwy czyta `sellersToForget`, a zwykłe kwoty lista pytań w aplikacji
       // (Z-007). Kwota zawsze z walutą, żeby nikt nie odczytał jej jako złotych.
       // Jest tylko do pokazania: wydatku z niej nie tworzymy.
-      missing: input.missing.map(({ sellerName, typical }) => ({
-        sellerName,
-        zwykle: typical && { kwotaGr: toGrosze(typical.amount), waluta: typical.currency },
-      })),
+      missing: cardEntries(input.missing),
+      ...(input.found?.length ? { found: cardEntries(input.found) } : {}),
       hiddenCount: hidden,
       // Ta karta nie ma czego wykonać — prowadzi do wgrania dokumentu.
       // Gdyby miała akcję „wykonaj", handler musiałby udawać, że coś zrobił.
@@ -292,6 +328,26 @@ export function sellersToForget(
         : '',
     )
     .filter((name) => name.length > 0);
+}
+
+export const cardEntries = (documents: readonly MissingDocument[]) =>
+  documents.map(({ sellerName, typical }) => ({
+    sellerName,
+    zwykle: typical && { kwotaGr: toGrosze(typical.amount), waluta: typical.currency },
+  }));
+
+/** Sprzedawcy z karty razem ze zwykłą kwotą: `missing`, o których pyta, albo `found`, których dokument już jest. Karty sprzed Z-007 mają same nazwy. */
+export function sellersFromCard(payload: Record<string, unknown>, list: 'missing' | 'found', month: string): MissingDocument[] {
+  const entries = payload[list];
+  if (!Array.isArray(entries)) return [];
+  return (entries as unknown[]).flatMap((entry) => {
+    const { sellerName, zwykle } = (entry ?? {}) as { sellerName?: unknown; zwykle?: { kwotaGr?: unknown; waluta?: unknown } | null };
+    if (typeof sellerName !== 'string' || !sellerName.trim()) return [];
+    const typical = typeof zwykle?.kwotaGr === 'number' && typeof zwykle.waluta === 'string'
+      ? { amount: zwykle.kwotaGr / 100, currency: zwykle.waluta }
+      : null;
+    return [{ sellerName, typical, month }];
+  });
 }
 
 /** Karta z odpowiedzią „Nie mam tych dokumentów” i miesiąc (YYYY-MM), o który pytała. */

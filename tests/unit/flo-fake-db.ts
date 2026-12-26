@@ -85,6 +85,8 @@ interface Tables {
   flo_kind_flags: Row[];
   flo_rollout: Row[];
   categorization_rules: Row[];
+  biuro_klienci: Row[];
+  biuro_miesiace: Row[];
 }
 
 export interface FakeDb {
@@ -134,6 +136,8 @@ export function createFakeDb(seed: Partial<Tables> = {}, beforeUpdate?: () => vo
     flo_kind_flags: seed.flo_kind_flags ?? [],
     flo_rollout: seed.flo_rollout ?? [],
     categorization_rules: seed.categorization_rules ?? [],
+    biuro_klienci: seed.biuro_klienci ?? [],
+    biuro_miesiace: seed.biuro_miesiace ?? [],
   };
   const state = { writes: 0 };
 
