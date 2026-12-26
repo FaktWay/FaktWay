@@ -61,6 +61,8 @@ export type FloDismissedReason =
   | 'auto_expired'
   /** Re-walidacja odmówiła wykonania: dane zmieniły się po pokazaniu karty. */
   | 'stale'
+  /** Operator wyłączył firmie pytania od biura (Z-152; kolumna to TEXT bez CHECK, 00061). Inaczej niż przy `stale` sprawa zostaje: biuro wyjaśnia ją samo. */
+  | 'questions_off'
   /** Człowiek cofnął wykonaną czynność w oknie dziesięciu minut. */
   | 'undone';
 

@@ -10,8 +10,8 @@ import { widokKosztu, type Doczytany, type WidokKosztu } from '../lib/wydatek/do
 import { useKontoFirmy } from './dane';
 import { useStanFaktur } from './faktury';
 
-/** `odNowa`: ponowienie po błędzie i odczyt po zapisie. Wydatek już pokazany zostaje na ekranie do odpowiedzi. */
-export function useKoszt(id: string): WidokKosztu & { odNowa: () => void } {
+/** `id: null`: wydatku jeszcze nie ma (wpis ręczny), więc nie ma o co pytać. `odNowa`: ponowienie po błędzie i odczyt po zapisie. Wydatek już pokazany zostaje na ekranie do odpowiedzi. */
+export function useKoszt(id: string | null): WidokKosztu & { odNowa: () => void } {
   const { koszty, dane, doczytajKoszt } = useStanFaktur();
   const firma = useKontoFirmy()?.firma?.id ?? null;
   // Firma ekranu: ta, w której go otwarto (albo pierwsza, gdy konto dopiero się wczytuje).
@@ -26,12 +26,13 @@ export function useKoszt(id: string): WidokKosztu & { odNowa: () => void } {
   const naLiscie = innaFirma ? undefined : koszty.find((k) => k.id === id);
   if (naLiscie && naLiscie !== ostatni) setOstatni(naLiscie);
 
-  const pytaj = useEffectEvent((firmaPytania: string) => doczytajKoszt(id, firmaPytania));
-  const firmaPytania = naKoncie && !naLiscie && !innaFirma ? firma : null;
+  const pytaj = useEffectEvent((idKosztu: string, firmaPytania: string) => doczytajKoszt(idKosztu, firmaPytania));
+  // Pierwsza lista jeszcze idzie: koszt może w niej być, więc pytanie o niego czeka na nią.
+  const firmaPytania = naKoncie && !naLiscie && !innaFirma && dane.stan !== 'ladowanie' ? firma : null;
   useEffect(() => {
-    if (!firmaPytania) return;
+    if (!firmaPytania || id === null) return;
     let biezace = true;
-    void pytaj(firmaPytania).then((w) => {
+    void pytaj(id, firmaPytania).then((w) => {
       if (!biezace) return;
       setDoczytany(w);
       if (w.rodzaj === 'koszt') setOstatni(w.koszt);
@@ -49,7 +50,9 @@ export function useKoszt(id: string): WidokKosztu & { odNowa: () => void } {
   };
 
   if (innaFirma) return { rodzaj: 'inna-firma', odNowa };
-  if (!naLiscie && !firmaPytania) {
+  if (id === null) return { rodzaj: 'brak', odNowa };
+  // Wydatek już pokazany zostaje, gdy lista wczytuje się od nowa: na ekranie jest formularz z polami klienta.
+  if (!naLiscie && !firmaPytania && !(naKoncie && ostatni)) {
     if (naKoncie && dane.stan === 'ladowanie') return { rodzaj: 'ladowanie', odNowa };
     if (naKoncie && dane.stan === 'blad') return { rodzaj: 'blad', zdanie: dane.blad ?? 'Spróbuj ponownie za chwilę.', bezSieci: dane.bezSieci, odNowa };
     // Dane przykładowe i konto bez firmy: poza listą nie ma nic.

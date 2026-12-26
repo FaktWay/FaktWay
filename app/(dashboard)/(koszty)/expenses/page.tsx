@@ -39,13 +39,13 @@ export const dynamic = 'force-dynamic';
  *
  * Od 25.10.2026 kafle, karta i rząd zakładek stoją w `(koszty)/layout.tsx`,
  * a ta strona to zawartość karty: przełączenie zakładki albo widoku zmienia
- * tylko tabelę. „Miesiąc / Do opisania” i wybór miesiąca filtrują tylko
- * tabelę, więc stoją w jej pasku (kafle sekcji liczą bieżący miesiąc).
+ * tylko tabelę. „Miesiąc / Do opisania” i wybór miesiąca stoją w pasku tabeli;
+ * lista otwarta za wybrany miesiąc zmienia też dwa kafle (`@kafelWydatkow`, `@kafelVat`).
  *
  * `?udostepnienie=…` — odmowa udostępnienia pliku z telefonu (`/share-target`,
  * plan skalowania, sesja 31): komunikat nad tabelą, obok „Dodaj wydatek”.
  *
- * `?powrot=RRRR-MM`: biuro otworzyło listę z „Miesiąca klienta” (Z-148). Powrót zostaje przy zmianie miesiąca i widoku.
+ * `?powrot=RRRR-MM`: biuro otworzyło listę z „Miesiąca klienta” (Z-148). Powrót zostaje przy zmianie miesiąca i widoku, a linki do kosztów niosą go dalej (Z-166).
  */
 export default async function ExpensesPage({
   searchParams,
@@ -107,6 +107,7 @@ export default async function ExpensesPage({
             rachunekFirmy={rachunekFirmy}
             grupy={grupyDoIdentyfikatora(odczyt.lista.pozycje, zapisane)}
             mozeTworzycIdentyfikator={mozeTworzycIdentyfikator(role)}
+            miesiacPowrotu={powrot?.miesiac}
           />
         )}
       </div>
@@ -193,6 +194,7 @@ export default async function ExpensesPage({
           <ExpensesTable
             expenses={wiersze}
             listVariant={unreviewedOnly ? 'unreviewed' : 'month'}
+            miesiacPowrotu={powrot?.miesiac}
           />
         </div>
       )}

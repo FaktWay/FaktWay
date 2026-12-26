@@ -70,6 +70,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'invoice_number_series.restored': 'Przywrócono serię numeracji faktur',
   'invoice_number_series.deleted': 'Usunięto serię numeracji faktur',
   'expense.excluded_as_duplicate': 'Wyłączono z KPiR koszt, który był drugi raz',
+  'expense.vat_deduction_set': 'Ustalono VAT do odliczenia przy koszcie',
   'expense.marked_paid': 'Oznaczono koszt jako zapłacony',
   'expense.paid_undone': 'Cofnięto zapłatę kosztu',
   'expense.whitelist_checked': 'Sprawdzono rachunek w wykazie podatników VAT',
@@ -256,7 +257,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'admin.flag.toggled': 'Operator FaktWay zmienił dostępność funkcji w firmie',
   'admin.biuro.client_attached': 'Operator FaktWay połączył firmę z biurem rachunkowym',
   'admin.biuro.client_detached': 'Operator FaktWay odłączył firmę od biura rachunkowego',
-  'admin.biuro.questions_changed': 'Operator FaktWay włączył albo wyłączył pytania od biura w aplikacji',
+  'admin.biuro.questions_changed': 'Operator FaktWay włączył, wyłączył albo zamknął pytania od biura w aplikacji',
   'admin.user.force_logout': 'Operator FaktWay wylogował użytkownika',
   'admin.user.password_reset_triggered': 'Operator FaktWay wysłał link do zmiany hasła',
   // FLO.

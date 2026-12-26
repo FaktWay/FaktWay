@@ -2,13 +2,14 @@ import 'server-only';
 
 import { revalidatePath } from 'next/cache';
 
+import { odpowiedzZBiura } from '@/lib/biuro/widok-kwot';
 import { createApproval } from '@/lib/flo/approval';
 import { approvalOperationHash, isApprovalVersion, parseApprovalInput, proposalApprovalVersion } from '@/lib/flo/approval-version';
 import { floDb, type FloProposalRow } from '@/lib/flo/db-types';
 import { executeProposal } from '@/lib/flo/execute';
 // Skutek uboczny: rejestracja wykonawców propozycji. NIE USUWAĆ (opis w `app/actions/flo.ts`).
 import '@/lib/flo/functions';
-import { wybranaOdpowiedz } from '@/lib/flo/functions/pytanie-klienta';
+import { RODZAJE_PYTAN_DO_KLIENTA, wybranaOdpowiedz } from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi, toProposalView } from '@/lib/flo/proposals';
 import { approvedReminderDelivery } from '@/lib/reminders/delivery-consent';
 import type { UserRole } from '@/lib/supabase/auth-context';
@@ -159,6 +160,8 @@ export async function approveFloProposal(
     }
   }
 
+  const zBiura = (RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(proposal.kind) ? await odpowiedzZBiura(tenantId, user.id) : null;
+
   let approvalId: string;
   try {
     approvalId = await createApproval({
@@ -176,6 +179,8 @@ export async function approveFloProposal(
         // Co klient wpisał albo zaznaczył, klikając.
         input: input ?? null,
         clickedAt: new Date().toISOString(),
+        // Z-161: czy odpowiedziała osoba z biura firmy, według składu biura z tej chwili.
+        ...(zBiura !== null && { zBiura }),
       },
     });
   } catch {

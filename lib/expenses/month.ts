@@ -17,6 +17,16 @@ export function parseExpenseMonth(raw: string | undefined, now: Date = new Date(
   return raw > current ? current : raw;
 }
 
+/**
+ * Miesiąc wybrany na liście wydatków, za który liczą kafle nad nią (Z-166); `null`: kafle liczą bieżący miesiąc (decyzja
+ * z 25.10.2026), bo adres nie ma poprawnego miesiąca albo widok go nie używa („Do opisania”, „Do zapłaty”).
+ * Bez zegara, bo pyta też przeglądarka: przyszły miesiąc zamienia na bieżący dopiero `parseExpenseMonth`, tak jak na liście.
+ */
+export function miesiacKafli(adres: { miesiac?: string | string[]; filter?: string | string[] }): string | null {
+  if (adres.filter === 'unreviewed' || adres.filter === 'do-zaplaty') return null;
+  return typeof adres.miesiac === 'string' && MONTH.test(adres.miesiac) ? adres.miesiac : null;
+}
+
 /** Pierwszy i ostatni dzień miesiąca jako RRRR-MM-DD. */
 export function monthRange(month: string): { from: string; to: string } {
   const [y, m] = month.split('-').map(Number) as [number, number];

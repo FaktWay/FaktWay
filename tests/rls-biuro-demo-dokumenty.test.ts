@@ -117,8 +117,9 @@ async function policz(miesiac: string): Promise<Record<string, number>> {
   m.klient = await klientFirmyZSesji(sesja, environment!);
   return policzStany(await stanyBiura(sesja, miesiac, TERAZ));
 }
-/** `MIESIAC` jest tu stały i skrypt dostaje go też z domyślnej wartości (`MIESIAC_DEMO_DOMYSLNY`); 23. dzień następnego miesiąca. */
+/** `MIESIAC` jest tu stały, a skrypt uruchamiamy 23. dnia następnego miesiąca. Z tego miesiąca klient demo ma kilka dokumentów (Z-172). */
 const TERAZ = new Date(`${shiftMonth(MIESIAC, 1)}-23T12:00:00Z`);
+const ZA_LISTOPAD = ['--miesiac', MIESIAC];
 const TERMIN = terminDla({ rodzaj: 'zus', rok: 2026, miesiac: 11 })!.faktyczny;
 const STANY = {
   'dzialalnosc/gotowy': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3,
@@ -235,7 +236,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     kolejkaPrzed = await zadaniaKolejki();
 
     const start = Date.now();
-    await uruchom([]);
+    await uruchom(ZA_LISTOPAD, TERAZ);
     czasMs = Date.now() - start;
   }, 120_000);
 
@@ -388,7 +389,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     for (const { error } of zmiany) expect(error).toBeNull();
     expect(await policz(MIESIAC)).not.toEqual(STANY);
 
-    await uruchom(['--miesiac', MIESIAC]);
+    await uruchom(ZA_LISTOPAD, TERAZ);
     expect(await dokumenty()).toEqual(przed);
     expect(await policz(MIESIAC)).toEqual(STANY);
   });
@@ -403,13 +404,13 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
 
   it('inny --miesiac przesuwa daty i zostawia te same stany', async () => {
     const przed = await dokumenty();
-    await uruchom(['--miesiac', '2026-09']);
+    await uruchom(['--miesiac', '2026-09'], TERAZ);
     expect(await policz('2026-09')).toEqual(STANY);
     const po = await dokumenty();
     expect(po.koszty.map((k) => k.id)).toEqual(przed.koszty.map((k) => k.id));
     expect(po.faktury.map((f) => f.id)).toEqual(przed.faktury.map((f) => f.id));
     const miesiace = new Set([...po.koszty, ...po.faktury].map((d) => (d.issue_date as string).slice(0, 7)));
-    expect([...miesiace].sort()).toEqual(['2026-06', '2026-07', '2026-08', '2026-09']);
+    expect([...miesiace].sort()).toEqual(['2026-06', '2026-07', '2026-08', '2026-09', '2026-12']);
     expect(new Set(po.komplety.map((k) => k.miesiac))).toEqual(new Set(['2026-09-01']));
   });
 
@@ -422,7 +423,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect((await admin.from('invoices').update({ ksef_status: 'queued' }).eq('id', id)).error).toBeNull();
     try {
       const przed = await dokumenty();
-      await expect(uruchom([])).rejects.toThrow('Firma „Kawiarnia Morelin” ma fakturę FV/KOLEJKA/1');
+      await expect(uruchom(ZA_LISTOPAD, TERAZ)).rejects.toThrow('Firma „Kawiarnia Morelin” ma fakturę FV/KOLEJKA/1');
       expect(await dokumenty()).toEqual(przed);
     } finally {
       await admin.from('invoices').update({ ksef_status: 'draft' }).eq('id', id);
@@ -436,7 +437,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     expect((await admin.from('global_feature_flags').upsert({ flag: 'killFloAgent', enabled: true }, { onConflict: 'flag' })).error).toBeNull();
     try {
       const przed = await dokumenty();
-      await expect(uruchom([])).rejects.toThrow('killFloAgent');
+      await expect(uruchom(ZA_LISTOPAD, TERAZ)).rejects.toThrow('killFloAgent');
       expect(await dokumenty()).toEqual(przed);
     } finally {
       if (przedFlaga) await admin.from('global_feature_flags').update(przedFlaga).eq('flag', 'killFloAgent');
@@ -446,8 +447,8 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
 
   it.each([
     { argumenty: ['--miesiac', '2030-01'], srodowisko: 'test', blad: '--miesiac' },
-    { argumenty: [], srodowisko: '', blad: 'KSEF_ENV' },
-    { argumenty: [], srodowisko: 'production', blad: 'produkcja' },
+    { argumenty: ['--miesiac', MIESIAC], srodowisko: '', blad: 'KSEF_ENV' },
+    { argumenty: ['--miesiac', MIESIAC], srodowisko: 'production', blad: 'produkcja' },
   ])('$argumenty przy KSEF_ENV „$srodowisko”: odmowa bez zapisu', async ({ argumenty, srodowisko, blad }) => {
     const przed = await dokumenty();
     vi.stubEnv('KSEF_ENV', srodowisko);
@@ -460,7 +461,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
   });
 
   it('każda „gotowa” działalność ma pustą listę przeszkód i da się ją zatwierdzić (Z-117)', async () => {
-    await uruchom([]);
+    await uruchom(ZA_LISTOPAD, TERAZ);
     expect(await policz(MIESIAC)).toEqual(STANY);
     const gotowe = FIRMY_DEMO.filter((f, nr) => f.rodzaj === 'dzialalnosc' && stanDocelowy(nr) === 'gotowy');
     expect(gotowe).toHaveLength(31);
@@ -473,7 +474,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       }
       expect(await policz(MIESIAC)).toEqual({ 'dzialalnosc/do_wyslania': 31, 'dzialalnosc/czeka': 9, 'dzialalnosc/do_decyzji': 5, 'spolka/gotowy': 12, 'spolka/brak_dokumentow': 3 });
     } finally {
-      await uruchom([]);
+      await uruchom(ZA_LISTOPAD, TERAZ);
     }
   });
 

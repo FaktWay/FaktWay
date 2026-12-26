@@ -1000,4 +1000,60 @@ describe('UPO: limit prób na wpis (Z-010)', () => {
       expect(tables.upo_receipts[0]).toMatchObject({ status: 'downloaded', last_error: null });
     });
   });
+
+  describe('Z-163: faktura bez wpisu UPO', () => {
+    const ACCEPTED = Date.parse('2026-12-20T12:10:00.000Z');
+    const MINUTE = 60_000;
+    /** Lustro bloku I3 z 00286: przyjęta bez wpisu UPO od co najmniej 24 h. */
+    const guardAlarms = () => tables.upo_receipts.length === 0 && Date.now() - ACCEPTED > 24 * HOUR_MS;
+    /** Automat 5 minut po każdej godzinie, strażnik co 5 minut. Zwraca minuty od przyjęcia. */
+    async function twoDays(cronWorks: boolean): Promise<{ receiptAt: number | null; alarms: number[] }> {
+      tables.invoices = [oldInvoice({ ksef_accepted_at: new Date(ACCEPTED).toISOString(), submitted_to_ksef_at: new Date(ACCEPTED).toISOString(),
+        created_at: new Date(ACCEPTED).toISOString(), updated_at: new Date(ACCEPTED).toISOString() })];
+      tables.upo_receipts = [];
+      mocks.download.mockResolvedValue(failure('UPO_NOT_READY', true));
+      const alarms: number[] = [];
+      let receiptAt: number | null = null;
+      for (let t = ACCEPTED + 5 * MINUTE; t <= ACCEPTED + 26 * HOUR_MS; t += 5 * MINUTE) {
+        vi.setSystemTime(t);
+        const minute = (t - ACCEPTED) / MINUTE;
+        if (cronWorks && new Date(t).getUTCMinutes() === 5) {
+          for (const data of await cronRun()) await runDownloadUpo(data, context).catch(() => undefined);
+          if (receiptAt === null && tables.upo_receipts.length) receiptAt = minute;
+        }
+        if (guardAlarms()) alarms.push(minute);
+      }
+      return { receiptAt, alarms };
+    }
+
+    it('przyjęta o 12:10: automat zakłada wpis przed upływem doby, więc I3 nie alarmuje', async () => {
+      const { receiptAt, alarms } = await twoDays(true);
+      expect(alarms).toEqual([]);
+      // 22 h i 55 minut: pierwszy przebieg po 22 h, jeszcze godzina zapasu do progu I3.
+      expect(receiptAt).toBe(22 * 60 + 55);
+    });
+
+    it('automat nie działa: I3 alarmuje po dobie, jak dotąd', async () => {
+      expect((await twoDays(false)).alarms[0]).toBe(24 * 60 + 5);
+    });
+
+    it('przed 22 h i przy istniejącym wpisie przed 24 h automat nic nie zleca', async () => {
+      tables.upo_receipts = [];
+      tables.invoices = [oldInvoice({ ksef_accepted_at: hoursAgo(21.9) })];
+      expect(await cronRun()).toEqual([]);
+      tables.invoices = [oldInvoice({ ksef_accepted_at: hoursAgo(23) })];
+      tables.upo_receipts = [receipt({ status: 'failed', created_at: hoursAgo(23) })];
+      expect(await cronRun()).toEqual([]);
+      tables.upo_receipts[0].created_at = hoursAgo(24.1);
+      expect(await cronRun()).toHaveLength(1);
+    });
+  });
+
+  it('Z-163: wpis czekający na certyfikat klienta wraca jak każdy po limicie, raz na dobę', async () => {
+    tables.invoices = [];
+    const code = `${UPO_RETRY_EXHAUSTED} NO_CREDENTIALS: brak`;
+    addReceipt(1, { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error: code, last_attempt_at: hoursAgo(23) });
+    const due = addReceipt(2, { download_attempts: UPO_MAX_DOWNLOAD_ATTEMPTS, last_error: code, last_attempt_at: hoursAgo(24.1) });
+    expect((await cronRun()).map((data) => data.invoiceId)).toEqual([due]);
+  });
 });

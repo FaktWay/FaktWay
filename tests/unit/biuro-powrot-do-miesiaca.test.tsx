@@ -82,9 +82,13 @@ vi.mock('@/app/(dashboard)/expenses/[id]/_components/expense-acceptance', async 
     return null;
   },
 }));
-vi.mock('@/components/expenses/finora/expenses-table', () => ({
-  ExpensesTable: ({ expenses }: { expenses: { document_number: string }[] }) => <p>lista: {expenses.map((e) => e.document_number).join(', ')}</p>,
-}));
+// Prawdziwa tabela, a nad nią numery dokumentów w kolejności z serwera.
+vi.mock('@/components/expenses/finora/expenses-table', async (orig) => {
+  const { ExpensesTable } = await orig<typeof import('@/components/expenses/finora/expenses-table')>();
+  return {
+    ExpensesTable: (p: Parameters<typeof ExpensesTable>[0]) => <><p>lista: {p.expenses.map((e) => e.document_number).join(', ')}</p><ExpensesTable {...p} /></>,
+  };
+});
 vi.mock('@/components/expenses/capture-button', () => ({ CaptureButton: () => null }));
 // Lista miesięcy otwiera się tylko w przeglądarce; link pokazuje adres, który prawdziwy wybór daje dla października.
 vi.mock('@/components/expenses/finora/month-selector', async (orig) => {
@@ -325,12 +329,12 @@ describe('faktura i bank', () => {
 });
 
 describe('zwykły ekran', () => {
-  /** Odczyty strony kosztu sprzed Z-116, spisane z kodu na `main`. */
+  /** Odczyty strony kosztu sprzed Z-116, spisane z kodu na `main`; od Z-156 dochodzi zwolnienie z VAT (`tenants`) dla pola „VAT do odliczenia”. */
   const ODCZYTY_KOSZTU = [
-    'expenses', 'expense_receipt_matches', 'expense_receipt_matches', 'expense_ksef_copies', 'expense_ksef_copies', 'pojazd_z_ue_stan', 'zakupy_z_zagranicy',
+    'expenses', 'expense_receipt_matches', 'expense_receipt_matches', 'expense_ksef_copies', 'expense_ksef_copies', 'pojazd_z_ue_stan', 'zakupy_z_zagranicy', 'tenants',
   ];
 
-  it('koszt z listy „Wydatki”: powrót, przejście po zapisie i odczyty bazy jak przed Z-116', async () => {
+  it('koszt z listy „Wydatki”: powrót, przejście po zapisie i odczyty bazy bez miesiąca klienta', async () => {
     await otworz(KOSZT);
     expect(m.zapytania).toEqual(ODCZYTY_KOSZTU);
     await toZwyklyEkranKosztu();
@@ -475,6 +479,59 @@ describe('„Otwórz dokumenty klienta” (Z-148)', () => {
     expect(powrot()).toBe(MIESIAC_KLIENTA);
     await otworz(link('Do zapłaty')!);
     expect(powrot()).toBe(MIESIAC_KLIENTA);
+  });
+
+  /** Adresy kosztu z listy: „Szczegóły” (`aria-label`), „Opisz” z menu i cały wiersz na wąskim ekranie. */
+  async function linkiDoKosztu(numer: string) {
+    const nr = numer.split('/')[1];
+    const linki = [...host.querySelectorAll('a')].filter((a) => a.getAttribute('href')?.startsWith(`/expenses/${id(Number(nr))}`));
+    await kliknij(`Więcej akcji: Dostawca ${nr}`);
+    const opisz = [...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent?.trim() === 'Opisz');
+    return {
+      szczegoly: linki.find((a) => a.getAttribute('aria-label') === `Szczegóły wydatku: Dostawca ${nr}`)?.getAttribute('href'),
+      wiersz: linki.find((a) => a.textContent?.includes(numer))?.getAttribute('href'),
+      opisz: opisz?.getAttribute('href'),
+    };
+  }
+  const wszystkie = (adres: string) => ({ szczegoly: adres, wiersz: adres, opisz: adres });
+
+  it.each([
+    ['lista za listopad', '/expenses?miesiac=2026-11&powrot=2026-11'],
+    ['„Do opisania”', '/expenses?filter=unreviewed&powrot=2026-11'],
+    ['inny miesiąc z tej samej listy', '/expenses?miesiac=2026-10&powrot=2026-11'],
+  ])('Z-166, %s: koszt wraca do listopada tego klienta, także po zapisie opisu', async (_opis, adres) => {
+    if (adres.includes('2026-10')) tabele.expenses![0]!.issue_date = '2026-10-15';
+    await otworz(adres);
+    const linki = await linkiDoKosztu('FV/10');
+    expect(linki).toEqual(wszystkie(`${KOSZT}?miesiac=2026-11`));
+    await otworz(linki.opisz!);
+    expect(powrot()).toBe(MIESIAC_KLIENTA);
+    expect(link('Wydatki')).toBeNull();
+    await kliknij('Zaakceptuj');
+    expect(przejscie()).toBe(MIESIAC_KLIENTA);
+  });
+
+  it('Z-166, „Do zapłaty”: tytuł kosztu też niesie powrót, a bez biura jest zwykłym linkiem', async () => {
+    Object.assign(tabele.expenses![0]!, {
+      payment_due_date: '2026-12-20', paid_at: null, payment_account: null, payment_split: null, payment_terms: null,
+      faktura: { ksef_number: null, internal_number: 'FV/10', currency: 'PLN', ksef_environment: 'test', issue_date: '2026-11-10' },
+    });
+    await otworz('/expenses?filter=do-zaplaty&powrot=2026-11');
+    expect(link('Dostawca 10')).toBe(`${KOSZT}?miesiac=2026-11`);
+    await otworz('/expenses?filter=do-zaplaty');
+    expect(link('Dostawca 10')).toBe(KOSZT);
+  });
+
+  it.each<[string, string, () => void]>([
+    ['klient sam otworzył listę', '/expenses?miesiac=2026-11', () => {}],
+    ['klient z adresem od biura', '/expenses?miesiac=2026-11&powrot=2026-11', () => void (m.biura = [])],
+  ])('Z-166, %s: linki i powrót jak dziś', async (_opis, adres, ustaw) => {
+    ustaw();
+    await otworz(adres);
+    const linki = await linkiDoKosztu('FV/10');
+    expect(linki).toEqual(wszystkie(KOSZT));
+    await otworz(linki.szczegoly!);
+    await toZwyklyEkranKosztu();
   });
 
   it.each<[string, string, () => void]>([

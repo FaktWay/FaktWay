@@ -225,6 +225,37 @@ export function czytajWyslaneKwoty(client: SupabaseClient, tenantId: string, mie
   return najnowszaWersja(client, tenantId, miesiac, true);
 }
 
+/**
+ * Wszystkie wysłane wersje miesiąca `RRRR-MM`, dla przypomnienia o terminie (Z-161): `kwoty` z ostatniej, czyli to samo co
+ * `czytajWyslaneKwoty`, i `wczesniejsze`, od najnowszej. Zadanie w tle nie ma zalogowanego, więc nie zapyta
+ * `moje_poprzednio_zaplacone` (00250) ani `moje_wczesniej_wyslane` (00288). Jedno zapytanie, więc wersje do siebie pasują.
+ */
+export async function czytajWyslaneWersje(
+  client: SupabaseClient,
+  tenantId: string,
+  miesiac: string,
+): Promise<{ ok: true; kwoty: BiuroKwotaRow[]; wczesniejsze: BiuroKwotaRow[] } | Odmowa> {
+  try {
+    const { data, error } = await client
+      .from('biuro_kwoty')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .eq('miesiac', `${miesiac}-01`)
+      .not('wyslano_o', 'is', null)
+      .order('wersja', { ascending: false })
+      .order('rodzaj', { ascending: false })
+      .limit(POSTGREST_MAX_ROWS);
+    if (error) return odmowa('wysłane wersje kwot', error);
+    if (!Array.isArray(data) || !data.every(poprawnaKwota)) throw new Error('wiersz poza kształtem z 00245');
+    // Miesiąc ma kilka wersji; pełna odpowiedź mogłaby być ucięta.
+    if (data.length >= POSTGREST_MAX_ROWS) throw new Error('za dużo wersji kwot na jedno zapytanie');
+    const ostatnia = data[0]?.wersja;
+    return { ok: true, kwoty: data.filter((k) => k.wersja === ostatnia), wczesniejsze: data.filter((k) => k.wersja !== ostatnia) };
+  } catch (e) {
+    return wyjatek('wysłane wersje kwot', e);
+  }
+}
+
 /** Kwoty i terminy bez źródła i biura: po tym poznajemy, czy dla klienta coś się zmienia. */
 export const kluczKwot = (kwoty: readonly KwotaDoZatwierdzenia[]): string => kwoty.map((k) => `${k.rodzaj}:${k.kwota_gr}:${k.termin}`).sort().join();
 

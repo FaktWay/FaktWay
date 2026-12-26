@@ -63,6 +63,8 @@ export type AuditAction =
   // wpisu i rolę, bez treści. Zapisuje baza (RPC `expense_comment_add`, `expense_document_request_resolve`).
   // Koszt wpisany ręcznie (krok 3.8, część 1): numer, rodzaj dokumentu, kwota i kolumna KPiR w metadanych.
   | 'expense.created_manually'
+  // Z-156: VAT do odliczenia ustalony w formularzu kosztu; metadane niosą kwotę, a przy poprawce kosztu też poprzednią (`before`).
+  | 'expense.vat_deduction_set'
   | 'expense.document_requested'
   | 'expense.document_request_resolved'
   // Akceptacja kosztu przez księgową (00214): rola, odcisk treści i liczba wpisów w dzwonku, bez
