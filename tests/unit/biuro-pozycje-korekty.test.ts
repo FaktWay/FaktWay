@@ -59,6 +59,7 @@ describe('zmiana pozycji w korekcie z pliku FA(3)', () => {
     ['dwie pozycje, 2 grosze', DWIE, ['-500.02', '-115.00'], true],
     ['dwie pozycje, 3 grosze', DWIE, ['-500.03', '-115.00'], false],
     ['jedna poprawiona obok pozycji bez zmian, 2 grosze', w('A', '1500.00', { przed: true }) + w('A', '1000.00') + BEZ_ZMIAN, ['-500.02', '-115.00'], false],
+    ['jedna różnica obok różnicy zero, 2 grosze', w('A', '-500.00') + w('B', '0.00'), ['-500.02', '-115.00'], false],
     ['ceny brutto, grosz różnicy', w('A', '-615.00', { pole: 'P_11A' }), ['-500.00', '-115.01'], true],
     ['ceny brutto, 2 grosze', w('A', '-615.00', { pole: 'P_11A' }), ['-500.00', '-115.02'], false],
   ])('zgodność pozycji z kwotą korekty: %s', (_, wiersze, kwoty, zgodne) => {

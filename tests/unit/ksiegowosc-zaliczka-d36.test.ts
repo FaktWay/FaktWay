@@ -248,6 +248,7 @@ describe('Z-132 (R-0032-v4, R-0076-v4): faktura rozliczająca wystawiona przed w
     expect(tekst).toMatch(/^Faktura KOR-1 to korekta faktury ROZ-1 z dniem wykonania 10\.02\.2027.*Pomocy\.$/);
   });
 
+  // D36 (Z-073): zaliczka nie jest przychodem, więc jej korekta nie zmienia przychodu w żadnym miesiącu i niczego nie wstrzymuje.
   it.each(['nowa_okolicznosc', 'blad_rachunkowy'])('korekta zaliczki z takiego zamówienia (%s) nie idzie za zaliczką: stoi na liście pominiętych, a brak mają tylko zaliczka i rozliczenie (Z-164)', async (correction_cause) => {
     const faktury = [
       zaliczka('zal-1', '2027-01-12', 5_000),

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * Zapłata oznaczona w „Do zapłaty” i odświeżanie kwot od biura (Z-164). Prawdziwe: `useKwotyBiura`, `useOdczyt`,
- * `useSwiezyPoPowrocie`, `zapiszZaplateKwoty` i magazyn odczytów; atrapy: nawigacja, konto i serwer. Jak ekrany
- * z tego korzystają, sprawdza `mobile-kwoty-biura-ekrany.test.ts`.
+ * `useSwiezyPoPowrocie`, `zapiszZaplateKwoty` i magazyn odczytów; atrapy: nawigacja, konto, serwer
+ * i dzisiejszy dzień. Jak ekrany z tego korzystają, sprawdza `mobile-kwoty-biura-ekrany.test.ts`.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

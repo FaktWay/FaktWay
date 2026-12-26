@@ -41,6 +41,7 @@ describe('dni i godziny przebiegów w Polsce, cały 2027 rok', () => {
     expect(rok2027('cron.ksiegowosc-miesiac')).toEqual(DNI_2027.filter((d) => ['01', '02', '03'].includes(d.slice(8))).map((d) => `${d} 07:00`));
   });
 
+  // `cron.flo-tick` woła `runFloTick`, a on na końcu `powiadomRanoOPytaniach` (`flo-pytania-rano.test.ts`).
   it('poranny przebieg pytań od biura: codziennie o 7:30', () => {
     expect(rok2027('cron.flo-tick')).toEqual(DNI_2027.map((d) => `${d} 07:30`));
   });
