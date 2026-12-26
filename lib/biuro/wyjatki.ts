@@ -50,9 +50,9 @@ export interface WynikWyjatkow {
 
 const kwotaKosztu = (k: Pick<KosztKlienta, 'bruttoGr' | 'waluta'>) => kwotaSlownie({ kwotaGr: k.bruttoGr, waluta: k.waluta });
 
-/** Nieopisane koszty, o które nikt nie pyta klienta. Ta sama reguła w wierszu „koszty” i w wyjątkach. */
+/** Nieopisane koszty, o które nikt nie pyta klienta, bez czytelnych zdjęć, do których program nie ma uwag (Z-162). Ta sama reguła w wierszu „koszty” i w wyjątkach. */
 export function kosztyDoOpisania(koszty: readonly KosztKlienta[], oKtorePytamy: ReadonlySet<string>): KosztKlienta[] {
-  return koszty.filter((k) => !k.opisany && !oKtorePytamy.has(k.id));
+  return koszty.filter((k) => !k.opisany && !k.bezUwag && !oKtorePytamy.has(k.id));
 }
 
 /** Podwojona mediana w groszach: przy parzystej liczbie kosztów połowa grosza zostaje liczbą całkowitą. */

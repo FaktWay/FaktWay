@@ -235,11 +235,24 @@ export function assessExpense(
     issues.push('sensitive_category');
   }
 
-  return {
-    issues,
-    needsQuestion: issues.length > 0,
-    reason: issues.length > 0 ? ISSUE_REASON[issues[0]!] : '',
-  };
+  return assessmentFrom(issues);
+}
+
+const assessmentFrom = (issues: ExpenseIssue[]): ExpenseAssessment => ({
+  issues,
+  needsQuestion: issues.length > 0,
+  reason: issues.length > 0 ? ISSUE_REASON[issues[0]!] : '',
+});
+
+/** Ocena kosztu, którego jeszcze nie ma w bazie (Z-162): te same sita co na karcie, bo zapisuje się razem z kosztem. */
+export function assessBeforeSave(facts: OcrFacts, history: SellerHistory): ExpenseIssue[] {
+  const inPln = amountCurrencyOf(facts) === HOME_CURRENCY;
+  return assessExpense(facts, history.entries ? historyForCard(history.entries, undefined, inPln ? facts.grossAmount : null) : history).issues;
+}
+
+/** Ocena zapisana przy koszcie; `null`, gdy jej nie ma albo ta wersja jej nie rozumie: wtedy karta ocenia koszt od nowa. */
+export function savedIssues(raw: unknown): ExpenseIssue[] | null {
+  return Array.isArray(raw) && raw.every((issue) => typeof issue === 'string' && Object.hasOwn(ISSUE_REASON, issue)) ? (raw as ExpenseIssue[]) : null;
 }
 
 /**
@@ -282,6 +295,8 @@ export interface BuildExpenseProposalInput {
   ocrJobId?: string;
   facts: OcrFacts;
   history: SellerHistory;
+  /** Ocena zapisana przy koszcie: karta i koszt mówią wtedy to samo, a `history` się nie liczy. Bez niej karta ocenia koszt z `history`. */
+  issues?: ExpenseIssue[] | null;
   /** Co agent ustawił sam — potrzebne do cofnięcia. */
   applied: { kpirColumn: string | null; categoryLabel: string | null };
   /**
@@ -310,7 +325,7 @@ export function buildExpenseReviewProposal(
         withoutRate ? null : input.facts.grossAmount,
       )
     : input.history;
-  const assessment = assessExpense(input.facts, history);
+  const assessment = input.issues ? assessmentFrom(input.issues) : assessExpense(input.facts, history);
 
   const deductible = input.deductible ?? !withoutRate;
   // Ta sama kwota na karcie i w odcisku — taka, jaką zapisała baza.
@@ -521,7 +536,8 @@ export function sellerHistoryFrom(
  */
 function historyForCard(
   entries: readonly SellerHistoryEntry[],
-  expenseId: string,
+  /** `undefined`: koszt nie jest jeszcze zapisany, więc nie ma go w historii. */
+  expenseId: string | undefined,
   currentPln: number | null,
 ): SellerHistory {
   const history = sellerHistoryFrom(entries, expenseId);

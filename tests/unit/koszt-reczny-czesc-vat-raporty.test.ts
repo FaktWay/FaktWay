@@ -72,3 +72,20 @@ it.each([
   });
   expect([...xml.matchAll(/<(?:\w+:)?K_43>([^<]+)</g)].map((m) => m[1])).toEqual(k43);
 });
+
+// Z-162: czytelnego zdjęcia nikt nie musi opisać, więc `is_reviewed` zostaje `false`. Księgi liczą je tak samo jak opisane.
+it.each([false, true])('zdjęcie bez uwag, opisane: %s: ten sam koszt w KPiR i ten sam VAT w JPK_V7M', async (is_reviewed) => {
+  db.tables.expenses = [{
+    id: 'k-1', tenant_id: T, source: 'ocr_photo', ksef_invoice_id: null, is_reviewed, is_deductible: true, seller_name: 'Stacja Testowa', seller_nip: '5260001246', document_type: 'invoice',
+    document_number: 'FV/2/2026', issue_date: '2026-11-10', net_amount: 100, vat_amount: 23, gross_amount: 123, vat_deductible_amount: 23, kpir_column: 'col_13', category_label: 'Paliwo',
+    ocr_extracted_data: { currency: 'PLN', uwagi_odczytu: [] },
+  }];
+  expect(await getCosts(sesja() as never, T, { from: '2026-11-01', toExclusive: '2026-12-01' })).toMatchObject([{ cost: 100, outflow: 123, vatDeductible: 23 }]);
+  const okres = { periodStart: '2026-11-01', periodEnd: '2026-11-30' };
+  const dane = await fetchInvoicesForExport({ tenantId: T, ...okres, direction: 'issued', okresVat: true, includeExpenses: true });
+  const xml = generateJpkV7m({
+    issuer: { nip: '1234567890', name: 'Firma testowa', email: 'biuro@example.test', taxOfficeCode: '1433' },
+    ...okres, issuedInvoices: [], expenses: dane.expenses, generatedAt: new Date('2026-12-05T10:00:00Z'),
+  });
+  expect(['K_42', 'K_43'].map((pole) => new RegExp(`<(?:\\w+:)?${pole}>([^<]+)<`).exec(xml)?.[1])).toEqual(['100.00', '23.00']);
+});

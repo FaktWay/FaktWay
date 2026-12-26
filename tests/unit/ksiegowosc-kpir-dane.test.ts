@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 
+import { memoryClient } from './helpers/baza-w-pamieci';
+
 /**
  * Odczyt KPiR (plan księgowości JDG, K7): komunikat zależy od przyczyny.
  * Koszt z KSeF w walucie bez przeglądu kursu odsyła do Kosztów, a błąd
@@ -201,5 +203,19 @@ describe('odczyt KPiR', () => {
     mocks.koszty = [KOSZT_KSEF, { ...KOSZT_KSEF, id: 'k2', source: 'ocr_photo', ksef_invoice_id: null, document_number: 'FZ/2' }];
     const wynik = await czytajKpir(client, 'firma-1', 2026, { wersje: [SKALA] });
     expect(wynik.ok).toBe(true);
+  });
+
+  it('Z-162: czytelne zdjęcie, którego nikt nie opisał, jest w księdze tak samo jak opisane', async () => {
+    const ksiega = async (is_reviewed: boolean | null) => {
+      const zdjecie = { ...KOSZT_KSEF, id: 'k2', tenant_id: 'firma-1', source: 'ocr_photo', ksef_invoice_id: null, is_reviewed, is_deductible: true, ocr_extracted_data: { currency: 'PLN', uwagi_odczytu: [] } };
+      // Baza w pamięci stosuje filtry zapytania, więc warunek na `is_reviewed` byłoby tu widać.
+      const baza = memoryClient({ expenses: is_reviewed === null ? [] : [zdjecie] });
+      const wynik = await czytajKpir({ from: (t: string) => (t === 'expenses' ? baza.from(t) : client.from(t)) } as unknown as typeof client, 'firma-1', 2026, { wersje: [SKALA] });
+      if (!wynik.ok) throw new Error(wynik.komunikat);
+      return JSON.stringify(wynik).replace(/"is_?reviewed":(true|false)/gi, '');
+    };
+    expect(await ksiega(false)).toBe(await ksiega(true));
+    expect(await ksiega(false)).toContain('FZ/1');
+    expect(await ksiega(null)).not.toContain('FZ/1');
   });
 });

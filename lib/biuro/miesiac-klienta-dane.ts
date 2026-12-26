@@ -25,18 +25,23 @@ import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { miesiacPytania, opisPytania, trescPytania, type KosztTresci, type OpisPytania } from '@/lib/biuro/tresc-pytania';
 import { kluczDokumentu, kluczKosztu, kluczPytania, PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
+import { hasCategory } from '@/lib/categorization';
+import { isAlwaysAskCategory } from '@/lib/categorization/always-ask';
+import { czyReprezentacja } from '@/lib/categorization/kpir-cost';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
+import { ocrAmountsAwaitingPln } from '@/lib/expenses/ocr-currency-review';
 import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
+import { bezUwag, KLUCZ_UWAG, uwagiKosztu } from '@/lib/expenses/uwagi-odczytu';
 import type { StanZakupu } from '@/lib/expenses/srodek-trwaly';
 import { srodkiTrwale } from '@/lib/expenses/srodek-trwaly-dane';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import {
-  brakOdpowiedzi, czyPytanieDoKlienta, czytajZgodyPrzerwanych, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type BrakOdpowiedzi, type KosztPytania,
+  brakOdpowiedzi, czyPytanieDoKlienta, czytajZgodyPrzerwanych, jakbyZUwaga, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type BrakOdpowiedzi, type KosztPytania,
 } from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
 import { addDaysToIsoDate, todayInWarsaw } from '@/lib/format/warsaw-date';
@@ -73,6 +78,8 @@ export interface KosztKlienta {
   /** `PLN` także po przeliczeniu kursem; inny kod to kwota bez kursu, `null` to waluta nieznana. */
   waluta: string | null;
   opisany: boolean;
+  /** Czytelne zdjęcie z kategorią, do którego program nie ma uwag (Z-162): nieopisane, ale nikt nie musi na nie odpowiadać. Brak pola: są uwagi albo nie wiadomo. */
+  bezUwag?: true;
   /** Zakup powyżej 10 000 zł (Z-106): czeka na decyzję albo już ją ma. Bez pola: próg go nie dotyczy. */
   srodekTrwaly?: { stan: StanZakupu; korekta: boolean };
   utworzono: string;
@@ -349,7 +356,7 @@ async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tena
       if (!odpowiedzi.ok) return { sprawy: otwarte, niepelne: true };
       const { starsze, starszePrzelewy } = odpowiedzi.dane;
       const [pozycje, bezRachunku] = await Promise.all([
-        czesc('starsze pozycje', '', async () => kluczeStarszych(client, tenantId, starsze, await kopie)),
+        czesc('starsze pozycje', '', async () => kluczeStarszych(client, tenantId, [...starsze, ...(pytania.ok ? pytania.dane.doOpisania : [])], await kopie)),
         czesc('starsze przelewy', '', async () => (await czytajBezKosztu(client, tenantId, starszePrzelewy, await kopie)).flat().map((p) => ({ miesiac: p.miesiac, klucz: kluczDokumentu(p.kartaId) }))),
       ]);
       return { sprawy: [...otwarte, ...(pozycje.ok ? pozycje.dane : []), ...(bezRachunku.ok ? bezRachunku.dane : [])], niepelne: !pytania.ok || !pozycje.ok || !bezRachunku.ok };
@@ -359,7 +366,7 @@ async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tena
 
 /**
  * Pozycje z wcześniejszych miesięcy z tymi samymi kluczami, które daje im strona tamtego miesiąca (`wyjatki`): pytanie o koszt
- * jest przy pozycji kosztu, a gdy koszt z KSeF, z którym połączono kopię, ma datę z innego miesiąca, stoi osobno.
+ * jest przy pozycji kosztu, tak samo koszt do opisania (Z-162), a gdy koszt z KSeF, z którym połączono kopię, ma datę z innego miesiąca, stoi osobno.
  */
 async function kluczeStarszych(client: SupabaseClient, tenantId: string, starsze: readonly StarszaKarta[], kopie: Kopie): Promise<StarszaSprawa[]> {
   type Dokument = Pick<KosztKarty, 'id' | 'issue_date' | 'gross_amount'>;
@@ -376,11 +383,11 @@ async function kluczeStarszych(client: SupabaseClient, tenantId: string, starsze
     const dokumentId = dokument(koszt, kopie);
     const wKosztach = dokumentId === koszt?.id ? koszt : poId.get(dokumentId ?? '');
     if (!wKosztach || miesiacWystawienia(wKosztach) !== miesiac) {
-      osobne.push({ miesiac, klucz: kluczPytania(kartaId) });
+      if (kartaId !== null) osobne.push({ miesiac, klucz: kluczPytania(kartaId) });
       continue;
     }
     const pozycja = przyKoszcie.get(wKosztach.id) ?? { koszt: wKosztach, miesiac, karty: [] };
-    pozycja.karty.push({ kartaId });
+    if (kartaId !== null) pozycja.karty.push({ kartaId });
     przyKoszcie.set(wKosztach.id, pozycja);
   }
   return [...osobne, ...[...przyKoszcie.values()].map(({ koszt, miesiac, karty }) => ({ miesiac, klucz: kluczKosztu(doKlucza(koszt), karty) }))];
@@ -551,8 +558,16 @@ interface WierszKosztu extends WierszKwoty {
   kpir_column: string | null;
   category_label: string | null;
   categorization_method: string | null;
+  categorization_confidence: number | string | null;
   created_at: string;
 }
+
+/**
+ * Czytelne zdjęcie z kategorią (Z-162): jedna reguła dla kosztów miesiąca i dla kosztu z karty. Ocena jest z chwili odczytu, więc kategorię
+ * i kwotę sprawdzamy drugi raz, takie jak są teraz. Reprezentację program sam wyłącza z KPiR, więc potwierdza ją biuro. Zmiana kosztu w formularzu oznacza go jako opisany (`buildExpenseUpdatePatch`).
+ */
+const czytelneZdjecie = (w: Parameters<typeof hasCategory>[0] & Pick<WierszKwoty, 'gross_amount'>, uwagi: unknown, wZlotych: boolean): boolean =>
+  bezUwag(uwagi) && hasCategory(w) && !isAlwaysAskCategory(w.category_label ?? '') && !czyReprezentacja(w.category_label) && wZlotych && groszeZBazy(w.gross_amount) !== null;
 
 /** Bez względu na środowisko KSeF, tak jak liczy koszty `biuro_stan_miesiaca` (00244, decyzja w Z-060). */
 async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie) {
@@ -561,7 +576,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
     let q = client
       .from('expenses')
       .select(
-        `id, seller_name, seller_nip, net_amount, vat_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, is_reviewed, is_deductible, created_at, ${KOLUMNY_KWOTY}`,
+        `id, seller_name, seller_nip, net_amount, vat_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, categorization_confidence, is_reviewed, is_deductible, created_at, ${KOLUMNY_KWOTY}`,
       )
       .eq('tenant_id', tenantId)
       .gte('issue_date', od)
@@ -589,6 +604,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
         dostawca: w.seller_name?.trim() || 'dostawca bez nazwy',
         nip: nip10(w.seller_nip),
         opisany: w.is_reviewed,
+        ...(!w.is_reviewed && czytelneZdjecie(w, uwagiKosztu(w.ocr_extracted_data), walutaKwoty(w) === 'PLN') ? { bezUwag: true as const } : {}),
         ...(srodki.has(w.id) && !pojazdy.has(w.id) ? { srodekTrwaly: srodki.get(w.id) } : {}),
         kopie: kopieKosztu.get(w.id) ?? [],
       }),
@@ -779,7 +795,7 @@ function nettoGr(w: WierszSprzedazy, zaliczkiNetto: number): number | null {
 }
 
 type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'status' | 'topic_key' | 'expires_at' | 'payload' | 'title' | 'created_at' | 'approved_at' | 'executed_at' | 'dismissed_reason'>;
-export type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & KosztTresci;
+export type KosztKarty = Omit<KosztPytania, 'polaczonaKopia'> & KosztTresci & Parameters<typeof hasCategory>[0] & { uwagi: unknown };
 
 const idKosztu = (karta: Pick<Karta, 'payload'>): string | null => {
   const id = karta.payload?.expenseId;
@@ -808,7 +824,7 @@ export async function zKosztami<K extends Pick<Karta, 'payload'>>(
   karty: readonly K[],
 ): Promise<{ karta: K; koszt: KosztKarty | null }[]> {
   const koszty = await readAllByIdInList<KosztKarty>('koszty z pytań', karty.flatMap((k) => idKosztu(k) ?? []), (ids, afterId, limit) => {
-    let q = client.from('expenses').select(`id, source, ksef_invoice_id, is_reviewed, issue_date, seller_name, ${STORED_GROSS_COLUMNS}`).eq('tenant_id', tenantId).in('id', ids);
+    let q = client.from('expenses').select(`id, source, ksef_invoice_id, is_reviewed, issue_date, seller_name, kpir_column, category_label, categorization_method, categorization_confidence, uwagi:ocr_extracted_data->${KLUCZ_UWAG}, ${STORED_GROSS_COLUMNS}`).eq('tenant_id', tenantId).in('id', ids);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<KosztKarty[]>();
   });
@@ -819,16 +835,26 @@ export async function zKosztami<K extends Pick<Karta, 'payload'>>(
 /** Dokument, na którym stoi koszt: połączona kopia to koszt z KSeF. */
 const dokument = (koszt: KosztKarty | null, kopie: Kopie) => koszt && (kopie.get(koszt.id) ?? koszt.id);
 
-async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<{ miesiaca: PytanieKlienta[]; starsze: string[] }> {
+async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<{ miesiaca: PytanieKlienta[]; starsze: string[]; doOpisania: StarszaKarta[] }> {
   const karty = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE);
   const zgody = await czytajZgodyPrzerwanych(client, tenantId, karty.map(({ karta }) => karta));
-  const pytania = karty
-    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id)))
-    .map((p) => ({ ...p, zMiesiaca: miesiacPytania(p.karta, p.koszt) }));
+  const czekaNaKlienta = (karta: Karta, koszt: KosztKarty | null) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id));
+  const zMiesiacem = karty.map((p) => ({ ...p, zMiesiaca: miesiacPytania(p.karta, p.koszt) }));
+  const pytania = zMiesiacem.filter(({ karta, koszt }) => czekaNaKlienta(karta, koszt));
+  const oKtorePytamy = new Set(pytania.flatMap(({ koszt }) => dokument(koszt, kopie) ?? []));
   return {
     miesiaca: pytania.filter((p) => p.zMiesiaca === miesiac).map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at })),
     // Usunięcie kosztu unieważnia pytanie o niego (Z-020), więc nie ma do czego wracać.
     starsze: pytania.flatMap((p) => (p.zMiesiaca < miesiac && (p.koszt !== null || idKosztu(p.karta) === null) ? [p.zMiesiaca] : [])),
+    // Klienta nie pytamy, bo program nie ma uwag, ale koszt bez kategorii ma opisać biuro (Z-162). W swoim miesiącu jest „Kosztem do
+    // opisania”, a tu liczy się tak długo, jak dotąd liczyło się pytanie: dopóki karta jest otwarta. Bez dodatkowego zapytania.
+    doOpisania: zMiesiacem.flatMap(({ karta, koszt, zMiesiaca }) =>
+      zMiesiaca < miesiac && koszt !== null && !koszt.is_reviewed && !oKtorePytamy.has(koszt.id) &&
+      !czekaNaKlienta(karta, koszt) && czekaNaKlienta(jakbyZUwaga(karta), koszt) &&
+      !czytelneZdjecie(koszt, koszt.uwagi, ocrAmountsAwaitingPln({ currency: koszt.currency, fx: koszt.fx, pln_confirmation: koszt.pln_confirmation } as Json) === null)
+        ? [{ kartaId: null, koszt, miesiac: zMiesiaca }]
+        : [],
+    ),
   };
 }
 
@@ -882,7 +908,8 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
 }
 
 interface StarszaKarta {
-  kartaId: string;
+  /** `null`: koszt do opisania, bez odpowiedzi klienta. */
+  kartaId: string | null;
   koszt: KosztKarty | null;
   miesiac: string;
 }

@@ -233,6 +233,13 @@ describe('W-01 — ocena odczytu', () => {
 });
 
 describe('W-01 — karta dla klienta', () => {
+  it('z oceną zapisaną przy koszcie (Z-162) historia sprzedawcy nie zmienia niczego na karcie', () => {
+    const karta = (historia: SellerHistory) =>
+      buildExpenseReviewProposal({ tenantId: 'ten-1', expenseId: 'exp-1', facts: facts(), history: historia, issues: [], applied: { kpirColumn: 'col_13', categoryLabel: 'Paliwo' }, now: NOW });
+    expect(karta({ count: 0, medianGross: 0 })).toEqual(karta(history));
+    expect(karta({ count: 5, medianGross: 1 })).toEqual(karta(history));
+  });
+
   it('przy pewnym odczycie melduje i daje cofnięcie', () => {
     const proposal = buildExpenseReviewProposal({
       tenantId: 'ten-1',

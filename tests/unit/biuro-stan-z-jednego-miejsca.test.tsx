@@ -828,6 +828,139 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
   });
 });
 
+describe('czytelne zdjęcie kosztu nie jest pytaniem (Z-162)', () => {
+  /** Koszt ze zdjęcia z oceną odczytu; `uwagi: null` to koszt zapisany przed Z-162. */
+  const zdjecie = (uwagi: unknown, o: Row = {}): Row =>
+    koszt({
+      source: 'ocr_photo', ksef_invoice_id: null, faktura: null, gross_amount: '80.00', kpir_column: 'col_13', category_label: 'Paliwo', categorization_method: 'ml_heuristic',
+      categorization_confidence: '0.60', ocr_extracted_data: uwagi === null ? { currency: 'PLN' } : { currency: 'PLN', uwagi_odczytu: uwagi }, ...o,
+    });
+  const kartaKosztu = (issues: unknown, o: Row = {}) => karta('expense.review', { expenseId: id(10), issues }, { topic_key: `expense.review:${id(10)}`, ...o });
+  const u = (expense: Row, ...flo_proposals: Row[]): Ustawienia => ({ tabele: { invoices: [faktura()], expenses: [expense], flo_proposals } });
+  const PO_TERMINIE = { expires_at: '2026-12-10T12:00:00Z' };
+  const wierszKosztow = () => host.querySelector('[data-wiersz="koszty"]')?.textContent ?? '';
+  const DO_OPISANIA = [expect.stringContaining('Koszt do opisania: Dostawca')];
+
+  it.each<[string, Row[]]>([
+    ['z otwartą kartą', [kartaKosztu([])]],
+    ['po 30 dniach', [kartaKosztu([], PO_TERMINIE)]],
+    ['z kartą zamkniętą po terminie', [kartaKosztu([], { ...PO_TERMINIE, status: 'expired' })]],
+    ['przy wyłączonym rodzaju pytań, czyli bez karty', []],
+  ])('paragon na 80,00 zł bez uwag, %s: nikt na nic nie czeka, a wiersz „Koszty” go liczy', async (_opis, karty) => {
+    const { strona, dzis, tablica } = await ekrany(u(zdjecie([]), ...karty));
+    expect(strona).toMatchObject({ przeszkody: [], doObejrzenia: [] });
+    expect(dzis.grupa).toBeNull();
+    expect(tablica).not.toContain('pytanie');
+    expect(wierszKosztow()).toContain('1 koszt na 80,00 zł brutto, 1 czytelne zdjęcie bez uwag.');
+  });
+
+  it('koszt z uwagą czeka na klienta, a bez jego odpowiedzi zostaje biuru', async () => {
+    const zUwaga = zdjecie(['low_confidence']);
+    const pytanie = await ekrany(u(zUwaga, kartaKosztu(['low_confidence'])));
+    expect(pytanie.strona).toMatchObject({ przeszkody: ['1 pytanie do klienta czeka na odpowiedź.'], doObejrzenia: [] });
+    expect(pytanie.dzis.grupa).toBe('Czeka na klienta');
+    for (const karty of [[kartaKosztu(['low_confidence'], PO_TERMINIE)], [kartaKosztu(['low_confidence'], { status: 'dismissed', dismissed_reason: 'not_now' })], []]) {
+      const { strona, dzis } = await ekrany(u(zUwaga, ...karty));
+      expect(strona.doObejrzenia).toEqual(DO_OPISANIA);
+      expect(dzis.grupa).toBe('Do decyzji');
+    }
+  });
+
+  it.each<[string, Row]>([
+    ['bez kategorii', zdjecie([], { category_label: null })],
+    ['z pustą kategorią', zdjecie([], { category_label: ' ' })],
+    ['z cofniętą kategorią', zdjecie([], { kpir_column: null })],
+    ['z kategorią domyślną, bo program niczego nie rozpoznał', zdjecie([], { category_label: 'Pozostałe wydatki', categorization_method: 'manual', categorization_confidence: '0.30' })],
+    ['z kategorią domyślną bez zapisanej pewności', zdjecie([], { category_label: 'Pozostałe wydatki', categorization_method: 'manual', categorization_confidence: null })],
+    ['z kategorią, którą program sam wyłącza z KPiR', zdjecie([], { category_label: 'Reprezentacja' })],
+    ['z niepewną kategorią od modelu', zdjecie([], { categorization_method: 'ai_claude', categorization_confidence: '0.40' })],
+    ['z kategorią zmienioną po odczycie na spożywczą', zdjecie([], { category_label: 'Artykuły spożywcze' })],
+    ['zapisany przed zmianą, bez oceny', zdjecie(null)],
+    ['z zepsutą oceną', zdjecie('')],
+    ['z uwagą, której ta wersja nie zna', zdjecie(['cos_nowego'])],
+    ['z nieczytelną kwotą', zdjecie([], { gross_amount: null })],
+    ['z kwotą, która nie jest już w złotych', zdjecie([], { ocr_extracted_data: { currency: 'EUR', uwagi_odczytu: [] } })],
+  ])('koszt %s nie jest pytaniem, ale jest „Kosztem do opisania”', async (_opis, expense) => {
+    const { strona, dzis } = await ekrany(u(expense, kartaKosztu([])));
+    expect(strona.doObejrzenia).toEqual(DO_OPISANIA);
+    expect(dzis.grupa).toBe('Do decyzji');
+  });
+
+  it('kategoria „Pozostałe wydatki” wybrana przez człowieka albo model to kategoria', async () => {
+    const wybrana = zdjecie([], { category_label: 'Pozostałe wydatki', categorization_method: 'ai_claude', categorization_confidence: '0.70' });
+    expect((await ekrany(u(wybrana, kartaKosztu([])))).strona.doObejrzenia).toEqual([]);
+  });
+
+  it('pytanie o auto przy czytelnym zdjęciu dalej czeka na klienta', async () => {
+    const auto = karta('expense.vehicle', { expenseId: id(10) }, { id: id(21), topic_key: `expense.vehicle:${id(10)}` });
+    const { strona } = await ekrany(u(zdjecie([]), kartaKosztu([]), auto));
+    expect(strona.przeszkody).toEqual(['1 pytanie do klienta czeka na odpowiedź.']);
+    expect(wierszKosztow()).toContain('1 czeka na odpowiedź klienta');
+  });
+
+  describe('„Starsze miesiące” na „Dziś” za grudzień, koszt z listopada', () => {
+    const starsze = async (ustawienia: Ustawienia) => {
+      ustawBaze(ustawienia);
+      await pokaz((await Dzis({ searchParams: Promise.resolve({ miesiac: '2026-12' }) })) as ReactElement);
+      return host.querySelector('a[href="/biuro?miesiac=2026-11"]')?.textContent ?? null;
+    };
+    const SPRAWA = 'Starsze miesiące: 1 sprawa u 1 klienta, z listopada 2026';
+    const DOMYSLNA = { category_label: 'Pozostałe wydatki', categorization_method: 'manual', categorization_confidence: '0.30' };
+
+    it.each<[string, Row, unknown, string | null]>([
+      ['czytelne zdjęcie z kategorią: nic', zdjecie([]), [], null],
+      ['koszt z uwagą: pytanie do klienta', zdjecie(['arithmetic']), ['arithmetic'], 'Starsze miesiące: 1 pytanie u 1 klienta, z listopada 2026'],
+      ['kategoria domyślna, bo limit AI się skończył', zdjecie([], DOMYSLNA), [], SPRAWA],
+      ['bez kategorii', zdjecie([], { category_label: null }), [], SPRAWA],
+      ['reprezentacja', zdjecie([], { category_label: 'Reprezentacja' }), [], SPRAWA],
+      ['cofnięta kategoria', zdjecie([], { kpir_column: null }), [], SPRAWA],
+      ['kategoria zmieniona po odczycie na odzież', zdjecie([], { category_label: 'Odzież robocza' }), [], SPRAWA],
+      ['karta sprzed zmiany, koszt bez oceny', zdjecie(null), [], SPRAWA],
+      ['kwota już nie w złotych', zdjecie([], { ocr_extracted_data: { currency: 'EUR', uwagi_odczytu: [] } }), [], SPRAWA],
+      ['nieczytelna kwota', zdjecie([], { gross_amount: null }), [], SPRAWA],
+      ['koszt już opisany', zdjecie([], { ...DOMYSLNA, is_reviewed: true }), [], null],
+    ])('%s', async (_opis, expense, issues, oczekiwany) => {
+      expect(await starsze(u(expense, kartaKosztu(issues)))).toBe(oczekiwany);
+    });
+
+    it('listopad ma tę samą pozycję, a „Sprawdzone” w listopadzie zdejmuje ją z „Dziś”; po zmianie kwoty wraca', async () => {
+      const expense = zdjecie([], DOMYSLNA);
+      const { strona } = await ekrany(u(expense, kartaKosztu([])));
+      expect(strona.doObejrzenia).toEqual(DO_OPISANIA);
+      const sprawdzony = u(expense, kartaKosztu([]));
+      sprawdzony.tabele!.biuro_miesiace = [zapisMiesiaca(T, { sprawdzone_wyjatki: [`koszt:${id(10)}:8000`] })];
+      expect(await starsze(sprawdzony)).toBeNull();
+      expense.gross_amount = '90.00';
+      expect(await starsze(sprawdzony)).toBe(SPRAWA);
+    });
+
+    it('ten sam koszt liczy się raz: z pytaniem o auto jako pytanie, a z odpowiedzią „nie wiem” jako jedna sprawa', async () => {
+      const auto = (o: Row = {}) => karta('expense.vehicle', { expenseId: id(10) }, { id: id(21), topic_key: `expense.vehicle:${id(10)}`, ...o });
+      expect(await starsze(u(zdjecie([], DOMYSLNA), kartaKosztu([]), auto()))).toBe('Starsze miesiące: 1 pytanie u 1 klienta, z listopada 2026');
+      expect(await starsze(u(zdjecie([], DOMYSLNA), kartaKosztu([]), auto({ status: 'dismissed', dismissed_reason: 'not_now' })))).toBe(SPRAWA);
+    });
+
+    it('zdjęcie z 10 grudnia 2026 r. z rokiem 2023: pytanie jest w „Starszych miesiącach”, a po poprawieniu daty koszt stoi w grudniu bez pytania (Z-175, punkt 1)', async () => {
+      const naDzis = async (ustawienia: Ustawienia) => {
+        await starsze(ustawienia);
+        return [...host.querySelectorAll('a[href^="/biuro?miesiac="]')].map((a) => a.textContent).filter((t) => t!.startsWith('Starsze'));
+      };
+      expect(await naDzis(u(zdjecie(['unusual_date'], { issue_date: '2023-12-03' }), kartaKosztu(['unusual_date'])))).toEqual(['Starsze miesiące: 1 pytanie u 1 klienta, z grudnia 2023']);
+      // Zapis poprawki w formularzu oznacza koszt jako opisany i gasi kartę (`reviewExpense`).
+      const poprawiony = u(zdjecie(['unusual_date'], { issue_date: '2026-12-03', is_reviewed: true }), kartaKosztu(['unusual_date'], { status: 'expired', dismissed_reason: 'stale' }));
+      expect(await naDzis(poprawiony)).toEqual([]);
+      await ekrany(poprawiony, '2026-12');
+      expect(wierszKosztow()).toContain('1 koszt na 80,00 zł brutto, wszystkie opisane.');
+    });
+
+    it('koszt usunięty, połączony z KSeF albo z kartą po terminie nie jest sprawą, tak jak dotąd', async () => {
+      expect(await starsze({ tabele: { flo_proposals: [kartaKosztu([])] } })).toBeNull();
+      expect(await starsze(u(zdjecie([], { ...DOMYSLNA, ksef_invoice_id: id(510) }), kartaKosztu([])))).toBeNull();
+      expect(await starsze(u(zdjecie([], DOMYSLNA), kartaKosztu([], PO_TERMINIE)))).toBeNull();
+    });
+  });
+});
+
 describe('zgoda klienta, której wykonanie się nie udało (Z-124)', () => {
   /** Zdjęcie paragonu na 123,00 zł i karta „Zgadza się”, którą `executeProposal` oddał do ponownej zgody. */
   const u = (o: Row = {}, input: Row | null = { value: 'zgadza_sie' }): Ustawienia => ({

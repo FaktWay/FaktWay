@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { hasCategory } from '@/lib/categorization';
 import { fakePostgrest } from '@/lib/demo/fake-postgrest';
 import { readOcrJobStatus } from '@/lib/expenses/ocr-status';
 import type { FloProposalRow } from '@/lib/flo/db-types';
@@ -864,6 +865,112 @@ describe('koszt opisany, zanim powstała karta (Z-151)', () => {
   });
 });
 
+describe('ocena odczytu zostaje przy koszcie (Z-162)', () => {
+  beforeEach(() => void (jobRow().created_at = NOW));
+  const uwagi = () => (h.tables.expenses![0]!.ocr_extracted_data as Row).uwagi_odczytu;
+  const znany = (...kwoty: number[]) =>
+    h.tables.expenses!.push(...kwoty.map((gross_amount, i) => ({ id: `stary-${i}`, tenant_id: TENANT, ocr_job_id: `inny-${i}`, seller_name: 'Figma Inc.', gross_amount })));
+  const zapisany = () => h.tables.expenses!.find((e) => e.ocr_job_id === OCR_JOB)!;
+
+  it.each<[string, Row, string[]]>([
+    ['czytelny paragon', {}, []],
+    ['słabo czytelne zdjęcie', { ocr_confidence: 0.4 }, ['low_confidence']],
+    ['kwota bez kursu', { currency: 'EUR' }, ['missing_rate']],
+    ['netto i VAT nie dają brutto', { vat_amount: 23 }, ['arithmetic']],
+    ['nowy sprzedawca powyżej 500 zł', { net_amount: 1200, gross_amount: 1200 }, ['unknown_seller']],
+    ['brak nazwy sprzedawcy', { seller_name: '' }, ['missing_field']],
+    ['data sprzed dziesięciu lat', { issue_date: '2016-09-28' }, ['unusual_date']],
+    ['samochód z innego kraju UE', { seller_country: 'DE', vehicle_purchase: true }, ['eu_vehicle']],
+  ])('%s: ta sama ocena przy koszcie i na karcie', async (_opis, odczyt, oczekiwane) => {
+    h.extract.mockImplementation(async () => receipt(odczyt));
+    await runProcessOcr(event, ctx);
+    expect(uwagi()).toEqual(oczekiwane);
+    expect(onlyCard().payload.issues).toEqual(oczekiwane);
+  });
+
+  it('paragon, którego nie rozpoznała żadna warstwa prawdziwej kategoryzacji, nie ma kategorii, więc ogląda go biuro', async () => {
+    h.extract.mockImplementation(async () => receipt({ seller_name: 'Zzyx' }));
+    await runProcessOcr(event, ctx);
+    const koszt = h.tables.expenses![0] as unknown as Parameters<typeof hasCategory>[0];
+    expect(koszt).toMatchObject({ category_label: 'Pozostałe wydatki', categorization_method: 'manual', categorization_confidence: 0.3 });
+    expect(hasCategory(koszt)).toBe(false);
+  });
+
+  it('koszt bez uwag zostaje na liście „Do opisania”, a jego karta jest informacją z cofnięciem, jak przed Z-162', async () => {
+    await runProcessOcr(event, ctx);
+    // Z tej kolumny liczą się kafel „Do opisania” i lista wydatków, w firmie z biurem i bez niego.
+    expect(h.tables.expenses![0]!.is_reviewed).toBe(false);
+    expect(onlyCard()).toMatchObject({ kind: 'expense.review', status: 'open', priority: 60, body: expect.stringContaining('Zaksięgowałem') });
+    expect(onlyCard().payload.undo).toBeTruthy();
+    expect(pushBodies()).toEqual(['Figma Inc. • 100.00 PLN']);
+  });
+
+  it('kwota ponad 5 razy inna niż zwykle u tego sprzedawcy', async () => {
+    znany(10, 11, 12);
+    await runProcessOcr(event, ctx);
+    expect((zapisany().ocr_extracted_data as Row).uwagi_odczytu).toEqual(['magnitude']);
+    expect(onlyCard().payload.issues).toEqual(['magnitude']);
+  });
+
+  it('trzeci dokument u sprzedawcy ma to samo sito kwoty co dotąd', async () => {
+    znany(312, 315);
+    h.extract.mockImplementation(async () => receipt({ net_amount: 31240, gross_amount: 31240 }));
+    await runProcessOcr(event, ctx);
+    expect((zapisany().ocr_extracted_data as Row).uwagi_odczytu).toEqual(['magnitude']);
+  });
+
+  it('wyłączony rodzaj kart: karty nie ma, a ocena przy koszcie jest', async () => {
+    h.tables.flo_rollout = [];
+    h.extract.mockImplementation(async () => receipt({ ocr_confidence: 0.4 }));
+    await runProcessOcr(event, ctx);
+    expect(cards()).toEqual([]);
+    expect(uwagi()).toEqual(['low_confidence']);
+  });
+
+  it('ponowienie bierze ocenę zapisaną przy koszcie, choć historia sprzedawcy jest już inna', async () => {
+    h.failures['flo_proposals:insert'] = { message: 'chwilowy błąd', times: 1 };
+    await expect(runProcessOcr(event, ctx)).rejects.toThrow('chwilowy błąd');
+    znany(1, 1, 1);
+    await runProcessOcr(event, ctx);
+    expect(uwagi()).toEqual([]);
+    expect(onlyCard().payload.issues).toEqual([]);
+  });
+
+  it('przegrany wyścig: karta bierze ocenę zapisaną przez drugi przebieg, a własna przepada', async () => {
+    const zWyscigiem: JobContext = { ...ctx, step: { ...ctx.step, run: async (nazwa, fn) => {
+      const wynik = await fn();
+      if (nazwa === 'assess-read') h.tables.expenses!.push({
+        id: 'exp-drugi', tenant_id: TENANT, ocr_job_id: OCR_JOB, is_deductible: true, is_reviewed: false, seller_name: 'Figma Inc.', seller_nip: null, net_amount: 100, vat_amount: 0,
+        gross_amount: 100, issue_date: '2026-09-28', kpir_column: 'col_13', category_label: 'Paliwo', ocr_extracted_data: { currency: 'PLN', ocr_confidence: 0.4, uwagi_odczytu: ['low_confidence'] },
+      });
+      return wynik;
+    } } };
+    expect(await runProcessOcr(event, zWyscigiem)).toEqual({ success: true, expenseId: 'exp-drugi' });
+    expect(h.tables.expenses).toHaveLength(1);
+    expect(onlyCard().payload).toMatchObject({ expenseId: 'exp-drugi', issues: ['low_confidence'] });
+  });
+
+  it.each([['brak oceny', undefined], ['zepsuta', 'tak'], ['nieznana uwaga', ['cos_nowego']]])('koszt z oceną: %s, karta ocenia go od nowa, a zapis się nie zmienia', async (_opis, uwagi_odczytu) => {
+    await runProcessOcr(event, ctx);
+    h.tables.flo_proposals = [];
+    Object.assign(h.tables.expenses![0]!.ocr_extracted_data as Row, { uwagi_odczytu, ocr_confidence: 0.4 });
+    await runProcessOcr(event, ctx);
+    expect(onlyCard().payload.issues).toEqual(['low_confidence']);
+    expect(uwagi()).toEqual(uwagi_odczytu);
+  });
+
+  it('nieudany odczyt historii nie gubi kosztu: zapisuje się bez oceny, więc obejrzy go człowiek, a błąd jest w Sentry', async () => {
+    const zAwaria: JobContext = { ...ctx, step: { ...ctx.step, run: async (nazwa, fn) => {
+      if (nazwa === 'assess-read') h.failures['expenses:select'] = { message: 'baza nie odpowiada', times: 1 };
+      return fn();
+    } } };
+    expect(await runProcessOcr(event, zAwaria)).toMatchObject({ success: true });
+    expect(h.tables.expenses![0]!.ocr_extracted_data).not.toHaveProperty('uwagi_odczytu');
+    expect(h.sentry).toHaveBeenCalledTimes(1);
+    expect(cards()).toHaveLength(1);
+  });
+});
+
 describe('uwagi do odczytu z prawdziwego zadania', () => {
   beforeEach(() => void (jobRow().created_at = NOW));
 
@@ -880,7 +987,8 @@ describe('uwagi do odczytu z prawdziwego zadania', () => {
     expect(onlyCard().payload.issues).toEqual([]);
 
     h.tables.flo_proposals = [];
-    h.tables.expenses![0]!.issue_date = '2026-05-31';
+    // Koszt sprzed Z-162, bez zapisanej oceny: karta liczy ją od nowa, z tego samego dnia wysłania.
+    Object.assign(h.tables.expenses![0]!, { issue_date: '2026-05-31', ocr_extracted_data: { currency: 'PLN', ocr_confidence: 0.95 } });
     await runProcessOcr(event, ctx);
     expect(onlyCard().payload.issues).toEqual(['unusual_date']);
   });

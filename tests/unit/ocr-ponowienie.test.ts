@@ -78,11 +78,12 @@ vi.mock('@/lib/storage/expenses', () => ({
 }));
 vi.mock('@/lib/push/sender', () => ({ sendPushToUser: state.push }));
 vi.mock('@/lib/flo/proposals', () => ({ createProposal: state.proposal }));
-vi.mock('@/lib/flo/functions/expense-review', () => ({
+vi.mock('@/lib/flo/functions/expense-review', async (orig) => ({
+  ...(await orig<typeof import('@/lib/flo/functions/expense-review')>()),
   buildExpenseReviewProposal: (input: unknown) => state.review(input),
   buildOcrFailedProposal: state.failedCard,
   ocrFailedTopicKey: (ocrJobId: string) => `expense.review:ocr:${ocrJobId}`,
-  readSellerHistory: async () => null,
+  readSellerHistory: async () => ({ count: 0, medianGross: 0 }),
 }));
 vi.mock('@/lib/jobs/runners/tenant-boundary', () => ({ requireTenantMember: vi.fn(async () => undefined) }));
 vi.mock('@/lib/supabase/admin', () => ({
