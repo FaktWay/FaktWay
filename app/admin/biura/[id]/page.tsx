@@ -8,7 +8,6 @@ import { firmyBiura, type FirmaBiura } from '@/lib/admin/biuro-firmy';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { monthLabel } from '@/lib/expenses/month';
-import { countLabel, plural } from '@/lib/i18n/plural';
 
 import { FirmaAkcje, PodepnijFirme, PrzelacznikModulu, PrzelacznikPytan } from '../_components/firmy';
 import { DodajPracownika } from '../_components/formularze';
@@ -116,9 +115,7 @@ const ZDANIE_O_FLAGACH: Record<StanFlagBiura, string> = {
 /** Klient dostaje pytania dopiero przy obu flagach (`czyPytaniaWlaczone`, lib/api/mobile/pytania.ts). */
 function opisPytan({ pytania, czekajacePytania: ile }: FirmaBiura, flagi: StanFlagBiura): string {
   // Przerwane wyłączenie albo odpowiedź, której zapis się nie udał: karta wróciła do klienta (Z-152).
-  if (pytania === 'wylaczone' && ile) {
-    return `wyłączone, ale na klienta dalej ${plural(ile, ['czeka', 'czekają', 'czeka'])} ${countLabel(ile, ['pytanie', 'pytania', 'pytań'])}`;
-  }
+  if (pytania === 'wylaczone' && ile) return `wyłączone, ale nie są zamknięte zadane wcześniej pytania: ${ile}`;
   if (pytania !== 'wlaczone' || flagi === 'wlaczone') return OPIS_PYTAN[pytania];
   return flagi === 'nieznane'
     ? 'włączone, ale nie udało się sprawdzić, czy klient je dostaje'
@@ -185,9 +182,8 @@ function ListaFirm({ biuroId, demo, firmy, flagi }: { biuroId: string; demo: boo
         </p>
         {demo ? null : (
           <p>
-            Pytania do klienta odpięcie wyłącza, a te, które już czekają, zamyka. Po podpięciu do następnego biura
-            włącz je od nowa.
-            Żadna firma nie zobaczy ich w aplikacji, dopóki wyłączona jest globalna flaga pytaniaKlientaEnabled, a przy
+            Odpięcie wyłącza włączone pytania do klienta i zamyka te, które czekają. Po ponownym podpięciu włącz je jeszcze raz;
+            zamknięte nie wracają. Żadna firma nie zobaczy ich w aplikacji, dopóki wyłączona jest globalna flaga pytaniaKlientaEnabled, a przy
             włączonej fladze killFloAgent nowe pytania nie powstają.
           </p>
         )}

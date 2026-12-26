@@ -399,7 +399,7 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
     expect(wpisy()).toEqual([
       expect.objectContaining({
         action: 'admin.biuro.client_detached',
-        metadata: { rodzaj: 'dzialalnosc', podpieta_od: '2026-12-01T10:00:00Z', zamkniete_pytania: 2 },
+        metadata: { rodzaj: 'dzialalnosc', podpieta_od: '2026-12-01T10:00:00Z', wlaczone: false, zamkniete_pytania: 2 },
       }),
     ]);
   });
@@ -484,7 +484,7 @@ describe('lista firm na stronie biura', () => {
       expect(html).toContain('Podpięcie nie włącza ani nie wyłącza modułu składek');
       expect(html).toContain('od miesiąca: listopad 2026');
       expect(html).toContain('Odpięcie nie wyłącza modułu');
-      expect(html).toContain('Pytania do klienta odpięcie wyłącza');
+      expect(html).toContain('Odpięcie wyłącza włączone pytania do klienta');
       expect(html).toContain('href="/admin/flags"');
     } finally {
       vi.useRealTimers();

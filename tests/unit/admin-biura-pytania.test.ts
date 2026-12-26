@@ -278,7 +278,7 @@ describe('pytania, które już czekają (Z-152)', () => {
     expect(stan(FIRMA)).toEqual(wszystkie(false));
     expect(dziennik()).toEqual([expect.objectContaining({ metadata: { wlaczone: false, powod: POWOD, niepelna: true } })]);
     const w = await wiersz('Pracownia Testowa');
-    expect(w).toContain('wyłączone, ale na klienta dalej czekają 2 pytania');
+    expect(w).toContain('wyłączone, ale nie są zamknięte zadane wcześniej pytania: 2');
     expect(w).toContain('Zamknij pytania');
 
     // Druga nieudana próba niczego już nie zmieniła, więc nie ma wpisu.
@@ -312,6 +312,9 @@ describe('pytania, które już czekają (Z-152)', () => {
     db.failures['flo_proposals:select'] = AWARIA;
     const w = await wiersz('Pracownia Testowa');
     expect(w).toContain('Zadawaj pytania klientowi');
+    // Nieznana liczba to nie zero: przerwaną zmianę dalej da się dokończyć.
+    ustaw(SPOLKA, false);
+    expect(await wiersz('Spółka Testowa')).toContain('Zamknij pytania');
     delete db.failures['flo_proposals:select'];
     expect(await wylacz()).toMatchObject({ success: true });
   });

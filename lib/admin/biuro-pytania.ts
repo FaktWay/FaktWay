@@ -113,7 +113,7 @@ export async function zamknijPytaniaPrzyOdpieciu(
   }
   const zamkniecie = await zamknijPytania(klient, tenantId, 'stale');
   if (!zamkniecie.ok) return { ok: false, ...(zmiana ? { zmiana: { ...zmiana, niepelna: true } } : {}) };
-  const dane = liczbaZamknietych(zamkniecie.ile);
+  const dane = { ...(zmiana ? { wlaczone: false } : {}), ...liczbaZamknietych(zamkniecie.ile) };
   return { ok: true, dane, ...(zmiana || zamkniecie.ile !== 0 ? { zmiana: { powod: POWOD_ODPIECIA, ...zmiana, ...dane } } : {}) };
 }
 
