@@ -649,6 +649,7 @@ export function InvoiceForm({
             vatExempt={vatExempt}
             pricesGross={pricesGross}
             pricesModeAvailable={cenyBruttoWFormularzu}
+            waluta={walutaFormularza || 'PLN'}
             onPricesGrossChange={onPricesGrossChange}
             lineItems={lineItems}
           />

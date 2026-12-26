@@ -439,7 +439,7 @@ function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
  * Z-131: dni sprzedaży pozycji przy niejasnej dacie. `undefined`, gdy plik ma okres albo import nie potwierdził
  * (`saleDates.onlySeveralDays`), że odczytał wszystkie daty, a faktura jest w złotych.
  */
-function dniPozycji(daty: Record<string, unknown>): string[] | undefined {
+export function dniPozycji(daty: Record<string, unknown>): string[] | undefined {
   if (daty.unclear !== true || daty.onlySeveralDays !== true || daty.period || !Array.isArray(daty.lines)) return undefined;
   const dni = daty.lines.map((l: unknown) => (isRecordJson(l) && typeof l.date === 'string' ? l.date : ''));
   return dni.length > 0 && dni.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) ? dni : undefined;

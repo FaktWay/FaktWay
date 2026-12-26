@@ -304,6 +304,16 @@ describe('pozostałe wyniki', () => {
     expect(sekcja('do-sprawdzenia')).not.toContain(' 0,00 zł');
   });
 
+  it.each(['spolka', 'dzialalnosc'] as const)('Z-158: inny numer faktury w pliku stoi na liście do sprawdzenia z oboma numerami (%s)', async (rodzaj) => {
+    m.klienci = [{ tenant_id: T, biuro_id: 'b', rodzaj }];
+    await strona();
+    const f = faktura(1, { numerDokumentu: 'FV/12/2027' });
+    await wgraj(odpowiedz([f], [{ ...f, numerDokumentu: 'FV/21/2027' }], rodzaj));
+    expect(naLiscie('do-sprawdzenia')).toEqual([nr(1)]);
+    expect(tekst()).toContain('numer faktury w pliku to „FV/21/2027”, a na fakturze „FV/12/2027”');
+    expect(tekst()).toContain('w 14 dni od stwierdzenia błędu');
+  });
+
   it('działalność: samo dopasowanie, bez potwierdzeń i bez ocen', async () => {
     m.klienci = [{ tenant_id: T, biuro_id: 'b', rodzaj: 'dzialalnosc' }];
     await strona();

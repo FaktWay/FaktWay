@@ -43,6 +43,7 @@ export function LineItemsSection({
   lineItems,
   pricesGross = false,
   pricesModeAvailable = false,
+  waluta = 'PLN',
   onPricesGrossChange,
 }: {
   form: UseFormReturn<InvoiceFormValues>;
@@ -58,6 +59,8 @@ export function LineItemsSection({
   pricesGross?: boolean;
   /** Wyłącznik cen brutto włączony: jest wybór metody cen. Bez niego sekcja jak dotąd (ceny netto). */
   pricesModeAvailable?: boolean;
+  /** Waluta faktury: w niej jest wpisana cena, więc podaje ją podpis pola (Z-158). */
+  waluta?: string;
   /** Zmiana metody cen; formularz pilnuje pól ukrytej metody (`ustawCenyBrutto`). */
   onPricesGrossChange: (gross: boolean) => void;
 }) {
@@ -244,7 +247,7 @@ export function LineItemsSection({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <Label htmlFor={`line-${index}-unit-price`} className={labelClass}>{cena} (zł)</Label>
+                    <Label htmlFor={`line-${index}-unit-price`} className={labelClass}>{cena} ({waluta === 'PLN' ? 'zł' : waluta})</Label>
                     <Input
                       key={cena}
                       id={`line-${index}-unit-price`}

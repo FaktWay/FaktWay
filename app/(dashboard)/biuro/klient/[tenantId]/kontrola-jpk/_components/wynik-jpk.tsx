@@ -25,7 +25,7 @@ function miejsce(p: PozycjaOceny): Miejsce {
   // Bez oceny (działalność) o miejscu mówi samo dopasowanie: faktura jest w pliku z tą samą kwotą albo nie.
   if (p.wynik === null) return taSamaKwota ? 'zgodne' : 'doSprawdzenia';
   // Brakuje jej tylko potwierdzenia biura.
-  return p.czekaNa.length > 0 && taSamaKwota ? 'czekaja' : 'doSprawdzenia';
+  return p.czekaNa.length > 0 && taSamaKwota && !p.innyNumer ? 'czekaja' : 'doSprawdzenia';
 }
 
 /** Każda porównana faktura jest zgodna i plik nie ma wierszy, do których brakuje faktury. */
@@ -81,7 +81,7 @@ export function WynikJpk({ dopasowanie, zapisz }: {
             Bez różnic: każda porównana faktura z KSeF jest w pliku {spolka ? 'za właściwy miesiąc i ' : ''}z tą samą kwotą.
           </p>
         ) : null}
-        {spolka ? null : <p className="text-muted-foreground text-sm">Dla tej firmy program porównuje tylko numery KSeF i kwoty. Miesiąca faktury nie ocenia.</p>}
+        {spolka ? null : <p className="text-muted-foreground text-sm">Dla tej firmy program porównuje tylko numery KSeF, numery faktur i kwoty. Miesiąca faktury nie ocenia.</p>}
       </div>
 
       {spolka ? (

@@ -46,7 +46,9 @@ const STORAGE_FAILURES_IN_ROW = 3;
  * Dni dostawy do zapisu przy fakturze ze skrzynki. Okres jest tu niejasny tak samo jak kilka dni: nie ma jednego
  * dnia, od którego zależy miesiąc. Zaliczka i korekta nie mają `day` (P_6 znaczy tam co innego, `fa3ImportContent`).
  */
-function inboxSaleDates(saleDate: string | null, dates: ImportSaleDates | undefined): (ImportSaleDates & { day?: string }) | undefined {
+function inboxSaleDates(saleDate: string | null, dates: ImportSaleDates | undefined): (ImportSaleDates & { day?: string; headerDay?: string | null }) | undefined {
+  // Kolumna `sale_date` zostaje bez zmian, więc bez tego pola nie byłoby widać, że dzień z nagłówka jest z innego miesiąca niż dni pozycji.
+  if (dates?.onlySeveralDays) return { ...dates, headerDay: saleDate };
   if (dates?.unclear || dates?.period) return { ...dates, unclear: true };
   return saleDate ? { ...dates, day: saleDate } : dates;
 }
