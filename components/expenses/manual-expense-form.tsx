@@ -49,7 +49,17 @@ const describe = (id: string, hasError: boolean) => (hasError ? { 'aria-invalid'
  * na serwerze (`manualExpenseSchema`); zasady zapisu i odliczenia VAT:
  * `lib/expenses/manual-expense.ts`.
  */
-export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: string; today: string; vatExempt: boolean }) {
+export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = '/expenses', proponowanaData }: {
+  tenantId: string;
+  today: string;
+  vatExempt: boolean;
+  /** Adres „Miesiąca klienta”, z którego biuro dodaje koszt; bez niego zapis otwiera koszt, a „Anuluj” listę. */
+  powrot?: string;
+  /** Lista, na której dodaje się zdjęcie; z miesiącem klienta, gdy koszt dodaje biuro. */
+  lista?: string;
+  /** Ostatni dzień zakończonego miesiąca klienta; bez niego formularz proponuje dzisiaj. */
+  proponowanaData?: string;
+}) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [serverError, setServerError] = useState<string | null>(null);
@@ -73,7 +83,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
       kpirColumn: 'col_13',
       categoryLabel: '',
       documentNumber: '',
-      issueDate: today,
+      issueDate: proponowanaData ?? today,
       vatAmount: 0,
       notes: '',
       isDeductible: true,
@@ -118,7 +128,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
         }
         if (result.uwaga) toast.warning(result.uwaga, { duration: 15_000 });
         else toast.success(result.duplicate ? 'Ten koszt jest już zapisany.' : 'Koszt zapisany.');
-        router.push(`/expenses/${result.expenseId}`);
+        router.push(powrot ?? `/expenses/${result.expenseId}`);
       } catch {
         setServerError(SAVE_FAILED);
       } finally {
@@ -140,7 +150,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
 
             <p className="text-muted-foreground text-sm">
               Dla wydatku bez zdjęcia: opłata bez faktury, składka, zakup za gotówkę. Dla paragonu albo faktury łatwiej{' '}
-              <Link href="/expenses" className="font-medium underline underline-offset-4">
+              <Link href={lista} className="font-medium underline underline-offset-4">
                 zrobić zdjęcie
               </Link>
               : dane odczytamy sami.
@@ -194,6 +204,9 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
                 <FieldLabel htmlFor="manual-expense-date">Data wystawienia</FieldLabel>
                 <FieldContent>
                   <Input id="manual-expense-date" type="date" max={today} {...describe('manual-expense-date', !!errors.issueDate)} {...register('issueDate')} />
+                  {proponowanaData ? (
+                    <FieldDescription>Podpowiadamy ostatni dzień tego miesiąca. Na dokumencie może być inna data.</FieldDescription>
+                  ) : null}
                   <FieldError id={errId('manual-expense-date')} errors={[errors.issueDate]} />
                 </FieldContent>
               </Field>
@@ -349,7 +362,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
               {isPending ? <RiLoader4Line className="animate-spin" aria-hidden /> : null}
               Zapisz koszt
             </Button>
-            <Link href="/expenses" className="text-muted-foreground text-sm underline underline-offset-4">
+            <Link href={powrot ?? lista} className="text-muted-foreground text-sm underline underline-offset-4">
               Anuluj
             </Link>
           </div>

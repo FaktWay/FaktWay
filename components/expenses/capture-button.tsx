@@ -16,13 +16,17 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { MOBILE_MEDIA } from '@/hooks/use-mobile';
+import { adresNowegoKosztu } from '@/lib/biuro/stan-miesiaca';
 import { UPLOAD_FILE_LIMIT_LABEL } from '@/lib/upload-limit';
 import { cn } from '@/lib/utils';
 
 export function CaptureButton({
   triggerClassName,
+  miesiacPowrotu,
 }: {
   triggerClassName?: string;
+  /** Miesiąc „Miesiąca klienta”, z którego biuro otworzyło listę (RRRR-MM); niesie go formularz i koszt ze zdjęcia. */
+  miesiacPowrotu?: string;
 } = {}) {
   // Strona arkusza ustalana przy otwarciu (telefon: od dołu, jak wcześniej;
   // od `lg`: z prawej, jak arkusz „Add Transaction” Finory).
@@ -32,6 +36,7 @@ export function CaptureButton({
   // Wgranie, odczyt i przejście do wydatku — wspólne z plusem dolnego paska.
   const { state, busy, openCamera, openGallery, inputs } = useExpenseCapture({
     onFileChosen: () => setShowSheet(false),
+    miesiacPowrotu,
   });
 
   return (
@@ -88,7 +93,8 @@ export function CaptureButton({
               description="Opłata bez faktury, składka, zakup bez zdjęcia"
               onClick={() => {
                 setShowSheet(false);
-                router.push('/expenses/new');
+                // `/expenses/new`, z miesiącem klienta, gdy listę otworzyło biuro.
+                router.push(adresNowegoKosztu(miesiacPowrotu));
               }}
             />
           </div>
