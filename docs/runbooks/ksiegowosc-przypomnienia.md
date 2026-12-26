@@ -16,7 +16,7 @@ chroni przed drugim przypomnieniem przy ponowieniu.
 
 - **Push:** każdy aktywny właściciel i administrator, bez pracowników biura, które prowadzi firmę (Z-129).
 - **Mail:** jedna osoba. Najwcześniej dołączony właściciel spoza biura, a gdy takiego nie ma, najwcześniejszy
-  administrator spoza biura (Z-154, `odbiorcaMaila` w `lib/ksiegowosc/powiadomienia.ts`). Gdy po stronie klienta nikt
+  administrator spoza biura (Z-154, `wlasciciel` w `lib/ksiegowosc/powiadomienia.ts`). Gdy po stronie klienta nikt
   nie ma konta, maila nie ma, a zadanie kończy się dobrze (`"mail": false` w `tax_notifications.wynik`). Nieudany
   odczyt osób z biura ponawia zadanie; w ostatniej próbie mail idzie do najwcześniejszego właściciela.
 - **Adres:** osoba z więcej niż jedną aktywną firmą dostaje `/otworz-firme?firma=…&cel=…`. Strona przełącza firmę

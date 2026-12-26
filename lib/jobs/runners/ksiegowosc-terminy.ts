@@ -42,7 +42,7 @@ import { sendTerminRozliczeniaEmail } from '@/lib/email/send';
 import { monthRange } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import type { JobContext } from '@/lib/jobs/registry';
-import { firmyWPilotazu, odbiorcaMaila, zajmij, zamknij } from '@/lib/ksiegowosc/powiadomienia';
+import { firmyWPilotazu, wlasciciel, zajmij, zamknij } from '@/lib/ksiegowosc/powiadomienia';
 import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { grupyFormy, niezaplacone, RODZAJE_GRUPY, terminyNaDzis, trescTerminu, type Grupa, type KwotyOdBiura, type PozycjaPrzypomnienia, type TerminNaDzis } from '@/lib/ksiegowosc/przypomnienia';
@@ -263,7 +263,7 @@ async function wyslijPrzypomnienie(
   try {
     // Mail przed pushem: ma klucz idempotencji Resend, więc ponowienie po błędzie
     // pusha go nie zdubluje, a push wychodzi dopiero, gdy reszta się udała.
-    const odbiorca = await odbiorcaMaila(admin, tenantId, { ostatniaProba: w.ostatniaProba });
+    const odbiorca = await wlasciciel(admin, tenantId, { ostatniaProba: w.ostatniaProba });
     const mail = odbiorca
       ? await sendTerminRozliczeniaEmail(
           odbiorca.email,

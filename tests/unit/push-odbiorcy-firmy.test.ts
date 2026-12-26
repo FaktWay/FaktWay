@@ -29,18 +29,23 @@ function zapytanie(tabela: string) {
   const filtry: ((w: Row) => boolean)[] = [];
   let zmiana: Row | null = null;
   let limit = Infinity;
+  let kolejnosc: string | null = null;
   const wykonaj = (): { data: Row[] | null; error: { code: string; message: string } | null } => {
     if (!zmiana) m.odczyty.push(tabela);
     if (m.bledy.has(tabela)) return { data: null, error: { code: 'XX000', message: `awaria ${tabela}` } };
-    const wiersze = (m.tabele[tabela] ?? []).filter((w) => filtry.every((f) => f(w))).slice(0, limit);
+    const pasujace = (m.tabele[tabela] ?? []).filter((w) => filtry.every((f) => f(w)));
+    const k = kolejnosc;
+    if (k) pasujace.sort((a, b) => (String(a[k]) < String(b[k]) ? -1 : 1));
+    const wiersze = pasujace.slice(0, limit);
     if (zmiana) for (const w of wiersze) Object.assign(w, zmiana);
     return { data: wiersze.map((w) => ({ ...w })), error: null };
   };
   const l = {
     select: () => l,
-    order: () => l,
+    order: (k: string) => ((kolejnosc = k), l),
     limit: (n: number) => ((limit = n), l),
     eq: (k: string, v: unknown) => (filtry.push((w) => w[k] === v), l),
+    gt: (k: string, v: string) => (filtry.push((w) => String(w[k]) > v), l),
     in: (k: string, v: readonly unknown[]) => (filtry.push((w) => v.includes(w[k])), l),
     update: (z: Row) => ((zmiana = z), l),
     insert: async (w: Row) => {
@@ -120,7 +125,12 @@ const TERMIN: TerminNaDzis = {
   termin: { rodzaj: 'ryczalt', nominalny: '2026-11-20', faktyczny: '2026-11-20', przesuniety: false } as unknown as TerminNaDzis['termin'],
 };
 
-const czlonek = (organization_id: string, user_id: string, role: string, status = 'active'): Row => ({ organization_id, user_id, role, status });
+let dolaczyl = 0;
+/** Każda następna osoba dołącza dzień później, a `id` rośnie odwrotnie, żeby kolejność po `id` nie udawała kolejności dołączenia. */
+const czlonek = (organization_id: string, user_id: string, role: string, status = 'active'): Row => {
+  const n = ++dolaczyl;
+  return { id: `m${String(9999 - n)}`, organization_id, user_id, role, status, joined_at: new Date(Date.UTC(2026, 0, n)).toISOString() };
+};
 const subskrypcja = (user_id: string): Row => ({
   id: `s-${user_id}`, user_id, endpoint: `https://fcm.googleapis.com/fcm/send/${user_id}`, p256dh: 'B' + 'A'.repeat(86), auth: 'A'.repeat(22),
   is_active: true, notify_ksiegowosc: true, notify_inbox_new: true, notify_payment_received: true, notify_cert_expiry: true,
@@ -401,7 +411,7 @@ describe('Z-154 (1): adres otwiera firmę, której dotyczy wiadomość', () => {
 });
 
 describe('Z-154 (2): mail o terminie dostaje klient, nie pracownik biura', () => {
-  /** Kolejność w tabeli to kolejność dołączenia (`joined_at`). */
+  /** Kolejność na liście to kolejność dołączenia (`joined_at` z `czlonek`). */
   const osoby = (...lista: Row[]) => (m.tabele.memberships = lista);
 
   it('firmę założył pracownik biura, a klient jest administratorem: mail idzie do klienta', async () => {

@@ -13,6 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { pracownicyBiuraFirmy } from '@/lib/biuro/widok-kwot';
 import { isMissingColumnError } from '@/lib/invoices/business-start';
+import { readAllById } from '@/lib/pagination/keyset';
 import { nazwaFirmy, osobyZWielomaFirmami } from '@/lib/push/odbiorcy';
 
 /** Limit odczytu PostgREST; pilotaż to kilka firm, więcej to sygnał, że pora na fan-out. */
@@ -80,25 +81,28 @@ export interface OdbiorcaMaila {
 /**
  * Odbiorca maila z przypomnieniem: najwcześniej dołączony właściciel firmy, a gdy go nie ma, najwcześniejszy administrator.
  * Pracownicy biura, które prowadzi firmę, się nie liczą, jak w pushu (Z-154): firmę klienta mógł założyć pracownik biura,
- * a klient jest wtedy administratorem, bo właściciela nie da się zaprosić. `null`: po stronie klienta nikt nie ma konta.
+ * a klient jest wtedy administratorem, bo właściciela nie da się zaprosić. Nazwę funkcji podaje reguła RP-PRZYP-01. `null`: po stronie klienta nikt nie ma konta.
  * Błąd odczytu rzuca, więc zadanie się ponawia, zanim mail wyjdzie do niewłaściwej osoby. W ostatniej próbie nieudany
  * odczyt samych osób z biura idzie do Sentry, a mail do najwcześniejszego właściciela, jak przed Z-154: ma on dostęp do
  * firmy, a bez tego nikt nie dostałby przypomnienia.
  */
-export async function odbiorcaMaila(
+export async function wlasciciel(
   admin: SupabaseClient,
   tenantId: string,
   { ostatniaProba = false }: { ostatniaProba?: boolean } = {},
 ): Promise<OdbiorcaMaila | null> {
-  const { data, error } = await admin
-    .from('memberships')
-    .select('user_id, role')
-    .eq('organization_id', tenantId)
-    .in('role', ['owner', 'admin'])
-    .eq('status', 'active')
-    .order('joined_at', { ascending: true });
-  if (error) throw new Error(`Nie można odczytać właściciela firmy: ${error.message}`);
-  const osoby = (data ?? []) as { user_id: string; role: string }[];
+  const osoby = (
+    await readAllById<{ id: string; user_id: string; role: string; joined_at: string }>('właściciele i administratorzy firmy', (afterId, limit) => {
+      let q = admin
+        .from('memberships')
+        .select('id, user_id, role, joined_at')
+        .eq('organization_id', tenantId)
+        .in('role', ['owner', 'admin'])
+        .eq('status', 'active');
+      if (afterId) q = q.gt('id', afterId);
+      return q.order('id', { ascending: true }).limit(limit);
+    })
+  ).sort((a, b) => Date.parse(a.joined_at) - Date.parse(b.joined_at));
   const zBiura = await pracownicyBiuraFirmy(tenantId, osoby.map((o) => o.user_id)).catch((e: unknown): ReadonlySet<string> => {
     if (!ostatniaProba) throw e;
     Sentry.captureException(e, { tags: { area: 'ksiegowosc.terminy' }, extra: { tenantId, krok: 'odbiorca-maila-ostatnia-proba' } });

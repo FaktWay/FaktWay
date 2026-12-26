@@ -35,7 +35,7 @@ vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({
 }));
 vi.mock('@/lib/ksiegowosc/powiadomienia', () => ({
   firmyWPilotazu: vi.fn(async () => []),
-  odbiorcaMaila: vi.fn(async () => ({ email: 'wlasciciel@example.test', userId: 'u-1', wieleFirm: false })),
+  wlasciciel: vi.fn(async () => ({ email: 'wlasciciel@example.test', userId: 'u-1', wieleFirm: false })),
   zajmij: vi.fn(async () => { m.zajete++; return 'nowe'; }),
   zamknij: vi.fn(async () => undefined),
 }));
