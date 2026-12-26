@@ -57,6 +57,43 @@ export const SCIEZKA_ZAPADKI = 'filtr/zapadka.json';
 /** B2 etapu 0: gałąź, na której zgoda w ogóle może się liczyć. */
 export const GALAZ_ZGODY = { [ZGODA_FILTRA]: 'ustawienia/', [ZGODA_WIEDZY]: 'wzorce/' };
 
+/**
+ * B2 etapu 0: zgodę wiedzy zastępuje kontrola „Wpis księgowej AI”
+ * (scripts/ci/wpis-ksiegowej.mjs: manifest i reguła z FaktWay/ksiegowa), ale tylko
+ * na gałęzi wzorce/* i tylko gdy ruleset main jej wymaga (`wymaganeKontrole`
+ * z API reguł gałęzi). Nieudany odczyt rulesetu: pusta lista, etykieta dalej potrzebna.
+ */
+export const KONTROLA_WPISU = 'Wpis księgowej AI';
+/** Aplikacja GitHub Actions: tylko kontrola przypięta do niej w rulesecie się liczy. */
+export const GITHUB_ACTIONS_APP = 15368;
+
+/**
+ * Nazwy wymaganych kontroli z odpowiedzi GET /repos/{repo}/rules/branches/main,
+ * tylko przypiętych do GitHub Actions (bez przypięcia status wystawi każdy).
+ */
+export function kontroleZRegul(odpowiedz) {
+  if (!Array.isArray(odpowiedz)) return [];
+  return odpowiedz
+    .filter((r) => r?.type === 'required_status_checks')
+    .flatMap((r) => r.parameters?.required_status_checks ?? [])
+    .filter((k) => k?.integration_id === GITHUB_ACTIONS_APP)
+    .map((k) => k?.context)
+    .filter((k) => typeof k === 'string');
+}
+
+function wiedzaPrzezWpis(dane) {
+  const prefiks = GALAZ_ZGODY[ZGODA_WIEDZY];
+  const galaz = dane.galaz;
+  return (
+    typeof galaz === 'string' &&
+    galaz.startsWith(prefiks) &&
+    galaz.length > prefiks.length &&
+    dane.bazaPR === 'main' &&
+    Array.isArray(dane.wymaganeKontrole) &&
+    dane.wymaganeKontrole.includes(KONTROLA_WPISU)
+  );
+}
+
 /** Nazwa gałęzi PR tylko wtedy, gdy gałąź jest z tego repo (fork nazwie się dowolnie). */
 export function galazPR(pr, repo) {
   return pr?.head?.repo?.full_name === repo ? pr?.head?.ref : undefined;
@@ -77,7 +114,7 @@ export const MASZYNERIA = [
   SCIEZKA_ZGOD,
 ];
 
-/** Wiedza prawna: zmiana wymaga zgoda:wiedza-prawna i pola „Źródło zmiany” w karcie. */
+/** Wiedza prawna: zmiana idzie z wzorce/*, wymaga pola „Źródło zmiany” w karcie i zgoda:wiedza-prawna albo wymaganej kontroli KONTROLA_WPISU. */
 export const WIEDZA = [
   'filtr/przepisy/**',
   'lib/ksiegowosc/parametry/**',
@@ -94,6 +131,9 @@ export const WIEDZA = [
 
 /** Testy filtra: dopisywanie wolne, usunięta albo zmieniona linia wymaga zgody. */
 export const TESTY_FILTRA = 'tests/filtr/**';
+
+/** Pliki danych wiedzy w tests/filtr/ (złote .xml i .json): jedyne, które zwalnia zgoda wiedzy zamiast zgody filtra. */
+const DANE_WIEDZY = /\.(?:xml|json)$/;
 
 // Test to plik `*.test.*` (w tests/ albo obok kodu, np. lib/xml/); fixture to nie test.
 const TEST = /\.test\.(?:tsx|ts|mjs|js)$/;
@@ -286,6 +326,7 @@ const pasuje = (wzorce, plik) => wzorce.some((wzorzec) => pasujeDoWzorca(wzorzec
  *   zapadkaMain?: object | null, zapadkaPR?: object | null, zapadkaBazyPR?: object | null,
  *   opis: string, etykiety: string[], zdarzenia: object[], osoby: string[], ostatniPush?: string, galaz?: string,
  *   plikiRepo: string[], przepisy: Set<string>, obszaryPrzepisow?: Set<string>,
+ *   wymaganeKontrole?: string[], regulyNieznane?: boolean, bazaPR?: string,
  * }} dane
  */
 export function ocenPR(dane) {
@@ -386,13 +427,23 @@ export function ocenPR(dane) {
   }
   for (const p of dane.pliki) {
     if (!pasujeDoWzorca(TESTY_FILTRA, p.plik) && !(p.poprzedni && pasujeDoWzorca(TESTY_FILTRA, p.poprzedni))) continue;
+    // Dane wiedzy w tests/filtr/ (tylko .xml i .json, DANE_WIEDZY) zmienia tylko wzorce/* zgodą
+    // wiedzy albo wpisem (niżej). Każdy inny plik, także kod wyroczni, dalej wymaga zgody filtra.
+    const daneWiedzy = (sciezka) => DANE_WIEDZY.test(sciezka) && pasuje(WIEDZA, sciezka);
+    if (daneWiedzy(p.plik) && (!p.poprzedni || daneWiedzy(p.poprzedni))) continue;
     const { usuniete } = liniePatcha(p.patch);
     if (p.status === 'removed' || p.status === 'renamed' || usuniete.length > 0) {
       wymagaj(ZGODA_FILTRA, `zmieniony albo usunięty test filtra: ${p.plik}`);
     }
   }
   const wiedza = dane.pliki.filter((p) => pasuje(WIEDZA, p.plik) || (p.poprzedni && pasuje(WIEDZA, p.poprzedni)));
-  if (wiedza.length > 0) wymagaj(ZGODA_WIEDZY, `wiedza prawna: ${wiedza.map((p) => p.plik).join(', ')}`);
+  const wpisZamiastZgody = wiedza.length > 0 && wiedzaPrzezWpis(dane);
+  if (wpisZamiastZgody) {
+    uwagi.push(`Wiedza prawna z gałęzi wzorce/*: zamiast etykiety ${ZGODA_WIEDZY} rozstrzyga wymagana kontrola „${KONTROLA_WPISU}”.`);
+  } else if (wiedza.length > 0) {
+    wymagaj(ZGODA_WIEDZY, `wiedza prawna: ${wiedza.map((p) => p.plik).join(', ')}`);
+    if (dane.regulyNieznane) uwagi.push(`Nie udało się odczytać rulesetu main: nie wiadomo, czy „${KONTROLA_WPISU}” jest wymagana, więc potrzebna jest etykieta ${ZGODA_WIEDZY}.`);
+  }
   const zWyjatkiem = dane.pliki.filter((p) => liniePatcha(p.patch).dodane.some((linia) => /filtr-wyjatek/.test(linia)));
   if (zWyjatkiem.length > 0) wymagaj(ZGODA_WYJATKU, `nowy komentarz filtr-wyjatek: ${zWyjatkiem.map((p) => p.plik).join(', ')}`);
 
@@ -419,7 +470,7 @@ export function ocenPR(dane) {
         wyjatek: 'brak',
       });
     } else {
-      bledy.push(...bledyKarty(karta, { poziom, wiersze, dane, istnieje, wymaganeZgody }));
+      bledy.push(...bledyKarty(karta, { poziom, wiersze, dane, istnieje, wymaganeZgody, wpisZamiastZgody }));
     }
   }
 
@@ -433,7 +484,7 @@ export function ocenPR(dane) {
         pliki: powody,
         coZrobic:
           etykieta === ZGODA_WIEDZY
-            ? 'Zmiana wiedzy prawnej idzie tylko z gałęzi wzorce/*: wpisz źródło w karcie (pole „Źródło zmiany”) i poproś właściciela o etykietę po ostatnim pushu.'
+            ? 'Zmiana wiedzy prawnej idzie tylko z gałęzi wzorce/* do main: wpisz źródło w karcie (pole „Źródło zmiany”) i wpis w filtr/wzorce/manifest.json (docs/runbooks/wpis-ksiegowej.md). Bez wymaganej kontroli „Wpis księgowej AI” w rulesecie main etykietę nadaje właściciel po ostatnim pushu.'
             : etykieta === ZGODA_WYJATKU
               ? 'Dodaj test w tests/ albo usuń komentarz filtr-wyjatek. Wyjątków nie ma: PR czeka, a raport dnia go zgłasza.'
               : 'Zmiana maszynerii idzie tylko z gałęzi ustawienia/*: poproś właściciela o etykietę po ostatnim pushu; agenci etykiet zgody nie nadają.',
@@ -457,7 +508,7 @@ export function ocenPR(dane) {
   };
 }
 
-function bledyKarty(karta, { poziom, wiersze, dane, istnieje, wymaganeZgody }) {
+function bledyKarty(karta, { poziom, wiersze, dane, istnieje, wymaganeZgody, wpisZamiastZgody = false }) {
   const bledy = [];
   const blad = (wymog, coZrobic) => bledy.push({ wymog, pliki: [], coZrobic, wyjatek: 'brak' });
   const brakujace = POLA_KARTY.filter((p) => karta[p.id] === undefined || karta[p.id].trim() === '');
@@ -483,7 +534,7 @@ function bledyKarty(karta, { poziom, wiersze, dane, istnieje, wymaganeZgody }) {
   if (polePuste(karta['drugi-czytelnik'] ?? '')) {
     blad('karta zmiany: brak drugiego czytelnika', 'Uruchom /code-review z listą kontrolną (docs/filtr/LISTA-KONTROLNA.md) i wpisz wynik.');
   }
-  if (wymaganeZgody.has(ZGODA_WIEDZY) && polePuste(karta.zrodlo ?? '')) {
+  if ((wymaganeZgody.has(ZGODA_WIEDZY) || wpisZamiastZgody) && polePuste(karta.zrodlo ?? '')) {
     blad('karta zmiany: zmiana wiedzy bez źródła', 'Wpisz źródło (Dz.U. z pozycją, ISAP, MF, ZUS albo podpis księgowej) w polu „Źródło zmiany wiedzy”.');
   }
   if (wymaganeZgody.has(ZGODA_WYJATKU) && polePuste(karta.wyjatki ?? '')) {
@@ -655,6 +706,8 @@ export async function zbierzDane({ repo, numer, token }) {
     }
   }
   const zgody = zDysku(SCIEZKA_ZGOD) ?? { osoby: [] };
+  // Wymagane kontrole main (B2): błąd API = pusta lista, więc etykieta wiedzy zostaje.
+  const reguly = await gh(`${baza}/rules/branches/main?per_page=100`, { token }).catch(() => null);
   const ostatni = commity.at(-1);
   // Punkt rozejścia PR z gałęzią bazową: mapa i zapadka z niego są
   // odniesieniem dla osłabień (ocenPR). Bez niego (błąd API) zostaje main.
@@ -698,6 +751,9 @@ export async function zbierzDane({ repo, numer, token }) {
       plikiRepo: plikiRepozytorium(),
       przepisy,
       obszaryPrzepisow: obszaryReguly,
+      wymaganeKontrole: kontroleZRegul(reguly),
+      regulyNieznane: reguly === null,
+      bazaPR: pr.base?.ref,
     },
   };
 }

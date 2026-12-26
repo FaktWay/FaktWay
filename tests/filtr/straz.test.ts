@@ -15,6 +15,7 @@ import {
   raport,
   wzrostZapadki,
 } from '@/scripts/filtr/straz.mjs';
+import { GITHUB_ACTIONS_APP, KONTROLA_WPISU, kontroleZRegul } from '@/scripts/filtr/straz.mjs';
 
 /**
  * „Filtr: straż” (żelazny filtr F2, plan B5.4): logika oceny PR na danych,
@@ -550,5 +551,112 @@ describe('mapa z punktu rozejścia w starszym układzie', () => {
     const zepsuta = { wersja: 0, obszary: null } as unknown as ReturnType<typeof mapa>;
     const wynik = ocenPR(dane({ pliki: [zmianaMapy], mapaBazyPR: zepsuta, mapaPR: bezSilnikow }));
     expect(wynik.wymaganeZgody.map((z) => z.etykieta)).toEqual([ZGODA_FILTRA]);
+  });
+});
+
+// B2 etapu 0, ostatnia część: zgodę wiedzy zastępuje wymagana kontrola „Wpis księgowej AI”
+// (scripts/ci/wpis-ksiegowej.mjs), ale tylko na gałęzi wzorce/* i tylko gdy ruleset main
+// naprawdę jej wymaga. Odczyt rulesetu nieudany: lista pusta, etykieta dalej potrzebna.
+describe('B2: wpis księgowej AI zamiast etykiety wiedzy', () => {
+  const parametry: Plik = { plik: 'lib/ksiegowosc/parametry/2027.ts', status: 'added', patch: patch('export const x = 1;') };
+  const zeZrodlem = KARTA_R1.replace('albo n/d: n/d', 'albo n/d: R-0007 v2, ksiegowa 0123abc');
+
+  it('wzorce/* z wymaganą kontrolą wpisu: bez etykiety wiedzy', () => {
+    const wynik = ocenPR(dane({ pliki: [parametry, testR1], opis: zeZrodlem, galaz: 'wzorce/r-0007', wymaganeKontrole: [KONTROLA_WPISU], bazaPR: 'main' }));
+    expect(wymogi(wynik)).toBe('');
+    expect(wynik.ok).toBe(true);
+    expect(wynik.wymaganeZgody.map((z) => z.etykieta)).not.toContain(ZGODA_WIEDZY);
+  });
+
+  it('bez kontroli wpisu w rulesecie etykieta wiedzy dalej potrzebna', () => {
+    for (const wymaganeKontrole of [[], ['Filtr: straż'], undefined]) {
+      const wynik = ocenPR(dane({ pliki: [parametry, testR1], opis: zeZrodlem, galaz: 'wzorce/r-0007', wymaganeKontrole, bazaPR: 'main' }));
+      expect(wynik.ok, JSON.stringify(wymaganeKontrole)).toBe(false);
+      expect(wymogi(wynik)).toMatch(/potrzebna etykieta zgoda:wiedza-prawna/);
+    }
+  });
+
+  it('kontrola wpisu nie zwalnia gałęzi spoza wzorce/*', () => {
+    for (const galaz of ['claude/x', 'ustawienia/x', 'agent/nocny-1', 'wzorce', 'wzorce/', undefined]) {
+      const wynik = ocenPR(dane({ pliki: [parametry, testR1], opis: zeZrodlem, galaz, wymaganeKontrole: [KONTROLA_WPISU], bazaPR: 'main' }));
+      expect(wynik.ok, String(galaz)).toBe(false);
+      expect(wymogi(wynik)).toMatch(/zgoda:wiedza-prawna/);
+    }
+  });
+
+  it('kontrola wpisu nie zwalnia ze źródła w karcie', () => {
+    const wynik = ocenPR(dane({ pliki: [parametry, testR1], opis: KARTA_R1, galaz: 'wzorce/r-0007', wymaganeKontrole: [KONTROLA_WPISU], bazaPR: 'main' }));
+    expect(wymogi(wynik)).toMatch(/zmiana wiedzy bez źródła/);
+  });
+
+  it('kontrola wpisu nie zwalnia z zgody na maszynerię', () => {
+    const maszyneria: Plik = { plik: 'scripts/filtr/straz.mjs', status: 'modified', patch: patch('// x') };
+    const wynik = ocenPR(dane({ pliki: [parametry, testR1, maszyneria], opis: zeZrodlem, galaz: 'wzorce/r-0007', wymaganeKontrole: [KONTROLA_WPISU], bazaPR: 'main' }));
+    expect(wynik.wymaganeZgody.map((z) => z.etykieta)).toContain(ZGODA_FILTRA);
+    expect(wynik.ok).toBe(false);
+  });
+
+  it('zmieniony złoty plik testu (wiedza) idzie zgodą wiedzy, nie zgodą maszynerii', () => {
+    const zloty: Plik = { plik: 'tests/filtr/zlote-pliki/jpk-v7m3.xml', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-<a>1</a>\n+<a>2</a>' };
+    const wynik = ocenPR(dane({ pliki: [zloty], opis: zeZrodlem, galaz: 'wzorce/r-0007', wymaganeKontrole: [KONTROLA_WPISU], bazaPR: 'main' }));
+    expect(wynik.wymaganeZgody.map((z) => z.etykieta)).not.toContain(ZGODA_FILTRA);
+    const zwykly: Plik = { plik: 'tests/filtr/straz.test.ts', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-a\n+b' };
+    expect(ocenPR(dane({ pliki: [zwykly], galaz: 'wzorce/r-0007' })).wymaganeZgody.map((z) => z.etykieta)).toContain(ZGODA_FILTRA);
+  });
+
+  it('kontrole z odpowiedzi API reguł gałęzi: tylko required_status_checks', () => {
+    const odpowiedz = [
+      { type: 'pull_request', parameters: {} },
+      {
+        type: 'required_status_checks',
+        parameters: {
+          required_status_checks: [
+            { context: 'Filtr: straż', integration_id: GITHUB_ACTIONS_APP },
+            { context: KONTROLA_WPISU, integration_id: GITHUB_ACTIONS_APP },
+            { context: 'Bez przypięcia' },
+            { context: 'Inna aplikacja', integration_id: 1 },
+          ],
+        },
+      },
+    ];
+    expect(kontroleZRegul(odpowiedz)).toEqual(['Filtr: straż', KONTROLA_WPISU]);
+    expect(kontroleZRegul(null)).toEqual([]);
+    expect(kontroleZRegul({ message: 'Not Found' })).toEqual([]);
+  });
+
+  it('kontrola wpisu liczy się tylko dla PR do main', () => {
+    for (const bazaPR of ['stos/x', undefined]) {
+      const wynik = ocenPR(dane({ pliki: [parametry, testR1], opis: zeZrodlem, galaz: 'wzorce/r-0007', wymaganeKontrole: [KONTROLA_WPISU], bazaPR }));
+      expect(wynik.ok, String(bazaPR)).toBe(false);
+      expect(wymogi(wynik)).toMatch(/zgoda:wiedza-prawna/);
+    }
+  });
+
+  it('nieudany odczyt rulesetu: etykieta wiedzy potrzebna i uwaga w raporcie', () => {
+    const wynik = ocenPR(dane({ pliki: [parametry, testR1], opis: zeZrodlem, galaz: 'wzorce/r-0007', wymaganeKontrole: [], regulyNieznane: true, bazaPR: 'main' }));
+    expect(wynik.ok).toBe(false);
+    expect(wynik.uwagi.join('\n')).toMatch(/Nie udało się odczytać rulesetu main/);
+  });
+
+  it('złoty plik poza wzorce/* dalej wymaga zgody wiedzy; usunięcie na wzorce/* idzie wpisem', () => {
+    const zloty: Plik = { plik: 'tests/filtr/zlote-pliki/jpk-v7m3.xml', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-<a>1</a>\n+<a>2</a>' };
+    const naClaude = ocenPR(dane({ pliki: [zloty], opis: zeZrodlem, galaz: 'claude/x', wymaganeKontrole: [KONTROLA_WPISU], bazaPR: 'main' }));
+    expect(naClaude.ok).toBe(false);
+    expect(naClaude.wymaganeZgody.map((z) => z.etykieta)).toContain(ZGODA_WIEDZY);
+    const usuniety: Plik = { plik: 'tests/filtr/zlote-pliki/jpk-v7m3.xml', status: 'removed', patch: '@@ -1,1 +0,0 @@\n-<a>1</a>' };
+    const wynik = ocenPR(dane({ pliki: [usuniety], opis: zeZrodlem, galaz: 'wzorce/r-0007', wymaganeKontrole: [KONTROLA_WPISU], bazaPR: 'main' }));
+    expect(wynik.wymaganeZgody.map((z) => z.etykieta)).toEqual([]);
+  });
+
+  it('przeniesienie między wiedzą a resztą tests/filtr/ i kod złotych testów dalej wymaga zgody filtra', () => {
+    const naZewnatrz: Plik = { plik: 'tests/filtr/inne/a.xml', poprzedni: 'tests/filtr/zlote-pliki/a.xml', status: 'renamed' };
+    const doWiedzy: Plik = { plik: 'tests/filtr/wyrocznia/x.test.ts', poprzedni: 'tests/filtr/straz.test.ts', status: 'renamed' };
+    const kodZlotego: Plik = { plik: 'tests/filtr/zlote-pliki/fa3.test.ts', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-expect(a).toBe(1);\n+expect(a).toBe(2);' };
+    const pomocnikWyroczni: Plik = { plik: 'tests/filtr/wyrocznia/pomocnik.ts', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-export const a = 1;\n+export const a = 2;' };
+    const opisWyroczni: Plik = { plik: 'tests/filtr/wyrocznia/SPEC-pit.md', status: 'modified', patch: '@@ -1,1 +1,1 @@\n-a\n+b' };
+    for (const p of [naZewnatrz, doWiedzy, kodZlotego, pomocnikWyroczni, opisWyroczni]) {
+      const wynik = ocenPR(dane({ pliki: [p], opis: zeZrodlem, galaz: 'wzorce/r-0007', wymaganeKontrole: [KONTROLA_WPISU], bazaPR: 'main' }));
+      expect(wynik.wymaganeZgody.map((z) => z.etykieta), p.plik).toContain(ZGODA_FILTRA);
+    }
   });
 });
