@@ -5,6 +5,7 @@ import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { parametryRoku as parametryZPliku } from '@/lib/ksiegowosc/parametry';
 import type { WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { przyrostyZaplat, tenMiesiac, type Platnosc, type TenMiesiac, type WejscieMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
+import { skrotPozycji } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
 import { zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
 
@@ -243,16 +244,20 @@ describe('pierwszy miesiąc firmy, która zaczęła w trakcie miesiąca', () => 
 });
 
 describe('brak jednej pozycji nie zabiera pozostałych', () => {
-  it('ulga od 15.03 kończy się 14.09: wrzesień to brak składek społecznych, ryczałt i zdrowotna się liczą', () => {
-    const w = tenMiesiac(
-      wejscie({
-        miesiac: '2026-09',
-        faktury: [faktura('2026-09-10', 1_000_000)],
-        wersje: [{ ...PROFIL, validFrom: '2026-03-15', zusEtap: 'ulga_na_start', zusOd: '2026-03-15' }],
-      }),
-    );
+  // Z-155, zmiana zachowania (R-0047-v2): ulga od 15.03 trwa do 30.09, wcześniej wrzesień był „brakiem” z proporcją do dni.
+  it('ulga od 15.03 kończy się 30.09: wrzesień ma 0 zł, październik to brak składek społecznych, ryczałt i zdrowotna się liczą', () => {
+    const zaMiesiac = (miesiac: string) =>
+      tenMiesiac(
+        wejscie({
+          miesiac,
+          faktury: [faktura(`${miesiac}-10`, 1_000_000)],
+          wersje: [{ ...PROFIL, validFrom: '2026-03-15', zusEtap: 'ulga_na_start', zusOd: '2026-03-15' }],
+        }),
+      );
+    expect(kwoty(zaMiesiac('2026-09'))).toEqual([['ryczalt', 120_000], ['zus_spoleczne', 0], ['zdrowotna', 49_835]]);
+    const w = zaMiesiac('2026-10');
     expect(kwoty(w)).toEqual([['ryczalt', 120_000], ['zus_spoleczne', 'brak'], ['zdrowotna', 49_835]]);
-    expect(brakPozycji(w, 'zus_spoleczne')).toContain('w trakcie miesiąca');
+    expect(brakPozycji(w, 'zus_spoleczne')).toContain('trwał do 30.09.2026');
   });
 
   // Z-021: zmiana świadoma. Styczeń ryczałtu bierze kwoty nowego roku, więc brak roku składkowego dotyczy skali i liniowego.
@@ -384,5 +389,48 @@ describe('FZ-027: zmiana podziału zapłaconych składek między FP i część b
     expect(kwoty(w).filter(([, k]) => k === 'brak')).toEqual([]);
     if (!w.ok) return;
     expect(w.wynik.ryczalt?.odliczenia.spoleczneZaplaconeGr).toBe(178_829);
+  });
+});
+
+describe('Z-155: koniec ulgi na start zaczętej w trakcie miesiąca (R-0047-v2)', () => {
+  const ULGA: WersjaProfilu = { ...PROFIL, validFrom: '2026-05-05', zusEtap: 'ulga_na_start', zusOd: '2026-05-05', chorobowe: false, inneOsoby: 'nie', wylaczenieUlg: 'nie' };
+  const spoleczne = (miesiac: string, wersje: WersjaProfilu[]) => {
+    const rok = Number(miesiac.slice(0, 4));
+    const w = tenMiesiac({ miesiac, wersje, platnosci: [], parametry: parametryRoku, ewidencja: { ...ewidencjaZ([]), rok } });
+    if (!w.ok) throw new Error(w.braki.join());
+    const p = w.wynik.pozycje.find((x) => x.rodzaj === 'zus_spoleczne')!;
+    return { wynik: p.ok ? p.kwotaGr : p.brak, nalezne: w.brakSpolecznych, skrot: p.ok ? skrotPozycji(miesiac, p).slice(0, 12) : null };
+  };
+
+  it('ulga od 5.05.2026, składki preferencyjne od 1.12.2026: listopad 0 zł, grudzień 420,86 zł, z chorobowym 456,18 zł', () => {
+    const potem = (chorobowe: boolean): WersjaProfilu => ({ ...ULGA, id: 'p2', validFrom: '2026-12-01', zusEtap: 'preferencyjny', zusOd: '2026-12-01', chorobowe });
+    expect(spoleczne('2026-11', [ULGA, potem(false)])).toMatchObject({ wynik: 0, nalezne: false });
+    expect([false, true].map((ch) => spoleczne('2026-12', [ULGA, potem(ch)]).wynik)).toEqual([42_086, 45_618]);
+  });
+
+  it('ulga od 5.07.2026, składki preferencyjne od 1.02.2027: styczeń 0 zł, luty 433,47 zł', () => {
+    const ulga = { ...ULGA, validFrom: '2026-07-05', zusOd: '2026-07-05' };
+    const potem: WersjaProfilu = { ...ulga, id: 'p2', validFrom: '2027-02-01', zusEtap: 'preferencyjny', zusOd: '2027-02-01' };
+    expect(['2027-01', '2027-02'].map((m) => spoleczne(m, [ulga, potem]).wynik)).toEqual([0, 43_347]);
+  });
+
+  it('bez zmiany ustawień grudzień to „brak” z ostatnim dniem ulgi i pierwszym dniem składek', () => {
+    const w = spoleczne('2026-12', [ULGA]);
+    expect(w.nalezne).toBe(true);
+    expect(w.wynik).toBe(
+      'Etap „Ulga na start” trwał do 30.11.2026, a rozliczany miesiąc to grudzień 2026, więc składek za ten miesiąc nie liczymy. ' +
+        'Pierwszy dzień składek społecznych po uldze to 01.12.2026. Etap ZUS i jego datę zmienia się w Księgowości, w zakładce „Ustawienia podatkowe”.',
+    );
+  });
+
+  // Kwoty i skróty z kodu sprzed Z-155 (skrót: pierwsze 12 znaków): zmiana skrótu to nowa wersja rozliczenia u klienta.
+  it.each<[string, Partial<WersjaProfilu>, string[], [number, string][]]>([
+    ['ulga od 1.05.2026', { zusOd: '2026-05-01' }, ['2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10'], [[0, 'c9acea963747'], [0, 'e74f81b61f04'], [0, 'b4f0f2ad44f6'], [0, '52b9d2245483'], [0, '478fb32957ea'], [0, '99f04c8fc204']]],
+    ['składki preferencyjne', { zusEtap: 'preferencyjny', zusOd: '2026-05-01' }, ['2026-05', '2026-10'], [[42_086, '4f4f0063e27d'], [42_086, 'ffcae2750880']]],
+    ['pełne składki', { zusEtap: 'pelny', zusOd: null, chorobowe: true }, ['2026-05', '2026-10'], [[192_676, 'e42bb874785a'], [192_676, '2ee9557635c4']]],
+    ['etat obok', { zusEtap: 'etat_obok', zusOd: null }, ['2026-05', '2026-10'], [[0, '3dfc65646058'], [0, '656625400b79']]],
+  ])('bez zmian kwoty i skrótu: %s', (_n, z, miesiace, oczekiwane) => {
+    const wersja = { ...ULGA, validFrom: '2026-05-01', ...z };
+    expect(miesiace.map((m) => { const w = spoleczne(m, [wersja]); return [w.wynik, w.skrot]; })).toEqual(oczekiwane);
   });
 });

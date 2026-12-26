@@ -45,7 +45,10 @@ export const NAZWY_ETAPOW_ZUS: Readonly<Record<EtapZus, string>> = {
 };
 
 export const OPISY_ETAPOW_ZUS: Readonly<Record<EtapZus, string>> = {
-  ulga_na_start: 'Pierwsze 6 miesięcy działalności bez składek społecznych; składka zdrowotna jest płatna.',
+  // To samo co `pierwszyDzienPoUldze` w zus.ts (R-0047-v2).
+  ulga_na_start:
+    'Bez składek społecznych do końca miesiąca: przy starcie 1. dnia miesiąca przez 6 miesięcy razem z nim, ' +
+    'a w innym dniu przez resztę tego miesiąca i 6 następnych. Składka zdrowotna jest płatna.',
   preferencyjny: 'Składki społeczne od 30 % minimalnego wynagrodzenia, przez 24 miesiące po uldze na start.',
   maly_zus_plus: 'Składki społeczne od podstawy zależnej od dochodu z poprzedniego roku. Program ich nie liczy; składkę zdrowotną i podatek tak.',
   pelny: 'Składki społeczne od 60 % prognozowanego przeciętnego wynagrodzenia.',

@@ -429,7 +429,9 @@ export function UstawieniaPodatkoweForm({
       <Field orientation="responsive">
         <FieldContent>
           <FieldLabel htmlFor="profil-zus-od">Od kiedy ten rodzaj składek</FieldLabel>
-          <FieldDescription>Przy uldze na start i składkach preferencyjnych ta data jest potrzebna.</FieldDescription>
+          <FieldDescription>
+            Przy uldze na start i składkach preferencyjnych ta data jest potrzebna. Po uldze na start składki społeczne zaczynają się 1. dnia miesiąca.
+          </FieldDescription>
           {blad('zusOd')}
         </FieldContent>
         <div className="flex w-full flex-col gap-2 sm:w-64">
