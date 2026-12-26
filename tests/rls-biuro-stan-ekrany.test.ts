@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { StanKlienta } from '@/lib/biuro/stan-miesiaca';
+import { wyjatki } from '@/lib/biuro/wyjatki';
 import { kwotyDoZapisu } from '@/lib/biuro/zatwierdzenie';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { FIRMY_DEMO, KONTO_EMAIL } from '@/lib/demo/biuro/dane';
@@ -68,6 +69,17 @@ let Klient: typeof import('@/app/(dashboard)/biuro/klient/[tenantId]/page').defa
 let host: HTMLDivElement;
 let root: Root;
 
+/** Zapytania do bazy od ostatniego wyczyszczenia: wspólne (klient sesji) i firm (klient z firmą w nagłówku). */
+const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string; ms: number }[] = [];
+const liczace = (czyje: 'wspolne' | 'firmy'): typeof fetch => async (adres, opcje) => {
+  const od = performance.now();
+  try {
+    return await fetch(adres, opcje);
+  } finally {
+    zapytania.push({ czyje, adres: String(adres instanceof Request ? adres.url : adres), ms: performance.now() - od });
+  }
+};
+
 async function pokaz(element: ReactElement) {
   act(() => root?.unmount());
   document.body.innerHTML = '';
@@ -121,11 +133,11 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
     })) vi.stubEnv(k, v);
     await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
     await uruchom([]);
-    const sesja = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false } });
+    const sesja = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false }, global: { fetch: liczace('wspolne') } });
     const { error } = await sesja.auth.signInWithPassword({ email: KONTO_EMAIL, password: PASS });
     if (error) throw error;
     m.sesja = sesja;
-    m.klient = await klientFirmyZSesji(sesja, environment!);
+    m.klient = await klientFirmyZSesji(sesja, environment!, liczace('firmy'));
     ({ default: Dzis } = await import('@/app/(dashboard)/biuro/page'));
     ({ default: Klienci } = await import('@/app/(dashboard)/biuro/klienci/page'));
     ({ default: Klient } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page'));
@@ -193,5 +205,49 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       expect(zdania.get(f.nazwa)).toBe('Na razie niczego nie brakuje, miesiąc jeszcze trwa.');
     }
     expect((await strona(GOTOWA.id, MIESIAC)).powody).toEqual(['Miesiąc zatwierdza się po jego zakończeniu, gdy są już wszystkie przychody.']);
+  });
+
+  it('starsze miesiące 5 stycznia: pytania z listopada bez odpowiedzi, „Sprawdzone” i liczba zapytań (Z-168)', async () => {
+    vi.setSystemTime(new Date('2027-01-05T12:00:00Z'));
+    const dzis = async (miesiac: string) => {
+      zapytania.length = 0;
+      const { grupy } = await grupyDzis(miesiac);
+      const link = [...host.querySelectorAll('a')].find((a) => a.textContent!.startsWith('Starsze miesiące'));
+      return {
+        grupy,
+        wiersz: link ? [link.textContent, link.getAttribute('href')] : null,
+        firmowe: zapytania.filter((z) => z.czyje === 'firmy').length,
+        sprawdzone: zapytania.filter((z) => z.czyje === 'wspolne' && z.adres.includes('/biuro_miesiace?')),
+      };
+    };
+    // Dane pokazowe mają pytania tylko z listopada, więc za listopad nie ma ani wiersza, ani dodatkowego zapytania.
+    expect(await dzis(MIESIAC)).toMatchObject({ wiersz: null, sprawdzone: [] });
+    // Za grudzień, póki klienci mogą odpowiedzieć: 10 pytań o przelew i auto, 2 o koszt ze zdjęcia i dalej żadnego dodatkowego zapytania.
+    // Karta „Zawsze tak?” nie ma miesiąca, więc liczy się do miesiąca utworzenia (najwcześniej grudzień 2026), a nie do listopada.
+    const otwarte = await dzis('2026-12');
+    expect(otwarte).toMatchObject({ wiersz: ['Starsze miesiące: 12 pytań u 9 klientów, najstarsze z listopada 2026', `/biuro?miesiac=${MIESIAC}`], sprawdzone: [] });
+
+    // Termin minął 4 stycznia: zostaje 10 pytań o przelew i auto, a opis kosztu robi biuro.
+    const admin = createClient(environment!.url, environment!.serviceRoleKey, { auth: { persistSession: false } });
+    const termin = await admin.from('flo_proposals').update({ expires_at: '2027-01-04T10:00:00Z' }).in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('status', 'open');
+    expect(termin.error).toBeNull();
+    const poTerminie = await dzis('2026-12');
+    expect(poTerminie.wiersz).toEqual(['Starsze miesiące: 10 spraw u 9 klientów, najstarsza z listopada 2026', `/biuro?miesiac=${MIESIAC}`]);
+    // Firma nie dostaje dodatkowych zapytań, a „Sprawdzone” wszystkich firm to jeden odczyt (strona i pusta strona na końcu), krótszy niż 0,3 s.
+    expect(poTerminie.firmowe).toBeLessThanOrEqual(otwarte.firmowe);
+    expect(poTerminie.sprawdzone.length).toBeGreaterThan(0);
+    expect(poTerminie.sprawdzone.length).toBeLessThanOrEqual(2);
+    expect(poTerminie.sprawdzone.reduce((suma, z) => suma + z.ms, 0)).toBeLessThan(300);
+
+    // Po kliknięciu: w listopadzie ta firma jest do decyzji. „Sprawdzone” zdejmuje jej sprawę z grudnia, a pozostałe zostają.
+    const firma = FIRMY_DEMO[1]!;
+    expect((await dzis(MIESIAC)).grupy.get(firma.nazwa)).toBe('Do decyzji');
+    const listopad = await czytajMiesiacKlienta(firma.id, MIESIAC, new Date());
+    if (!listopad.ok) throw new Error(listopad.powod);
+    const pozycje = wyjatki(listopad.dane).otwarte;
+    expect(pozycje).toHaveLength(1);
+    const klik = await (m.sesja as SupabaseClient).rpc('biuro_sprawdz_wyjatek', { p_tenant: firma.id, p_miesiac: `${MIESIAC}-01`, p_klucz: pozycje[0]!.klucz });
+    expect(klik.error).toBeNull();
+    expect((await dzis('2026-12')).wiersz).toEqual(['Starsze miesiące: 9 spraw u 8 klientów, najstarsza z listopada 2026', `/biuro?miesiac=${MIESIAC}`]);
   });
 });

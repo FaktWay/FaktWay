@@ -1,4 +1,4 @@
-import type { DaneStanu, PytanieKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import type { DaneNaLiscie, DaneStanu, PytanieKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 import { dane, id, koszt, ok, SKLADKI, zapis } from './miesiac-klienta';
@@ -16,10 +16,10 @@ export const kwotyZatwierdzone = (o: { wyslano_o?: string | null; biuro_id?: str
 });
 
 /**
- * Dane firmy, z których wychodzą liczby z wiersza listy: pytania, nieopisane koszty, dokumenty, KSeF i zapis miesiąca.
+ * Dane firmy, z których wychodzą liczby z wiersza listy: pytania (także ze starszych miesięcy), nieopisane koszty, dokumenty, KSeF i zapis miesiąca.
  * Resztę (kwoty składek, brak awarii) ma z `dane()`: bez spraw w wierszu miesiąc da się zatwierdzić.
  */
-export function daneZWiersza(w: BiuroStanMiesiacaRow, miesiac = '2026-11', zmiany: Partial<DaneStanu> = {}): DaneStanu {
+export function daneZWiersza(w: BiuroStanMiesiacaRow, miesiac = '2026-11', zmiany: Partial<DaneStanu> = {}): DaneNaLiscie {
   const suma = (liczba: number) => ({ liczba, nettoGr: liczba * 100_000, bezKwoty: 0, nieprzyjete: 0 });
   const { forma: _forma, bank: _bank, wyslane: _wyslane, ...reszta } = dane();
   return {
@@ -32,6 +32,7 @@ export function daneZWiersza(w: BiuroStanMiesiacaRow, miesiac = '2026-11', zmian
     pytania: ok(Array.from({ length: w.pytania_otwarte }, (_, i): PytanieKlienta => ({ id: id(200 + i), kosztId: null, utworzono: w.najstarsze_pytanie_o ?? '' }))),
     zapis: ok(zapis({ tenant_id: w.tenant_id, dokumenty_komplet_o: w.dokumenty_komplet_o, zatwierdzono_o: w.zatwierdzono_o, kwoty_wyslano_o: w.kwoty_wyslano_o })),
     zatwierdzone: ok(w.zatwierdzono_o === null || w.rodzaj === 'spolka' ? null : kwotyZatwierdzone({ wyslano_o: w.kwoty_wyslano_o })),
+    starsze: { sprawy: Array.from({ length: w.starsze_pytania }, () => ({ miesiac: w.najstarszy_miesiac_pytan!.slice(0, 7), klucz: null })), niepelne: false },
     ...zmiany,
   };
 }

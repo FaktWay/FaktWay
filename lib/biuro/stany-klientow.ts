@@ -7,17 +7,47 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { czytajDaneKlientow, type DaneStanu } from '@/lib/biuro/miesiac-klienta-dane';
+import { czytajDaneKlientow, czytajSprawdzoneMiesiecy, type DaneNaLiscie, type OdczytStarszych } from '@/lib/biuro/miesiac-klienta-dane';
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
-import { NIEZNANY, type StanFirmy, type StanyKlientow } from '@/lib/biuro/stan-miesiaca';
+import { NIEZNANY, type StanNaLiscie, type StanyKlientow, type StarszeSprawy } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import { sprawdzonaOdpowiedz } from '@/lib/biuro/wyjatki';
 
 const blad = (e: unknown) => console.error('[biuro] stany klientów:', e instanceof Error ? e.message : e);
 
-function stanAlboNieznany(dane: DaneStanu | null, teraz: Date): StanFirmy {
+/** Klucze sprawdzone w miesiącu firmy; `null`: nie udało się ich odczytać. */
+type Sprawdzone = ((firma: string, miesiac: string) => readonly string[]) | null;
+
+/** Pyta tylko o firmy i miesiące, w których jest pozycja do obejrzenia. */
+async function czytajSprawdzone(client: SupabaseClient, wiersze: readonly BiuroStanMiesiacaRow[], dane: readonly (DaneNaLiscie | null)[]): Promise<Sprawdzone> {
+  const pozycje = wiersze.flatMap((w, i) => (dane[i]?.starsze.sprawy ?? []).flatMap((s) => (s.klucz === null ? [] : [{ firma: w.tenant_id, miesiac: s.miesiac }])));
+  try {
+    const zapisy = await czytajSprawdzoneMiesiecy(client, pozycje.map((p) => p.firma), pozycje.map((p) => p.miesiac));
+    const klucze = new Map(zapisy.map((z) => [`${z.tenant_id}:${z.miesiac.slice(0, 7)}`, z.sprawdzone_wyjatki]));
+    return (firma, miesiac) => klucze.get(`${firma}:${miesiac}`) ?? [];
+  } catch (e) {
+    blad(e);
+    return null;
+  }
+}
+
+/** Bez odczytanego „Sprawdzone” nie wiadomo, czy pozycja jest otwarta, więc jej nie liczymy, a liczba jest niepełna. */
+function policzStarsze(firma: string, { sprawy, niepelne }: OdczytStarszych, sprawdzone: Sprawdzone): StarszeSprawy {
+  const pytania = sprawy.filter((s) => s.klucz === null);
+  const pozycje = sprawy.filter((s) => s.klucz !== null);
+  const otwarte = sprawdzone === null ? [] : pozycje.filter((s) => !sprawdzonaOdpowiedz(s.klucz!, sprawdzone(firma, s.miesiac)));
+  return {
+    pytania: pytania.length,
+    doObejrzenia: otwarte.length,
+    najstarszyMiesiac: [...pytania, ...otwarte].map((s) => s.miesiac).sort()[0] ?? null,
+    niepelne: niepelne || (sprawdzone === null && pozycje.length > 0),
+  };
+}
+
+function stanAlboNieznany(firma: string, dane: DaneNaLiscie | null, teraz: Date, sprawdzone: Sprawdzone): StanNaLiscie {
   if (dane === null) return NIEZNANY;
   try {
-    return stanFirmy(dane, teraz);
+    return { ...stanFirmy(dane, teraz), starsze: policzStarsze(firma, dane.starsze, sprawdzone) };
   } catch (e) {
     blad(e);
     return NIEZNANY;
@@ -30,9 +60,10 @@ function stanAlboNieznany(dane: DaneStanu | null, teraz: Date): StanFirmy {
  */
 export async function czytajStanyKlientow(client: SupabaseClient, wiersze: readonly BiuroStanMiesiacaRow[], miesiac: string, teraz: Date): Promise<StanyKlientow> {
   if (wiersze.length === 0) return {};
-  const dane = await czytajDaneKlientow(client, wiersze, miesiac, teraz).catch((e: unknown) => {
+  const dane = await czytajDaneKlientow(client, wiersze, miesiac, teraz).catch((e: unknown): (DaneNaLiscie | null)[] => {
     blad(e);
     return [];
   });
-  return Object.fromEntries(wiersze.map((w, i) => [w.tenant_id, stanAlboNieznany(dane[i] ?? null, teraz)]));
+  const sprawdzone = await czytajSprawdzone(client, wiersze, dane);
+  return Object.fromEntries(wiersze.map((w, i) => [w.tenant_id, stanAlboNieznany(w.tenant_id, dane[i] ?? null, teraz, sprawdzone)]));
 }

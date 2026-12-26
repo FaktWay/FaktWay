@@ -154,7 +154,7 @@ function wszystkie(dane: DaneStanu): Wyjatek[] {
   for (const n of nieWiem) {
     if (n.kosztId !== null && (!dane.koszty.ok || wMiesiacu.has(n.kosztId))) continue;
     lista.push({
-      klucz: `pytanie:${n.kartaId}`,
+      klucz: kluczPytania(n.kartaId),
       tytul: wielka(etykietaNieWiem(n)),
       powod: zdanieNieWiem(n),
       link: n.kosztId ? `/expenses/${n.kosztId}` : null,
@@ -324,9 +324,15 @@ function zwykleUDostawcy(uDostawcy: readonly number[]): string {
  * „nie wiem”, która przyszła po sprawdzeniu kosztu: bez niej w kluczu nikt by jej nie zobaczył.
  * Baza przyjmuje do 200 znaków (00244), stąd końcówka id karty i najwyżej 12 kart (w praktyce są jedna albo dwie).
  */
-function kluczKosztu(k: KosztKlienta, odpowiedzi: readonly NieWiem[]): string {
+export function kluczKosztu(k: Pick<KosztKlienta, 'id' | 'bruttoGr'>, odpowiedzi: readonly Pick<NieWiem, 'kartaId'>[]): string {
   return [kluczBezOdpowiedzi(k), ...odpowiedzi.map((n) => n.kartaId.slice(-8)).sort().slice(0, 12)].join(':');
 }
+
+/** Pytanie bez kosztu na liście miesiąca. */
+export const kluczPytania = (kartaId: string) => `pytanie:${kartaId}`;
+
+/** Czy zapisane klucze zamykają pozycję z odpowiedzią albo jej brakiem. Klucz samego opisu kosztu jej nie zamyka: nie ma w nim tej karty. */
+export const sprawdzonaOdpowiedz = (klucz: string, zapisane: readonly string[]) => zapisane.some((z) => obejmuje(z, klucz));
 
 const kluczBezOdpowiedzi = ({ id, bruttoGr }: Pick<KosztKlienta, 'id' | 'bruttoGr'>) => `koszt:${id}:${bruttoGr ?? 'brak'}`;
 
