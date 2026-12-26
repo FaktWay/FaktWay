@@ -113,7 +113,8 @@ const DROGI: readonly (readonly [string, (cel?: string) => Promise<string>])[] =
     return (await odpowiedz.json()).redirectTo;
   }],
 ];
-const haslo = () => przekierowanie(loginWithEmail(formularz({ email: 'a@example.test', password: 'Fixture-1' })));
+const haslo = (cel?: string) =>
+  przekierowanie(loginWithEmail(formularz({ email: 'a@example.test', password: 'Fixture-1', ...(cel ? { redirect: cel } : {}) })));
 const WSZYSTKIE = [['hasło', haslo] as const, ...DROGI];
 
 beforeEach(() => {
@@ -133,7 +134,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.each(WSZYSTKIE)('%s', (_droga, zaloguj) => {
+describe.each(WSZYSTKIE)('%s', (_droga, zaloguj: (cel?: string) => Promise<string>) => {
   it('pracownik biura trafia do /biuro', async () => {
     expect(await zaloguj()).toBe('/biuro');
     expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('moje_biura', {});
@@ -168,7 +169,7 @@ describe.each(WSZYSTKIE)('%s', (_droga, zaloguj) => {
   });
 });
 
-it.each(DROGI)('%s: strona wskazana w adresie wygrywa, bez pytania o biuro', async (_droga, zaloguj) => {
+it.each(WSZYSTKIE)('%s: strona wskazana w adresie wygrywa, bez pytania o biuro', async (_droga, zaloguj) => {
   expect(await zaloguj('/invoices')).toBe('/invoices');
   expect(mocks.rpc).not.toHaveBeenCalled();
 });
@@ -213,3 +214,27 @@ describe.each(WSZYSTKIE.filter(([droga]) => ['hasło', '2FA: kod z aplikacji', '
       expect(mocks.zapisane).toEqual([]);
     });
   });
+
+// Z-154: adres z powiadomienia ma w parametrach firmę i cel, więc logowanie hasłem nie może go zgubić.
+describe('hasło: cel z powiadomienia', () => {
+  const CEL = `/otworz-firme?firma=${FIRMA}&cel=%2Freports%2Ften-miesiac%3Fmonth%3D11%26year%3D2026`;
+
+  it('po zalogowaniu dokładnie ten adres, a adres spoza aplikacji to pulpit', async () => {
+    mocks.rpc.mockResolvedValue({ data: [], error: null });
+    expect(await haslo(CEL)).toBe(CEL);
+    expect(await haslo('//inny.adres')).toBe('/dashboard');
+  });
+
+  it('konto z 2FA: ekran kodu dostaje ten sam cel, a bez celu adres jak dotąd', async () => {
+    mocks.aal.mockResolvedValue({ data: { currentLevel: 'aal1', nextLevel: 'aal2' } });
+    expect(await haslo(CEL)).toBe(`/login/two-factor?${new URLSearchParams({ redirect: CEL })}`);
+    expect(await haslo()).toBe('/login/two-factor');
+  });
+
+  it('nieudana próba zostawia cel w adresie logowania', async () => {
+    expect(await przekierowanie(loginWithEmail(formularz({ email: '', password: '', redirect: CEL })))).toBe(
+      `/login?${new URLSearchParams({ error: 'missing_fields', redirect: CEL })}`,
+    );
+    expect(await przekierowanie(loginWithEmail(formularz({ email: '', password: '' })))).toBe('/login?error=missing_fields');
+  });
+});
