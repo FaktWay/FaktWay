@@ -207,7 +207,7 @@ function EwidencjaMiesiaca({ ewidencja, od, doDnia, tytul }: { ewidencja: Ewiden
                   <li key={`${b.dzien}-${b.dokument}-${b.komunikat}`}>{b.komunikat}</li>
                 ))}
               </ul>
-              <p className="mt-2">Dopóki są braki, ewidencja nie pokazuje sum za ten miesiąc, a plik JPK_EWP nie powstaje.</p>
+              <p className="mt-2">Dokumenty z tej listy mogą wejść do ewidencji dopiero po wyjaśnieniu. Dopóki są braki, ewidencja nie pokazuje sum za ten miesiąc, a plik JPK_EWP nie powstaje.</p>
             </AlertDescription>
           </Alert>
         ) : null}
@@ -217,7 +217,8 @@ function EwidencjaMiesiaca({ ewidencja, od, doDnia, tytul }: { ewidencja: Ewiden
             {zdanie}
           </p>
         ))}
-        {wiersze.length === 0 && zasloniete ? null : wiersze.length === 0 ? (
+        {/* Przy brakach nie wiadomo, czy przychodów nie ma (Z-167). */}
+        {wiersze.length === 0 && wszystkie.length > 0 ? null : wiersze.length === 0 ? (
           <p className="text-muted-foreground text-sm">W tym miesiącu ewidencja nie ma przychodów.</p>
         ) : (
           <Table aria-label="Wiersze ewidencji przychodów">

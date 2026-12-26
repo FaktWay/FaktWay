@@ -396,6 +396,8 @@ export type WyslanaKwota = Pick<BiuroKwotaRow, 'id' | 'tenant_id' | 'wersja' | '
  * Dla tablicy biura: co ma teraz każdy klient, czyli ostatnia wysłana wersja miesiąca, według firmy.
  * Firmy wybiera RLS (`moi_klienci_biura`). Jedno zapytanie dla wszystkich; następne dopiero, gdy strona jest pełna.
  * Niepełna strona znaczy tu koniec, bo prosimy o najwyżej 500 wierszy, a PostgREST ucina dopiero przy 1000 (`POSTGREST_MAX_ROWS`).
+ * Poprawka wysłana między stronami potrafi dać jedną składkę z dwóch (Z-167). Wersja ma zawsze obie, więc taką firmę czytamy
+ * jeszcze raz, jednym zapytaniem; gdy dalej brakuje składki, cały odczyt jest nieudany, bo suma i zapłata byłyby zmyślone.
  */
 export async function czytajWyslaneKlientow(client: SupabaseClient, miesiac: string): Promise<{ ok: true; firmy: Map<string, WyslanaKwota[]> } | Odmowa> {
   try {
@@ -418,6 +420,13 @@ export async function czytajWyslaneKlientow(client: SupabaseClient, miesiac: str
       const wersja = dotad[0]?.wersja ?? 0;
       if (w.wersja > wersja) firmy.set(w.tenant_id, [w]);
       else if (w.wersja === wersja) dotad.push(w);
+    }
+    const niepelne = [...firmy].flatMap(([firma, kwoty]) => (kwoty.length < RODZAJE_KWOT.length ? [firma] : []));
+    for (const firma of niepelne) {
+      const jeszczeRaz = await czytajWyslaneKwoty(client, firma, miesiac);
+      if (!jeszczeRaz.ok) return jeszczeRaz;
+      if (jeszczeRaz.kwoty.length < RODZAJE_KWOT.length) throw new Error('ostatnia wysłana wersja nie ma obu składek');
+      firmy.set(firma, jeszczeRaz.kwoty);
     }
     return { ok: true, firmy };
   } catch (e) {
