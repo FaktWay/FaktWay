@@ -2,11 +2,13 @@ import { liczba, nieznana } from './liczba';
 import type { ParametryRoku } from './typy';
 import {
   BEZ_ZAPOWIEDZI_ZMIAN,
+  BRAK_STOPY_FUNDUSZU_PRACY,
   LIMIT_VAT,
   ODCZYT_SKLADEK,
   ODLICZENIE_ZDROWOTNEJ,
   PIT_STAWKI_I_LIMITY,
   PLACA_MINIMALNA_2027,
+  PRAWO_PRZEDSIEBIORCOW,
   USTAWA_ZDROWOTNA,
   ZUS_KOMUNIKAT_2026,
   ZUS_SKLADKI_2026,
@@ -146,13 +148,14 @@ export const PARAMETRY_2027: ParametryRoku = {
         'pb',
         'Rok składkowy od 1.04.2027: 50 % najwyższej stopy dla grup działalności; ZUS informuje do 20.04.2027.',
       ),
-      stopaFunduszPracy: liczba(245, 'pb', ZUS_SKLADKI_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
-      ulgaNaStartMiesiecy: liczba(6, 'mies', 'art. 18 ust. 1 ustawy Prawo przedsiębiorców (Dz.U. 2025 poz. 1480)', 'srednia', {
-        odczyt: '2026-11-04',
+      stopaFunduszPracy: nieznana('pb', BRAK_STOPY_FUNDUSZU_PRACY),
+      ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'srednia', {
+        odczyt: ODCZYT_SKLADEK,
         uwagi: BEZ_ZAPOWIEDZI_ZMIAN,
       }),
       preferencyjnyMiesiecy: liczba(24, 'mies', ZUS_KOMUNIKAT_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
     },
+    // Bez podpisu: na 2027 r. nie ma reguły o Funduszu Pracy, także przy preferencyjnych, więc kwoty ZUS to „brak”.
     sprawdzila: null,
   },
 };

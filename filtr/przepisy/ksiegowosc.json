@@ -1939,6 +1939,10 @@
       "regula": "Minimalne wynagrodzenie: 4 806 zł w 2026 r., 4 950 zł w 2027 r.; od niego zależy podstawa preferencyjnego ZUS i minimum składki zdrowotnej.",
       "podstawa": [
         {
+          "akt": "rozporządzenie Rady Ministrów w sprawie wysokości minimalnego wynagrodzenia za pracę w 2026 r.",
+          "przepis": "Dz.U. 2025 poz. 1242"
+        },
+        {
           "akt": "rozporządzenie Rady Ministrów w sprawie wysokości minimalnego wynagrodzenia za pracę w 2027 r.",
           "przepis": "Dz.U. 2026 poz. 1213",
           "url": "https://isap.sejm.gov.pl/isap.nsf/download.xsp/WDU20260001213/O/D20261213.pdf"
@@ -1974,22 +1978,26 @@
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Płaca minimalna”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1 (kwota na 2026 r.)."
     },
     {
       "id": "RP-ZUS-PELNY-01",
-      "regula": "Pełne składki społeczne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia; emerytalna 19,52 %, rentowa 8 %, chorobowa 2,45 % (dobrowolna), wypadkowa według stopy (zmiana od 1 kwietnia), Fundusz Pracy 2,45 % osobno.",
+      "regula": "Pełne składki społeczne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia; emerytalna 19,52 %, rentowa 8 %, chorobowa 2,45 % (dobrowolna), wypadkowa według stopy (zmiana od 1 kwietnia). Stopa Funduszu Pracy jest pusta, a bez niej program nie pokazuje pełnych składek.",
       "podstawa": [
         {
           "akt": "ustawa o systemie ubezpieczeń społecznych",
-          "przepis": "art. 18 ust. 8, art. 22"
+          "przepis": "art. 18 ust. 8, art. 22 ust. 1 (t.j. Dz.U. 2026 poz. 1474)"
         },
         {
-          "akt": "ustawa o promocji zatrudnienia i instytucjach rynku pracy",
-          "przepis": "Fundusz Pracy"
+          "akt": "ustawa o ubezpieczeniu społecznym z tytułu wypadków przy pracy i chorób zawodowych",
+          "przepis": "art. 28 ust. 1 (t.j. Dz.U. 2025 poz. 1644)"
+        },
+        {
+          "akt": "obwieszczenia MRPiPS o prognozowanym przeciętnym wynagrodzeniu",
+          "przepis": "M.P. 2025 poz. 1206 (9 420 zł na 2026 r.)"
         }
       ],
       "obowiazuje": {
@@ -2008,7 +2016,9 @@
         "tests/unit/ksiegowosc-silniki.test.ts > pełne z chorobową: 1926,76 zł",
         "tests/unit/ksiegowosc-silniki.test.ts > stopa wypadkowa zmienia się od kwietnia",
         "tests/unit/ksiegowosc-parametry.test.ts > pełny ZUS: 1 926,76 zł",
-        "tests/filtr/roznicowe/skladki-ryczalt.test.ts > każda składka co do grosza"
+        "tests/filtr/roznicowe/skladki-ryczalt.test.ts > każda składka co do grosza",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > pełne składki: stopa Funduszu Pracy bez reguły",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > sprzedaż 80 000 zł i odpowiedź o wyższej podstawie"
       ],
       "parametry": [
         "zus.prognozowanePrzecietneWynagrodzenie",
@@ -2035,25 +2045,25 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Kwoty 2027 zależą od ustawy budżetowej i komunikatu ZUS; porównać w e-Płatniku przed styczniem (protokół ręczny F14).",
+        "pytanie": "Kiedy i według jakiej stopy płaci się Fundusz Pracy i Fundusz Solidarnościowy w 2027 r. oraz stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.). Do odpowiedzi biuro ma „brak”. Stopa na 2026 r. (R-0096-v2) wejdzie osobnym wpisem. Kwoty 2027 porównać z tabelą ZUS, gdy ją ogłosi (protokół ręczny F14). Prawnik: potwierdzić numery artykułów (art. 22 ust. 1 ustawy o sus i art. 28 ust. 1 ustawy wypadkowej).",
         "przypadki": []
       },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Prognozowane przeciętne wynagrodzenie”, „ZUS pełny”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0045-v2. Potwierdzone: podstawa, stopy i kwoty 2026 r. bez Funduszu Pracy. Rok 2027 nie ma podpisu, więc nie ma kwot. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak” (Z-099). Odpowiedź inna niż „nie” na pytanie o wyższą podstawę (Z-111) albo o inne tytuły, emeryturę i rentę (Z-150) też daje „brak”."
     },
     {
       "id": "RP-ZUS-PREF-01",
-      "regula": "Preferencyjne składki przez 24 miesiące: podstawa 30 % minimalnego wynagrodzenia, bez Funduszu Pracy.",
+      "regula": "Preferencyjne składki przez 24 miesiące: podstawa 30 % minimalnego wynagrodzenia; program nie dolicza Funduszu Pracy.",
       "podstawa": [
         {
           "akt": "ustawa o systemie ubezpieczeń społecznych",
-          "przepis": "art. 18a"
+          "przepis": "art. 18a ust. 1 i art. 18aa ust. 3 (t.j. Dz.U. 2026 poz. 1474)"
         }
       ],
       "obowiazuje": {
@@ -2070,7 +2080,10 @@
       "testy": [
         "tests/unit/ksiegowosc-silniki.test.ts > preferencyjne z chorobową: 456,18 zł",
         "tests/unit/ksiegowosc-parametry.test.ts > preferencyjny ZUS: 456,18 zł",
-        "tests/filtr/roznicowe/skladki-ryczalt.test.ts > każda składka co do grosza"
+        "tests/filtr/roznicowe/skladki-ryczalt.test.ts > każda składka co do grosza",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > wyłączenie z preferencji (art. 18a ust. 2 ustawy o sus)",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > Mały ZUS plus (art. 18c ustawy o sus)",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > inny tytuł do ubezpieczeń"
       ],
       "parametry": [
         "zus.podstawaPreferencyjnaProc",
@@ -2085,25 +2098,30 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Potwierdzić preferencyjne składki 2026 (456,18 zł z chorobową) i liczenie 24 miesięcy od dnia startu etapu.",
+        "pytanie": "Czy w 2027 r. od podstawy preferencyjnej nie płaci się Funduszu Pracy (do odpowiedzi rok nie ma podpisu, więc jest „brak”) i czy przy starcie w trakcie miesiąca ten miesiąc jest pierwszym z 24? Prawnik: potwierdzić numery artykułów (art. 18a ust. 1 i art. 18aa ust. 3).",
         "przypadki": []
       },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „ZUS preferencyjny”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Tabela składek ZUS na 2026 r. podaje przy tej podstawie te same sumy, bez Funduszu Pracy, a za 2026 r. rozstrzyga to R-0096-v2 (osobny wpis, razem ze stopą). Klientowi z innym tytułem do ubezpieczeń ta składka może się należeć, więc odpowiedź inna niż „nie” na pytanie o inne tytuły, emeryturę i rentę daje „brak” (Z-150). Tak samo pytanie o wyższą podstawę (Z-111) i o wyłączenia z art. 18a ust. 2 (Z-099). Mały ZUS plus (art. 18c): zawsze „brak”. O zasiłku, wakacjach składkowych i zawieszeniu mówi uwaga przy kwocie, a biuro odpowiada o nie przed zatwierdzeniem miesiąca (Z-103)."
     },
     {
       "id": "RP-ZUS-ULGA-01",
-      "regula": "Ulga na start: przez 6 miesięcy bez składek społecznych, składka zdrowotna płatna.",
+      "regula": "Ulga na start: przez 6 miesięcy bez składek społecznych, składka zdrowotna płatna. Przy starcie 1. dnia miesiąca ten miesiąc jest pierwszym z sześciu, a przy starcie w innym dniu ulga obejmuje resztę miesiąca i sześć następnych. Kończy się zawsze ostatniego dnia miesiąca.",
       "podstawa": [
         {
           "akt": "Prawo przedsiębiorców",
-          "przepis": "art. 18 ust. 1"
+          "przepis": "art. 18 ust. 1 (t.j. Dz.U. 2026 poz. 1484)"
+        },
+        {
+          "akt": "ZUS, poradnik o ubezpieczeniach osób prowadzących pozarolniczą działalność (wskazówka, nie przepis)",
+          "przepis": "Warszawa 2026, s. 9-10, przykład 1",
+          "url": "https://www.zus.pl/documents/10182/167567/Poradnik_pozarolnicza_dzialalnosc.pdf/253af031-8550-40d2-b261-29e5fe81769c"
         }
       ],
       "obowiazuje": {
@@ -2118,7 +2136,10 @@
       ],
       "testy": [
         "tests/unit/ksiegowosc-silniki.test.ts > ulga na start: zero przez 6 miesięcy",
-        "tests/filtr/roznicowe/skladki-ryczalt.test.ts > każda składka co do grosza"
+        "tests/filtr/roznicowe/skladki-ryczalt.test.ts > każda składka co do grosza",
+        "tests/unit/ksiegowosc-silniki.test.ts > Z-155: ulga od",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > wyłączenie z ulgi na start",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > ulga na start od"
       ],
       "parametry": [
         "zus.ulgaNaStartMiesiecy"
@@ -2128,20 +2149,20 @@
       ],
       "pewnosc": "srednia",
       "wzorzec": null,
-      "interpretacja": null,
+      "interpretacja": "Ustawa mówi o 6 miesiącach od dnia podjęcia działalności i nie rozstrzyga niepełnego miesiąca startu. Program liczy pełne miesiące, tak jak ZUS w poradniku na 2026 r. o starcie w trakcie miesiąca: „miesiąca tego się nie wliczasz”. W przykładzie ZUS przy starcie 5 maja ulga trwa do 30 listopada, a pierwsze składki społeczne są za grudzień.",
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Potwierdzić 6 miesięcy ulgi na start liczone od dnia rozpoczęcia działalności, także w trakcie miesiąca.",
+        "pytanie": "Jak liczyć składki, gdy klient zrezygnował z ulgi na start przed jej końcem albo zawiesił w jej czasie działalność. Prawnik: potwierdzić numery artykułów (art. 18 ust. 1 w nowym tekście jednolitym).",
         "przypadki": []
       },
       "sprawdzil": {
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-11-09",
+      "odczyt": "2026-12-25",
       "zrodlo_planu": "§5 „Ulga na start”",
       "stan": "dziala",
-      "uwagi": null
+      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0001-v1 (6 miesięcy) i R-0047-v2 (start w trakcie miesiąca). Ustawa odczytana 23.12.2026, poradnik ZUS 25.12.2026. Program liczy tak od Z-155. O inną działalność i byłego pracodawcę pyta w ustawieniach (Z-099), a o zawieszenie przed zatwierdzeniem miesiąca (Z-103). O rezygnację z ulgi i o KRUS nie pyta."
     },
     {
       "id": "RP-ZUS-ETAP-01",
