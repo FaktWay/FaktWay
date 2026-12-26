@@ -358,12 +358,13 @@ describe('dokumenty, które doszły po zatwierdzeniu i wysłaniu', () => {
   });
 
   // RP-ZDR-DOCHOD-01: przy skali i podatku liniowym liczy się dochód poprzedniego miesiąca, a za styczeń grudnia.
-  it('ekran od razu mówi, że dokumentów z innych miesięcy nie porównuje i którą składkę zdrowotną mogą zmienić', async () => {
+  it('ekran od razu mówi dwoma zdaniami, z którego miesiąca porównuje dokumenty i co może zmienić poprzedni (Z-169)', async () => {
     await zatwierdzIWyslij();
     await otworz();
     expect(sekcja().textContent).toContain(granicaPorownania(MIESIAC));
-    expect(granicaPorownania(MIESIAC)).toContain('z poprzedniego miesiąca (październik 2026) może zmienić tę składkę, a zmiana w dokumentach z tego miesiąca składkę za następny (grudzień 2026).');
-    expect(granicaPorownania('2027-01')).toContain('(grudzień 2026) może zmienić tę składkę, a zmiana w dokumentach z tego miesiąca składkę za następny (luty 2027).');
+    expect(granicaPorownania(MIESIAC)).toBe('O zmianach mówimy tylko w dokumentach z listopada 2026. Zmiana w październiku 2026 może zmienić składkę zdrowotną liczoną od dochodu.');
+    expect(granicaPorownania('2027-01')).toBe('O zmianach mówimy tylko w dokumentach ze stycznia 2027. Zmiana w grudniu 2026 może zmienić składkę zdrowotną liczoną od dochodu.');
+    expect(granicaPorownania('2026-10')).toContain('z października 2026. Zmiana we wrześniu 2026 może');
   });
 
   it('dwanaście nowych kosztów: w zdaniu trzy kwoty, na liście dziesięć, dalej sama liczba', async () => {

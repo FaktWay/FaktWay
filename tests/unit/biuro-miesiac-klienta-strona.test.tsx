@@ -259,13 +259,13 @@ describe('nagłówek', () => {
   });
 });
 
-it('wyłączony moduł księgowości: „Działalność” zamiast formy opodatkowania (Z-144), bez kwot, z powodem', async () => {
+it('wyłączony moduł księgowości: „Działalność” zamiast formy opodatkowania (Z-144), bez kwot', async () => {
   m.modul = false;
   await otworz();
   expect(host.querySelector('h1 + p')!.textContent).toBe('Działalność, listopad 2026');
   expect(tekst()).not.toContain('moduł księgowości');
   expect(tekst()).not.toContain('Podatek liniowy');
-  expect(sekcja('Kwoty')?.textContent).toContain('Brak kwoty. FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.');
+  expect(sekcja('Kwoty')!.textContent).not.toMatch(/\d,\d\d\s?zł/);
   expect(m.tenMiesiac).not.toHaveBeenCalled();
 });
 
@@ -704,6 +704,18 @@ describe('kwoty', () => {
     expect(wiersze[0]).toContain('0,00 zł');
     expect(wiersze[1]).toContain('Brakuje dochodu za październik.');
     expect(wiersze[1]).not.toMatch(/\d,\d\d zł/);
+  });
+
+  it('powód braku stoi raz, przy swojej składce, a nie na liście kontrolnej ani nad przyciskiem (Z-169)', async () => {
+    const ile = (zdanie: string) => tekst().split(zdanie).length - 1;
+    m.tenMiesiac.mockResolvedValue(wyliczenie([{ ok: false, rodzaj: 'zus_spoleczne', brak: 'Firma zgłasza do ZUS inne osoby.' }, { ok: false, rodzaj: 'zdrowotna', brak: 'Brakuje dochodu za październik.' }]));
+    await otworz();
+    const wiersze = [...sekcja('Kwoty')!.querySelectorAll('li')].map((w) => w.textContent!);
+    expect(wiersze[0]).toContain('Brak kwoty. Firma zgłasza do ZUS inne osoby.');
+    expect(wiersze[1]).toContain('Brak kwoty. Brakuje dochodu za październik.');
+    expect([ile('Firma zgłasza do ZUS inne osoby.'), ile('Brakuje dochodu za październik.')]).toEqual([1, 1]);
+    expect(sekcja('Lista kontrolna')!.querySelector('[data-wiersz="wyliczenie"]')!.textContent).toBe('WyliczeniePoliczone składki: 0 z 2.brak danych');
+    expect(sekcja('Zatwierdzenie miesiąca')!.textContent).toContain('Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.');
   });
 
   it('awaria wyliczenia: powód przy obu składkach, podatki dalej „liczy Twój program”', async () => {
@@ -1216,16 +1228,16 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     });
 
     it.each([
-      ['składek społecznych', [brak('zus_spoleczne', 'Brakuje profilu.'), SKLADKI[1]], 'Składki społeczne ZUS: brak kwoty. Brakuje profilu.'],
-      ['składki zdrowotnej', [SKLADKI[0], brak('zdrowotna', 'Brakuje przychodu.')], 'Składka zdrowotna: brak kwoty. Brakuje przychodu.'],
+      ['składek społecznych', [brak('zus_spoleczne', 'Brakuje profilu.'), SKLADKI[1]], 'Wpisz kwotę: składki społeczne ZUS.'],
+      ['składki zdrowotnej', [SKLADKI[0], brak('zdrowotna', 'Brakuje przychodu.')], 'Wpisz kwotę: składka zdrowotna.'],
     ])('brak kwoty %s', async (_opis, pozycje, powod) => {
       m.tenMiesiac.mockResolvedValue(wyliczenie(pozycje));
       expect((await przeszkoda({ tabele: gotowy() }, powod))!.disabled).toBe(true);
     });
 
     it.each<[string, () => void, string]>([
-      ['tylko jedna składka w wyliczeniu', () => m.tenMiesiac.mockResolvedValue(wyliczenie([SKLADKI[0]])), 'Składka zdrowotna: brak kwoty.'],
-      ['wyliczenie bez żadnych danych', () => m.tenMiesiac.mockResolvedValue(null), 'Składki społeczne ZUS: brak kwoty.'],
+      ['tylko jedna składka w wyliczeniu', () => m.tenMiesiac.mockResolvedValue(wyliczenie([SKLADKI[0]])), 'Wpisz kwotę: składka zdrowotna.'],
+      ['wyliczenie bez żadnych danych', () => m.tenMiesiac.mockResolvedValue(null), 'Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.'],
     ])('%s: nie zapisuje się ani jedna kwota', async (_opis, ustaw, powod) => {
       ustaw();
       expect((await przeszkoda({ tabele: gotowy() }, powod))!.disabled).toBe(true);
@@ -1263,12 +1275,13 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     const POWOD =
       'Kwoty składki zdrowotnej nie pokazujemy, bo jej próg zależy od przychodu od 1 stycznia 2026, a biuro prowadzi firmę w FaktWay od rozliczenia za listopad 2026 i nie wiemy, czy jest tu cały wcześniejszy przychód.';
 
-    it('„brak” z powodem przy kwocie, na liście kontrolnej i w przeszkodach, a „Sprawdzone” zapisuje potwierdzenie', async () => {
+    it('„brak” z powodem przy kwocie, a na liście kontrolnej i w przeszkodach krótko, a „Sprawdzone” zapisuje potwierdzenie', async () => {
       await otworz({ tabele: nowy() });
       expect(zdrowotna()).toContain(`Brak kwoty. ${POWOD}`);
       expect(zdrowotna()).not.toContain('498,35');
-      expect(sekcja('Lista kontrolna')!.textContent).toContain(`Policzone składki: 1 z 2. ${POWOD}`);
-      expect(sekcjaZatwierdzenia().textContent).toContain(`Składka zdrowotna: brak kwoty. ${POWOD}`);
+      expect(sekcja('Lista kontrolna')!.textContent).toContain('Policzone składki: 1 z 2.uwaga');
+      expect(sekcjaZatwierdzenia().textContent).toContain('Wpisz kwotę: składka zdrowotna.');
+      expect(tekst().split(POWOD)).toHaveLength(2);
       expect(sekcjaZatwierdzenia().textContent).toContain('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
       expect((await zatwierdz()).success).toBe(false);
 
@@ -1545,7 +1558,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     it('skala: „brak” zdrowotnej blokuje, a po wpisaniu 858,94 zł idzie ona do zatwierdzenia z terminem z kalendarza', async () => {
       m.tenMiesiac.mockResolvedValue(skala());
       ustawBaze({ tabele: gotowy() });
-      expect(await wynikAkcji()).toContain('Składka zdrowotna: brak kwoty.');
+      expect(await wynikAkcji()).toBe('Wpisz kwotę: składka zdrowotna.');
       ustawBaze({ tabele: zWpisana(wpisana('zdrowotna', 85_894)) });
       expect(await wynikAkcji()).toBe('zatwierdzone');
       expect(zapisaneKwoty()).toEqual([doZapisu([42_086, 'program'], [85_894, 'biuro'])]);
@@ -1560,8 +1573,9 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     // 20.12.2026 to niedziela, więc termin to poniedziałek 21.12.
     it.each(['Firma zgłasza do ZUS inne osoby.', 'Mały ZUS plus ma podstawę z dochodu.'])('ZUS z „brakiem” (%s): kwota biura go zastępuje', async (powod) => {
       m.tenMiesiac.mockResolvedValue(wyliczenie([brak('zus_spoleczne', powod), SKLADKI[1]]));
-      ustawBaze({ tabele: gotowy() });
-      expect(await wynikAkcji()).toContain(powod);
+      await otworz({ tabele: gotowy() });
+      expect(wierszeKwot()[0]).toContain(`Brak kwoty. ${powod}`);
+      expect(await wynikAkcji()).toBe('Wpisz kwotę: składki społeczne ZUS.');
       ustawBaze({ tabele: zWpisana(wpisana('zus_spoleczne', 0)) });
       expect(await wynikAkcji()).toBe('zatwierdzone');
       expect(zapisaneKwoty()).toEqual([doZapisu([0, 'biuro'], [49_835, 'program'])]);
@@ -1570,9 +1584,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     it('firma bez ustawień podatkowych: potrzebne są obie kwoty, jedna nie odblokowuje drugiej ani innych przeszkód', async () => {
       m.tenMiesiac.mockResolvedValue(bezUstawien());
       ustawBaze({ tabele: zWpisana(wpisana('zdrowotna', 85_894)) });
-      const powod = await wynikAkcji();
-      expect(powod).toContain('Składki społeczne ZUS: brak kwoty.');
-      expect(powod).not.toContain('Składka zdrowotna: brak kwoty.');
+      expect(await wynikAkcji()).toBe('Wpisz kwotę: składki społeczne ZUS.');
       const obie = [wpisana('zus_spoleczne', 120_000), wpisana('zdrowotna', 85_894)];
       ustawBaze({ tabele: { ...zWpisana(...obie), flo_proposals: [karta('payment.unknown', { month: '2026-11' })] } });
       expect(await wynikAkcji()).toBe('1 pytanie do klienta czeka na odpowiedź.');
@@ -1640,21 +1652,34 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     });
 
     describe('firma z wyłączonym modułem: FaktWay nie liczy jej składek (Z-133)', () => {
-      const NIE_LICZY = 'FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.';
       // 20.12.2026 to niedziela, więc termin z kalendarza to poniedziałek 21.12.
       const obie = [wpisana('zus_spoleczne', 120_000), wpisana('zdrowotna', 49_835)];
       const zapisaneObie = doZapisu([120_000, 'biuro'], [49_835, 'biuro']);
       const pytanBiura = () => sekcjaZatwierdzenia().querySelectorAll('[role="radiogroup"]').length;
       beforeEach(() => { m.modul = false; });
 
-      it('z ekranu: „brak” z powodem i pole przy obu składkach, a z obiema kwotami zatwierdza się bez żadnego pytania', async () => {
+      const powody = () => [...sekcjaZatwierdzenia().querySelectorAll('li')].map((li) => li.textContent);
+      const wyliczenieNaLiscie = () => sekcja('Lista kontrolna')!.querySelector('[data-wiersz="wyliczenie"]')!.textContent;
+
+      it('z ekranu: puste pole przy obu składkach bez zdania o braku, jedna pozycja nad przyciskiem, a z obiema kwotami zatwierdza się bez żadnego pytania', async () => {
         await otworz({ tabele: gotowy() });
-        for (const nr of [0, 1]) expect(wierszeKwot()[nr]).toContain(`Brak kwoty. ${NIE_LICZY}`);
-        expect(sekcja('Kwoty')!.querySelectorAll('input')).toHaveLength(2);
-        expect(sekcja('Lista kontrolna')!.querySelector('[data-wiersz="wyliczenie"]')!.textContent).toContain(`Policzone składki: 0 z 2. ${NIE_LICZY}`);
+        // Do Z-169 to zdanie stało na stronie pięć razy.
+        expect(tekst()).not.toContain('FaktWay nie liczy składek');
+        expect(tekst()).not.toContain('Brak kwoty');
+        expect(wierszeKwot().slice(0, 2).map((w) => w.split('Kwota z programu biura')[0])).toEqual(['Składki społeczne ZUS', 'Składka zdrowotna']);
+        expect([...sekcja('Kwoty')!.querySelectorAll('input')].map((p) => p.value)).toEqual(['', '']);
+        expect(wyliczenieNaLiscie()).toBe('WyliczeniePoliczone składki: 0 z 2.brak danych');
+        expect(powody()).toEqual(['Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.']);
+        expect(opisPrzycisku()).toContain('Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.');
         expect([pytanBiura(), zatwierdzPrzycisk()!.disabled]).toEqual([0, true]);
 
+        await otworz({ tabele: zWpisana(obie[0]!) });
+        expect(powody()).toEqual(['Wpisz kwotę: składka zdrowotna.']);
+        await otworz({ tabele: zWpisana(obie[1]!) });
+        expect(powody()).toEqual(['Wpisz kwotę: składki społeczne ZUS.']);
+
         await otworz({ tabele: zWpisana(...obie) });
+        expect(powody()).toEqual([]);
         expect(wierszeKwot()[0]).toContain('1 200,00 zł, termin 21.12.2026. Z programu biura, ta kwota idzie do zatwierdzenia.');
         expect(pytanBiura()).toBe(0);
         await kliknij(zatwierdzPrzycisk());
@@ -1665,9 +1690,17 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         expect(m.tenMiesiac).not.toHaveBeenCalled();
       });
 
+      it('po wycofaniu kwoty, którą klient już dostał, zdanie o tym zostaje przy pustym polu', async () => {
+        const wyslana = { id: id(70), tenant_id: T, miesiac: '2026-11-01', biuro_id: id(3), wersja: 1, rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21', zrodlo: 'biuro', zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: '2026-12-06T10:00:00Z', zaplacono_o: null, zaplacil: null };
+        await otworz({ tabele: gotowy({ biuro_kwoty: [wyslana] }) });
+        expect(wierszeKwot()[1]).toContain('U klienta jest kwota: 498,35 zł');
+        expect(wierszeKwot()[1]).not.toContain('Brak kwoty');
+        expect(wierszeKwot()[0]).not.toContain('klient');
+      });
+
       it.each<[string, () => MemoryTables, string, string?]>([
-        ['tylko zdrowotna', () => zWpisana(obie[1]!), `Składki społeczne ZUS: brak kwoty. ${NIE_LICZY} Możesz wpisać kwotę z programu biura w części „Kwoty”.`],
-        ['tylko ZUS', () => zWpisana(obie[0]!), `Składka zdrowotna: brak kwoty. ${NIE_LICZY} Możesz wpisać kwotę z programu biura w części „Kwoty”.`],
+        ['tylko zdrowotna', () => zWpisana(obie[1]!), 'Wpisz kwotę: składki społeczne ZUS.'],
+        ['tylko ZUS', () => zWpisana(obie[0]!), 'Wpisz kwotę: składka zdrowotna.'],
         ['otwarte pytanie do klienta', () => ({ ...zWpisana(...obie), flo_proposals: [karta('payment.unknown', { month: '2026-11' })] }), '1 pytanie do klienta czeka na odpowiedź.'],
         // Do Z-136 stała tu korekta bez przyczyny; przy zdrowotnej z programu biura miesiąca już nie wstrzymuje (test niżej).
         ['pozycja „Do obejrzenia”', () => ({ ...zWpisana(...obie), expenses: [koszt(10)] }), '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],

@@ -529,7 +529,7 @@ describe('sprzedaż, bank, wyliczenie', () => {
     m.wlaczony = false;
     const bezModulu = await czytaj();
     expect(bezModulu.wyliczenie).toMatchObject({ ok: true, dane: { ok: false, braki: ['FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.'] } });
-    expect(wiersz(bezModulu, 'wyliczenie')).toMatchObject({ stan: 'brak', zdanie: expect.stringContaining('FaktWay nie liczy składek tej firmy') });
+    expect(wiersz(bezModulu, 'wyliczenie')).toMatchObject({ stan: 'brak', zdanie: 'Policzone składki: 0 z 2.' });
     expect(m.tenMiesiac).not.toHaveBeenCalled();
   });
 });
