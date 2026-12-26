@@ -7,14 +7,16 @@
  * Etapy z profilu (K2):
  * - ulga na start: 6 miesięcy od daty z profilu bez składek społecznych;
  * - preferencyjne: podstawa 30 % płacy minimalnej przez 24 miesiące, bez FP;
- * - pełne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia, z FP;
+ * - pełne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia, z FP; po miesiącu ukończenia 55 lat
+ *   (właścicielka) albo 60 lat (właściciel) bez FP (Z-150, R-0096-v2 i R-0104-v2);
  * - etat obok: zbieg tytułów, bez składek społecznych;
  * - Mały ZUS plus: zawsze brak, a przy pozostałych kwota tylko przy odpowiedzi
- *   „nie” na pytania z ustawień (Z-099, `skladki-pytania.ts`).
+ *   „nie” na pytania z ustawień (Z-099, Z-111, Z-150, `skladki-pytania.ts`).
  *
  * Bez samej stopy Funduszu Pracy (składka bez zatwierdzonej reguły, Z-023) brakiem
  * są tylko pełne składki: przelew do ZUS jest jeden, więc nie pokazujemy go bez FP.
- * Ulga na start i preferencyjne FP nie mają, więc ich kwoty zostają.
+ * Ulga na start i preferencyjne FP nie mają, więc ich kwoty zostają. Po osiągnięciu wieku pusta stopa dalej
+ * zatrzymuje pełne: puste znaczy, że na ten rok nie ma reguły, a ona rozstrzyga też o wieku.
  *
  * Każda składka jest zaokrąglona do grosza (sekcja 4, pkt 6). Miesiąc, w którym
  * etap zaczyna się albo kończy w trakcie, ZUS liczy od podstawy proporcjonalnej
@@ -25,7 +27,7 @@ import { monthLabel, monthRange } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import type { KluczZus, Liczba } from '@/lib/ksiegowosc/parametry';
 import { NAZWY_ETAPOW_ZUS, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
-import { brakZPytan } from '@/lib/ksiegowosc/skladki-pytania';
+import { brakZPytan, poWieku } from '@/lib/ksiegowosc/skladki-pytania';
 
 export interface SkladkiSpoleczne {
   podstawaGr: number;
@@ -58,7 +60,7 @@ export const PROPORCJA =
   'ZUS liczy wtedy składki od podstawy proporcjonalnej do dni, a tego program jeszcze nie liczy. ' +
   'Kwota za ten miesiąc jest w PUE ZUS albo u księgowej.';
 
-/** Pełne składki bez stopy Funduszu Pracy. To samo zdanie ma lib/biuro/kwoty-miesiaca.ts; zgodność sprawdza ksiegowosc-odbior-miesiaca.test.ts. */
+/** Pełne składki bez stopy Funduszu Pracy. */
 const BRAK_FUNDUSZU_PRACY = 'Kwoty składek społecznych nie pokazujemy, bo składka na Fundusz Pracy czeka na potwierdzenie.';
 
 /** Grosze × punkty bazowe, zaokrąglone do grosza (połówka w górę). */
@@ -160,7 +162,7 @@ export function skladkiSpoleczne(miesiac: string, wersja: WersjaProfilu, liczby:
   const rentoweGr = procentGr(podstawaGr, stopy.rentowa as number);
   const chorobowaGr = wersja.chorobowe ? procentGr(podstawaGr, stopy.chorobowa as number) : 0;
   const wypadkowaGr = procentGr(podstawaGr, stopy.wypadkowa as number);
-  const funduszPracyGr = procentGr(podstawaGr, stopaFp);
+  const funduszPracyGr = poWieku(miesiac, wersja) ? 0 : procentGr(podstawaGr, stopaFp);
 
   return {
     ok: true,

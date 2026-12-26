@@ -67,6 +67,8 @@ const WEJSCIE = {
   nrsZus: null,
   inneOsoby: 'nie' as const,
   wyzszaPodstawa: 'nie' as const,
+  inneTytuly: 'nie' as const,
+  miesiacWieku: '2050-05',
   zakresV1: true,
 };
 
@@ -127,6 +129,10 @@ describe('zapis profilu podatkowego', () => {
     ['pelny', { wyzszaPodstawa: null }, 'wyzszaPodstawa'],
     ['preferencyjny', { zusOd: '2027-01-01', wylaczenieUlg: 'nie', wyzszaPodstawa: undefined }, 'wyzszaPodstawa'],
     ['etat_obok', { najnizszaPensja: null }, 'najnizszaPensja'],
+    // Z-150: inne tytuły przy pełnych i preferencyjnych, wiek tylko przy pełnych.
+    ['pelny', { inneTytuly: null }, 'inneTytuly'],
+    ['preferencyjny', { zusOd: '2027-01-01', wylaczenieUlg: 'nie', inneTytuly: undefined }, 'inneTytuly'],
+    ['pelny', { miesiacWieku: null }, 'miesiacWieku'],
   ] as const)('etap %s bez odpowiedzi %o: odmowa przy polu, bez zapisu', async (zusEtap, z, pole) => {
     const wynik = await zapiszProfilPodatkowyAction({ ...WEJSCIE, zusEtap, ...z });
     expect(wynik).toMatchObject({ success: false, pole, error: expect.stringContaining('Brak odpowiedzi na pytanie') });
@@ -158,6 +164,25 @@ describe('zapis profilu podatkowego', () => {
     expect(mocks.zapisy.map((z) => z.wiersz)).toEqual([expect.objectContaining({ zus_etap: zusEtap, forma, zus_wyzsza_podstawa, zus_najnizsza_pensja })]);
   });
 
+  // Z-150: te same zasady ma funkcja księgowej (00294), tests/rls-skladki-podstawa-i-pensja.test.ts.
+  it.each([
+    ['pelny', 'tak', '2026-10'],
+    ['preferencyjny', 'tak', null],
+    ['ulga_na_start', null, null],
+    ['etat_obok', null, null],
+    ['maly_zus_plus', null, null],
+  ] as const)('odpowiedzi o innych tytułach i o wieku przy etapie %s: %s, %s', async (zusEtap, zus_inne_tytuly, zus_miesiac_wieku) => {
+    const wejscie = { ...WEJSCIE, zusEtap, zusOd: '2027-01-01', wylaczenieUlg: 'nie' as const, najnizszaPensja: 'nie' as const, inneTytuly: 'tak' as const, miesiacWieku: '2026-10' };
+    expect(await zapiszProfilPodatkowyAction(wejscie)).toMatchObject({ success: true });
+    expect(mocks.zapisy.map((z) => z.wiersz)).toEqual([expect.objectContaining({ zus_etap: zusEtap, zus_inne_tytuly, zus_miesiac_wieku })]);
+  });
+
+  // Rok urodzenia zamiast miesiąca, w którym mija wiek, zdjąłby składkę na Fundusz Pracy.
+  it.each(['1985-03', '2001-05', '2009-12', '2026-13', '2026-1', '10.2026', 'tak'])('miesiąc wieku „%s”: odmowa z postacią i wyjściem', async (miesiacWieku) => {
+    expect(await zapiszProfilPodatkowyAction({ ...WEJSCIE, miesiacWieku })).toMatchObject({ success: false, pole: 'miesiacWieku', error: expect.stringMatching(/MM\.RRRR.*wystarczy 01\.2010/) });
+    expect(mocks.zapisy).toEqual([]);
+  });
+
   it('zmiana formy w trakcie roku: odmowa przed zapisem', async () => {
     mocks.istniejace = [
       { id: 'p1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null },
@@ -178,7 +203,7 @@ describe('zapis profilu podatkowego', () => {
         wiersz: {
           tenant_id: 'firma-1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200,
           zus_etap: 'pelny', zus_od: null, chorobowe: false, najem: false, nrs_zus: null,
-          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null, zus_wyzsza_podstawa: 'nie', zus_najnizsza_pensja: null,
+          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null, zus_wyzsza_podstawa: 'nie', zus_najnizsza_pensja: null, zus_inne_tytuly: 'nie', zus_miesiac_wieku: '2050-05',
         },
         opcje: { onConflict: 'tenant_id,valid_from' },
       },
@@ -221,7 +246,7 @@ describe('zapis profilu podatkowego', () => {
 
 /** Z-100: baza (00255) trzyma regułę i ślad, tests/rls-skladki-zus-ksiegowa.test.ts; tu jest to, co akcja dodaje. */
 describe('zapis składek ZUS przez księgową', () => {
-  const SKLADKI = { validFrom: '2027-03-01', zusEtap: 'preferencyjny' as const, zusOd: '2027-02-01', chorobowe: true, inneOsoby: 'nie' as const, wylaczenieUlg: 'nie' as const, wyzszaPodstawa: 'nie' as const };
+  const SKLADKI = { validFrom: '2027-03-01', zusEtap: 'preferencyjny' as const, zusOd: '2027-02-01', chorobowe: true, inneOsoby: 'nie' as const, wylaczenieUlg: 'nie' as const, wyzszaPodstawa: 'nie' as const, inneTytuly: 'nie' as const };
   const WIERSZ = {
     id: 'w1', valid_from: '2027-03-01', forma: 'ryczalt', stawka_domyslna: 850, najem: true, nrs_zus: null,
     zus_etap: 'preferencyjny', zus_od: '2027-02-01', chorobowe: true, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie',
@@ -244,7 +269,7 @@ describe('zapis składek ZUS przez księgową', () => {
     const wynik = await zapisz({ forma: 'skala', stawkaDomyslna: null, nrsZus: '1' } as never);
     expect(wynik).toMatchObject({ success: true, wersja: { forma: 'ryczalt', stawkaDomyslna: 850, najem: true, zusEtap: 'preferencyjny' } });
     expect(mocks.rpc.mock.calls).toEqual([
-      ['skladki_zus_zapisz', { p_od: '2027-03-01', p_etap: 'preferencyjny', p_etap_od: '2027-02-01', p_chorobowe: true, p_inne_osoby: 'nie', p_wylaczenie_ulg: 'nie', p_wyzsza_podstawa: 'nie', p_najnizsza_pensja: null }],
+      ['skladki_zus_zapisz', { p_od: '2027-03-01', p_etap: 'preferencyjny', p_etap_od: '2027-02-01', p_chorobowe: true, p_inne_osoby: 'nie', p_wylaczenie_ulg: 'nie', p_wyzsza_podstawa: 'nie', p_najnizsza_pensja: null, p_inne_tytuly: 'nie', p_miesiac_wieku: null }],
     ]);
     expect(mocks.zapisy).toEqual([]);
     expect(mocks.audit).not.toHaveBeenCalled();
@@ -253,8 +278,8 @@ describe('zapis składek ZUS przez księgową', () => {
 
   it('odpowiedź na pytanie spoza etapu nie idzie do bazy, a drugie kliknięcie to też sukces', async () => {
     mocks.rpc.mockResolvedValue({ data: { status: 'exists', wersja: WIERSZ }, error: null });
-    expect(await zapisz({ zusEtap: 'pelny' })).toMatchObject({ success: true });
-    expect(mocks.rpc.mock.calls[0]![1]).toMatchObject({ p_etap: 'pelny', p_wylaczenie_ulg: null });
+    expect(await zapisz({ zusEtap: 'pelny', miesiacWieku: '2026-10' })).toMatchObject({ success: true });
+    expect(mocks.rpc.mock.calls[0]![1]).toMatchObject({ p_etap: 'pelny', p_wylaczenie_ulg: null, p_inne_tytuly: 'nie', p_miesiac_wieku: '2026-10' });
   });
 
   // Z-111: forma z wersji, która obowiązuje w dniu zapisu, a nie z ostatniej ani z wejścia.
@@ -279,6 +304,8 @@ describe('zapis składek ZUS przez księgową', () => {
     [{ inneOsoby: null }, 'inneOsoby'],
     [{ wylaczenieUlg: null }, 'wylaczenieUlg'],
     [{ wyzszaPodstawa: null }, 'wyzszaPodstawa'],
+    [{ inneTytuly: null }, 'inneTytuly'],
+    [{ zusEtap: 'pelny' }, 'miesiacWieku'],
     [{ zusOd: null }, 'zusOd'],
     [{ validFrom: '2025-12-31' }, 'validFrom'],
   ] as const)('błędne dane %o: odmowa przy polu, bez zapisu', async (z, pole) => {

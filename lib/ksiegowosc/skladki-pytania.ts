@@ -15,6 +15,14 @@
  *   najniższej. Przy ryczałcie wyższe składki mogą też obniżyć przychód pod próg
  *   składki zdrowotnej (`brakProguZdrowotnej`).
  *
+ * - Inne tytuły do ubezpieczeń, emerytura i renta (Z-150), przy pełnych i preferencyjnych: składka na Fundusz Pracy
+ *   i Fundusz Solidarnościowy zależy od sumy podstaw ze wszystkich tytułów (art. 259 ust. 2 ustawy z 20.03.2025 r.
+ *   o rynku pracy i służbach zatrudnienia, t.j. Dz.U. 2026 poz. 1575), a emeryt i rencista ma w ZUS inne zasady.
+ *   Każda część pytania daje ten sam „brak”, więc pytanie jest jedno.
+ * - Miesiąc 55 albo 60 lat (Z-150), tylko przy pełnych: kobieta od 55 lat i mężczyzna od 60 lat tej składki nie płacą
+ *   (art. 261 tej ustawy, R-0096-v2 i R-0104-v2). Odpowiedzią jest miesiąc (RRRR-MM), a nie „tak” albo „nie”, więc pytanie
+ *   nie wraca co roku. Do tego miesiąca składka jest, w nim jest „brak”, a od następnego jej nie ma (`poWieku`).
+ *
  * Osobno stoi pytanie o najniższą pensję na etacie (Z-111): dotyczy tylko składki
  * zdrowotnej w kwotach biura (`zdanieOPensji`), więc nie ma go w `pytaniaEtapu`.
  *
@@ -24,7 +32,7 @@
  * że aplikacja takiej nie podaje, pilnuje ksiegowosc-skladki-pytania.test.ts.
  */
 
-import { monthLabel, monthRange } from '@/lib/expenses/month';
+import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import type { EtapZus, Forma, WersjaProfilu } from '@/lib/ksiegowosc/profil';
@@ -34,7 +42,7 @@ export type Odpowiedz = (typeof ODPOWIEDZI)[number];
 
 export const NAZWY_ODPOWIEDZI: Readonly<Record<Odpowiedz, string>> = { nie: 'Nie', tak: 'Tak', nie_wiem: 'Nie wiem' };
 
-export type PoleZus = 'inneOsoby' | 'wylaczenieUlg' | 'wyzszaPodstawa' | 'najnizszaPensja';
+export type PoleZus = 'inneOsoby' | 'wylaczenieUlg' | 'wyzszaPodstawa' | 'inneTytuly' | 'najnizszaPensja';
 
 export interface PytanieZus {
   pole: PoleZus;
@@ -79,6 +87,46 @@ const WYZSZA_PODSTAWA: PytanieZus = {
   tak: 'Według ustawień podatkowych do ZUS zgłoszono podstawę składek wyższą niż najniższa, a program liczy składki tylko od najniższej',
 };
 
+const INNE_TYTULY: PytanieZus = {
+  pole: 'inneTytuly',
+  nazwa: 'Inne tytuły do ubezpieczeń, emerytura i renta',
+  pytanie:
+    'Czy właściciel ma oprócz tej działalności inny tytuł do ubezpieczeń (etat, także część etatu, zlecenie, spółkę, inną działalność, KRUS) ' +
+    'albo prawo do emerytury lub renty?',
+  oCo: 'o inne tytuły do ubezpieczeń, emeryturę i rentę',
+  tak:
+    'Według ustawień podatkowych właściciel ma inny tytuł do ubezpieczeń albo prawo do emerytury lub renty. ' +
+    'Podstawy z kilku tytułów się sumują, a emeryt i rencista płaci składki według innych zasad',
+};
+
+/** Pytanie z miesiącem zamiast „tak” i „nie” (Z-150). */
+export const PYTANIE_O_WIEK = {
+  nazwa: 'Miesiąc ukończenia 55 albo 60 lat',
+  pytanie:
+    'W którym miesiącu właścicielka kończy 55 lat albo właściciel kończy 60 lat? Może to być miesiąc, który już minął. ' +
+    'Od następnego miesiąca nie ma składki na Fundusz Pracy i Fundusz Solidarnościowy. Data urodzenia nie jest potrzebna.',
+  oCo: 'o miesiąc ukończenia 55 albo 60 lat',
+} as const;
+/**
+ * Sprzed 2010 r. to rok urodzenia (najmłodszy dorosły urodził się w 2008 r.), a po nim program przestałby liczyć składkę, więc taki miesiąc
+ * nie przechodzi, tak samo jak w CHECK z 00294. Kto osiągnął ten wiek wcześniej, wpisuje 01.2010, bo wynik jest ten sam.
+ */
+export const MIESIAC_WIEKU = /^20[1-9]\d-(?:0[1-9]|1[0-2])$/;
+export const ZLY_MIESIAC_WIEKU =
+  'Miesiąc ukończenia 55 albo 60 lat ma postać MM.RRRR, od 01.2010. Wcześniejszy rok wygląda na rok urodzenia. Gdy ten wiek był przed 2010 r., wystarczy 01.2010: składki są wtedy te same.';
+/** MM.RRRR z pola na RRRR-MM, także z innym znakiem w środku albo bez niego (klawiatura telefonu bywa bez kropki); `null`: to nie jest taki zapis. */
+export function miesiacZPola(tekst: string): string | null {
+  const [, m, r] = /^(\d{1,2}(?=\D)|\d{2})[\s.,/-]*(\d{4})$/.exec(tekst.trim()) ?? [];
+  return m && r ? `${r}-${m.padStart(2, '0')}` : null;
+}
+/** RRRR-MM jako MM.RRRR. */
+export const miesiacDoPola = (miesiac: string): string => `${miesiac.slice(5)}.${miesiac.slice(0, 4)}`;
+/** Co znaczy wpisany miesiąc: pokazany w formularzu, żeby pomyłka (np. data urodzenia) była widoczna przed zapisem. */
+export const skutekWieku = (miesiac: string): string =>
+  `Ostatni miesiąc ze składką na Fundusz Pracy: ${miesiacDoPola(shiftMonth(miesiac, -1))}. Pierwszy bez niej: ${miesiacDoPola(shiftMonth(miesiac, 1))}. ` +
+  `Za ${miesiacDoPola(miesiac)} składek społecznych nie liczymy.`;
+export const pytaOWiek = (etap: EtapZus | ''): boolean => etap === 'pelny';
+
 const NAJNIZSZA_PENSJA: PytanieZus = {
   pole: 'najnizszaPensja',
   nazwa: 'Najniższa pensja na etacie',
@@ -95,9 +143,9 @@ const ZMIANA = `Rodzaj składek i odpowiedzi zmienia się ${GDZIE}`;
 
 const PYTANIA_ETAPU: Readonly<Record<EtapZus, readonly PytanieZus[]>> = {
   ulga_na_start: [INNE_OSOBY, WYLACZENIE_ULG],
-  preferencyjny: [INNE_OSOBY, WYLACZENIE_ULG, WYZSZA_PODSTAWA],
+  preferencyjny: [INNE_OSOBY, WYLACZENIE_ULG, WYZSZA_PODSTAWA, INNE_TYTULY],
   maly_zus_plus: [INNE_OSOBY],
-  pelny: [INNE_OSOBY, WYZSZA_PODSTAWA],
+  pelny: [INNE_OSOBY, WYZSZA_PODSTAWA, INNE_TYTULY],
   etat_obok: [INNE_OSOBY],
 };
 
@@ -112,7 +160,12 @@ export function pytaniaUstawien(etap: EtapZus | '', forma: Forma | ''): readonly
 }
 
 /** Komunikat przy polu, gdy zapis nie ma odpowiedzi. */
-export const bezOdpowiedzi = (p: PytanieZus): string => `Brak odpowiedzi na pytanie ${p.oCo}.`;
+export const bezOdpowiedzi = (p: Pick<PytanieZus, 'oCo'>): string => `Brak odpowiedzi na pytanie ${p.oCo}.`;
+
+/** Czy składki na Fundusz Pracy w tym miesiącu już nie ma, bo właściciel osiągnął wiek w którymś z wcześniejszych (Z-150). */
+export function poWieku(miesiac: string, w: WersjaProfilu): boolean {
+  return pytaOWiek(w.zusEtap) && typeof w.miesiacWieku === 'string' && w.miesiacWieku !== 'nie_wiem' && w.miesiacWieku < miesiac;
+}
 
 /** Powód, dla którego składek społecznych miesiąca nie liczymy, albo `null`, gdy wolno liczyć. */
 export function brakZPytan(miesiac: string, wersja: WersjaProfilu): string | null {
@@ -120,13 +173,27 @@ export function brakZPytan(miesiac: string, wersja: WersjaProfilu): string | nul
   if (wersja.zusEtap === 'maly_zus_plus') {
     return `Przy etapie „Mały ZUS plus” podstawa składek zależy od dochodu z poprzedniego roku, ${nieLiczymy} ${GDZIE_KWOTA}`;
   }
+  // Każda wersja ustawień ma własne odpowiedzi, więc powód mówi, której brakuje.
+  const bezOdpowiedziWWersji = (oCo: string) =>
+    `W ustawieniach podatkowych od ${formatIsoDatePl(wersja.validFrom)} brakuje odpowiedzi na pytanie ${oCo}, ${nieLiczymy} Odpowiada się ${GDZIE}`;
+  const nieWiem = (oCo: string) => `W ustawieniach podatkowych na pytanie ${oCo} jest odpowiedź „nie wiem”, ${nieLiczymy} ${ZMIANA}`;
   for (const p of pytaniaEtapu(wersja.zusEtap)) {
     const odpowiedz = wersja[p.pole];
     if (odpowiedz === undefined || odpowiedz === 'nie') continue;
     if (odpowiedz === 'tak') return `${p.tak}, ${nieLiczymy} ${GDZIE_KWOTA} ${ZMIANA}`;
-    if (odpowiedz === 'nie_wiem') return `W ustawieniach podatkowych na pytanie ${p.oCo} jest odpowiedź „nie wiem”, ${nieLiczymy} ${ZMIANA}`;
-    // Każda wersja ustawień ma własne odpowiedzi, więc powód mówi, której brakuje.
-    return `W ustawieniach podatkowych od ${formatIsoDatePl(wersja.validFrom)} brakuje odpowiedzi na pytanie ${p.oCo}, ${nieLiczymy} Odpowiada się ${GDZIE}`;
+    if (odpowiedz === 'nie_wiem') return nieWiem(p.oCo);
+    return bezOdpowiedziWWersji(p.oCo);
+  }
+  const { oCo } = PYTANIE_O_WIEK;
+  if (pytaOWiek(wersja.zusEtap)) {
+    if (wersja.miesiacWieku === null) return bezOdpowiedziWWersji(oCo);
+    if (wersja.miesiacWieku === 'nie_wiem') return nieWiem(oCo);
+    if (wersja.miesiacWieku === miesiac) {
+      return (
+        `Na ${monthLabel(miesiac)} przypada według ustawień podatkowych miesiąc ukończenia 55 albo 60 lat. Nie rozstrzygamy, czy składka na Fundusz Pracy jest jeszcze za ten miesiąc, ` +
+        `${nieLiczymy} ${GDZIE_KWOTA} ${ZMIANA}`
+      );
+    }
   }
   return null;
 }
@@ -181,21 +248,23 @@ export function zdanieOPensji(w: WersjaProfilu, miesiac: string): string {
   return `W ustawieniach podatkowych od ${formatIsoDatePl(w.validFrom)} brakuje odpowiedzi na pytanie ${p.oCo}. Odpowiada się ${GDZIE}`;
 }
 
-/** Czy składki społeczne tej wersji mają zawsze „brak”, niezależnie od miesiąca. */
+/** Czy składki społeczne tej wersji mają zawsze „brak”, niezależnie od miesiąca. Pytają o to tylko etapy bez składek, więc pytania o wiek (pełne) tu nie ma. */
 export function skladkiBezKwoty(w: WersjaProfilu): boolean {
   return w.zusEtap === 'maly_zus_plus' || pytaniaEtapu(w.zusEtap).some((p) => w[p.pole] !== undefined && w[p.pole] !== 'nie');
 }
 
 /** Czy wersje różnią się odpowiedzią, od której zależą składki społeczne. */
 export function inneOdpowiedzi(a: WersjaProfilu, b: WersjaProfilu): boolean {
-  return pytaniaEtapu(a.zusEtap).some((p) => (a[p.pole] ?? null) !== (b[p.pole] ?? null));
+  return pytaniaEtapu(a.zusEtap).some((p) => (a[p.pole] ?? null) !== (b[p.pole] ?? null)) || (pytaOWiek(a.zusEtap) && (a.miesiacWieku ?? null) !== (b.miesiacWieku ?? null));
 }
 
 /** Odpowiedzi w historii ustawień, np. „inne osoby w ZUS: nie”. */
 export function opisOdpowiedzi(w: WersjaProfilu): string[] {
-  return pytaniaUstawien(w.zusEtap, w.forma).map((p) => {
-    const odpowiedz = w[p.pole];
-    const tekst = (odpowiedz && NAZWY_ODPOWIEDZI[odpowiedz]) || 'bez odpowiedzi';
-    return `${p.nazwa.charAt(0).toLowerCase()}${p.nazwa.slice(1)}: ${tekst.toLowerCase()}`;
-  });
+  const opis = (nazwa: string, tekst: string) => `${nazwa.charAt(0).toLowerCase()}${nazwa.slice(1)}: ${tekst}`;
+  const nazwaOdpowiedzi = (o: Odpowiedz | null | undefined) => (o ? NAZWY_ODPOWIEDZI[o].toLowerCase() : 'bez odpowiedzi');
+  const wiek = w.miesiacWieku && w.miesiacWieku !== 'nie_wiem' ? miesiacDoPola(w.miesiacWieku) : nazwaOdpowiedzi(w.miesiacWieku as 'nie_wiem' | null | undefined);
+  return [
+    ...pytaniaUstawien(w.zusEtap, w.forma).map((p) => opis(p.nazwa, nazwaOdpowiedzi(w[p.pole]))),
+    ...(pytaOWiek(w.zusEtap) ? [opis(PYTANIE_O_WIEK.nazwa, wiek)] : []),
+  ];
 }

@@ -119,7 +119,7 @@ export async function zapiszProfilPodatkowyAction(
   return { success: true, wersja };
 }
 
-/** Odpowiedź `skladki_zus_zapisz` (00255, 00272). */
+/** Odpowiedź `skladki_zus_zapisz` (00255, 00272, 00294). */
 type OdpowiedzSkladek =
   | { status: 'saved' | 'exists'; wersja: Parameters<typeof zWiersza>[0] }
   | { status: 'refused'; code: 'no_settings' }
@@ -168,6 +168,8 @@ export async function zapiszSkladkiZusAction(
       p_wylaczenie_ulg: skladki.zus_wylaczenie_ulg,
       p_wyzsza_podstawa: skladki.zus_wyzsza_podstawa,
       p_najnizsza_pensja: skladki.zus_najnizsza_pensja,
+      p_inne_tytuly: skladki.zus_inne_tytuly,
+      p_miesiac_wieku: skladki.zus_miesiac_wieku,
     });
     if (error || !data) return { success: false, error: BLAD_ZAPISU };
     odpowiedz = data as OdpowiedzSkladek;
