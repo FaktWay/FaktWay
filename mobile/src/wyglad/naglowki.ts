@@ -57,6 +57,14 @@ export function useOpcjeSzczegoluNaGradiencie(): NativeStackNavigationOptions {
   return opcjeGradientuAndroid(Platform.OS, kolory, czcionka('semibold'));
 }
 
+/** Arkusz „Dodaj wydatek”: ten sam w Kosztach i pod pytaniami biura (Z-153). */
+export const OPCJE_DODAJ_WYDATEK: NativeStackNavigationOptions = {
+  presentation: 'formSheet',
+  sheetAllowedDetents: [0.55, 1],
+  sheetGrabberVisible: true,
+  title: 'Dodaj wydatek',
+};
+
 /**
  * Kolory ikon w pasku: `ikona` do `tintColor` przycisku i menu,
  * `narzedzia` do `Stack.Toolbar` (na iOS pusty obiekt). `naGradiencie`: ekran

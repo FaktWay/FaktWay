@@ -9,7 +9,12 @@
 -- człowiek wpisuje też część, np. za parking obok noclegu, a taki koszt kończył się odmową. Teraz kwota jest
 -- od 0,00 zł do VAT z dokumentu, w groszach. Poza fakturą dalej tylko 0,00 zł.
 --
--- Wycofanie: definicja funkcji z 00212.
+-- Część VAT w tej kolumnie nie jest nowa: `reviewExpense` zachowuje proporcję odliczenia przy poprawce VAT, a od #1490
+-- zapisuje w niej kwotę człowieka. Odbiorcy liczą z kwoty, a nie z zasady „0 albo całość”: `nonDeductedVat` dolicza resztę
+-- VAT do kosztu w KPiR, a JPK_V7M bierze do K_43 samą kwotę (tests/unit/koszt-reczny-czesc-vat-raporty.test.ts).
+-- Odliczenie VAT i koszt w PIT (p_is_deductible) to osobne decyzje, jak w 00212.
+--
+-- Wycofanie: definicja funkcji z 00212. Zapisane koszty z częścią VAT zostają i dalej liczą się poprawnie.
 -- ═══════════════════════════════════════════════════════════════
 
 CREATE OR REPLACE FUNCTION public.expense_create_manual(

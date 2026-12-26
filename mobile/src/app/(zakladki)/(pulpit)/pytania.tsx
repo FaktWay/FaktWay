@@ -23,7 +23,6 @@ import {
   nastepne,
   poOdpowiedzi,
   poPrzelewie,
-  POCZATEK,
   ponowienie,
   przyciskiPytania,
   pytaniaDoPokazania,
@@ -31,14 +30,15 @@ import {
   utworzWysylanie,
   wierszeSprzedawcow,
   zdanieKlopotu,
-  zgraj,
   type Klopot,
   type PoPrzelewie,
   type PrzyciskPytania,
   type SkutekOdpowiedzi,
 } from '@/lib/pytania';
+import { trasaKosztu, trasaZdjecia } from '@/lib/wydatek/skad';
 import { useBiuro } from '@/stan/biuro';
 import { useStanFaktur } from '@/stan/faktury';
+import { usePrzebieg } from '@/stan/przebieg-pytan';
 import { usePytania, type Pytania } from '@/stan/pytania';
 import { useSwiezyPoPowrocie } from '@/stan/swiezy';
 import { CEL_DOTYKU, MARGINES, ODSTEP } from '@/wyglad/odstepy';
@@ -58,22 +58,27 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const biuro = useBiuro();
   const [wyslij] = useState(() => utworzWysylanie());
   const [dotykanie] = useState(() => utworzDotykanie());
-  const [zapamietany, setPrzebieg] = useState(POCZATEK);
   const [wysylana, setWysylana] = useState<{ p: PytanieOdBiura; odpowiedz: string }>();
   const [klopot, setKlopot] = useState<Klopot>();
   /** Odpowiedź o przelewie jest zapisana, a biuro potrzebuje jeszcze dokumentu: stoi w miejscu następnego pytania. */
   const [krok, setKrok] = useState<PoPrzelewie | null>(null);
-  const [zRachunkiem, setZRachunkiem] = useState(false);
+  /** Pytania o przelew z odpowiedzią „mam rachunek”, po której klient nie dodał jeszcze kosztu. */
+  const [bezRachunku, setBezRachunku] = useState<string[]>([]);
 
   // Powrót z formularza kosztu albo z aparatu: pytanie mogło się w tym czasie zamknąć.
   useSwiezyPoPowrocie(() => void pytania.odswiez(), konto.bezSieci, 0);
   useSwiezyPoPowrocie(() => void biuro.odswiez(), konto.bezSieci);
 
   const lista = pytaniaDoPokazania(pytania.dane);
-  // Bez odpowiedzi serwera nie ma czego zgrywać. W trakcie wysyłania też nie: serwer zdejmuje wtedy pytanie z
-  // listy, a po nieudanym zapisie oddaje je z powrotem, więc ekran czeka z nim na wynik. Zmiana stanu przy rysowaniu jak w `koszty/[id].tsx`.
-  const przebieg = pytania.dane && !wysylana ? zgraj(zapamietany, lista) : zapamietany;
-  if (przebieg !== zapamietany) setPrzebieg(przebieg);
+  const { przebieg, setPrzebieg, sprawdzane } = usePrzebieg(pytania, {
+    wstrzymaj: wysylana !== undefined,
+    // Dodany rachunek kończy prośbę o niego; „Wstecz” i anulowanie ją zostawiają.
+    poZapisie: (id) => {
+      setKrok((k) => (k?.p.id === id ? null : k));
+      setBezRachunku((x) => x.filter((y) => y !== id));
+    },
+    poSprawdzeniu: dotykanie.nowaTresc,
+  });
 
   const odpowiedz = async (p: PytanieOdBiura, id: string) => {
     const start = () => {
@@ -84,7 +89,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
       setPrzebieg((s) => poOdpowiedzi(s, pytanieId));
       const nowyKrok = poPrzelewie(p, id);
       setKrok(nowyKrok);
-      if (nowyKrok?.maRachunek) setZRachunkiem(true);
+      if (nowyKrok?.maRachunek) setBezRachunku((x) => [...x, pytanieId]);
       dotykanie.nowaTresc();
       pytania.usun(pytanieId);
       // Serwer oznaczył koszt jako opisany: bez tego Pulpit dalej prosiłby o jego opis.
@@ -111,9 +116,8 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const dotkniecie = (p: PytanieOdBiura, { akcja }: PrzyciskPytania) =>
     dotykanie.dotknij(akcja, {
       odpowiedz: (id) => void odpowiedz(p, id),
-      // Koszt, którego nie ma na liście w pamięci, doczytuje formularz (Z-153).
-      koszt: (id) => router.push({ pathname: '/koszty/[id]', params: { id } }),
-      zdjecie: () => router.push('/koszty/dodaj'),
+      koszt: (id) => router.push(trasaKosztu({ ekran: 'pytania', pytanie: p.id }, id)),
+      zdjecie: () => router.push(trasaZdjecia({ ekran: 'pytania', pytanie: p.id })),
       dalej: () => setKrok(null),
     });
 
@@ -183,7 +187,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
           );
         }
         if (!p) {
-          const koniec = przebieg.odpowiedziane.length > 0 ? koniecPytan(zRachunkiem) : null;
+          const koniec = przebieg.odpowiedziane.length > 0 ? koniecPytan(bezRachunku.length > 0) : null;
           return (
             <>
               {zdanie ? <Sekcja stopka={`${zdanie.tytul}. ${zdanie.opis}`} /> : null}
@@ -228,7 +232,15 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
                 </Sekcja>
               </View>
             ) : null}
-            {mozeOdpowiadac ? (
+            {pytania.blad && sprawdzane !== p.id && przebieg.zKosztem.includes(p.id) ? (
+              <Sekcja stopka="Wydatek z tego pytania jest już dodany, nie dodawaj go drugi raz. Pytanie może zniknąć, gdy lista się odświeży." />
+            ) : null}
+            {sprawdzane === p.id ? (
+              // Koszt jest na serwerze, a pytanie może za chwilę zniknąć: bez przycisków klient nie odpowie na następne.
+              <View accessibilityLiveRegion="polite">
+                <Sekcja stopka="Wydatek jest dodany. Sprawdzamy, czy biuro pyta o coś jeszcze…" />
+              </View>
+            ) : mozeOdpowiadac ? (
               <View style={styles.przyciski}>
                 {przyciskiPytania(p, mozeOdpowiadac).map((x) => (
                   <Przycisk
