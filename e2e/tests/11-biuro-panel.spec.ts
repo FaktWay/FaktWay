@@ -121,6 +121,31 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     expect(czekajaca).not.toBe('');
   });
 
+  test('liczba gotowych, klient i „Następny gotowy klient”, a lista wraca z filtrem (Z-173)', async () => {
+    test.setTimeout(120_000);
+    await kliknij(tresc().getByRole('link', { name: '31 gotowych', exact: true }));
+    await expect(tresc().getByText('Pokazano 31 z 60 klientów', { exact: true })).toBeVisible();
+    // Na szerokim ekranie lista jest tabelą, a pierwszy link wiersza to nazwa firmy.
+    const gotowi = await tresc().locator('tbody tr td:first-child a').allInnerTexts();
+    expect(gotowi).toHaveLength(31);
+
+    await kliknij(tresc().getByRole('link', { name: gotowi[0]!, exact: true }));
+    await expect(page.getByRole('heading', { level: 1, name: gotowi[0]!, exact: true })).toBeVisible();
+    for (const nazwa of gotowi.slice(1, 4)) {
+      const link = tresc().getByRole('link', { name: 'Następny gotowy klient', exact: true }).first();
+      await czekajNaReact(link);
+      const od = Date.now();
+      await link.click();
+      await expect(page.getByRole('heading', { level: 1, name: nazwa, exact: true })).toBeVisible({ timeout: 15_000 });
+      // Sam pomiar do logu: maszyna CI bywa zajęta, więc limitu tu nie ma.
+      console.info(`[Z-173] od kliknięcia do następnego klienta: ${Date.now() - od} ms`);
+      expect(new URL(page.url()).pathname).toMatch(/^\/biuro\/klient\/[0-9a-f-]{36}$/);
+    }
+
+    await kliknij(tresc().getByRole('link', { name: 'Wszyscy klienci', exact: true }));
+    await expect(tresc().getByText('Pokazano 31 z 60 klientów', { exact: true })).toBeVisible();
+  });
+
   test('„Klienci” z menu: 60 klientów i ten sam stan firmy co na „Dziś”', async () => {
     await kliknij(menu().getByRole('link', { name: 'Klienci', exact: true }));
     await page.waitForURL(/\/biuro\/klienci(\?|$)/);

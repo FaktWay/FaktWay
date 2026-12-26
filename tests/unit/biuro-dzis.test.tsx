@@ -51,7 +51,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient }));
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ supabase: klient }) }));
 
 const { stanFirmy } = await import('@/lib/biuro/stan-klienta');
-const { STANY } = await import('@/app/(dashboard)/biuro/klienci/_components/filtry');
+const { STANY } = await import('@/lib/biuro/adresy');
 const { default: Dzis } = await import('@/app/(dashboard)/biuro/page');
 const { zKwotamiBiura } = await import('@/lib/biuro/kwota-biura');
 
@@ -192,6 +192,17 @@ describe('podsumowanie', () => {
   it('rodzaju, którego biuro nie ma, nie ma w zdaniach', async () => {
     await otworz([wiersz()]);
     expect(podsumowanie()).toEqual(['1 działalność: 1 gotowa, 0 czeka na odpowiedź, 0 do Twojej decyzji']);
+  });
+
+  it('liczba gotowych otwiera listę gotowych działalności; przy zerze i w miesiącu, który trwa, jest samym tekstem (Z-173)', async () => {
+    const link = () => host.querySelector('[data-podsumowanie] a');
+    await otworz([...ile(31, {}), wiersz(DECYZJA), ...ile(2, KOMPLET)]);
+    expect([link()?.textContent, link()?.getAttribute('href')]).toEqual(['31 gotowych', '/biuro/klienci?miesiac=2026-11&stan=gotowy&rodzaj=dzialalnosc']);
+    expect(host.querySelectorAll('[data-podsumowanie] a')).toHaveLength(1);
+    await otworz([wiersz(DECYZJA)]);
+    expect([link(), podsumowanie()]).toEqual([null, ['1 działalność: 0 gotowych, 0 czeka na odpowiedź, 1 do Twojej decyzji']]);
+    await otworz(ile(3, {}), '2026-12');
+    expect(link()).toBeNull();
   });
 
   it('działalność bez KSeF nie jest gotowa, tylko do decyzji', async () => {

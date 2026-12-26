@@ -9,7 +9,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { czytajDaneKlientow, czytajSprawdzoneMiesiecy, type DaneNaLiscie, type OdczytStarszych } from '@/lib/biuro/miesiac-klienta-dane';
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
-import { NIEZNANY, type StanNaLiscie, type StanyKlientow, type StarszeSprawy } from '@/lib/biuro/stan-miesiaca';
+import { NIEZNANY, type StanFirmy, type StanNaLiscie, type StanyKlientow, type StarszeSprawy } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { sprawdzonaOdpowiedz } from '@/lib/biuro/wyjatki';
 
@@ -44,13 +44,13 @@ function policzStarsze(firma: string, { sprawy, niepelne }: OdczytStarszych, spr
   };
 }
 
-function stanAlboNieznany(firma: string, dane: DaneNaLiscie | null, teraz: Date, sprawdzone: Sprawdzone): StanNaLiscie {
-  if (dane === null) return NIEZNANY;
+function albo<T>(dane: DaneNaLiscie | null, policz: (dane: DaneNaLiscie) => T, nieznany: T): T {
+  if (dane === null) return nieznany;
   try {
-    return { ...stanFirmy(dane, teraz), starsze: policzStarsze(firma, dane.starsze, sprawdzone) };
+    return policz(dane);
   } catch (e) {
     blad(e);
-    return NIEZNANY;
+    return nieznany;
   }
 }
 
@@ -65,5 +65,29 @@ export async function czytajStanyKlientow(client: SupabaseClient, wiersze: reado
     return [];
   });
   const sprawdzone = await czytajSprawdzone(client, wiersze, dane);
-  return Object.fromEntries(wiersze.map((w, i) => [w.tenant_id, stanAlboNieznany(w.tenant_id, dane[i] ?? null, teraz, sprawdzone)]));
+  return Object.fromEntries(wiersze.map((w, i) => [w.tenant_id, albo<StanNaLiscie>(dane[i] ?? null, (d) => ({ ...stanFirmy(d, teraz), starsze: policzStarsze(w.tenant_id, d.starsze, sprawdzone) }), NIEZNANY)]));
+}
+
+export interface NastepnyGotowy {
+  /** `null`: nie ma dokąd iść. */
+  tenantId: string | null;
+  /** Ilu działalności nie udało się po drodze sprawdzić. */
+  niesprawdzone: number;
+}
+
+/**
+ * Następna działalność, której miesiąc można zatwierdzić (Z-173): w kolejności listy, od firmy `po` w dół i dalej od początku,
+ * bez niej samej. Stan liczy ten sam kod co lista, po kilka firm naraz i tylko do pierwszej gotowej. Niczego nie zapisuje.
+ */
+export async function nastepnyGotowy(client: SupabaseClient, wiersze: readonly BiuroStanMiesiacaRow[], miesiac: string, teraz: Date, po: unknown): Promise<NastepnyGotowy> {
+  const nr = wiersze.findIndex((w) => w.tenant_id === po);
+  const kolejka = [...wiersze.slice(nr + 1), ...wiersze.slice(0, Math.max(nr, 0))].filter((w) => w.rodzaj === 'dzialalnosc');
+  const stan = (dane: DaneNaLiscie | null) => albo<StanFirmy>(dane, (d) => stanFirmy(d, teraz), NIEZNANY).stan;
+  try {
+    const stany = (await czytajDaneKlientow(client, kolejka, miesiac, teraz, (partia) => partia.some((d) => stan(d) === 'gotowy'))).map(stan);
+    return { tenantId: kolejka[stany.indexOf('gotowy')]?.tenant_id ?? null, niesprawdzone: stany.filter((s) => s === 'nieznany').length };
+  } catch (e) {
+    blad(e);
+    return { tenantId: null, niesprawdzone: kolejka.length };
+  }
 }

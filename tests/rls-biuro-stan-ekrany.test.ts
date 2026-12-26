@@ -32,6 +32,7 @@ vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 vi.mock('next/navigation', () => ({
   notFound: () => { throw new Error('NOT_FOUND'); },
+  redirect: (adres: string) => { throw new Error(`REDIRECT ${adres}`); },
   usePathname: () => '/biuro/klienci',
   useSearchParams: () => new URLSearchParams(useSyncExternalStore((s) => (m.sluchacze.add(s), () => m.sluchacze.delete(s)), () => m.adres)),
   useRouter: () => ({ push: () => {}, refresh: () => {}, replace: () => {}, prefetch: () => {} }),
@@ -67,13 +68,14 @@ const demo = (stan: StanKlienta, rodzaj: 'dzialalnosc' | 'spolka' = 'dzialalnosc
 let Dzis: typeof import('@/app/(dashboard)/biuro/page').default;
 let Klienci: typeof import('@/app/(dashboard)/biuro/klienci/page').default;
 let Klient: typeof import('@/app/(dashboard)/biuro/klient/[tenantId]/page').default;
+let Nastepny: typeof import('@/app/(dashboard)/biuro/klient/nastepny/page').default;
 let host: HTMLDivElement;
 let root: Root;
 
 /** Zapytania do bazy od ostatniego wyczyszczenia: wspólne (klient sesji) i firm (klient z firmą w nagłówku). */
-const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string }[] = [];
+const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string; metoda: string }[] = [];
 const liczace = (czyje: 'wspolne' | 'firmy'): typeof fetch => (adres, opcje) => {
-  zapytania.push({ czyje, adres: adres instanceof Request ? adres.url : String(adres) });
+  zapytania.push({ czyje, adres: adres instanceof Request ? adres.url : String(adres), metoda: opcje?.method ?? 'GET' });
   return fetch(adres, opcje);
 };
 
@@ -138,6 +140,7 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
     ({ default: Dzis } = await import('@/app/(dashboard)/biuro/page'));
     ({ default: Klienci } = await import('@/app/(dashboard)/biuro/klienci/page'));
     ({ default: Klient } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page'));
+    ({ default: Nastepny } = await import('@/app/(dashboard)/biuro/klient/nastepny/page'));
 
     for (const f of [NIEWYSLANA, WYSLANA, ZMIENIONA]) {
       const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, new Date('2026-12-10T12:00:00Z'));
@@ -202,6 +205,23 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       expect(zdania.get(f.nazwa)).toBe('Na razie niczego nie brakuje, miesiąc jeszcze trwa.');
     }
     expect((await strona(GOTOWA.id, MIESIAC)).powody).toEqual(['Miesiąc zatwierdza się po jego zakończeniu, gdy są już wszystkie przychody.']);
+  });
+
+  it('„Następny gotowy klient” idzie w kolejności listy do pierwszej gotowej działalności i niczego nie zapisuje (Z-173)', async () => {
+    const kolejnosc = [...(await tablica(MIESIAC, [])).zdania.keys()];
+    const gotowe = new Set(GOTOWE.map((f) => f.nazwa).filter((nazwa) => ![NIEWYSLANA, WYSLANA, ZMIENIONA].some((f) => f.nazwa === nazwa)));
+    for (const po of [NIEWYSLANA, GOTOWA, demo('czeka')]) {
+      const nr = kolejnosc.indexOf(po.nazwa);
+      const nastepna = [...kolejnosc.slice(nr + 1), ...kolejnosc.slice(0, nr)].find((nazwa) => gotowe.has(nazwa));
+      zapytania.length = 0;
+      const od = performance.now();
+      const przejscie = Nastepny({ searchParams: Promise.resolve({ miesiac: MIESIAC, po: po.id }) });
+      await expect(przejscie, po.nazwa).rejects.toThrow(`REDIRECT /biuro/klient/${FIRMY_DEMO.find((f) => f.nazwa === nastepna)!.id}?miesiac=${MIESIAC}`);
+      console.info(`[Z-173] szukanie następnego gotowego: ${Math.round(performance.now() - od)} ms, ${zapytania.length} zapytań.`);
+      // Funkcje bazy woła się przez POST także do odczytu, a zapis do tabeli to zawsze inna metoda niż GET i HEAD.
+      expect(zapytania.filter((z) => !['GET', 'HEAD'].includes(z.metoda) && !z.adres.includes('/rpc/'))).toEqual([]);
+      expect(zapytania.filter((z) => /\/rpc\/biuro_(wpisz|wycofaj|zatwierdz|wyslij|sprawdz|cofnij|oznacz)/.test(z.adres))).toEqual([]);
+    }
   });
 
   it('błąd kontroli JPK: listy pokazują wynik tego biura, a wyniku poprzedniego nie widzą (Z-167)', async () => {
