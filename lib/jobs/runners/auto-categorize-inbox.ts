@@ -24,6 +24,7 @@ import {
   extractedInvoiceSchema,
   type ExtractedInvoice,
 } from '@/lib/ocr/schema';
+import { poprawOdliczeniePoPliku } from '@/lib/expenses/odliczenie-vat-ksef';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { nbpRateForCost } from '@/lib/nbp/client';
 import { costInPln, documentCurrency, HOME_CURRENCY } from '@/lib/ocr/currency';
@@ -325,7 +326,9 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
       // wysyła drugi raz (stały identyfikator, UNIQUE dostawy w 00187).
       await emitWebhookEvent({ tenantId, type: 'expense.ksef_received', entityId: invoiceId });
       if (platnosc?.stan === 'odczytano') {
-        const { warunki } = platnosc;
+        const { warunki, pozycje } = platnosc;
+        // Z-156: przed warunkami płatności, bo ich zapis zamyka tę poprawkę; awaria zostawia znacznik i ponowienie wraca tu.
+        await step.run('correct-vat-deduction', () => poprawOdliczeniePoPliku(supabase, { tenantId, invoiceId, pozycje }));
         await step.run('apply-payment-terms', () =>
           zapiszWarunkiNaKoszcie(supabase, { tenantId, invoiceId, warunki }));
       }
@@ -487,7 +490,8 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
       const vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
       // Z-156: od noclegu i gastronomii VAT się nie odlicza. Pozycje są w pliku z archiwum, metadane skrzynki ich nie mają.
       // Gdy pliku chwilowo nie da się odczytać, rozstrzyga nazwa sprzedawcy, a koszt zostaje do opisania, choćby kategoria była pewna:
-      // formularz czyta plik jeszcze raz i mówi człowiekowi, gdy pozycje zera nie uzasadniają (`czyZeroDoSprawdzenia`). `settled` jest
+      // ponowienie z plikiem poprawia kwotę kosztu, którego nikt nie dotknął (`poprawOdliczeniePoPliku`), a przy innym zdanie w formularzu
+      // mówi, gdy pozycje zera nie uzasadniają (`czyZeroDoSprawdzenia`). `settled` jest
       // prawdą także wtedy, gdy faktura nie ma pliku w archiwum i nie będzie go miała, więc takiej to nie dotyczy.
       const pozycje = platnosc?.stan === 'odczytano' ? platnosc.pozycje : [];
       const bezPozycji = !settled && platnosc?.stan !== 'odczytano';
@@ -595,7 +599,9 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
     // `hasExpense`, raz (`payment_terms IS NULL`), zanim znacznik zgaśnie.
     // Bez tego koszt utworzony bez pliku zostawał bez terminu i rachunku (#802).
     if (created.skipped && platnosc?.stan === 'odczytano') {
-      const { warunki } = platnosc;
+      const { warunki, pozycje } = platnosc;
+      // Z-156: przed warunkami płatności, bo ich zapis zamyka tę poprawkę; awaria zostawia znacznik i ponowienie wraca tu.
+      await step.run('correct-vat-deduction', () => poprawOdliczeniePoPliku(supabase, { tenantId, invoiceId, pozycje }));
       await step.run('apply-payment-terms', () =>
         zapiszWarunkiNaKoszcie(supabase, { tenantId, invoiceId, warunki }));
     }

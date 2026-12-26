@@ -42,6 +42,7 @@ import { kpirCostAmount, type KpirCostInput } from '@/lib/categorization/kpir-co
 import { getCosts } from '@/lib/dashboard/costs';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
+import { czyZeroDoSprawdzenia } from '@/lib/expenses/odliczenie-vat';
 import { runAutoCategorizeInbox } from '@/lib/jobs/runners/auto-categorize-inbox';
 import { runProcessOcr } from '@/lib/jobs/runners/process-ocr';
 import { vatMiesiaca } from '@/lib/ksiegowosc/vat';
@@ -173,4 +174,53 @@ it.each([[true, false], [false, true]])('pewna kategoria, awaria magazynu %s: ko
   m.xml = plikKsef('Wynajem sali');
   m.awaria = awaria;
   expect(await zeSkrzynki(zakup('Hotel Testowy'))).toMatchObject({ vat_deductible_amount: awaria ? 0 : 24, is_reviewed: opisany });
+});
+
+describe('pliku z KSeF nie dało się odczytać przy pierwszym przebiegu', () => {
+  // Faktura jest z 12.11.2026, więc „dziś” to ten sam miesiąc.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-20T10:00:00Z'));
+  });
+  afterEach(() => { vi.useRealTimers(); });
+  const ponowienie = async (sprzedawca: string, pozycja: string, miedzy: Row = {}, ustaw: () => void = () => {}) => {
+    m.xml = plikKsef(pozycja);
+    m.awaria = true;
+    const pierwszy = (await zeSkrzynki(zakup(sprzedawca))).vat_deductible_amount;
+    Object.assign(m.tables.expenses![0]!, { payment_terms: null }, miedzy);
+    ustaw();
+    m.tables.invoices![0]!.expenses = [{ id: m.tables.expenses![0]!.id }];
+    m.awaria = false;
+    await runAutoCategorizeInbox({ invoiceId: F, tenantId: T, environment: 'test' }, ctx);
+    expect(m.tables.expenses).toHaveLength(1);
+    return [pierwszy, m.tables.expenses![0]!.vat_deductible_amount];
+  };
+
+  it.each([
+    ['Hotel Testowy', 'Wynajem sali', 0, 24],
+    ['Willa Testowa', 'Nocleg', 24, 0],
+  ])('%s, „%s”: ponowienie z plikiem poprawia kwotę raz, z wpisem w dzienniku', async (sprzedawca, pozycja, zNazwy, zPliku) => {
+    expect(await ponowienie(sprzedawca, pozycja)).toEqual([zNazwy, zPliku]);
+    expect(m.tables.audit_logs).toMatchObject([{ action: 'expense.vat_deduction_corrected', tenant_id: T, metadata: { vatDeductibleAmount: zPliku, before: zNazwy } }]);
+    Object.assign(m.tables.expenses![0]!, { vat_deductible_amount: zNazwy });
+    await runAutoCategorizeInbox({ invoiceId: F, tenantId: T, environment: 'test' }, ctx);
+    expect(m.tables.expenses![0]!.vat_deductible_amount).toBe(zNazwy); // plik był już odczytany
+  });
+
+  it.each([
+    ['koszt opisany', { is_reviewed: true }, () => {}],
+    ['opisany, z pewną kategorią', { is_reviewed: true, categorization_confidence: 0.95 }, () => {}],
+    ['kwota od człowieka', { vat_deductible_amount: 10 }, () => {}],
+    ['decyzja w dzienniku', { id: 'k-1' }, () => { m.tables.audit_logs = [{ id: 'a', tenant_id: T, entity_type: 'expense', entity_id: 'k-1', action: 'expense.vat_deduction_set' }]; }],
+    ['koszt zaakceptowany przez księgową', { id: 'k-1' }, () => { m.tables.expense_acceptances = [{ expense_id: 'k-1', tenant_id: T, decision: 'accepted' }]; }],
+    ['firma zwolniona z VAT', {}, () => { m.tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT' }]; }],
+    ['koszt z minionego miesiąca', {}, () => { vi.setSystemTime(new Date('2026-12-01T10:00:00Z')); }],
+    ['faktura w euro', {}, () => { m.tables.invoices![0]!.currency = 'EUR'; }],
+  ])('ponowienie nie zmienia: %s', async (_opis, zmiana, ustaw) => {
+    const [przed, po] = await ponowienie('Hotel Testowy', 'Wynajem sali', zmiana, ustaw);
+    expect(po).toBe((zmiana as Row).vat_deductible_amount ?? przed);
+    // Formularz mówi wtedy, że zero jest do sprawdzenia, ale sam kwoty nie podnosi.
+    expect(czyZeroDoSprawdzenia('Hotel Testowy', 'Hotel Testowy', { pozycje: ['Wynajem sali'], ustalone: false })).toBe(true);
+    expect(czyZeroDoSprawdzenia('Hotel Testowy', 'Hotel Testowy', { pozycje: ['Wynajem sali'], ustalone: true })).toBe(false);
+  });
 });
