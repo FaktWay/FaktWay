@@ -8,7 +8,9 @@
 -- stary kod nowych wartości nie zapisuje. Bez tej migracji korekta z nową
 -- przyczyną nie zapisze się w bazie (23514). Po cofnięciu samego kodu migracja może
 -- zostać, ale poprzednia wersja bierze nową przyczynę z korekty w VAT za nieznaną i liczy ją
--- w miesiącu wystawienia, więc takie korekty (SELECT po correction_cause) trzeba przejrzeć.
+-- w miesiącu wystawienia, więc takie korekty trzeba przejrzeć:
+--   SELECT tenant_id, id, internal_number, issue_date FROM public.invoices
+--   WHERE correction_cause IN ('bledny_nip', 'cofniecie_korekty') ORDER BY tenant_id, issue_date;
 --
 -- DROP CONSTRAINT tylko z ponownym ADD: lista z 00222 plus dwie wartości, w jednej
 -- instrukcji, więc kolumna ani przez chwilę nie jest bez warunku.

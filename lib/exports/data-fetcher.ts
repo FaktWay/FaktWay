@@ -508,7 +508,7 @@ async function answeredCorrectionCauses(
   const known = new Set(issuedRows.map((row) => row.id));
   const others = [
     ...(await fetchSalesByIds(supabase, tenantId, environment, [...answers.keys()].filter((id) => !known.has(id)))),
-    ...(await fetchCorrectionsWithoutVatMonth(supabase, tenantId, environment, periodStart)),
+    ...(await fetchCorrectionsWithoutVatMonth(supabase, tenantId, environment)),
   ];
   const causeOf = (row: InvoiceRow) => answers.get(row.id)?.przyczyna ?? przyczynaKorekty(row.correction_cause);
   const isDispute = (row: InvoiceRow) => sporPrzyczyn(row.correction_cause, answers.get(row.id));
@@ -559,8 +559,11 @@ async function answeredCorrectionCauses(
 /** Przyczyny, przy których miesiąca VAT nie ustalamy ani w górę, ani w dół (do Z-091). */
 const BEZ_MIESIACA_VAT: readonly PrzyczynaKorekty[] = ['bledny_nip', 'cofniecie_korekty'];
 
-/** Korekty z taką przyczyną zapisaną na nich samych, od początku okresu: także wystawione po nim, bo mogą należeć do miesiąca sprzedaży. */
-async function fetchCorrectionsWithoutVatMonth(supabase: ReturnType<typeof createAdminClient>, tenantId: string, environment: KsefEnvironment, periodStart: string): Promise<InvoiceRow[]> {
+/**
+ * Wszystkie korekty firmy z taką przyczyną zapisaną na nich samych, bez granicy dat: korekta należy do okresu także wtedy, gdy wystawiono ją po nim
+ * (miesiąc sprzedaży) albo przed nim (faktura sprzed dostawy). Okres wybiera wołający, tak samo jak przy odpowiedziach.
+ */
+async function fetchCorrectionsWithoutVatMonth(supabase: ReturnType<typeof createAdminClient>, tenantId: string, environment: KsefEnvironment): Promise<InvoiceRow[]> {
   return readCompletePagesByKey('invoices', ({ afterId, limit, count, head }) => {
     let query = supabase
       .from('invoices')
@@ -569,8 +572,7 @@ async function fetchCorrectionsWithoutVatMonth(supabase: ReturnType<typeof creat
       .eq('direction', 'outgoing')
       .eq('ksef_status', 'accepted')
       .eq('ksef_environment', environment)
-      .in('correction_cause', [...BEZ_MIESIACA_VAT])
-      .gte('issue_date', periodStart);
+      .in('correction_cause', [...BEZ_MIESIACA_VAT]);
     if (afterId !== null) query = query.gt('id', afterId);
     return query.order('id', { ascending: true }).limit(limit);
   });

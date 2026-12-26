@@ -137,6 +137,13 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
     expect(await luty(zapisana, null, -100, {}, { vat: false })).toMatchObject({ spor: null, przyczyna: zapisana, ile: 1 });
   });
 
+  it.each(BEZ_OKRESU)('%s do faktury sprzed dostawy: odmowa także w miesiącu dostawy, choć korektę wystawiono wcześniej, z odpowiedzią i bez', async (przyczyna) => {
+    const pierwotna = { issue_date: '2027-01-20', sale_date: '2027-04-05' };
+    for (const [zapisana, odpowiedz] of [[przyczyna, null], [przyczyna, przyczyna], [null, przyczyna]] as const) {
+      expect((await luty(zapisana, odpowiedz, -100, {}, { miesiac: '2027-04', pierwotna })).spor, `${zapisana} -> ${odpowiedz}`).toContain('KOR/1');
+    }
+  });
+
   it('zwykła faktura nie ma sporu, choćby była przy niej odpowiedź o korektę: ten sam warunek co w księgach', async () => {
     for (const miesiac of ['2027-01', '2027-02']) expect(await luty(null, 'bledny_nip', 100, {}, { rodzaj: 'regular', miesiac })).toMatchObject({ spor: null, plik: true });
   });
