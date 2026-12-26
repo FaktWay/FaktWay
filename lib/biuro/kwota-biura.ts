@@ -34,6 +34,10 @@ export interface SkladkaMiesiaca {
   doZatwierdzenia: PozycjaSkladki;
 }
 
+/** Termin wpisanej kwoty. Bez niego sama kwota nie wystarczy do zatwierdzenia (`BEZ_TERMINU`). */
+export const terminKwotyBiura = (miesiac: string): string | undefined =>
+  terminDla({ rodzaj: 'zus', rok: Number(miesiac.slice(0, 4)), miesiac: Number(miesiac.slice(5, 7)) })?.faktyczny;
+
 /**
  * Wpisana kwota zastępuje kwotę albo „brak” programu tylko przy swojej składce. Termin daje
  * zawsze kalendarz programu, ten sam, z którego bierze go silnik (`ten-miesiac.ts`). Jest jeden dla każdej osoby fizycznej
@@ -42,7 +46,7 @@ export interface SkladkaMiesiaca {
  * pola nie ma. Źródło: `parametry/terminy.ts`, reguła R-0007-v3.
  */
 export function zKwotamiBiura(miesiac: string, program: readonly PozycjaSkladki[], wpisane: readonly KwotaBiura[]): SkladkaMiesiaca[] {
-  const termin = terminDla({ rodzaj: 'zus', rok: Number(miesiac.slice(0, 4)), miesiac: Number(miesiac.slice(5, 7)) })?.faktyczny;
+  const termin = terminKwotyBiura(miesiac);
   return program.map((p) => {
     const { rodzaj } = p;
     const biuro = wpisane.find((k) => k.rodzaj === rodzaj) ?? null;

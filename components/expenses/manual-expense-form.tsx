@@ -17,6 +17,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { adresKosztu } from '@/lib/biuro/stan-miesiaca';
+import { monthLabel } from '@/lib/expenses/month';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
 import { MANUAL_EXPENSE_CATEGORIES, manualExpenseSchema, type ManualExpenseInput } from '@/lib/expenses/manual-expense';
 
@@ -49,7 +51,17 @@ const describe = (id: string, hasError: boolean) => (hasError ? { 'aria-invalid'
  * na serwerze (`manualExpenseSchema`); zasady zapisu i odliczenia VAT:
  * `lib/expenses/manual-expense.ts`.
  */
-export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: string; today: string; vatExempt: boolean }) {
+export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = '/expenses', proponowanaData }: {
+  tenantId: string;
+  today: string;
+  vatExempt: boolean;
+  /** „Miesiąc klienta”, z którego biuro dodaje koszt; bez niego zapis otwiera koszt, a „Anuluj” listę. */
+  powrot?: { href: string; miesiac: string };
+  /** Lista, na której dodaje się zdjęcie; z miesiącem klienta, gdy koszt dodaje biuro. */
+  lista?: string;
+  /** Ostatni dzień zakończonego miesiąca klienta; bez niego formularz proponuje dzisiaj. */
+  proponowanaData?: string;
+}) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [serverError, setServerError] = useState<string | null>(null);
@@ -73,7 +85,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
       kpirColumn: 'col_13',
       categoryLabel: '',
       documentNumber: '',
-      issueDate: today,
+      issueDate: proponowanaData ?? today,
       vatAmount: 0,
       notes: '',
       isDeductible: true,
@@ -105,7 +117,8 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
   };
   const rodzaj = register('documentType');
 
-  const onSubmit = (values: ManualExpenseInput) => {
+  /** `otworzKoszt`: biuro chce po zapisie zostać przy koszcie, a nie wracać do miesiąca klienta. */
+  const zapisz = (values: ManualExpenseInput, otworzKoszt: boolean) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setServerError(null);
@@ -118,7 +131,9 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
         }
         if (result.uwaga) toast.warning(result.uwaga, { duration: 15_000 });
         else toast.success(result.duplicate ? 'Ten koszt jest już zapisany.' : 'Koszt zapisany.');
-        router.push(`/expenses/${result.expenseId}`);
+        // Pytanie o sprzedawcę spoza Polski jest tylko na stronie kosztu (Z-101), a bez odpowiedzi VAT kupującego po cichu by wypadł.
+        // Biuro idzie więc najpierw tam, a stamtąd do miesiąca klienta.
+        router.push(powrot && !otworzKoszt && !result.pytanieOSprzedawce ? powrot.href : adresKosztu(result.expenseId, powrot?.miesiac));
       } catch {
         setServerError(SAVE_FAILED);
       } finally {
@@ -130,7 +145,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
   return (
     <Card className="shadow-none">
       <CardContent>
-        <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-6" noValidate>
+        <form onSubmit={handleSubmit((values) => zapisz(values, false))} className="flex flex-col gap-6" noValidate>
           <FieldGroup>
             {serverError ? (
               <Alert variant="destructive">
@@ -140,7 +155,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
 
             <p className="text-muted-foreground text-sm">
               Dla wydatku bez zdjęcia: opłata bez faktury, składka, zakup za gotówkę. Dla paragonu albo faktury łatwiej{' '}
-              <Link href="/expenses" className="font-medium underline underline-offset-4">
+              <Link href={lista} className="font-medium underline underline-offset-4">
                 zrobić zdjęcie
               </Link>
               : dane odczytamy sami.
@@ -194,6 +209,9 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
                 <FieldLabel htmlFor="manual-expense-date">Data wystawienia</FieldLabel>
                 <FieldContent>
                   <Input id="manual-expense-date" type="date" max={today} {...describe('manual-expense-date', !!errors.issueDate)} {...register('issueDate')} />
+                  {proponowanaData ? (
+                    <FieldDescription>Podpowiadamy ostatni dzień miesiąca: {monthLabel(proponowanaData.slice(0, 7))}. Na dokumencie może być inna data.</FieldDescription>
+                  ) : null}
                   <FieldError id={errId('manual-expense-date')} errors={[errors.issueDate]} />
                 </FieldContent>
               </Field>
@@ -344,12 +362,22 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
             </Field>
           </FieldGroup>
 
+          {powrot ? (
+            <p className="text-muted-foreground text-sm">
+              Samochód kupiony w innym kraju UE zaznacza się na stronie kosztu, dlatego przy nim lepszy jest przycisk „Zapisz i otwórz koszt”.
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" disabled={isPending}>
               {isPending ? <RiLoader4Line className="animate-spin" aria-hidden /> : null}
               Zapisz koszt
             </Button>
-            <Link href="/expenses" className="text-muted-foreground text-sm underline underline-offset-4">
+            {powrot ? (
+              <Button type="button" variant="outline" disabled={isPending} onClick={() => void handleSubmit((values) => zapisz(values, true))()}>
+                Zapisz i otwórz koszt
+              </Button>
+            ) : null}
+            <Link href={powrot?.href ?? lista} className="text-muted-foreground text-sm underline underline-offset-4">
               Anuluj
             </Link>
           </div>

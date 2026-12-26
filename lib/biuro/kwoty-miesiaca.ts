@@ -83,7 +83,7 @@ export const BRAK_PRZY_ETACIE =
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
-/** Firma z wyłączonym modułem księgowości (Z-133): powód przy obu składkach. */
+/** Firma z wyłączonym modułem księgowości (Z-133). Na stronie klienta tego zdania nie ma, jest samo pole (Z-169). */
 export const BEZ_WYLICZENIA = 'FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.';
 const BEZ_POZYCJI = 'Nie udało się policzyć tej składki, więc kwoty nie pokazujemy.';
 
@@ -179,13 +179,6 @@ function zdanieStawek(wszystkie: readonly StawkiBezPodpisu[]): string {
     (rok) => `na ${rok} r. (${stawki.filter((s) => s.rok === rok).map((s) => NAZWY_SEKCJI[s.sekcja]).join(' i ')})`,
   );
   return `Stawki ${lata.join(' i ')} sprawdza jeszcze FaktWay, więc ${stawki.length > 1 ? 'tych kwot' : 'tej kwoty'} na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.`;
-}
-
-/** Powody braków do jednego wiersza, każdy raz; stawki bez podpisu przy obu składkach to jedno zdanie. */
-export function powodyBrakow(pozycje: readonly PozycjaKlienta[]): string[] {
-  const braki = pozycje.flatMap((p) => (p.stan === 'brak' ? [p] : []));
-  const stawki = braki.flatMap((p) => p.stawki ?? []);
-  return [...new Set(braki.map((p) => (p.stawki ? zdanieStawek(stawki) : p.powod)))];
 }
 
 function skladka(dane: WyliczenieKlienta, rodzaj: RodzajKwoty): PozycjaSkladki {

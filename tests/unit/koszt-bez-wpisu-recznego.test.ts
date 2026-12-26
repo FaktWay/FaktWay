@@ -5,6 +5,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
+import { adresNowegoKosztu } from '@/lib/biuro/stan-miesiaca';
+
 import PricingPage from '@/app/(marketing)/pricing/page';
 import { readSpend } from '@/lib/flo/budget';
 import type { FloDbClient } from '@/lib/flo/db-types';
@@ -132,7 +134,8 @@ describe('po wyczerpaniu limitu odczytu zdjęć nikt nie obiecuje wpisu ręczneg
   it('wyjątek od strażnika jest prawdziwy: „Wpisz ręcznie” prowadzi do formularza, a strona formularza istnieje', () => {
     const arkusz = readFileSync(join(ROOT, 'components/expenses/capture-button.tsx'), 'utf8');
     expect(arkusz).toMatch(/Wpisz ręcznie/);
-    expect(arkusz).toContain('/expenses/new');
+    expect(arkusz).toContain('router.push(adresNowegoKosztu(');
+    expect(adresNowegoKosztu()).toBe('/expenses/new');
     expect(statSync(join(ROOT, 'app/(dashboard)/expenses/new/page.tsx')).isFile()).toBe(true);
     for (const wyjatek of WYJATKI) expect(statSync(join(ROOT, wyjatek)).isFile(), wyjatek).toBe(true);
   });

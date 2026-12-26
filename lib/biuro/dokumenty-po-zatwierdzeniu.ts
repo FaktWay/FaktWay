@@ -9,7 +9,7 @@
 import { z } from 'zod';
 
 import type { KosztKlienta, SprzedazMiesiaca } from '@/lib/biuro/miesiac-klienta-dane';
-import { monthLabel, shiftMonth } from '@/lib/expenses/month';
+import { shiftMonth } from '@/lib/expenses/month';
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { countLabel, plural, type PluralForms } from '@/lib/i18n/plural';
@@ -114,15 +114,21 @@ export function zmianyDokumentow({ koszty, faktury }: Dokumenty, zapisane: Dokum
 
 // ─── Granica porównania ─────────────────────────────────────────
 
+/** Miesiąc z przyimkiem: „z listopada”, „w październiku”. */
+const MIESIACE: readonly (readonly [z: string, w: string])[] = [
+  ['ze stycznia', 'w styczniu'], ['z lutego', 'w lutym'], ['z marca', 'w marcu'], ['z kwietnia', 'w kwietniu'],
+  ['z maja', 'w maju'], ['z czerwca', 'w czerwcu'], ['z lipca', 'w lipcu'], ['z sierpnia', 'w sierpniu'],
+  ['z września', 'we wrześniu'], ['z października', 'w październiku'], ['z listopada', 'w listopadzie'], ['z grudnia', 'w grudniu'],
+];
+const odmiana = (miesiac: string, przypadek: 0 | 1) => `${MIESIACE[Number(miesiac.slice(5, 7)) - 1]![przypadek]} ${miesiac.slice(0, 4)}`;
+
 /**
  * Dokument z innego miesiąca nie daje powodu (kryterium 3 zadania Z-149), a przy skali i podatku liniowym składkę zdrowotną
- * liczy się od dochodu z poprzedniego miesiąca (RP-ZDR-DOCHOD-01). Formy firmy bez modułu nie znamy, więc zdanie stoi przy każdym
+ * liczy się od dochodu z poprzedniego miesiąca (RP-ZDR-DOCHOD-01). Formy firmy bez modułu nie znamy, więc zdania stoją przy każdym
  * zatwierdzonym miesiącu ze zdrowotną z programu biura, zanim jeszcze coś dojdzie.
  */
 export const granicaPorownania = (miesiac: string): string =>
-  'Po zatwierdzeniu porównujemy tylko dokumenty z datą wystawienia w tym miesiącu. Przy skali i podatku liniowym składkę zdrowotną liczy się od dochodu z poprzedniego miesiąca. ' +
-  `Dlatego zmiana w dokumentach z poprzedniego miesiąca (${monthLabel(shiftMonth(miesiac, -1))}) może zmienić tę składkę, ` +
-  `a zmiana w dokumentach z tego miesiąca składkę za następny (${monthLabel(shiftMonth(miesiac, 1))}).`;
+  `O zmianach mówimy tylko w dokumentach ${odmiana(miesiac, 0)}. Zmiana ${odmiana(shiftMonth(miesiac, -1), 1)} może zmienić składkę zdrowotną liczoną od dochodu.`;
 
 // ─── Zdanie ─────────────────────────────────────────────────────
 
