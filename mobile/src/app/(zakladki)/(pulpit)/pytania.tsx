@@ -17,9 +17,9 @@ import type { PytanieOdBiura } from '@/lib/api/kontrakt-pytania';
 import { dataPelna, kwota } from '@/lib/format';
 import {
   ileBezOdpowiedzi,
+  koniecPytan,
   krokPoPrzelewie,
   licznik,
-  moznaDotknac,
   nastepne,
   poOdpowiedzi,
   poPrzelewie,
@@ -27,6 +27,7 @@ import {
   ponowienie,
   przyciskiPytania,
   pytaniaDoPokazania,
+  utworzDotykanie,
   utworzWysylanie,
   wierszeSprzedawcow,
   zdanieKlopotu,
@@ -57,12 +58,14 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const { dane: konto, koszty, odswiezWydatki } = useStanFaktur();
   const biuro = useBiuro();
   const [wyslij] = useState(() => utworzWysylanie());
+  const [dotykanie] = useState(() => utworzDotykanie());
   const [zapamietany, setPrzebieg] = useState(POCZATEK);
   const [wysylana, setWysylana] = useState<{ p: PytanieOdBiura; odpowiedz: string }>();
   const [otwierany, setOtwierany] = useState(false);
   const [klopot, setKlopot] = useState<Klopot>();
   /** Odpowiedź o przelewie jest zapisana, a biuro potrzebuje jeszcze dokumentu: stoi w miejscu następnego pytania. */
   const [krok, setKrok] = useState<PoPrzelewie | null>(null);
+  const [zRachunkiem, setZRachunkiem] = useState(false);
   const [szukany, setSzukany] = useState<string>();
 
   // Powrót z formularza kosztu albo z aparatu: pytanie mogło się w tym czasie zamknąć.
@@ -82,7 +85,10 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     };
     const usun = (pytanieId: string) => {
       setPrzebieg((s) => poOdpowiedzi(s, pytanieId));
-      setKrok(poPrzelewie(p, id, Date.now()));
+      const nowyKrok = poPrzelewie(p, id);
+      setKrok(nowyKrok);
+      if (nowyKrok?.maRachunek) setZRachunkiem(true);
+      dotykanie.nowaTresc();
       pytania.usun(pytanieId);
       // Serwer oznaczył koszt jako opisany: bez tego Pulpit dalej prosiłby o jego opis.
       if (p.rodzaj === 'expense.review') void odswiezWydatki();
@@ -124,12 +130,13 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     if (znaleziony) otworzZnaleziony();
   }, [znaleziony]);
 
-  const dotkniecie = (p: PytanieOdBiura, { akcja }: PrzyciskPytania) => {
-    if (akcja.rodzaj === 'odpowiedz') void odpowiedz(p, akcja.id);
-    else if (akcja.rodzaj === 'koszt') void otworzKoszt(akcja);
-    else if (akcja.rodzaj === 'zdjecie') router.push('/koszty/dodaj');
-    else setKrok(null);
-  };
+  const dotkniecie = (p: PytanieOdBiura, { akcja }: PrzyciskPytania) =>
+    dotykanie.dotknij(akcja, {
+      odpowiedz: (id) => void odpowiedz(p, id),
+      koszt: (id) => void otworzKoszt({ id }),
+      zdjecie: () => router.push('/koszty/dodaj'),
+      dalej: () => setKrok(null),
+    });
 
   if (!pytania.dane && konto.zrodlo === 'baza' && !pytania.firma && konto.stan !== 'ladowanie') {
     return (
@@ -179,7 +186,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
               </Sekcja>
               <View style={styles.przyciski}>
                 {przyciski.map((x) => (
-                  <Przycisk key={x.tytul} p={x} trwa={false} onPress={() => (moznaDotknac(krok, Date.now()) ? dotkniecie(krok.p, x) : undefined)} />
+                  <Przycisk key={x.tytul} p={x} trwa={false} onPress={() => dotkniecie(krok.p, x)} />
                 ))}
               </View>
             </>
@@ -197,14 +204,14 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
           );
         }
         if (!p) {
-          const koniec = przebieg.odpowiedziane.length > 0;
+          const koniec = przebieg.odpowiedziane.length > 0 ? koniecPytan(zRachunkiem) : null;
           return (
             <>
               {zdanie ? <Sekcja stopka={`${zdanie.tytul}. ${zdanie.opis}`} /> : null}
               <StanPusty
                 ikona={koniec ? 'checkbox-circle-line' : 'question-line'}
-                tytul={koniec ? 'Dziękujemy, to wszystko' : 'Nie ma pytań od biura'}
-                opis={koniec ? 'Twoje odpowiedzi są zapisane.' : 'Gdy biuro o coś zapyta, zobaczysz to tutaj i na Pulpicie.'}
+                tytul={koniec?.tytul ?? 'Nie ma pytań od biura'}
+                opis={koniec?.opis ?? 'Gdy biuro o coś zapyta, zobaczysz to tutaj i na Pulpicie.'}
                 akcja={{ tytul: 'Wróć na Pulpit', onPress: () => router.back() }}
               />
             </>
