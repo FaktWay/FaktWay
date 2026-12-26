@@ -60,7 +60,7 @@ export function assertUpoReceipt(row: UpoReceiptIdentity, identity: UpoIdentity,
 
 export async function readUpoReceipt(identity: UpoIdentity, receiptId?: string) {
   let query = createAdminClient().from('upo_receipts')
-    .select('id, tenant_id, invoice_id, ksef_number, ksef_environment, status, download_attempts')
+    .select('id, tenant_id, invoice_id, ksef_number, ksef_environment, status, download_attempts, last_error')
     .eq('tenant_id', identity.tenantId).eq('invoice_id', identity.invoiceId);
   if (receiptId !== undefined) query = query.eq('id', receiptId).eq('ksef_number', identity.ksefNumber);
   const { data, error } = await query.maybeSingle();

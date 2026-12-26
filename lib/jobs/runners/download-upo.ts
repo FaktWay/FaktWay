@@ -6,7 +6,7 @@ import * as Sentry from '@sentry/nextjs';
 import { logAuditSystem } from '@/lib/audit/log-system';
 import { refreshKsefStatusCard } from '@/lib/flo/ksef-status-card';
 import { downloadUpoFromKsef } from '@/lib/ksef/upo-client';
-import { countUpoAttempt, failedUpoAttempt, isPermanentUpoError, UPO_MAX_DOWNLOAD_ATTEMPTS, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
+import { countUpoAttempt, failedUpoAttempt, isPermanentUpoError, UPO_MAX_DOWNLOAD_ATTEMPTS, UPO_RETRY_EXHAUSTED, waitsForClientCertificate } from '@/lib/ksef/upo-limits';
 import { findSessionReferenceForKsefNumber } from '@/lib/ksef/submission-log';
 import { generateUpoPdf } from '@/lib/ksef/upo-pdf-generator';
 import { uploadUpoPdf, uploadUpoXml } from '@/lib/ksef/upo-storage';
@@ -71,7 +71,29 @@ async function refreshStatusCard(
  * Runner joba (worker pg-boss).
  * Rejestracja pg-boss: lib/jobs/handlers/package-d.ts
  */
-export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested.create>[0], ctx: JobContext) {
+export async function runDownloadUpo(data: UpoRequest, ctx: JobContext) {
+  const kept: KeptCertificateCode = { lastError: null };
+  try {
+    return await downloadUpo(data, ctx, kept);
+  } catch (error) {
+    // Z-163: próba bez zapisanego wyniku (nasz błąd odczytu, pauza po 429) nie dowodzi, że
+    // przyczyną dalej jest certyfikat, więc stary kod nie może uciszyć strażnika.
+    // Zapisany wynik zmienił już stan albo `last_error` i ten warunek go nie dotyczy.
+    if (kept.lastError !== null) {
+      const { error: clearError } = await createAdminClient().from('upo_receipts').update({ last_error: null })
+        .eq('invoice_id', data.invoiceId).eq('tenant_id', data.tenantId)
+        .eq('status', 'pending').eq('last_error', kept.lastError);
+      if (clearError) ctx.logger.warn('UPO: stary kod certyfikatu został we wpisie', { invoiceId: data.invoiceId, tenantId: data.tenantId });
+    }
+    throw error;
+  }
+}
+
+type UpoRequest = Parameters<typeof invoiceUpoRequested.create>[0];
+/** Kod „czeka na certyfikat klienta” z poprzedniej próby, zostawiony we wpisie na czas tej. */
+interface KeptCertificateCode { lastError: string | null }
+
+async function downloadUpo(data: UpoRequest, ctx: JobContext, kept: KeptCertificateCode) {
   const { step, logger } = ctx;
   const { invoiceId, tenantId, ksefNumber } = data;
   if (data.environment !== requireConfiguredKsefEnvironment()) {
@@ -105,8 +127,10 @@ export async function runDownloadUpo(data: Parameters<typeof invoiceUpoRequested
     const supabase = createAdminClient();
     const current = await readUpoReceipt(identity);
     if (current) {
+      // Z-163: bez tego kodu strażnik zrobiłby alarm w środku próby.
+      if (waitsForClientCertificate(current.last_error)) kept.lastError = current.last_error;
       const { data: updated, error } = await supabase.from('upo_receipts')
-        .update({ last_error: null, status: 'pending' })
+        .update({ last_error: kept.lastError, status: 'pending' })
         .eq('id', current.id).eq('tenant_id', tenantId)
         .eq('invoice_id', invoiceId).eq('ksef_number', ksefNumber)
         .in('status', ['pending', 'failed'])

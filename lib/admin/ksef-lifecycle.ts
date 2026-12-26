@@ -25,6 +25,7 @@ import { loadDuplicateDecisionFacts } from '@/lib/ksef/duplicate-decision-facts'
 import { findDuplicateNotices } from '@/lib/ksef/duplicate-decision-notice';
 import { prepareOriginalImport } from '@/lib/ksef/duplicate-original-import';
 import { sendErrorClassOf, type SendErrorClass } from '@/lib/ksef/send-error-classes';
+import { waitsForClientCertificate } from '@/lib/ksef/upo-limits';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Json } from '@/types/database';
 import type { KsefEnvironment } from '@/types/ksef';
@@ -50,6 +51,10 @@ export const INVARIANT_LABELS: Record<string, string> = {
   I5R: 'przegląd pliku z oznaczeniem FaktWay przez operatora (faktflow-original z oceną review) — klient czeka na „damy znać”; alarm krytyczny po 72 h od ostatniego sprawdzenia',
   I3K: 'faktura zapisana z KSeF decyzją bez sesji UPO albo bez daty nadania — UPO ręcznie albo skrypt daty (runbook)',
 };
+
+/** I3X bez alarmu (Z-163): operator nic tu nie zrobi. */
+export const UPO_AWAITS_CERTIFICATE_NOTE =
+  'UPO czeka na certyfikat klienta: przy ostatniej próbie firma nie miała certyfikatu KSeF albo KSeF go odrzucił. Naprawi to tylko klient, a UPO pobierze się potem samo, najpóźniej po dobie.';
 
 /** Wiersz `ksef_lifecycle_violations()` „faktura czeka na decyzję klienta” (00148). */
 export const CLIENT_DECISION_INVARIANT = 'I5D';
@@ -178,6 +183,8 @@ export interface LifecycleViolation {
   internalNumber: string | null;
   ksefStatus: string | null;
   detail: Json;
+  /** Zdanie dla operatora nad szczegółami; `null`: bez zdania. */
+  note: string | null;
 }
 
 export async function listLifecycleViolations(): Promise<LifecycleViolation[]> {
@@ -208,6 +215,8 @@ export async function listLifecycleViolations(): Promise<LifecycleViolation[]> {
       internalNumber: inv?.internal_number ?? null,
       ksefStatus: inv?.ksef_status ?? null,
       detail: r.detail,
+      note: r.invariant === 'I3X' && waitsForClientCertificate((r.detail as { last_error?: unknown } | null)?.last_error)
+        ? UPO_AWAITS_CERTIFICATE_NOTE : null,
     };
   });
 }

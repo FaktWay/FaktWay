@@ -9,13 +9,16 @@ import type { KsefEnvironment } from '@/types/ksef';
 
 import { bodyWithinTimeout } from '@/lib/http/body-within-timeout';
 import { WZORZEC_NUMERU_KSEF } from '@/lib/invoices/tytul-przelewu';
-import { getTenantKsefCredentials } from '@/lib/supabase/admin-queries';
+import { getTenantKsefCredentials, type KsefCredentialsError } from '@/lib/supabase/admin-queries';
+import { KsefAuthRejectedError } from './auth-errors';
 import { requireMatchingKsefEnvironment } from './claim-environment';
+import { classifyKsefAuthFailure } from './connect-messages';
 
 import { getKsefBaseUrl, isKsefLocalPause, KsefApiError, ksefErrorCodes, parseRetryAfterMs } from './client';
 import { ksefPauseLengthMs, ksefPausedUntil, recordKsefRateLimit } from './rate-limit-pause';
 import { ksefRateLimiter } from './rate-limiter';
 import { ksefSessionCache } from './session-cache';
+import { UPO_CREDENTIALS_REJECTED, UPO_NO_CREDENTIALS } from './upo-limits';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -58,6 +61,26 @@ const UPO_NOT_READY: UpoDownloadError = {
   errorCode: 'UPO_NOT_READY',
   retryable: true,
 };
+
+/**
+ * Firma nie ma czym zalogować się do KSeF i naprawi to tylko klient (te same dwa powody co w
+ * `history-sync/errors.ts`). Po `reason`, nie po treści: nasz błąd odczytu też wymienia w treści
+ * `ksef_credentials_encrypted`, a on ma alarmować.
+ */
+function credentialsMissing(error: unknown): boolean {
+  if (!(error instanceof Error) || error.name !== 'KsefCredentialsError') return false;
+  const { reason } = error as KsefCredentialsError;
+  return reason === 'missing' || reason === 'not-verified';
+}
+
+/**
+ * KSeF sprawdził certyfikat albo token i odmówił (`GET /auth/rev2/{ref}`). Status od 500 w tej
+ * odpowiedzi to awaria KSeF. Sam błąd HTTP przy logowaniu nie mówi, czy zły jest certyfikat, czy
+ * nasze żądanie, więc go tu nie ma i dalej alarmuje.
+ */
+function credentialsRejected(error: unknown): boolean {
+  return error instanceof KsefAuthRejectedError && classifyKsefAuthFailure(error) !== 'unavailable';
+}
 
 function resolveEnv(env?: KsefEnvironment): KsefEnvironment {
   return requireMatchingKsefEnvironment(env);
@@ -154,22 +177,17 @@ export async function downloadUpoFromKsef(
     try {
       auth = await getTenantKsefCredentials(tenantId);
     } catch (credErr) {
-      const message =
-        credErr instanceof Error ? credErr.message : 'Unknown error';
-      if (
-        message.includes('nie ma skonfigurowanych credentials') ||
-        message.includes('ksef_credentials_encrypted')
-      ) {
+      if (credentialsMissing(credErr)) {
         return {
           success: false,
           error: 'Brak aktywnej sesji KSeF — sprawdź certyfikat',
-          errorCode: 'NO_CREDENTIALS',
+          errorCode: UPO_NO_CREDENTIALS,
           retryable: false,
         };
       }
       return {
         success: false,
-        error: message,
+        error: credErr instanceof Error ? credErr.message : 'Unknown error',
         retryable: false,
       };
     }
@@ -197,6 +215,7 @@ export async function downloadUpoFromKsef(
       return {
         success: false,
         error: 'Brak aktywnej sesji KSeF — sprawdź certyfikat',
+        ...(credentialsRejected(sessionErr) ? { errorCode: UPO_CREDENTIALS_REJECTED } : {}),
         retryable: false,
       };
     }

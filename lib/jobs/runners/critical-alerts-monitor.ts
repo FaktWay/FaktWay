@@ -62,6 +62,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { configuredKsefEnvironment, requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { INBOX_ALARM_OVERDUE_MS } from '@/lib/ksef/inbox-schedule';
 import { readInboxAlarmCounts } from '@/lib/ksef/inbox-schedule-db';
+import { waitsForClientCertificate } from '@/lib/ksef/upo-limits';
 import { GLOBAL_429_TENANTS } from '@/lib/ksef/history-sync/constants';
 import { OCR_TIMEOUT_ERROR_PATTERN } from '@/lib/observability/business-metrics';
 
@@ -834,6 +835,8 @@ const I5R_ALARM_AFTER_MS = 72 * 60 * 60 * 1000;
  * `I3X` (UPO po limicie prób) alarmuje, chyba że ponowienie nic nie da: faktura nie ma sesji KSeF (UPO ręcznie,
  * runbook `ksef-error-codes.md`, „UPO faktury zapisanej z KSeF”) albo jest z innego środowiska niż bieżące
  * (automat i przycisk jej nie biorą). Taki wiersz zostaje w raporcie i w panelu.
+ * Z-163: bez alarmu jest też wpis, który czeka na certyfikat klienta (stały kod w `last_error`,
+ * `waitsForClientCertificate`): nowy certyfikat wgra tylko klient, a UPO pobierze się potem samo.
  */
 function alertingInvariant(row: { invariant: string; detail?: unknown }, environment: string | null, now: number): string | null {
   const detail = typeof row.detail === 'object' && row.detail !== null ? (row.detail as Record<string, unknown>) : null;
@@ -845,7 +848,7 @@ function alertingInvariant(row: { invariant: string; detail?: unknown }, environ
       return null;
     case 'I3X': {
       const otherEnvironment = environment !== null && typeof detail?.ksef_environment === 'string' && detail.ksef_environment !== environment;
-      return detail?.no_session === true || otherEnvironment ? null : row.invariant;
+      return detail?.no_session === true || otherEnvironment || waitsForClientCertificate(detail?.last_error) ? null : row.invariant;
     }
     case 'I5R': {
       const checkedAt = typeof detail?.checked_at === 'string' ? Date.parse(detail.checked_at) : Number.NaN;

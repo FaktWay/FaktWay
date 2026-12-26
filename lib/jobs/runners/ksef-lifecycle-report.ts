@@ -2,6 +2,7 @@ import { sendSlackAlert } from '@/lib/alerts/slack';
 import { formatWarsawDateTime } from '@/lib/format/warsaw-date';
 import type { JobContext } from '@/lib/jobs/registry';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { waitsForClientCertificate } from '@/lib/ksef/upo-limits';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 /**
@@ -60,6 +61,8 @@ export interface LifecycleReportInput {
   clientDecisionPending?: ClientDecisionPendingSummary;
   /** I3W (00286): przyjęte bez wpisu UPO krócej niż 24 h. Ostrzeżenie, poza naruszeniami; zero albo brak pola: bez wiersza. */
   awaitingUpo?: number;
+  /** Ile z I3X czeka na certyfikat klienta (Z-163): liczą się do naruszeń, ale nie alarmują. Zero albo brak pola: bez wiersza. */
+  awaitingCertificate?: number;
 }
 
 /** `Czekają na decyzję klienta (I5D): {n}` [` · w innym środowisku KSeF: {m}`] [` · najdłużej od {data}`] (2.11.D). */
@@ -89,6 +92,7 @@ export function formatLifecycleReport(input: LifecycleReportInput): string {
     `Naruszenia strażnika: ${violationLine}`,
     ...(input.clientDecisionPending ? [clientPendingLine(input.clientDecisionPending)] : []),
     ...(input.awaitingUpo ? [`Przyjęte bez UPO krócej niż 24 h (I3W): ${input.awaitingUpo}`] : []),
+    ...(input.awaitingCertificate ? [`UPO czeka na certyfikat klienta (część I3X, bez alarmu): ${input.awaitingCertificate}`] : []),
     `Akcje w 24 h: ${actionLine}`,
     `Ponowienia automatu w 24 h: ${input.autoRequeues24h}`,
   ].join('\n');
@@ -128,10 +132,11 @@ export async function runKsefLifecycleReport({ step, logger }: JobContext): Prom
     return count ?? 0;
   });
 
-  const { violations, clientDecisionPending, awaitingUpo } = await step.run('count-violations', async (): Promise<{
+  const { violations, clientDecisionPending, awaitingUpo, awaitingCertificate } = await step.run('count-violations', async (): Promise<{
     violations: Record<string, number>;
     clientDecisionPending: ClientDecisionPendingSummary;
     awaitingUpo: number;
+    awaitingCertificate: number;
   }> => {
     const { data, error } = await supabase.rpc('ksef_lifecycle_violations');
     if (error) throw new Error(`ksef_lifecycle_violations: ${error.message}`);
@@ -140,6 +145,7 @@ export async function runKsefLifecycleReport({ step, logger }: JobContext): Prom
     const pending: ClientDecisionPendingSummary = { count: 0, otherEnv: 0, oldestAttemptAt: null };
     let oldestMs = Infinity;
     let freshWithoutUpo = 0;
+    let withoutCertificate = 0;
     for (const row of (data ?? []) as Array<{ invariant: string; detail?: unknown }>) {
       if (row.invariant === UPO_WARNING_INVARIANT) {
         freshWithoutUpo += 1;
@@ -147,6 +153,7 @@ export async function runKsefLifecycleReport({ step, logger }: JobContext): Prom
       }
       if (row.invariant !== 'I5D') {
         out[row.invariant] = (out[row.invariant] ?? 0) + 1;
+        if (row.invariant === 'I3X' && waitsForClientCertificate((row.detail as { last_error?: unknown } | null)?.last_error)) withoutCertificate += 1;
         continue;
       }
       const detail = typeof row.detail === 'object' && row.detail !== null ? (row.detail as { env?: unknown; attempted_at?: unknown }) : {};
@@ -159,7 +166,7 @@ export async function runKsefLifecycleReport({ step, logger }: JobContext): Prom
         pending.oldestAttemptAt = at;
       }
     }
-    return { violations: out, clientDecisionPending: pending, awaitingUpo: freshWithoutUpo };
+    return { violations: out, clientDecisionPending: pending, awaitingUpo: freshWithoutUpo, awaitingCertificate: withoutCertificate };
   });
 
   const { actions24h, autoRequeues24h } = await step.run('count-actions-24h', async () => {
@@ -179,7 +186,7 @@ export async function runKsefLifecycleReport({ step, logger }: JobContext): Prom
     return { actions24h: counts, autoRequeues24h: auto };
   });
 
-  const input: LifecycleReportInput = { statuses, accepted24h, violations, actions24h, autoRequeues24h, clientDecisionPending, awaitingUpo };
+  const input: LifecycleReportInput = { statuses, accepted24h, violations, actions24h, autoRequeues24h, clientDecisionPending, awaitingUpo, awaitingCertificate };
   await step.run('send-report', () => sendSlackAlert({
     channel: 'metrics',
     text: formatLifecycleReport(input),
