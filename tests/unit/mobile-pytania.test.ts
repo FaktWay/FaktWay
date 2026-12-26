@@ -10,10 +10,13 @@ import { utworzKlienta, type Wynik } from '../../mobile/src/lib/api/rdzen';
 import { kluczOdczytu, pobierzOdczyt, wpisOdczytu, wpiszOdczyt } from '../../mobile/src/lib/odczyty';
 import {
   bezPytania,
+  krokPoPrzelewie,
   licznik,
   listaFirmy,
+  moznaDotknac,
   nastepne,
   poOdpowiedzi,
+  poPrzelewie,
   POCZATEK,
   ponowienie,
   przyciskiPytania,
@@ -23,6 +26,8 @@ import {
   wierszPytan,
   zdanieKlopotu,
   zgraj,
+  type PoPrzelewie,
+  type Przebieg,
 } from '../../mobile/src/lib/pytania';
 import { wyczyscMagazyny } from '../../mobile/src/stan/czyszczenie';
 
@@ -307,6 +312,77 @@ describe('wysłanie odpowiedzi', () => {
     const z = zestaw(zapytaj);
     await expect(z.wyslij()).rejects.toThrow('x');
     expect(await z.wyslij()).toEqual({ rodzaj: 'zapisana' });
+  });
+});
+
+describe('po odpowiedzi o przelewie, do którego trzeba dokumentu (Z-165)', () => {
+  const przelew = (id: string) => pytanie(id, {
+    rodzaj: 'payment.unknown', pytanie: 'Za co był ten przelew?', kwotaGr: 185_000, kontrahent: 'Jan Testowy', data: '2026-11-14', kosztId: null,
+    odpowiedzi: [
+      { id: ID_ODPOWIEDZI.mamRachunek, etykieta: 'Podwykonawca, mam rachunek' }, { id: 'prywatne', etykieta: 'Prywatne' },
+      { id: ID_ODPOWIEDZI.inne, etykieta: 'Inne' }, { id: ID_ODPOWIEDZI.nieWiem, etykieta: 'Nie wiem, zapytaj biuro' },
+    ],
+  });
+  const Q1 = przelew('q1');
+  const Q2 = przelew('q2');
+
+  /** Jak na ekranie: krok powstaje tylko w `usun`, które wysyłka woła po zapisie. */
+  async function odpowiedzNa(p: PytanieOdBiura, id: string, lista: PytanieOdBiura[], wynik: Wynik<OdpowiedzNaPytanieOdpowiedz> = { ok: true, status: 200, dane: { zapisana: true, juzBylo: false } }) {
+    let stan: Przebieg = zgraj(POCZATEK, lista);
+    let krok: PoPrzelewie | null = null;
+    await utworzWysylanie(() => 0)(
+      { start: () => undefined, zapytaj: async () => wynik, odNowa: () => undefined, usun: () => { stan = poOdpowiedzi(stan, p.id); krok = poPrzelewie(p, id, 0); } },
+      p, id, FIRMA_A,
+    );
+    return { stan, krok: krok as PoPrzelewie | null };
+  }
+  const przyciski = ({ stan, krok }: Awaited<ReturnType<typeof odpowiedzNa>>) => krok && krokPoPrzelewie(krok, stan).przyciski.map((x) => [x.tytul, x.wyglad, x.akcja.rodzaj]);
+
+  it('„mam rachunek”: zdjęcie jako główny przycisk i „Następne pytanie”, a po ostatnim „Gotowe”', async () => {
+    const pierwsze = await odpowiedzNa(Q1, ID_ODPOWIEDZI.mamRachunek, [Q1, Q2]);
+    expect(przyciski(pierwsze)).toEqual([['Dodaj zdjęcie rachunku', 'glowny', 'zdjecie'], ['Następne pytanie', 'drugorzedny', 'dalej']]);
+    expect(krokPoPrzelewie(pierwsze.krok!, pierwsze.stan)).toMatchObject({ tytul: 'Odpowiedź zapisana', opis: expect.stringContaining('rachunku') });
+    expect(pierwsze.stan.biezace).toBe('q2');
+    expect(przyciski(await odpowiedzNa(Q1, ID_ODPOWIEDZI.mamRachunek, [Q1]))).toEqual([['Dodaj zdjęcie rachunku', 'glowny', 'zdjecie'], ['Gotowe', 'drugorzedny', 'dalej']]);
+  });
+
+  it('„Inne”: zdjęcie jest drugorzędne, bo dokumentu może nie być', async () => {
+    expect(przyciski(await odpowiedzNa(Q1, ID_ODPOWIEDZI.inne, [Q1, Q2]))).toEqual([['Następne pytanie', 'glowny', 'dalej'], ['Dodaj zdjęcie rachunku', 'drugorzedny', 'zdjecie']]);
+    expect(przyciski(await odpowiedzNa(Q1, ID_ODPOWIEDZI.inne, [Q1]))?.[0]).toEqual(['Gotowe', 'glowny', 'dalej']);
+  });
+
+  it('pytanie, które doszło w tym czasie, zmienia „Gotowe” w „Następne pytanie”', async () => {
+    const { stan, krok } = await odpowiedzNa(Q1, ID_ODPOWIEDZI.mamRachunek, [Q1]);
+    expect(krokPoPrzelewie(krok!, zgraj(stan, [Q2])).przyciski[1]?.tytul).toBe('Następne pytanie');
+  });
+
+  it.each(['prywatne', ID_ODPOWIEDZI.nieWiem])('„%s”: od razu następne pytanie, jak dotąd', async (id) => {
+    const wynik = await odpowiedzNa(Q1, id, [Q1, Q2]);
+    expect([wynik.krok, wynik.stan.biezace]).toEqual([null, 'q2']);
+  });
+
+  it('„Inne” przy innym rodzaju pytania nie prosi o rachunek', () => {
+    expect(poPrzelewie({ ...Q1, rodzaj: 'expense.vehicle' }, ID_ODPOWIEDZI.inne, 0)).toBeNull();
+  });
+
+  it.each<[string, Wynik<OdpowiedzNaPytanieOdpowiedz>]>([
+    ['brak internetu', { ok: false, blad: { rodzaj: 'siec', status: 0, komunikat: 'Brak internetu.' } } as Wynik<OdpowiedzNaPytanieOdpowiedz>],
+    ['nieudany zapis', { ok: false, blad: { rodzaj: 'serwer', status: 503, komunikat: 'Spróbuj ponownie.' } } as Wynik<OdpowiedzNaPytanieOdpowiedz>],
+  ])('%s: pytanie zostaje, a prośby o rachunek nie ma', async (_opis, wynik) => {
+    const po = await odpowiedzNa(Q1, ID_ODPOWIEDZI.mamRachunek, [Q1, Q2], wynik);
+    expect([po.krok, po.stan.biezace]).toEqual([null, 'q1']);
+  });
+
+  it('podwójne stuknięcie odpowiedzi nie otwiera aparatu ani nie pomija prośby', () => {
+    const krok = poPrzelewie(Q1, ID_ODPOWIEDZI.inne, 1_000)!;
+    expect([1_000, 1_599, 1_600].map((teraz) => moznaDotknac(krok, teraz))).toEqual([false, false, true]);
+  });
+
+  it('ekran pokazuje krok w miejscu pytania i ustawia go razem z zapisem, a zdjęcie idzie tą samą drogą co przy brakującym dokumencie', () => {
+    const ekran = plik('app/(zakladki)/(pulpit)/pytania.tsx');
+    expect(ekran).toMatch(/setPrzebieg\(\(s\) => poOdpowiedzi\(s, pytanieId\)\);\n\s*setKrok\(poPrzelewie\(p, id, Date\.now\(\)\)\);/);
+    expect(ekran).toContain('if (krok) {');
+    expect(ekran.match(/'\/koszty\/dodaj'/g)).toHaveLength(1);
   });
 });
 

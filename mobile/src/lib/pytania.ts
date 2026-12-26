@@ -10,6 +10,9 @@ import { odmiana } from './wiecej';
 
 export const SCIEZKA_PYTAN = 'biuro/pytania';
 
+/** Tyle po zapisanej odpowiedzi nie przyjmujemy następnego dotknięcia: „Zgadza się” drugiego pytania stoi w tym samym miejscu. */
+const PRZERWA_MS = 600;
+
 /**
  * Jedno otwarcie ekranu pytań. Kolejność jest stała, żeby odświeżenie listy w tle nie
  * podmieniło pytania pod palcem; `odpowiedziane` zostają w kolejności i w liczniku.
@@ -85,7 +88,7 @@ export function wierszPytan(odczyt: Odczyt | null, bezSieci = false): { rodzaj: 
 export type PrzyciskPytania = {
   tytul: string;
   wyglad: 'glowny' | 'drugorzedny' | 'tekst';
-  akcja: { rodzaj: 'odpowiedz'; id: string } | { rodzaj: 'koszt'; id: string } | { rodzaj: 'zdjecie' };
+  akcja: { rodzaj: 'odpowiedz'; id: string } | { rodzaj: 'koszt'; id: string } | { rodzaj: 'zdjecie' } | { rodzaj: 'dalej' };
 };
 
 /** Przyciski w kolejności na ekranie. Wszystkie zostają w aplikacji: odpowiedź, formularz kosztu albo zdjęcie. */
@@ -106,6 +109,31 @@ export function przyciskiPytania(p: PytanieOdBiura, mozeOdpowiadac: boolean): Pr
   // Równorzędne odpowiedzi: żadna nie jest podpowiedziana kolorem.
   return [...odpowiedzi('drugorzedny'), ...nieWiem];
 }
+
+/** Przelew, na który klient już odpowiedział, a biuro potrzebuje jeszcze dokumentu (Z-165). `od`: chwila zapisu. */
+export type PoPrzelewie = { p: PytanieOdBiura; maRachunek: boolean; od: number };
+
+/** `null`: po tej odpowiedzi ekran przechodzi od razu do następnego pytania. */
+export function poPrzelewie(p: PytanieOdBiura, odpowiedz: string, od: number): PoPrzelewie | null {
+  if (p.rodzaj !== 'payment.unknown') return null;
+  if (odpowiedz !== ID_ODPOWIEDZI.mamRachunek && odpowiedz !== ID_ODPOWIEDZI.inne) return null;
+  return { p, maRachunek: odpowiedz === ID_ODPOWIEDZI.mamRachunek, od };
+}
+
+/** Treść i przyciski po zapisanej odpowiedzi. `s` jest już po niej, więc `biezace` to następne pytanie. */
+export function krokPoPrzelewie({ maRachunek }: PoPrzelewie, s: Przebieg): { tytul: string; opis: string; przyciski: PrzyciskPytania[] } {
+  const zdjecie = (wyglad: PrzyciskPytania['wyglad']): PrzyciskPytania => ({ tytul: 'Dodaj zdjęcie rachunku', wyglad, akcja: { rodzaj: 'zdjecie' } });
+  const dalej = (wyglad: PrzyciskPytania['wyglad']): PrzyciskPytania => ({ tytul: s.biezace === null ? 'Gotowe' : 'Następne pytanie', wyglad, akcja: { rodzaj: 'dalej' } });
+  return {
+    tytul: 'Odpowiedź zapisana',
+    ...(maRachunek
+      ? { opis: 'Biuro potrzebuje jeszcze rachunku do tego przelewu. Jeśli jest już w Wydatkach, nie dodawaj go drugi raz.', przyciski: [zdjecie('glowny'), dalej('drugorzedny')] }
+      : { opis: 'Jeśli masz rachunek albo fakturę do tego przelewu, dodaj zdjęcie dla biura.', przyciski: [dalej('glowny'), zdjecie('drugorzedny')] }),
+  };
+}
+
+/** Drugie stuknięcie w odpowiedź trafia w przycisk, który właśnie wszedł pod palec: otworzyłoby aparat albo pominęło prośbę. */
+export const moznaDotknac = (krok: PoPrzelewie, teraz: number): boolean => teraz - krok.od >= PRZERWA_MS;
 
 /** Wszyscy sprzedawcy, od których brakuje dokumentu, ze zwykłą kwotą, gdy ją znamy. */
 export function wierszeSprzedawcow(p: PytanieOdBiura): { naglowek: string; wiersze: { tytul: string; podtytul?: string }[] } | null {
@@ -141,9 +169,6 @@ export function listaFirmy(konto: string | undefined, firma: string | undefined)
     odNowa: () => oznaczNieaktualne(konto, firma, (sciezka) => sciezka === SCIEZKA_PYTAN),
   };
 }
-
-/** Tyle po zapisanej odpowiedzi nie przyjmujemy następnej: „Zgadza się” drugiego pytania stoi w tym samym miejscu. */
-const PRZERWA_MS = 600;
 
 /**
  * Wysyłanie odpowiedzi jednego ekranu. Drugie dotknięcie w trakcie pierwszego nie wysyła nic i
