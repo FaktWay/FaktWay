@@ -226,7 +226,7 @@ type BrakDoSprawdzenia = Pick<Extract<PozycjaSkladki, { stan: 'brak' }>, 'powod'
 
 /** Dlaczego kwota składki zdrowotnej z silnika nie wychodzi do klienta biura: sam powód albo powód, który biuro może usunąć; `null`: wychodzi. */
 function brakZdrowotnej({ wynik, przychodOdStycznia, zaliczkiBezDnia }: Extract<WyliczenieKlienta, { ok: true }>): string | BrakDoSprawdzenia | null {
-  const { miesiac, profil, przychodGr: przychodMiesiacaGr, zdrowotna } = wynik;
+  const { miesiac, profil, przychodGr: przychodMiesiacaGr, przychodBezMajatkuGr, zdrowotna } = wynik;
   if (profil.forma !== 'ryczalt') return BRAK_ZDROWOTNEJ_OD_DOCHODU;
   // Przy ryczałcie progi i kwoty są z roku kalendarzowego, także w styczniu (`rokZdrowotnej`).
   const parametry = parametryRoku(Number(miesiac.slice(0, 4)));
@@ -234,7 +234,7 @@ function brakZdrowotnej({ wynik, przychodOdStycznia, zaliczkiBezDnia }: Extract<
   if (przychodOdStycznia.stan === 'nieodczytany') return BRAK_ODCZYTU_POCZATKU;
   if (zaliczkiBezDnia.stan === 'nieodczytane') return BRAK_ODCZYTU_ZALICZEK;
   if (profil.zusEtap === 'etat_obok' && !pensjaWyzszaNizNajnizsza(profil, miesiac)) {
-    const powod = mozliweZwolnienie(przychodMiesiacaGr, parametry.zus);
+    const powod = mozliweZwolnienie(przychodMiesiacaGr, przychodBezMajatkuGr ?? przychodMiesiacaGr, parametry.zus);
     if (powod !== null) return `${powod} ${zdanieOPensji(profil, miesiac)}`;
   }
   const przychodGr = zdrowotna.przychodNarastajacoGr;
@@ -264,9 +264,12 @@ const zl = (gr: number) => formatPlnPlain(gr / 100);
  * „brak”. Ustęp 9b nie mówi, za jaki okres liczyć przychód; miesiąc jest
  * wykładnią (składka jest miesięczna, art. 79 ust. 2). Bez podpisanej płacy
  * minimalnej (D7) nie wiadomo, który przychód jest mały, więc „brak” ma każdy.
+ * Gdy ponad połowę płacy minimalnej przychód podnosi dopiero oznaczona sprzedaż
+ * rzeczy używanych w firmie, też jest „brak” (R-0107-v1 pkt 2): `bezMajatkuGr` to
+ * przychód miesiąca bez niej.
  */
-function mozliweZwolnienie(przychodGr: number | null, { liczby, sprawdzila }: ParametryRoku['zus']): string | null {
-  if (przychodGr === null) return BEZ_POZYCJI;
+function mozliweZwolnienie(przychodGr: number | null, bezMajatkuGr: number | null, { liczby, sprawdzila }: ParametryRoku['zus']): string | null {
+  if (przychodGr === null || bezMajatkuGr === null) return BEZ_POZYCJI;
   const placaGr = sprawdzila === null ? null : liczby.placaMinimalna.wartosc;
   if (placaGr === null) {
     return (
@@ -274,10 +277,11 @@ function mozliweZwolnienie(przychodGr: number | null, { liczby, sprawdzila }: Pa
       'a płaca minimalna na ten rok czeka u nas na potwierdzenie. Tę kwotę ma program biura.'
     );
   }
-  if (przychodGr * 2 > placaGr) return null;
+  if (Math.min(przychodGr, bezMajatkuGr) * 2 > placaGr) return null;
+  const przychod = przychodGr * 2 > placaGr ? `bez oznaczonej sprzedaży rzeczy używanych w firmie to ${zl(bezMajatkuGr)}, a z nią ${zl(przychodGr)}. Bez niej to` : `to ${zl(przychodGr)}, czyli`;
   return (
-    `Kwoty składki zdrowotnej nie pokazujemy, bo przy najniższej pensji na etacie tej składki może nie być: przychód z działalności w tym miesiącu to ${zl(przychodGr)}, ` +
-    `czyli nie więcej niż połowa płacy minimalnej (${zl(placaGr / 2)}). Trzeba to sprawdzić u klienta.`
+    `Kwoty składki zdrowotnej nie pokazujemy, bo przy najniższej pensji na etacie tej składki może nie być: przychód z działalności w tym miesiącu ${przychod} ` +
+    `nie więcej niż połowa płacy minimalnej (${zl(placaGr / 2)}). Trzeba to sprawdzić u klienta.`
   );
 }
 
