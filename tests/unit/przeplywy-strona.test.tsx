@@ -92,8 +92,6 @@ const KLASY_DODANE = [
   'min-w-0',
   // Z-122: podpis „Odłóż na podatek” bywa długim powodem.
   'text-center',
-  // Wspólna lista wyboru (`components/ui/select.tsx`): przycisk nie wychodzi poza kontener w wąskim oknie.
-  'max-w-full',
   // E12 (D-P): klasy plakietki „Dane przykładowe” (components/dashboard/demo-badge.tsx), jedyny nowy element.
   '[a]:hover:bg-secondary/80',
   'bg-amber-500/15',
