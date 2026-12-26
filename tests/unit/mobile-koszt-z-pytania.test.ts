@@ -72,6 +72,8 @@ afterEach(async () => {
 describe('miejsce powrotu', () => {
   const Z_PYTANIA: Skad = { ekran: 'pytania', pytanie: 'q1' };
   const Z_LISTY: Skad = { ekran: 'wydatki' };
+  /** Ekran czyta parametry trasy przez `useLocalSearchParams`: te, których trasa nie niesie, są puste. */
+  const zParametrow = (params: { pytanie?: string; id?: string }) => skadOtwarto(params);
   const PULPIT = stos(ekranTrasy('/pytania'));
   const KOSZTY = join(ZAKLADKI, 'koszty');
 
@@ -87,11 +89,11 @@ describe('miejsce powrotu', () => {
   });
 
   it('po zdjęciu formularz „Sprawdź odczyt” pamięta pytanie, od którego się zaczęło', () => {
-    const arkusz = skadOtwarto(trasaZdjecia(Z_PYTANIA).params);
+    const arkusz = zParametrow(trasaZdjecia(Z_PYTANIA).params);
     const formularz = trasaKosztu(arkusz, 'nowy-koszt', 'file:///zdjecie.jpg');
     expect(formularz.params).toEqual({ id: 'nowy-koszt', pytanie: 'q1', zdjecie: 'file:///zdjecie.jpg' });
-    expect(skadOtwarto(formularz.params)).toEqual(Z_PYTANIA);
-    expect(skadOtwarto(trasaKosztu(skadOtwarto(trasaZdjecia(Z_LISTY).params), 'k1').params)).toEqual(Z_LISTY);
+    expect(zParametrow(formularz.params)).toEqual(Z_PYTANIA);
+    expect(zParametrow(trasaKosztu(zParametrow(trasaZdjecia(Z_LISTY).params), 'k1').params)).toEqual(Z_LISTY);
   });
 
   it('napis powrotu mówi, dokąd', () => {
