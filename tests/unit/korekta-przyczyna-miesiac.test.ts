@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import fc from 'fast-check';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { SpornaKorektaVatError } from '@/lib/exports/okres-vat';
 import { sumyOkresu, wierszeOkresu } from '@/lib/ksiegowosc/ewidencja';
@@ -13,6 +14,7 @@ import { PARAMETRY, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import type { ParametryRoku } from '@/lib/ksiegowosc/parametry/typy';
 import { czytajPytanieOKorekte } from '@/lib/ksiegowosc/pytanie-korekty';
 import { ryczaltMiesiaca } from '@/lib/ksiegowosc/ryczalt';
+import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { fakePostgrest } from '../helpers/fake-postgrest';
 
 /**
@@ -24,6 +26,7 @@ import { fakePostgrest } from '../helpers/fake-postgrest';
 const m = vi.hoisted(() => ({ biuro: false }));
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({ ...(await orig<object>()), firmaMaBiuro: async () => m.biuro, widziKwotyBiura: async () => true }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: true }) }));
+vi.mock('@/lib/ksiegowosc/vat-dane', async (orig) => ({ ...(await orig<object>()), czytajVat: async () => ({ ok: false, komunikat: 'Firma korzysta ze zwolnienia z VAT.', zwolniona: true }) }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 const FIRMA = 'firma-1';
@@ -56,6 +59,11 @@ const korekta = (id: string, dzien: string, netto: number, pierwotna: string, pr
   faktura(id, dzien, netto, {
     invoice_kind: 'correction', invoice_type: 'KOR', sale_date: null, parent_invoice_id: pierwotna, correction_cause: przyczyna,
     special_data: { correctionData: { correctionType: 'amount_change' } }, ...z,
+  });
+const zImportu = (id: string, dzien: string, netto: number, poprawia: string[], z: Dane = {}) =>
+  faktura(id, dzien, netto, {
+    invoice_type: 'KOR', origin: 'ksef_import', sale_date: null,
+    fa3_data: { annotations: {}, parsed: { invoiceTypeCode: 'KOR', correctedInvoices: poprawia.map((p) => ({ ksefNumber: `1234567890-${p.toUpperCase()}`, issueDate: '2027-01-15' })) } }, ...z,
   });
 const nowa = (id: string, dzien: string, netto: number, sprzedaz: string, z: Dane = {}) => faktura(id, dzien, netto, { sale_date: sprzedaz, buyer_data: { nip: '9480000050', name: 'Nabywca' }, ...z });
 const odp = (id: string, z: Record<string, string> = {}): Wiersz =>
@@ -521,6 +529,34 @@ describe('R-0031-v5: cofnięcie wcześniejszej korekty', () => {
 
   it.each([undefined, 'nie_wiem'])('odpowiedź o omyłkę %s: brak w miesiącu cofanej korekty i cofnięcia', async (omylka) => {
     expect((await miesiace(dane('nowa_okolicznosc', omylka))).slice(1)).toEqual(['brak', 'brak']);
+  });
+});
+
+describe('nowa przyczyna zapisana na samej korekcie (00293)', () => {
+  // Kwoty po odpowiedzi, z przyczyną w tej samej kolumnie, sprawdzają sekcje „błędny NIP nabywcy” i „cofnięcie wcześniejszej korekty” wyżej.
+  it.each([['bledny_nip', -1_000], ['bledny_nip', 1_000], ['cofniecie_korekty', -1_000], ['cofniecie_korekty', 1_000]] as const)('%s na %i zł bez odpowiedzi: brak z pytaniem w obu księgach, w miesiącu sprzedaży i wystawienia, nigdy kwota', async (przyczyna, netto) => {
+    const b: Baza = { faktury: [faktura('fv-1', '2027-01-15', 5_000), korekta('kor-1', '2027-03-10', netto, 'fv-1', przyczyna)] };
+    for (const licz of [zEwidencji, zKpir]) expect([await licz(b, '2026-12'), await licz(b, '2027-01'), await licz(b, '2027-03'), await licz(b, '2027-04')]).toEqual([0, 'brak', 'brak', 0]);
+    for (const w of [await ewidencja(b), await kpir(b)]) expect(w.pytania.map((p) => `${p.rodzaj}:${p.dotyczyId}`)).toContain('korekta:kor-1');
+    // Żadna z tych kwot nie zeruje faktury ani nie cofa wcześniejszej korekty, więc sama odpowiedź „nic z listy” kwoty nie daje.
+    b.odpowiedzi = [odp('kor-1')];
+    for (const licz of [zEwidencji, zKpir]) expect([await licz(b, '2027-01'), await licz(b, '2027-03')]).toEqual(['brak', 'brak']);
+  });
+});
+
+describe('korekta pobrana z KSeF, bez przyczyny', () => {
+  it('ekran biura przy ryczałcie: zamiast wyjątku jest brak składki zdrowotnej od miesiąca sprzedaży, a po odpowiedzi kwota', async () => {
+    m.biuro = true;
+    const b: Baza = { profil: 'ryczalt', faktury: [faktura('fv-1', '2026-10-15', 5_000), zImportu('kor-1', '2026-11-10', -1_000, ['fv-1'])] };
+    const zdrowotna = async (miesiac: string) => {
+      const dane = await czytajTenMiesiac(klient(b), FIRMA, miesiac, { odbiorca: { biuro: 'pracownik' } });
+      if (!dane.ok) throw new Error(dane.braki.join(' '));
+      // Reszta danych ekranu jak w firmie, którą biuro prowadzi w FaktWay od stycznia i która nie ma zaliczek.
+      return kwotyKlienta({ ...dane, przychodOdStycznia: { stan: 'znany' }, zaliczkiBezDnia: { stan: 'odczytane', niesprawdzone: [] } }).find((p) => p.rodzaj === 'zdrowotna');
+    };
+    for (const miesiac of ['2026-10', '2026-11', '2026-12']) expect(await zdrowotna(miesiac), miesiac).toMatchObject({ stan: 'brak', miesiacBraku: '2026-10' });
+    b.odpowiedzi = [odp('kor-1', { przyczyna: 'nowa_okolicznosc' })];
+    for (const miesiac of ['2026-10', '2026-11', '2026-12']) expect(await zdrowotna(miesiac), miesiac).toMatchObject({ stan: 'kwota' });
   });
 });
 

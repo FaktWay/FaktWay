@@ -120,6 +120,7 @@
         "lib/ksiegowosc/korekty-vat.ts",
         "components/ksiegowosc/pytanie-o-korekte-form.tsx",
         "supabase/migrations/00285_*.sql",
+        "supabase/migrations/00293_piec_przyczyn_korekty.sql",
         "app/actions/ksiegowosc-ewidencja.ts",
         "lib/api/mobile/{ksiegowosc-ksiegi,kontrakt-ksiegi}.ts",
         "lib/ksiegowosc/ewidencja-zapis.ts",

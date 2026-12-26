@@ -20,32 +20,25 @@ const zKorekta = (k: KorektaBezPrzyczyny, o: Partial<DaneKlienta> = {}) => {
   return dane({ sprzedaz: ok({ ...baza.sprzedaz.dane, korektyBezPrzyczyny: [k] }), ...o });
 };
 
-describe('korekta bez przyczyny (Z-035)', () => {
-  it('ma numer, datę, kwotę i miesiąc, w którym ją policzyliśmy, a w kluczu nie ma numeru', () => {
-    expect(wyjatki(zKorekta(korekta())).otwarte).toEqual([
-      {
-        klucz: `korekta:${id(80)}:-5005`, tytul: 'Korekta bez przyczyny: KOR/1/11/2026', link: `/invoices/${id(80)}`,
-        powod:
-          'Korekta sprzedaży KOR/1/11/2026 z 12.11.2026 na -50,05 zł netto nie ma podanej przyczyny, więc program przypisuje ją do miesiąca wystawienia. Od tego może zależeć składka zdrowotna. ' +
-          'Część korekt należy do miesiąca sprzedaży. Jeśli ta należy do wcześniejszego miesiąca, nie oznaczaj jej jako sprawdzonej, tylko wpisz przy składce zdrowotnej kwotę ze swojego programu. Ta pozycja wtedy zniknie.',
-      },
-    ]);
+describe('sprzedaż w wyjątkach (Z-035)', () => {
+  it('korekta bez przyczyny nie jest wyjątkiem: ma brak z pytaniem w ewidencji i KPiR (Z-076), więc biuro nie dostaje dwóch sygnałów', () => {
+    for (const o of [{}, { waluta: 'EUR' }, { nettoGr: null }, { nettoGr: 0 }]) expect(wyjatki(zKorekta(korekta(o)))).toEqual({ otwarte: [], bledy: [] });
+    // Dawny sprawdzony wyjątek w zapisie miesiąca niczego nie psuje.
+    expect(wyjatki(zKorekta(korekta(), { zapis: ok(zapis({ sprawdzone_wyjatki: [`korekta:${id(80)}:-5005`] })) }))).toEqual({ otwarte: [], bledy: [] });
   });
 
-  it('kwota w walucie i kwota nieznana nie udają złotych', () => {
-    const powod = (o: Partial<KorektaBezPrzyczyny>) => wyjatki(zKorekta(korekta(o))).otwarte[0]!.powod;
-    expect(powod({ waluta: 'EUR' })).toContain('na -50,05 EUR netto');
-    expect(powod({ nettoGr: null })).toContain('z 12.11.2026 bez czytelnej kwoty nie ma');
-  });
-
-  it('korekta na 0 zł (np. danych nabywcy) nie zmienia przychodu, więc wyjątku nie daje', () => {
-    expect(wyjatki(zKorekta(korekta({ nettoGr: 0 })))).toEqual({ otwarte: [], bledy: [] });
-  });
-
-  it('sprawdzona znika, a korekta spółki wyjątku nie daje', () => {
-    const zapisany = ok(zapis({ sprawdzone_wyjatki: [`korekta:${id(80)}:-5005`] }));
-    expect(wyjatki(zKorekta(korekta(), { zapis: zapisany }))).toEqual({ otwarte: [], bledy: [] });
-    expect(wyjatki(zKorekta(korekta(), { rodzaj: 'spolka' }))).toEqual({ otwarte: [], bledy: [] });
+  it('faktura bez przyjęcia w KSeF: waluta i kwota nieznana nie udają złotych, a 0 zł, sprawdzona i ze spółki wyjątku nie daje', () => {
+    const nieprzyjeta = (f: Partial<KorektaBezPrzyczyny>, o: Partial<DaneKlienta> = {}) => {
+      const d = dane(o);
+      if (!d.sprzedaz.ok) throw new Error('dane testu');
+      return wyjatki({ ...d, sprzedaz: ok({ ...d.sprzedaz.dane, bezPrzyjeciaWRoku: [{ ...korekta({ nettoGr: 10_000, ...f }), szkic: null }] }) }).otwarte;
+    };
+    expect(nieprzyjeta({})[0]!.powod).toContain('z 12.11.2026 na 100,00 zł netto nie jest przyjęta');
+    expect(nieprzyjeta({ waluta: 'EUR' })[0]!.powod).toContain('na 100,00 EUR netto');
+    expect(nieprzyjeta({ nettoGr: null })[0]!.powod).toContain('z 12.11.2026 bez czytelnej kwoty nie jest');
+    expect(nieprzyjeta({ nettoGr: 0 })).toEqual([]);
+    expect(nieprzyjeta({}, { zapis: ok(zapis({ sprawdzone_wyjatki: [`nieprzyjeta:${id(80)}:10000`] })) })).toEqual([]);
+    expect(nieprzyjeta({}, { rodzaj: 'spolka' })).toEqual([]);
   });
 
   it('nieodczytana sprzedaż działalności to błąd, a nie „nic do obejrzenia”', () => {
@@ -66,7 +59,7 @@ describe('sprzedaż jest do obejrzenia tylko wtedy, gdy zdrowotną ma podać pro
     expect(sprzedazDoSprawdzenia(d).map((w) => w.klucz)).toEqual(lista.filter((k) => !k.startsWith('przychod')));
     return lista;
   };
-  const OBIE = [`nieprzyjeta:${id(81)}:10000`, `korekta:${id(80)}:-5005`];
+  const OBIE = [`nieprzyjeta:${id(81)}:10000`];
   const zBiura = (...rodzaje: ('zus_spoleczne' | 'zdrowotna')[]) => ok(rodzaje.map((rodzaj) => ({ rodzaj, kwotaGr: 85_894, kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z' })));
   const forma = (f: string) => ok(wyliczenie(SKLADKI, { ...WYNIK_RYCZALTU, profil: { forma: f }, zdrowotna: null }));
   const bezWyniku = (f?: 'ryczalt' | 'skala' | 'liniowy' | null, powod = 'Brak stawek.') =>
@@ -241,9 +234,9 @@ describe('wyjatki', () => {
     if (!d.sprzedaz.ok) throw new Error('dane testu');
     d.sprzedaz.dane.bezPrzyjeciaWRoku = [{ ...korekta({ id: id(81), numer: 'FV/7' }), szkic: null }];
     const klucze = [...wyjatki(d).otwarte.map((w) => w.klucz), kluczOpisanegoKosztu(koszt(1))];
-    expect(klucze.map((k) => k.split(':')[0])).toEqual(['koszt', 'pytanie', 'nieprzyjeta', 'korekta', 'koszt']);
+    expect(klucze.map((k) => k.split(':')[0])).toEqual(['koszt', 'pytanie', 'nieprzyjeta', 'koszt']);
     // Rodzaj, identyfikator, kwota dokumentu w groszach i końcówki kart; nic poza tym.
-    for (const k of klucze) expect(k).toMatch(/^(koszt|pytanie|nieprzyjeta|korekta):[0-9a-f-]{36}(:-?\d+)?(:[0-9a-f]{8})*(:opis)?$/);
+    for (const k of klucze) expect(k).toMatch(/^(koszt|pytanie|nieprzyjeta):[0-9a-f-]{36}(:-?\d+)?(:[0-9a-f]{8})*(:opis)?$/);
     expect(klucze.join(' ')).not.toMatch(/1234567890|Hurtownia|FV|KOR/);
   });
 

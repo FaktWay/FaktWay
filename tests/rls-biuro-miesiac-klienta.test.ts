@@ -286,22 +286,20 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     expect(wyjatki(await czytaj())).toEqual({ otwarte: [], bledy: [] });
   });
 
-  it('korekta bez przyczyny z bazy jest wyjątkiem, a baza przyjmuje jego klucz (Z-035)', async () => {
+  it('korekta bez przyczyny z bazy nie jest wyjątkiem (Z-076), a odrzucona faktura jest i baza przyjmuje jej klucz (Z-035)', async () => {
     // Ryczałt z kwotą zdrowotnej z programu: tylko wtedy sprzedaż jest do obejrzenia (Z-136).
     m.wyliczenie = wyliczenie();
     // Korekta pobrana z KSeF: bez faktury pierwotnej, więc `invoice_kind` zostaje `regular` (00118), a o korekcie mówi `invoice_type`.
     const korekta = { origin: 'ksef_import', invoice_kind: 'regular', invoice_type: 'KOR', net_total: -50.05, vat_total: -11.51, gross_total: -61.56 };
-    const bezPrzyczyny = await faktura({ ...korekta, internal_number: 'KOR/0035/1' });
+    await faktura({ ...korekta, internal_number: 'KOR/0035/1' });
     await faktura({ ...korekta, correction_cause: 'nowa_okolicznosc' });
     await faktura({ ...korekta, ksef_environment: 'production' });
     const odrzucona = await faktura({ ksef_status: 'rejected', ksef_environment: null, ksef_number: null, issue_date: '2026-12-03', sale_date: '2026-11-30' });
-    const { otwarte: wszystkie } = wyjatki(await czytaj());
-    expect(wszystkie.map((w) => w.klucz)).toContain(`nieprzyjeta:${odrzucona}:10000`);
-    const otwarte = wszystkie.filter((w) => w.klucz.startsWith('korekta:'));
-    expect(otwarte.map((w) => [w.klucz, w.tytul])).toEqual([[`korekta:${bezPrzyczyny}:-5005`, 'Korekta bez przyczyny: KOR/0035/1']]);
+    const { otwarte } = wyjatki(await czytaj());
+    expect(otwarte.map((w) => w.klucz)).toEqual([`nieprzyjeta:${odrzucona}:10000`]);
     const sesja = (await m.klient(A1)) as SupabaseClient;
     expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz: otwarte[0]!.klucz })).error).toBeNull();
-    expect(wyjatki(await czytaj()).otwarte.map((w) => w.klucz)).toEqual([`nieprzyjeta:${odrzucona}:10000`]);
+    expect(wyjatki(await czytaj())).toEqual({ otwarte: [], bledy: [] });
   });
 
   it('faktura odrzucona i cofnięta do szkicu zostaje na liście, dopóki nikt jej nie usunie albo KSeF jej nie przyjmie (Z-121)', async () => {

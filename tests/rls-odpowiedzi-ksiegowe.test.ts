@@ -6,6 +6,7 @@ import { kluczNajmu, opcjeNajmu, RODZAJE_PYTAN_NAJMU } from '@/lib/ksiegowosc/na
 import { czytajDaneNajmu } from '@/lib/ksiegowosc/najem-powiazani-dane';
 import { odczytajOdpowiedzOkres } from '@/lib/ksiegowosc/pytania';
 import { czytajPodstawyOkresu, firmaMaUslugiZaOkres } from '@/lib/ksiegowosc/pytania-dane';
+import { CORRECTION_CAUSES } from '@/lib/validators/invoice-validators';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -169,8 +170,13 @@ describe.skipIf(!hasDatabase)('00260: odpowiedzi na pytania programu na prawdziw
       }
       // Rodzaj bez własnego CHECK kształtu: śmieciowy wpis zatrzymałby migrację zadania, które ten CHECK dodaje.
       expect(await zapisz('owner', { rodzaj: 'nieznany', id: KOREKTA, odpowiedz: { a: 1 } })).toEqual({ status: 'refused', code: 'kind' });
-      // Kolumna faktury zostaje przy trzech przyczynach z 00222, także dla klucza serwisowego: dwóch nowych ewidencja i KPiR jeszcze nie liczą.
-      for (const przyczyna of ['bledny_nip', 'cofniecie_korekty', 'inna']) expect((await admin.from('invoices').update({ correction_cause: przyczyna }).eq('id', KOREKTA)).error?.code, przyczyna).toBe('23514');
+      // 00293: kolumna faktury przyjmuje te same pięć przyczyn co odpowiedź i nic poza nimi, także od klucza serwisowego.
+      const zapisana = async (przyczyna: string | null) => {
+        const { data, error } = await admin.from('invoices').update({ correction_cause: przyczyna }).eq('id', KOREKTA).select('correction_cause');
+        return error?.code ?? data?.[0]?.correction_cause;
+      };
+      for (const przyczyna of [...CORRECTION_CAUSES, null]) expect(await zapisana(przyczyna), String(przyczyna)).toBe(przyczyna);
+      expect(await zapisana('inna')).toBe('23514');
       expect(await wBazie()).toEqual([]);
     } finally {
       await admin.from('invoices').delete().eq('id', KOREKTA);

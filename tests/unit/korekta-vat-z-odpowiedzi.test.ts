@@ -54,7 +54,7 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
   const BEZ_OKRESU = ['bledny_nip', 'cofniecie_korekty'];
 
   it('każda odpowiedź przy każdej zapisanej przyczynie: liczy się odpowiedź, a gdy miesiąca VAT przy niej nie rozstrzygamy, plik nie powstaje', async () => {
-    for (const zapisana of [null, ...BLEDY_SPRZEDAZY, 'nowa_okolicznosc']) {
+    for (const zapisana of [null, ...PRZYCZYNY_KOREKTY]) {
       for (const odpowiedz of [null, ...PRZYCZYNY_KOREKTY]) {
         for (const netto of [100, -100]) {
           const opis = `${zapisana} -> ${odpowiedz}, ${netto}`;
@@ -114,6 +114,34 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
     expect([await plik('2027-01', 'blad_w_dniu_sprzedazy', grudzien), await plik('2027-01', 'cofniecie_korekty', grudzien)]).toEqual([true, false]);
     // Nieznana faktura: korekta może należeć do każdego miesiąca do swojego wystawienia.
     expect([await plik('2026-12', 'blad_w_dniu_sprzedazy', null), await plik('2027-03', 'blad_w_dniu_sprzedazy', null)]).toEqual([false, true]);
+  });
+
+  it.each(BEZ_OKRESU)('%s na samej korekcie: odmowa w miesiącu sprzedaży i wystawienia, bez odpowiedzi, przy zgodnej odpowiedzi i przy wyłączonym module', async (zapisana) => {
+    for (const wlaczony of [true, false]) {
+      m.wylacznik.mockResolvedValue({ wlaczony });
+      for (const odpowiedz of [null, zapisana]) {
+        for (const netto of [100, -100]) {
+          const plik = async (miesiac: string) => (await luty(zapisana, odpowiedz, netto, {}, { miesiac })).plik;
+          const opis = JSON.stringify([wlaczony, odpowiedz, netto]);
+          expect([await plik('2026-12'), await plik('2027-01'), await plik('2027-02'), await plik('2027-03')], opis).toEqual([true, false, false, true]);
+        }
+      }
+    }
+    const { spor } = await luty(zapisana, null, 100, {}, { miesiac: '2027-01' });
+    for (const tekst of ['KOR/1 (KSeF N-2)', `a jej przyczyna to: ${NAZWY_PRZYCZYN[zapisana as 'bledny_nip']}`, 'poza FaktWay', 'zgłoszeniu w Pomocy']) expect(spor).toContain(tekst);
+    expect(spor).not.toContain('Odpowiedź');
+    // Odpowiedź inna niż na korekcie obowiązuje: zmniejszenie z nowej okoliczności to miesiąc wystawienia.
+    m.wylacznik.mockResolvedValue({ wlaczony: true });
+    expect(await luty(zapisana, 'nowa_okolicznosc', -100)).toMatchObject({ spor: null, plik: true, przyczyna: 'nowa_okolicznosc' });
+    // Pliki inne niż VAT (np. JPK_FA) biorą korektę jak dotąd: miesiąca od przyczyny nie liczą.
+    expect(await luty(zapisana, null, -100, {}, { vat: false })).toMatchObject({ spor: null, przyczyna: zapisana, ile: 1 });
+  });
+
+  it.each(BEZ_OKRESU)('%s do faktury sprzed dostawy: odmowa także w miesiącu dostawy, choć korektę wystawiono wcześniej, z odpowiedzią i bez', async (przyczyna) => {
+    const pierwotna = { issue_date: '2027-01-20', sale_date: '2027-04-05' };
+    for (const [zapisana, odpowiedz] of [[przyczyna, null], [przyczyna, przyczyna], [null, przyczyna]] as const) {
+      expect((await luty(zapisana, odpowiedz, -100, {}, { miesiac: '2027-04', pierwotna })).spor, `${zapisana} -> ${odpowiedz}`).toContain('KOR/1');
+    }
   });
 
   it('zwykła faktura nie ma sporu, choćby była przy niej odpowiedź o korektę: ten sam warunek co w księgach', async () => {

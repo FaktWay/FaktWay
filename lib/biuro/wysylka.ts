@@ -92,7 +92,7 @@ type Ocena = { powod: string } | { kwoty: BiuroKwotaRow[]; wersja: number; wysla
 
 /**
  * Ta sama reguła aktualności co na stronie klienta (`powodPonowienia`: kwoty, terminy i biuro), także dla kwot już wysłanych.
- * Faktura odrzucona przez KSeF i korekta bez przyczyny nie zmieniają policzonej kwoty, a przy zdrowotnej z programu blokują zatwierdzenie, więc blokują też wysłanie.
+ * Faktura odrzucona przez KSeF nie zmienia policzonej kwoty, a przy zdrowotnej z programu blokuje zatwierdzenie, więc blokuje też wysłanie.
  */
 async function ocen(w: BiuroStanMiesiacaRow, miesiac: string): Promise<Ocena> {
   if (w.zatwierdzono_o === null) return { powod: NIEZATWIERDZONY };
