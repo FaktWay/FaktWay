@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import type { FirmaBiura, FirmaDoWyboru } from '@/lib/admin/biuro-firmy';
+import { countLabel, plural } from '@/lib/i18n/plural';
 
 import { odepnijFirmeAction, podepnijFirmeAction, przelaczModulAction, przelaczPytaniaAction, szukajFirmyAction } from '../actions';
 import { RAMKA, useAkcja } from './formularze';
@@ -124,13 +125,22 @@ export function PodepnijFirme({ biuroId, odMiesiaca }: { biuroId: string; odMies
   );
 }
 
+/** Co stanie się z pytaniami, które już czekają (Z-152): to samo zdanie przy wyłączeniu pytań i przy odpięciu firmy. */
+function zdanieOPytaniach(ile: number | null): string {
+  if (ile === null) return 'Nie udało się odczytać, ile pytań czeka na klienta. Zamkną się wszystkie.';
+  if (ile === 0) return 'Żadne pytanie nie czeka teraz na klienta.';
+  return `${plural(ile, ['Zamknie', 'Zamkną', 'Zamknie'])} się ${countLabel(ile, ['pytanie, które czeka', 'pytania, które czekają', 'pytań, które czekają'])} na klienta.`;
+}
+
 export function FirmaAkcje({ biuroId, firma }: { biuroId: string; firma: FirmaBiura }) {
   const { trwa, uruchom } = useAkcja();
 
   const odepnij = () => {
+    const wylacza = firma.pytania === 'wlaczone' || firma.pytania === 'niepelne';
     const pytanie =
       `Odpiąć firmę ${firma.nazwa} od biura? Kwoty, które biuro już wysłało, klient dalej zobaczy w aplikacji, ale tylko do odczytu.\n\n` +
-      'Zapisane miesiące i kwoty zostają w bazie. Moduł składek zostaje tak, jak jest, pytania do klienta też. Osoby z biura dalej mają dostęp ' +
+      `${wylacza ? 'Odpięcie wyłącza pytania do klienta. ' : ''}${zdanieOPytaniach(firma.pytaniaPrzyOdpieciu)}\n\n` +
+      'Zapisane miesiące i kwoty zostają w bazie. Moduł składek zostaje tak, jak jest. Osoby z biura dalej mają dostęp ' +
       'do firmy, jeśli go dostały: odbiera go właściciel albo administrator tej firmy, w ustawieniach zespołu.';
     if (!window.confirm(pytanie)) return;
     uruchom(() => odepnijFirmeAction(biuroId, firma.tenantId));
@@ -190,13 +200,15 @@ export function PrzelacznikModulu({ biuroId, firma }: { biuroId: string; firma: 
 
 /**
  * Pięć rodzajów pytań razem. „Wyłącz” jest osobno, gdy stan jest niepełny albo nieustawiony:
- * przełącznik pokazuje wtedy „wyłączone”, więc sam umiałby tylko włączyć.
+ * przełącznik pokazuje wtedy „wyłączone”, więc sam umiałby tylko włączyć. Tak samo, gdy pytania są
+ * wyłączone, a zadane wcześniej dalej czekają (przerwana zmiana): wtedy zostaje je zamknąć.
  */
 export function PrzelacznikPytan({ biuroId, firma }: { biuroId: string; firma: FirmaBiura }) {
   const { trwa, uruchom } = useAkcja();
   const [cel, setCel] = useState<boolean | null>(null);
   const [powod, setPowod] = useState('');
   const pole = `powod-pytan-${firma.tenantId}`;
+  const doZamkniecia = firma.pytania === 'wylaczone' && firma.czekajacePytania !== 0;
 
   const zamknij = () => {
     setCel(null);
@@ -216,24 +228,24 @@ export function PrzelacznikPytan({ biuroId, firma }: { biuroId: string; firma: F
         Zadawaj pytania klientowi
       </label>
       <p className="text-muted-foreground">Klient odpowiada w aplikacji na telefonie. Włącz pytania dopiero, gdy ma w niej ekran pytań.</p>
-      {cel !== null || firma.pytania === 'wlaczone' || firma.pytania === 'wylaczone' ? null : (
+      {cel !== null || firma.pytania === 'wlaczone' || (firma.pytania === 'wylaczone' && !doZamkniecia) ? null : (
         <Button variant="outline" size="sm" disabled={trwa} onClick={() => setCel(false)}>
-          Wyłącz wszystkie
+          {doZamkniecia ? 'Zamknij pytania' : 'Wyłącz wszystkie'}
         </Button>
       )}
       {cel === null ? null : (
         <form onSubmit={zapisz} className="space-y-2">
           {cel ? null : (
             <p>
-              Nowych pytań nie będzie. Zadane wcześniej klient dalej widzi do ich terminu, ale większości odpowiedzi program już nie
-              przyjmie.
+              Nowych pytań nie będzie. {zdanieOPytaniach(firma.czekajacePytania)}
+              {firma.czekajacePytania === 0 ? null : ' Klient już na nie nie odpowie, a ponowne włączenie ich nie otworzy.'}
             </p>
           )}
           <Label htmlFor={pole}>Powód (klient ma prawo go odczytać, nie wpisuj danych osobowych)</Label>
           <Input id={pole} value={powod} onChange={(e) => setPowod(e.target.value)} minLength={5} maxLength={300} disabled={trwa} required />
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={trwa || powod.trim().length < 5}>
-              {cel ? 'Włącz pytania' : 'Wyłącz pytania'}
+              {cel ? 'Włącz pytania' : doZamkniecia ? 'Zamknij pytania' : 'Wyłącz pytania'}
             </Button>
             <Button type="button" variant="outline" size="sm" disabled={trwa} onClick={zamknij}>
               Anuluj
