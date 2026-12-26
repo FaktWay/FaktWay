@@ -232,10 +232,13 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
                 </Sekcja>
               </View>
             ) : null}
+            {pytania.blad && sprawdzane !== p.id && przebieg.zKosztem.includes(p.id) ? (
+              <Sekcja stopka="Wydatek z tego pytania jest już dodany, nie dodawaj go drugi raz. Pytanie może zniknąć, gdy lista się odświeży." />
+            ) : null}
             {sprawdzane === p.id ? (
-              // Koszt jest zapisany, a pytanie może za chwilę zniknąć: bez przycisków klient nie odpowie na następne.
+              // Koszt jest na serwerze, a pytanie może za chwilę zniknąć: bez przycisków klient nie odpowie na następne.
               <View accessibilityLiveRegion="polite">
-                <Sekcja stopka="Wydatek zapisany. Sprawdzamy, czy biuro pyta o coś jeszcze…" />
+                <Sekcja stopka="Wydatek jest dodany. Sprawdzamy, czy biuro pyta o coś jeszcze…" />
               </View>
             ) : mozeOdpowiadac ? (
               <View style={styles.przyciski}>

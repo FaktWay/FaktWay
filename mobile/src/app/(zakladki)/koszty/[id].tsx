@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import {
   KATEGORIE_KOSZTOW,
@@ -131,7 +131,11 @@ function FormularzKosztu({ k, zdjecie, skad, poZapisie }: { k: Koszt; zdjecie?: 
       {
         odNowa: poZapisie,
         naWierzchu: () => nawigacja.isFocused(),
-        pokazUwage: (opis, wroc) => potwierdz({ tytul: 'Wydatek zapisany poza KPiR', opis, potwierdz: napisPowrotu(skad), anuluj: 'Zostań', zwykly: true }, wroc),
+        pokazUwage: (opis, wroc) => {
+          const tytul = 'Wydatek zapisany poza KPiR';
+          if (wroc) potwierdz({ tytul, opis, potwierdz: napisPowrotu(skad), anuluj: 'Zostań', zwykly: true }, wroc);
+          else Alert.alert(tytul, opis);
+        },
         wroc: () => nawigacja.goBack(),
       },
     );

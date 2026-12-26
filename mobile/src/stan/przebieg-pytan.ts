@@ -28,7 +28,7 @@ export function usePrzebieg(
     if (!k || k.firma !== pytania.firma) return;
     setPrzebieg((s) => poKoszcie(s, k.pytanie));
     setSprawdzany(k);
-    poZapisie(k.pytanie);
+    if (k.zapisany) poZapisie(k.pytanie);
     // Odpowiedź na pytanie wysłane przed zapisem jest nieaktualna.
     pytania.odNowa();
     await pytania.odswiez();
@@ -41,7 +41,7 @@ export function usePrzebieg(
   return {
     przebieg,
     setPrzebieg,
-    /** Pytanie, którego koszt jest zapisany, a serwer jeszcze nie powiedział, czy je zamknął. */
+    /** Pytanie, którego koszt jest już na serwerze, a serwer jeszcze nie powiedział, czy je zamknął. */
     sprawdzane: sprawdzany?.pytanie,
   };
 }

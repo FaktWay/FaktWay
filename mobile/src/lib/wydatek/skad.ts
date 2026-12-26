@@ -27,8 +27,11 @@ export function trasaZdjecia(skad: Skad) {
 
 export const napisPowrotu = (skad: Skad): string => (skad.ekran === 'pytania' ? 'Wróć do pytań' : 'Wróć do wydatków');
 
-/** Koszt zapisany w formularzu otwartym z pytania; `firma: null` na danych przykładowych. */
-export type KosztZPytania = { pytanie: string; firma: string | null };
+/**
+ * Koszt dodany albo zapisany z pytania; `firma: null` na danych przykładowych. `zapisany: false`: zdjęcie jest odczytane i serwer
+ * mógł już zamknąć pytanie o dokument, ale klient nie zatwierdził jeszcze formularza.
+ */
+export type KosztZPytania = { pytanie: string; firma: string | null; zapisany: boolean };
 
 let ostatni: KosztZPytania | null = null;
 const sluchacze = new Set<() => void>();
@@ -45,9 +48,9 @@ czyscPrzyKoncuSesji(() => ustaw(null));
  * powrocie, bo klient może po nim zostać na formularzu i wyjść dopiero przez „Wstecz”.
  */
 export const kosztyZPytan = {
-  zglos(skad: Skad, firma: string | null): void {
+  zglos(skad: Skad, firma: string | null, zapisany = true): void {
     // Zawsze nowy obiekt: drugi zapis do tego samego pytania też jest zgłoszeniem.
-    if (skad.ekran === 'pytania') ustaw({ pytanie: skad.pytanie, firma });
+    if (skad.ekran === 'pytania') ustaw({ pytanie: skad.pytanie, firma, zapisany });
   },
   ostatni: (): KosztZPytania | null => ostatni,
   subskrybuj(sluchacz: () => void): () => void {

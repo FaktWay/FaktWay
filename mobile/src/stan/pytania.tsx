@@ -36,7 +36,7 @@ czyscPrzyKoncuSesji(() => ustawPrzyklad(PRZYKLAD));
 // Na koncie ekran pytań pyta po zapisie kosztu serwer (`stan/przebieg-pytan.ts`). Na danych przykładowych pytanie zamyka sam zapis.
 kosztyZPytan.subskrybuj(() => {
   const k = kosztyZPytan.ostatni();
-  if (k && k.firma === null) ustawPrzyklad(bezPytania(przyklad, k.pytanie));
+  if (k?.zapisany && k.firma === null) ustawPrzyklad(bezPytania(przyklad, k.pytanie));
 });
 
 export function usePytania(): Pytania {

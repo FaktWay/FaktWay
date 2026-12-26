@@ -5,11 +5,12 @@ import { kosztyZPytan, type Skad } from './skad';
 
 /**
  * Pytania dowiadują się o zapisie zawsze. Cofa się tylko formularz, który jest jeszcze na wierzchu: klient mógł wyjść przed
- * odpowiedzią serwera, a spóźnione cofnięcie zdjęłoby ekran pytań albo następny otwarty formularz.
+ * odpowiedzią serwera, a spóźnione cofnięcie zdjęłoby ekran pytań albo następny otwarty formularz. Uwagę widzi też wtedy
+ * (`wroc: null`), bo koszt został poza KPiR.
  */
 export function poZapisieKosztu(
   { skad, firma, uwaga }: { skad: Skad; /** `null` na danych przykładowych. */ firma: string | null; /** Zapis się udał, ale np. poza KPiR. */ uwaga?: string },
-  ekran: { odNowa: () => void; naWierzchu: () => boolean; pokazUwage: (uwaga: string, wroc: () => void) => void; wroc: () => void },
+  ekran: { odNowa: () => void; naWierzchu: () => boolean; pokazUwage: (uwaga: string, wroc: (() => void) | null) => void; wroc: () => void },
 ): void {
   kosztyZPytan.zglos(skad, firma);
   ekran.odNowa();
@@ -17,5 +18,5 @@ export function poZapisieKosztu(
     if (ekran.naWierzchu()) ekran.wroc();
   };
   if (!uwaga) return wroc();
-  if (ekran.naWierzchu()) ekran.pokazUwage(uwaga, wroc);
+  ekran.pokazUwage(uwaga, ekran.naWierzchu() ? wroc : null);
 }

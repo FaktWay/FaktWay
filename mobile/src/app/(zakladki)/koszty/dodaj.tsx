@@ -15,7 +15,7 @@ import { Tekst } from '@/komponenty/tekst';
 import { kluczZapisu } from '@/lib/faktura/wystawienie';
 import { skanerDostepny, skanujDokument } from '@/lib/skaner';
 import { plikZWyniku } from '@/lib/wydatek/przerwane-zdjecie';
-import { napisPowrotu, skadOtwarto, trasaKosztu } from '@/lib/wydatek/skad';
+import { kosztyZPytan, napisPowrotu, skadOtwarto, trasaKosztu } from '@/lib/wydatek/skad';
 import { czekajNaOdczyt } from '@/lib/wydatek/zatwierdzenie';
 import { useKontoFirmy } from '@/stan/dane';
 import { useStanFaktur, type PlikDokumentu } from '@/stan/faktury';
@@ -113,6 +113,8 @@ export default function EkranDodawaniaWydatku() {
       case 'gotowy':
         await odswiezWydatki();
         if (zamkniety.current) return;
+        // Dokument jest na serwerze, więc pytanie o niego mogło się już zamknąć, także gdy klient nie zatwierdzi formularza.
+        kosztyZPytan.zglos(skad, naKoncie ? firma : null, false);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         router.replace(trasaKosztu(skad, koniec.wydatekId, p.typ.startsWith('image/') && p.uri ? p.uri : undefined));
         return;

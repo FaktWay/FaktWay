@@ -111,6 +111,7 @@ describe('miejsce powrotu', () => {
     const arkusz = plik('app/(zakladki)/koszty/dodaj.tsx');
     expect(arkusz.match(/router\.replace\(trasaKosztu\(skad, /g)).toHaveLength(2);
     expect(arkusz).not.toContain("'/koszty/[id]'");
+    expect(arkusz).toContain('kosztyZPytan.zglos(skad, naKoncie ? firma : null, false);');
   });
 
   it('każdy ekran pod pytaniami to ten sam ekran co w Kosztach', () => {
@@ -181,6 +182,13 @@ describe('powrót do pytań po zapisie kosztu', () => {
     await zapiszKoszt('p2');
     expect(wynik.teraz.przebieg).toMatchObject({ biezace: null, odpowiedziane: ['p1', 'p2'] });
     expect(koniecPytan(false).tytul).toBe('Dziękujemy, to wszystko');
+  });
+
+  it('zdjęcie odczytane, a formularz porzucony: pytanie zamknięte odczytem liczy się, a prośba o rachunek zostaje', async () => {
+    const { wynik } = await ekranPytan();
+    naSerwerze = [];
+    await act(async () => kosztyZPytan.zglos({ ekran: 'pytania', pytanie: 'p1' }, FIRMA_A, false));
+    expect([wynik.teraz.przebieg.odpowiedziane, wynik.teraz.przebieg.kolejnosc, zapisane]).toEqual([['p1'], ['p1'], []]);
   });
 
   it('pytanie, które serwer dalej oddaje, jest pokazane jeszcze raz', async () => {
@@ -259,7 +267,7 @@ describe('powrót do pytań po zapisie kosztu', () => {
 describe('formularz po zapisie', () => {
   /** Stos ekranów: `wroc` zdejmuje wierzch, jak `goBack`. Formularz jest na wierzchu, dopóki klient nie wyjdzie. */
   function formularz(wroc = ['pytania', 'formularz']) {
-    const stan = { ekrany: wroc, odNowa: 0, uwaga: undefined as undefined | { tekst: string; tak: () => void } };
+    const stan = { ekrany: wroc, odNowa: 0, uwaga: undefined as undefined | { tekst: string; tak: (() => void) | null } };
     const zapisz = (uwaga?: string) =>
       poZapisieKosztu({ skad: { ekran: 'pytania', pytanie: 'p1' }, firma: FIRMA_A, uwaga }, {
         odNowa: () => void (stan.odNowa += 1),
@@ -273,24 +281,24 @@ describe('formularz po zapisie', () => {
   it('zgłasza koszt pytaniu w swojej firmie, wczytuje go od nowa i wraca do pytań', () => {
     const { stan, zapisz } = formularz();
     zapisz();
-    expect(kosztyZPytan.ostatni()).toEqual({ pytanie: 'p1', firma: FIRMA_A });
+    expect(kosztyZPytan.ostatni()).toEqual({ pytanie: 'p1', firma: FIRMA_A, zapisany: true });
     expect([stan.ekrany, stan.odNowa, stan.uwaga]).toEqual([['pytania'], 1, undefined]);
   });
 
-  it('klient wyszedł przed odpowiedzią serwera: zapis jest zgłoszony, a ekran pytań zostaje', () => {
+  it('klient wyszedł przed odpowiedzią serwera: zapis jest zgłoszony, a ekran pytań zostaje; uwaga „poza KPiR” jest bez przycisku powrotu', () => {
     const { stan, zapisz } = formularz(['pulpit', 'pytania']);
     zapisz();
     zapisz('Poza KPiR');
-    expect(kosztyZPytan.ostatni()).toEqual({ pytanie: 'p1', firma: FIRMA_A });
-    expect([stan.ekrany, stan.uwaga]).toEqual([['pulpit', 'pytania'], undefined]);
+    expect(kosztyZPytan.ostatni()).toEqual({ pytanie: 'p1', firma: FIRMA_A, zapisany: true });
+    expect([stan.ekrany, stan.uwaga]).toEqual([['pulpit', 'pytania'], { tekst: 'Poza KPiR', tak: null }]);
   });
 
   it('poza KPiR: zgłoszenie od razu, powrót dopiero po „Wróć do pytań” i tylko z formularza', () => {
     const { stan, zapisz } = formularz();
     zapisz('Poza KPiR');
     expect([kosztyZPytan.ostatni()?.pytanie, stan.ekrany.length, stan.uwaga?.tekst]).toEqual(['p1', 2, 'Poza KPiR']);
-    stan.uwaga!.tak();
-    stan.uwaga!.tak();
+    stan.uwaga!.tak!();
+    stan.uwaga!.tak!();
     expect(stan.ekrany).toEqual(['pytania']);
   });
 });
