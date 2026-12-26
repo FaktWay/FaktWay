@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { PYTANIA_PRZYKLADOWE } from '@/dane-przykladowe/pulpit';
 import type { PytaniaOdpowiedz } from '@/lib/api/kontrakt-pytania';
 import { bezPytania, listaFirmy, SCIEZKA_PYTAN, type Wysylka } from '@/lib/pytania';
+import { kosztyZPytan } from '@/lib/wydatek/skad';
 import { czyscPrzyKoncuSesji } from '@/stan/czyszczenie';
 import { useKontoFirmy } from '@/stan/dane';
 import { useOdczyt, type StanOdczytu } from '@/stan/odczyt';
@@ -31,6 +32,12 @@ function subskrybuj(sluchacz: () => void): () => void {
 }
 
 czyscPrzyKoncuSesji(() => ustawPrzyklad(PRZYKLAD));
+
+// Na koncie ekran pytań pyta po zapisie kosztu serwer (`stan/przebieg-pytan.ts`). Na danych przykładowych pytanie zamyka sam zapis.
+kosztyZPytan.subskrybuj(() => {
+  const k = kosztyZPytan.ostatni();
+  if (k && k.firma === null) ustawPrzyklad(bezPytania(przyklad, k.pytanie));
+});
 
 export function usePytania(): Pytania {
   const konto = useKontoFirmy();
