@@ -131,6 +131,20 @@ describe('strona ewidencji', () => {
     expect(html).not.toContain('Pobierz JPK_EWP');
   });
 
+  it('miesiąc z samymi brakami nie mówi, że nie ma przychodów, a pusty miesiąc bez braków dalej tak (Z-167)', async () => {
+    const BEZ_PRZYCHODOW = 'W tym miesiącu ewidencja nie ma przychodów.';
+    const PO_WYJASNIENIU = 'Dokumenty z tej listy mogą wejść do ewidencji dopiero po wyjaśnieniu.';
+    // Stawka ustawiona dopiero od kwietnia: faktura i wpis z marca są brakami, a wierszy nie ma.
+    mocks.wynik = wynik([FAKTURA], [WPIS], [{ ...RYCZALT, validFrom: '2026-04-01' }]);
+    const zBrakami = await strona();
+    expect(zBrakami).toContain('Braki w ewidencji za marzec 2026');
+    expect(zBrakami).toContain(PO_WYJASNIENIU);
+    expect(zBrakami).not.toContain(BEZ_PRZYCHODOW);
+    const pusty = await strona('5');
+    expect(pusty).toContain(BEZ_PRZYCHODOW);
+    expect(pusty).not.toContain(PO_WYJASNIENIU);
+  });
+
   it('członek firmy: bez formularza i bez pobrania pliku, z informacją, kto to robi', async () => {
     mocks.rola = 'member';
     const html = await strona();
