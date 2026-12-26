@@ -89,7 +89,7 @@ const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { monthForMobile } = await import('@/lib/api/mobile/ksiegowosc');
 const { BRAK_PRZY_ETACIE, BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS } = await import('@/lib/biuro/kwoty-miesiaca');
 
-const { odmowaZOdpowiedzi, pytaniaDoBiura } = await import('@/lib/biuro/zatwierdzenie');
+const { kwotyDoZapisu, odmowaZOdpowiedzi, pytaniaDoBiura } = await import('@/lib/biuro/zatwierdzenie');
 
 const TYLKO_BIURO = 'Kwoty z tej części (składka zdrowotna) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.';
 const TYLKO_BIURO_ZUS = TYLKO_BIURO.replace('składka zdrowotna', 'składki ZUS');
@@ -125,7 +125,7 @@ async function telefon(miesiac: string): Promise<string> {
 }
 
 it('podpisy w pliku: zdrowotna w obu latach, składki ZUS tylko na 2026 r.', () => {
-  for (const p of [PARAMETRY[2026]!.zdrowotna, PARAMETRY[2026]!.zus, PARAMETRY[2027]!.zdrowotna]) expect(p.sprawdzila?.kto).toMatch(/^księgowa AI, dwa klucze, R-\d{4}-v\d+$/);
+  for (const p of [PARAMETRY[2026]!.zdrowotna, PARAMETRY[2026]!.zus, PARAMETRY[2027]!.zdrowotna]) expect(p.sprawdzila?.kto).toMatch(/^księgowa AI, dwa klucze, R-\d{4}-v\d+/);
   expect(PARAMETRY[2027]!.zus.sprawdzila).toBeNull();
 });
 
@@ -170,6 +170,16 @@ describe('kwotę ma tylko pracownik biura', () => {
     expect((await odczyt('2026-10', 'pracownik')).zus).toMatchObject({ stan: 'kwota', kwotaGr: 0 });
     Object.assign(m, { etap: 'etat_obok', zusOd: null });
     expect((await odczyt('2026-10', 'pracownik')).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: BRAK_PRZY_ETACIE });
+  });
+
+  it('składka ZUS wpisana przez biuro przed podpisem dalej idzie do zatwierdzenia, a nie kwota programu; bez wpisu idzie kwota programu', async () => {
+    const { wyliczenie } = await odczyt('2026-10', 'pracownik');
+    const doZapisu = (wpisaneGr: number[]) => kwotyDoZapisu({
+      miesiac: '2026-10', wyliczenie: { ok: true, dane: wyliczenie },
+      kwotyBiura: { ok: true, dane: wpisaneGr.map((kwotaGr) => ({ rodzaj: 'zus_spoleczne' as const, kwotaGr, kto: 'Pracownik', kiedy: '2026-11-05T10:00:00Z' })) },
+    }).find((k) => k.rodzaj === 'zus_spoleczne');
+    expect(doZapisu([40_000])).toMatchObject({ kwota_gr: 40_000, zrodlo: 'biuro' });
+    expect(doZapisu([])).toMatchObject({ kwota_gr: 45_618, zrodlo: 'program' });
   });
 
   it('przy wyłączonej fladze panelu biura kwoty nie dostaje także pracownik biura', async () => {

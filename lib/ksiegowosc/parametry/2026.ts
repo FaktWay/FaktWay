@@ -171,7 +171,7 @@ export const PARAMETRY_2026: ParametryRoku = {
         odczyt: ODCZYT_SKLADEK,
         uwagi: '„2,45 % podstawy wymiaru – na ubezpieczenie chorobowe”; dla przedsiębiorcy dobrowolne.',
       }),
-      stopaWypadkowaDoMarca: liczba(167, 'pb', `${USTAWA_WYPADKOWA}, art. 28 ust. 1`, 'wysoka', {
+      stopaWypadkowaDoMarca: liczba(167, 'pb', `${USTAWA_WYPADKOWA}, art. 28 ust. 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           'Płatnik zgłaszający „nie więcej niż 9 ubezpieczonych”: „50 % najwyższej stopy procentowej ustalonej na dany rok składkowy ' +
@@ -179,7 +179,7 @@ export const PARAMETRY_2026: ParametryRoku = {
           'Od 10 ubezpieczonych stopę ustala ZUS (ust. 2). ' +
           `Kontrola: ${ZUS_SKLADKI_2026}. Rok składkowy od 1.04.2025 do 31.03.2026.`,
       }),
-      stopaWypadkowaOdKwietnia: liczba(167, 'pb', `${USTAWA_WYPADKOWA}, art. 28 ust. 1`, 'wysoka', {
+      stopaWypadkowaOdKwietnia: liczba(167, 'pb', `${USTAWA_WYPADKOWA}, art. 28 ust. 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi: 'Rok składkowy od 1.04.2026 do 31.03.2027; ta sama najwyższa stopa 3,33 % i ta sama tabela ZUS na cały 2026 r.',
       }),
@@ -199,8 +199,8 @@ export const PARAMETRY_2026: ParametryRoku = {
       }),
     },
     // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.
-    // Kolejność dat: reguły zatwierdzone 20 grudnia, akty odczytane ponownie przy wpisie 23 grudnia.
+    // Data podpisu to dzień zatwierdzenia późniejszej z dwóch reguł; R-0001-v1 zatwierdzono 20 grudnia.
     // Podpis odsłania kwoty tylko pracownikowi biura (Z-018), klientowi dopiero „Wyślij klientom”: tests/unit/biuro-zdrowotna-z-podpisem.test.ts.
-    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0001-v1', data: '2026-12-20' },
+    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0001-v1 i R-0047-v2', data: '2026-12-25' },
   },
 };

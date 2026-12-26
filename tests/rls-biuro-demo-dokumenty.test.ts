@@ -393,6 +393,11 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       await admin.from('biuro_miesiace').insert({ biuro_id: BIURO_ID, tenant_id: FIRMY[0], miesiac: '2026-10-01', dokumenty_komplet_o: '2026-10-28T15:00:00Z', dokumenty_komplet_kto: KONTO_ID }),
       // Miesiąc z kwotą z programu biura da się zatwierdzić, a ponowne uruchomienie cofa też to.
       await zatwierdz(kwoty),
+      // ZUS wpisany przez biuro, jak przed podpisem: baza przyjmuje jego kwotę, a nie kwotę programu (wybór w `kwotyDoZapisu`: biuro-zdrowotna-z-podpisem.test.ts).
+      await admin.from('biuro_kwoty_wpisane').insert({
+        biuro_id: BIURO_ID, tenant_id: firmaZKwota, miesiac: `${MIESIAC}-01`, rodzaj: 'zus_spoleczne', kwota_gr: 40_000, wpisal: KONTO_ID, wpisano_o: `${MIESIAC}-28T15:00:00Z`,
+      }),
+      await zatwierdz(kwoty.map((k) => (k.rodzaj === 'zus_spoleczne' ? { ...k, kwota_gr: 40_000, zrodlo: 'biuro' } : k))),
       await admin.from('biuro_kwoty_wpisane').update({ kwota_gr: 1 }).eq('tenant_id', FIRMY[NR_Z_KWOTA_BIURA]!),
       await admin.from('flo_kind_flags').upsert({ tenant_id: FIRMY[0], kind: 'expense.rule', enabled: false, reason: 'Z pokazu' }, { onConflict: 'tenant_id,kind' }),
     ];

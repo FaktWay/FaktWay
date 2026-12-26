@@ -19,22 +19,23 @@ import { zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
  */
 
 it('2026 ma podpis swojej reguły, 2027 nie ma żadnego, a stopa Funduszu Pracy jest pusta w obu latach', () => {
-  expect(PARAMETRY[2026]!.zus.sprawdzila).toEqual({ kto: 'księgowa AI, dwa klucze, R-0001-v1', data: '2026-12-20' });
+  expect(PARAMETRY[2026]!.zus.sprawdzila).toEqual({ kto: 'księgowa AI, dwa klucze, R-0001-v1 i R-0047-v2', data: '2026-12-25' });
   expect(brakujace(2026, ['zus'])).toMatchObject([{ powod: 'brak_liczby', liczby: ['stopaFunduszPracy'] }]);
   expect(PARAMETRY[2027]!.zus.sprawdzila).toBeNull();
   expect(brakujace(2027, ['zus'])).toContainEqual(expect.objectContaining({ powod: 'niesprawdzone' }));
   expect(PARAMETRY[2027]!.zus.liczby.stopaFunduszPracy.wartosc).toBeNull();
 });
 
-it('podpis wskazuje regułę, która stoi w manifeście przy tym pliku, ze skrótem i commitem', () => {
+it('podpis wskazuje reguły, które stoją w manifeście przy tym pliku, ze skrótem i commitem', () => {
   type Wpis = { regula: string; wersja: number; commit: string; sha256: string };
   const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', 'filtr/wzorce/manifest.json'), 'utf8')) as { pliki: Record<string, Wpis[]> };
-  const [, regula, wersja] = /^księgowa AI, dwa klucze, (R-\d{4})-v(\d+)$/.exec(PARAMETRY[2026]!.zus.sprawdzila!.kto) ?? [];
-  const wpis = manifest.pliki['lib/ksiegowosc/parametry/2026.ts']?.find((w) => w.regula === regula && w.wersja === Number(wersja));
-  expect(wpis, `${regula}-v${wersja}`).toBeDefined();
+  const reguly = [...PARAMETRY[2026]!.zus.sprawdzila!.kto.matchAll(/(R-\d{4})-v(\d+)/g)];
+  expect(reguly).toHaveLength(2);
   // Zgodność skrótu z treścią reguły sprawdza na PR kontrola „Wpis księgowej AI”.
-  expect(wpis!.sha256).toMatch(/^[0-9a-f]{64}$/);
-  expect(wpis!.commit).toMatch(/^[0-9a-f]{40}$/);
+  for (const [nazwa, regula, wersja] of reguly) {
+    const wpis = manifest.pliki['lib/ksiegowosc/parametry/2026.ts']?.find((w) => w.regula === regula && w.wersja === Number(wersja));
+    expect(wpis, nazwa).toMatchObject({ sha256: expect.stringMatching(/^[0-9a-f]{64}$/), commit: expect.stringMatching(/^[0-9a-f]{40}$/) });
+  }
 });
 
 /** Każda liczba podpisanej sekcji (R-0001-v1); `null`: reguła nie podaje wartości, więc w pliku jest pusta z powodem. */
@@ -59,8 +60,8 @@ it('podpis obejmuje każdą liczbę sekcji: wartości z reguły, każda z aktem 
   for (const [klucz, l] of liczby) {
     if (l.wartosc === null) continue;
     expect(l.zrodlo, klucz).toMatch(/(?:Dz\.U\.|M\.P\.) 20\d\d poz\. \d+/);
-    // Ulga na start: niepełny miesiąc startu rozstrzyga poradnik ZUS, a nie ustawa.
-    expect(l.pewnosc, klucz).toBe(klucz === 'ulgaNaStartMiesiecy' ? 'srednia' : 'wysoka');
+    // Podpis nie podnosi pewności: połowę najwyższej stopy wypadkowej liczy się z rozporządzenia, a niepełny miesiąc startu ulgi rozstrzyga poradnik ZUS.
+    expect(l.pewnosc, klucz).toBe(/^(stopaWypadkowa|ulgaNaStart)/.test(klucz) ? 'srednia' : 'wysoka');
   }
 });
 
