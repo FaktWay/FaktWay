@@ -21,6 +21,8 @@
  *   i składki przed wysłaniem stoją w zdaniu, że kwotę podaje biuro. Kwot nie
  *   ma w treści nigdy, a adresem jest Pulpit, bo kwot biura nie ma w „Ten
  *   miesiąc” (Z-138).
+ * - Składka, której kwotę biuro zmieniło po wysłaniu (Z-161): gdy klient zapłacił poprzednią, nie ma jej w zdaniu
+ *   o braku zapłaty, bo mógłby zapłacić całość drugi raz. O dopłacie i zwrocie mówi biuro, a treść nie podaje różnicy.
  * - Klient biura bez wyliczenia modułu (Z-138): same składki z ostatniej
  *   wysłanej wersji (`profil: null`), a przed wysłaniem nic.
  * - Teksty bez trybu rozkazującego i bez porad (D8); kwoty z podpisem „według
@@ -122,10 +124,32 @@ export interface PozycjaPrzypomnienia {
    * nie wiadomo, czy miesiąc prowadzi biuro (nieudany odczyt), więc treść nie mówi ani o zapłacie, ani o biurze.
    */
   zdanie?: 'biuro' | 'dawne-biuro' | 'sam-termin';
+  /**
+   * Z-161: biuro wysłało wcześniej inną kwotę tej składki. `po-zaplacie`: tamta jest oznaczona jako zapłacona, a obecna nie,
+   * więc pozycji nie ma w zdaniu o braku zapłaty; `bez-oznaczenia`: nie jest oznaczona żadna. Zawsze z `kwotaGr: null`.
+   */
+  zmiana?: 'po-zaplacie' | 'bez-oznaczenia';
 }
 
-/** Co wiadomo o miesiącu, który prowadzi biuro: ostatnia wysłana wersja kwot (pusta: nic nie wysłano albo nie udało się odczytać). `dawne`: biuro już odeszło. */
-export type KwotyOdBiura = { wyslane: readonly Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'zaplacono_o'>[]; dawne?: true };
+type WyslanaKwota = Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'zaplacono_o'>;
+
+/**
+ * Co wiadomo o miesiącu, który prowadzi biuro: ostatnia wysłana wersja kwot (pusta: nic nie wysłano albo nie udało się odczytać)
+ * i `wczesniejsze` wysłane, od najnowszej (bez nich treść nie mówi o zmianie kwoty). `dawne`: biuro już odeszło.
+ */
+export type KwotyOdBiura = { wyslane: readonly WyslanaKwota[]; wczesniejsze?: readonly WyslanaKwota[]; dawne?: true };
+
+/**
+ * Czy klient dostał wcześniej inną kwotę tej niezapłaconej składki i czy ją zapłacił: w aplikacji albo ręcznie (`reczneGr`).
+ * Reguły jak w `moje_wczesniej_wyslane` (00288) i `moje_poprzednio_zaplacone` (00250): o każdej kwocie rozstrzyga jej ostatnia
+ * wersja, bo ta sama kwota wysłana później bez zapłaty znaczy, że klient oznaczenie cofnął. Kwoty 0 zł nikt nie zapłacił.
+ */
+function zmianaKwoty(obecna: WyslanaKwota, wczesniejsze: readonly WyslanaKwota[], reczneGr: number): PozycjaPrzypomnienia['zmiana'] {
+  const inne = wczesniejsze.filter((k) => k.rodzaj === obecna.rodzaj && k.kwota_gr !== obecna.kwota_gr);
+  if (inne.length === 0) return undefined;
+  const ostatnie = inne.filter((k, i) => inne.findIndex((x) => x.kwota_gr === k.kwota_gr) === i);
+  return ostatnie.some((k) => k.kwota_gr > 0 && (k.zaplacono_o !== null || reczneGr >= k.kwota_gr)) ? 'po-zaplacie' : 'bez-oznaczenia';
+}
 
 /**
  * Rozliczenia grup bez oznaczonej zapłaty, a z zapłatą przy D32 (`poZaplacie`). Etap ZUS bez składek społecznych
@@ -168,8 +192,10 @@ export function niezaplacone(w: {
         const kwota = biuro.wyslane.find((k) => k.rodzaj === rodzaj);
         if (kwota) {
           // `zaplacono` bierze najwyższą zapłaconą wersję, nie sumę: ponowiony zapis zapłaty ręcznej dopisuje wersję.
-          const zaplacona = kwota.zaplacono_o !== null || zaplacono(reczne, rodzaj) >= kwota.kwota_gr;
-          return zaplacona ? [] : [{ rodzaj, kwotaGr: null }];
+          const reczneGr = zaplacono(reczne, rodzaj);
+          if (kwota.zaplacono_o !== null || reczneGr >= kwota.kwota_gr) return [];
+          const zmiana = zmianaKwoty(kwota, biuro.wczesniejsze ?? [], reczneGr);
+          return [{ rodzaj, kwotaGr: null, ...(zmiana && { zmiana }) }];
         }
         return odModulu.filter((p) => p.rodzaj === rodzaj).map((p) => ({ ...p, kwotaGr: null, zdanie: biuro.dawne ? 'dawne-biuro' : 'biuro' }));
       });
@@ -262,18 +288,29 @@ export function trescTerminu(w: {
   dni: DniPrzed;
   pozycje: readonly PozycjaPrzypomnienia[];
   forma?: WersjaProfilu['forma'];
-  /** Miesiąc prowadzi biuro, więc jego kwoty i zapłata są w aplikacji na telefonie, a nie w „Ten miesiąc” (Z-138). */
+  /** Miesiąc prowadzi biuro, więc jego kwoty i zapłata są w aplikacji na telefonie, a nie w „Ten miesiąc” (Z-138), i jest kogo zapytać o dopłatę (Z-161). */
   miesiacBiura?: boolean;
 }): Tresc {
   const data = formatIsoDatePl(w.termin.faktyczny);
   const kiedy = w.dni === 1 ? 'Jutro' : `Za ${w.dni} dni`;
   const poZaplacie = w.pozycje.filter((p) => p.poZaplacie && !p.zdanie);
-  const doZaplaty = w.pozycje.filter((p) => !jestVatZero(p) && !p.poZaplacie && !p.zdanie);
+  const doZaplaty = w.pozycje.filter((p) => !jestVatZero(p) && !p.poZaplacie && !p.zdanie && p.zmiana !== 'po-zaplacie');
+  const zmienionePoZaplacie = w.pozycje.filter((p) => p.zmiana === 'po-zaplacie');
+  const zmienioneBezOznaczenia = w.pozycje.filter((p) => p.zmiana === 'bez-oznaczenia');
   const kwotaOdBiura = w.pozycje.filter((p) => p.zdanie === 'biuro');
   const odDawnegoBiura = w.pozycje.filter((p) => p.zdanie === 'dawne-biuro');
   const samTermin = w.pozycje.filter((p) => p.zdanie === 'sam-termin');
   const zdania = [`${kiedy}, ${data}, mija termin za ${monthLabel(w.miesiac)}.`];
   if (doZaplaty.length > 0 || w.pozycje.length === 0) zdania.push(`Bez oznaczonej zapłaty: ${lista(doZaplaty)}.`);
+  // Z-161: bez kwot i różnicy. Po odejściu biura nie ma kogo zapytać, więc zostaje samo zdanie o zmianie.
+  if (zmienionePoZaplacie.length > 0) {
+    zdania.push(`Biuro zmieniło kwotę po zapłacie: ${lista(zmienionePoZaplacie)}.`);
+    if (w.miesiacBiura) zdania.push('O dopłatę albo zwrot można zapytać biuro.');
+  }
+  if (zmienioneBezOznaczenia.length > 0) {
+    zdania.push(`Biuro zmieniło kwotę: ${lista(zmienioneBezOznaczenia)}.`);
+    if (w.miesiacBiura) zdania.push('Jeśli z banku wyszedł już przelew za poprzednią kwotę, o dopłatę albo zwrot można zapytać biuro.');
+  }
   // D32: zapłata jest oznaczona, więc treść tego nie przeczy; brak w danych może oznaczać dopłatę.
   if (poZaplacie.length > 0) {
     zdania.push(`Z oznaczoną zapłatą, ale bieżącej kwoty teraz nie liczymy, więc nie wiadomo, czy zostaje dopłata: ${lista(poZaplacie)}.`);
