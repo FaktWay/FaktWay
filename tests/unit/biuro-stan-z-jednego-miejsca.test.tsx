@@ -634,6 +634,59 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
     expect(zKluczem.strona.doObejrzenia.join()).not.toContain('klient nie odpowiedział');
   });
 
+  describe('przelew, do którego klient ma dokument, a kosztu nie ma (Z-165)', () => {
+    /** Karta na 1 850,00 zł z każdego podanego dnia, z odpowiedzią `value`. */
+    const przelewy = (value: string, ...dni: string[]): MemoryTables => ({
+      flo_proposals: dni.map((data, i) => przelew({ id: id(20 + i), topic_key: `p-${i}`, payload: { month: data.slice(0, 7), data, kwotaGr: 185_000, waluta: 'PLN', kontrahent: 'Jan Testowy' }, ...NIE_WIE })),
+      flo_approvals: dni.map((_, i) => zgoda(value, { id: id(30 + i), proposal_id: id(20 + i), snapshot: { input: { value }, payload: { odpowiedzi: ['podwykonawca', 'inne'].map((x) => ({ id: x, label: x })) } } })),
+    });
+    const rachunek = (o: Row = {}) => koszt({ gross_amount: 1850, is_reviewed: true, ...o });
+
+    it.each(['podwykonawca', 'inne'])('odpowiedź „%s”: sprawa liczy się, dopóki nie ma kosztu albo „Sprawdzone”, tak jak w listopadzie', async (value) => {
+      const z = (o: MemoryTables = {}): MemoryTables => ({ ...przelewy(value, '2026-11-14'), ...o });
+      for (const [tabele, ile] of [
+        [z(), 1],
+        [z({ expenses: [rachunek({ issue_date: '2026-12-03' })] }), 0],
+        [z({ biuro_miesiace: [sprawdzone(`pytanie:${id(20)}:dokument`)] }), 0],
+        [z({ biuro_miesiace: [sprawdzone(`pytanie:${id(20)}`)] }), 1],
+      ] as const) {
+        expect((await dzis(tabele)).wiersz).toEqual(ile === 1 ? JEDNA : []);
+        expect((await ekrany({ tabele: { invoices: [faktura()], ...tabele } })).strona.doObejrzenia).toHaveLength(ile);
+      }
+    });
+
+    it('jeden koszt zamyka starszy z dwóch przelewów, więc zostaje sprawa z tego miesiąca, w którym stoi pozycja', async () => {
+      const tabele: MemoryTables = { ...przelewy('podwykonawca', '2026-11-14', '2026-10-20'), expenses: [rachunek({ issue_date: '2026-11-05' })] };
+      expect((await dzis(tabele)).wiersz).toEqual(JEDNA);
+      expect((await ekrany({ tabele })).strona.doObejrzenia).toHaveLength(1);
+      expect((await ekrany({ tabele }, '2026-10')).strona.doObejrzenia).toEqual([]);
+    });
+
+    it('faktura z KSeF spoza okresu przelewu nie odbiera mu połączonej z nią kopii, choć inny przelew ma ją w swoim okresie', async () => {
+      const inny = przelewy('podwykonawca', '2026-07-10', '2026-11-14');
+      Object.assign(inny.flo_proposals![1]!.payload as Row, { kwotaGr: 50_000 });
+      const tabele: MemoryTables = {
+        ...inny,
+        expenses: [rachunek({ issue_date: '2026-10-20' }), rachunek({ id: id(11), issue_date: '2026-07-05', ...ZDJECIE })],
+        expense_ksef_copies: [{ id: id(40), tenant_id: T, copy_expense_id: id(11), ksef_expense_id: id(10), status: 'linked' }],
+      };
+      expect((await ekrany({ tabele }, '2026-07')).strona.doObejrzenia).toEqual([]);
+      expect((await dzis(tabele)).wiersz).toEqual(JEDNA);
+    });
+
+    it('nieudany odczyt kosztów: liczba z drugiej firmy ma „co najmniej”', async () => {
+      const druga = przelew({ id: id(29), topic_key: 'd', tenant_id: DRUGA });
+      const tabele = przelewy('podwykonawca', '2026-11-14');
+      expect((await dzis({ ...tabele, flo_proposals: [...tabele.flo_proposals!, druga] }, { pada: ['expenses'] })).wiersz).toEqual(wiersz('co najmniej 1 sprawa u 1 klienta, z listopada 2026'));
+    });
+  });
+
+  it('otwarte pytanie o auto przy usuniętym koszcie liczy się, bo w swoim miesiącu też stoi jako pytanie', async () => {
+    const tabele: MemoryTables = { flo_proposals: [auto(id(99), { created_at: '2026-11-21T10:00:00Z', expires_at: '2099-01-01T00:00:00Z' })] };
+    expect((await dzis(tabele)).wiersz).toEqual(JEDNO);
+    expect((await ekrany({ tabele: { invoices: [faktura()], ...tabele } })).dzis.grupa).toBe('Czeka na klienta');
+  });
+
   it('dwie firmy i dwa miesiące: suma spraw, liczba firm i najstarszy miesiąc, a po kliknięciu zostaje to, co w nim stoi', async () => {
     const tabele: MemoryTables = {
       flo_proposals: [

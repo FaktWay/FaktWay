@@ -331,6 +331,9 @@ export function kluczKosztu(k: Pick<KosztKlienta, 'id' | 'bruttoGr'>, odpowiedzi
 /** Pytanie bez kosztu na liście miesiąca. */
 export const kluczPytania = (kartaId: string) => `pytanie:${kartaId}`;
 
+/** Przelew bez kosztu (`wyjatekBezKosztu`). */
+export const kluczDokumentu = (kartaId: string) => `${kluczPytania(kartaId)}:dokument`;
+
 /** Czy zapisane klucze zamykają pozycję z odpowiedzią albo jej brakiem. Klucz samego opisu kosztu jej nie zamyka: nie ma w nim tej karty. */
 export const sprawdzonaOdpowiedz = (klucz: string, zapisane: readonly string[]) => zapisane.some((z) => obejmuje(z, klucz));
 
@@ -368,7 +371,7 @@ function wyjatekBezKosztu(p: PrzelewBezKosztu): Wyjatek {
     p.odbiorca === null ? 'wyciąg nie podał odbiorcy' : `odbiorca: ${p.odbiorca}`,
   ].join(', ');
   return {
-    klucz: `pytanie:${p.kartaId}:dokument`,
+    klucz: kluczDokumentu(p.kartaId),
     tytul:
       p.odpowiedz === 'mamRachunek'
         ? `Klient ma rachunek${kwota === null ? '' : ` na ${kwota}`}, jeszcze go nie dodał`

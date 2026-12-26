@@ -23,7 +23,7 @@ import { poczatekPrzychodu, type PrzychodOdStycznia } from '@/lib/biuro/przychod
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { miesiacPytania, opisPytania, trescPytania, type KosztTresci, type OpisPytania } from '@/lib/biuro/tresc-pytania';
-import { kluczKosztu, kluczPytania, PROGI } from '@/lib/biuro/wyjatki';
+import { kluczDokumentu, kluczKosztu, kluczPytania, PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
@@ -336,16 +336,19 @@ async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tena
   ]);
   const nieWiem: DaneStanu['nieWiem'] = odpowiedzi.ok ? { ok: true, dane: odpowiedzi.dane.nieWiem } : odpowiedzi;
   const bezKosztu: DaneStanu['bezKosztu'] = odpowiedzi.ok
-    ? await czesc('koszty do przelewów', 'Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.', async () => czytajBezKosztu(client, tenantId, odpowiedzi.dane, await kopie))
+    ? await czesc('koszty do przelewów', 'Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.', async () => (await czytajBezKosztu(client, tenantId, [odpowiedzi.dane.przelewy], await kopie))[0]!)
     : odpowiedzi;
   return {
     stan: { miesiac, rodzaj, biuroId, firma, koszty, sprzedaz, pytania: pytania.ok ? { ok: true, dane: pytania.dane.miesiaca } : pytania, nieWiem, bezKosztu, wyliczenie, kwotyBiura, zapis, zatwierdzone },
     starsze: async () => {
-      const pozycje = odpowiedzi.ok ? await czesc('starsze pozycje', '', async () => kluczeStarszych(client, tenantId, odpowiedzi.dane.starsze, await kopie)) : odpowiedzi;
-      return {
-        sprawy: [...(pytania.ok ? pytania.dane.starsze.map((m) => ({ miesiac: m, klucz: null })) : []), ...(pozycje.ok ? pozycje.dane : [])],
-        niepelne: !pytania.ok || !pozycje.ok,
-      };
+      const otwarte = pytania.ok ? pytania.dane.starsze.map((m) => ({ miesiac: m, klucz: null })) : [];
+      if (!odpowiedzi.ok) return { sprawy: otwarte, niepelne: true };
+      const { starsze, starszePrzelewy } = odpowiedzi.dane;
+      const [pozycje, bezRachunku] = await Promise.all([
+        czesc('starsze pozycje', '', async () => kluczeStarszych(client, tenantId, starsze, await kopie)),
+        czesc('starsze przelewy', '', async () => (await czytajBezKosztu(client, tenantId, starszePrzelewy, await kopie)).flat().map((p) => ({ miesiac: p.miesiac, klucz: kluczDokumentu(p.kartaId) }))),
+      ]);
+      return { sprawy: [...otwarte, ...(pozycje.ok ? pozycje.dane : []), ...(bezRachunku.ok ? bezRachunku.dane : [])], niepelne: !pytania.ok || !pozycje.ok || !bezRachunku.ok };
     },
   };
 }
@@ -837,15 +840,14 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
   const przerwane = await czytajZgodyPrzerwanych(client, tenantId, wszystkie.map(({ karta }) => karta));
   // Karta, która czeka na klienta (`czytajPytania`), nigdy nie jest też pozycją dla biura. Koszt rozstrzyga tylko przy `expense.review`.
   const brakPrzy = (karta: Karta) => (stare.has(karta.id) || czyPytanieDoKlienta(karta, null, teraz, przerwane.get(karta.id)) ? null : brakOdpowiedzi(karta, teraz));
-  const doMiesiaca = wszystkie
+  const zamkniete = wszystkie
     .map((w) => ({ ...w, brak: brakPrzy(w.karta), zMiesiaca: miesiacPytania(w.karta, w.koszt) }))
     .filter(
       // Koszt usunięty po odpowiedzi: nie ma już czego obejrzeć.
-      ({ karta, koszt, brak, zMiesiaca }) => (karta.status === 'done' || brak !== null) && (koszt !== null || idKosztu(karta) === null) && zMiesiaca <= miesiac,
+      ({ karta, koszt, brak }) => (karta.status === 'done' || brak !== null) && (koszt !== null || idKosztu(karta) === null),
     );
-  const zgody = await czytajZgody(client, tenantId, doMiesiaca.flatMap(({ karta }) => (karta.status === 'done' ? [karta.id] : [])));
-  const dlaBiura = doMiesiaca.filter(({ karta, brak }) => brak !== null || odpowiedzZeZgody(zgodaZamkniecia(karta, zgody))?.id === NIE_WIEM.id);
-  const karty = doMiesiaca.filter((k) => k.zMiesiaca === miesiac);
+  const zgody = await czytajZgody(client, tenantId, zamkniete.flatMap(({ karta }) => (karta.status === 'done' ? [karta.id] : [])));
+  const dlaBiura = zamkniete.filter(({ karta, brak }) => brak !== null || odpowiedzZeZgody(zgodaZamkniecia(karta, zgody))?.id === NIE_WIEM.id);
   const nieWiem = dlaBiura
     .filter((k) => k.zMiesiaca === miesiac)
     .map(({ karta, koszt, brak }) => ({
@@ -854,15 +856,17 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
       ...opisPytania(karta, koszt),
       kosztId: dokument(koszt, kopie),
     }));
-  const przelewy = przelewyZDokumentem(karty.map(({ karta }) => karta), zgody);
-
-  // Koszt zamyka jeden przelew, także z innego miesiąca, więc o koszt na tę samą kwotę ubiegają się wszystkie takie przelewy firmy.
-  const kwoty = new Set(przelewy.flatMap((p) => (p.okres && p.kwota ? [p.kwota.kwotaGr] : [])));
-  const inne = wszystkie.flatMap(({ karta, koszt }) =>
-    kwoty.size > 0 && karta.kind === 'payment.unknown' && karta.status === 'done' && miesiacPytania(karta, koszt) !== miesiac && kwoty.has(trescPytania(karta, null)?.kwotaGr ?? 0) ? [karta] : [],
-  );
   const starsze = dlaBiura.flatMap(({ karta, koszt, zMiesiaca }) => (zMiesiaca < miesiac ? [{ kartaId: karta.id, koszt, miesiac: zMiesiaca }] : []));
-  return { nieWiem, starsze, przelewy, zInnychMiesiecy: przelewyZDokumentem(inne, await czytajZgody(client, tenantId, inne.map((k) => k.id))) };
+
+  const przelewy = zamkniete.flatMap(({ karta, zMiesiaca }) => przelewyZDokumentem([karta], zgody).map((p) => ({ ...p, miesiac: zMiesiaca })));
+  // Koszt zamyka jeden przelew, także z innego miesiąca, więc o koszt na tę samą kwotę ubiegają się wszystkie takie przelewy firmy.
+  const zMiesiaca = (m: string): PrzelewyMiesiaca => {
+    const wMiesiacu = przelewy.filter((p) => p.miesiac === m);
+    const kwoty = new Set(wMiesiacu.flatMap((p) => (p.okres && p.kwota ? [p.kwota.kwotaGr] : [])));
+    return { wMiesiacu, zInnych: przelewy.filter((p) => p.miesiac !== m && p.kwota !== null && kwoty.has(p.kwota.kwotaGr)) };
+  };
+  const starszeMiesiace = [...new Set(przelewy.flatMap((p) => (p.miesiac < miesiac ? [p.miesiac] : [])))];
+  return { nieWiem, starsze, przelewy: zMiesiaca(miesiac), starszePrzelewy: starszeMiesiace.map(zMiesiaca) };
 }
 
 interface StarszaKarta {
@@ -875,10 +879,18 @@ interface Odpowiedzi {
   nieWiem: NieWiem[];
   /** Takie same pozycje z miesięcy przed wybranym, także te, które biuro już sprawdziło. */
   starsze: StarszaKarta[];
-  /** Przelewy miesiąca, przy których klient odpowiedział „mam rachunek” albo „Inne”. */
-  przelewy: PrzelewBezKosztu[];
+  przelewy: PrzelewyMiesiaca;
+  /** To samo dla każdego miesiąca przed wybranym, w którym jest taki przelew. */
+  starszePrzelewy: PrzelewyMiesiaca[];
+}
+
+type PrzelewZMiesiaca = PrzelewBezKosztu & { miesiac: string };
+
+interface PrzelewyMiesiaca {
+  /** Przelewy, przy których klient odpowiedział „mam rachunek” albo „Inne”. */
+  wMiesiacu: PrzelewZMiesiaca[];
   /** Takie same przelewy na te same kwoty z pozostałych miesięcy. */
-  zInnychMiesiecy: PrzelewBezKosztu[];
+  zInnych: PrzelewZMiesiaca[];
 }
 
 function przelewyZDokumentem(karty: readonly Karta[], zgody: readonly Zgoda[]): PrzelewBezKosztu[] {
@@ -894,29 +906,48 @@ function przelewyZDokumentem(karty: readonly Karta[], zgody: readonly Zgoda[]): 
   });
 }
 
-/** Przelewy miesiąca bez kosztu. Koszty czytamy osobno, bo dokument bywa z pierwszej połowy następnego miesiąca, a tych strona nie czyta. */
-async function czytajBezKosztu(client: SupabaseClient, tenantId: string, { przelewy, zInnychMiesiecy }: Odpowiedzi, kopie: Kopie): Promise<PrzelewBezKosztu[]> {
-  const kandydaci = [...przelewy, ...zInnychMiesiecy].flatMap((p) => (p.okres && p.kwota ? [{ id: p.kartaId, kwotaGr: p.kwota.kwotaGr, okres: p.okres }] : []));
-  if (kandydaci.length === 0) return przelewy;
+type Kandydat = { id: string; kwotaGr: number; okres: { od: string; do: string } };
+const kandydaci = ({ wMiesiacu, zInnych }: PrzelewyMiesiaca): Kandydat[] =>
+  [...wMiesiacu, ...zInnych].flatMap((p) => (p.okres && p.kwota ? [{ id: p.kartaId, kwotaGr: p.kwota.kwotaGr, okres: p.okres }] : []));
+const zakres = (lista: readonly Kandydat[]) => ({ od: lista.map((p) => p.okres.od).sort()[0]!, do: lista.map((p) => p.okres.do).sort().at(-1)! });
+
+/**
+ * Przelewy bez kosztu, osobno dla każdego podanego miesiąca. Koszty czytamy osobno, bo dokument bywa z pierwszej połowy następnego
+ * miesiąca, a tych strona nie czyta. Odczyt jest jeden dla wszystkich miesięcy, a każdy liczy się tylko ze swoich kwot i dni, więc
+ * starszy miesiąc daje na „Dziś” to samo co na swojej stronie.
+ */
+async function czytajBezKosztu(client: SupabaseClient, tenantId: string, miesiace: readonly PrzelewyMiesiaca[], kopie: Kopie): Promise<PrzelewZMiesiaca[][]> {
+  const wszyscy = miesiace.flatMap(kandydaci);
+  if (wszyscy.length === 0) return miesiace.map((m) => m.wMiesiacu);
+  const dni = zakres(wszyscy);
   const wiersze = await readAllById<WierszKwoty>('koszty do przelewów', (afterId, limit) => {
     let q = client
       .from('expenses')
       .select(`id, ${KOLUMNY_KWOTY}`)
       .eq('tenant_id', tenantId)
-      .in('gross_amount', [...new Set(kandydaci.map((p) => p.kwotaGr / 100))])
-      .gte('issue_date', kandydaci.map((p) => p.okres.od).sort()[0]!)
-      .lte('issue_date', kandydaci.map((p) => p.okres.do).sort().at(-1)!);
+      .in('gross_amount', [...new Set(wszyscy.map((p) => p.kwotaGr / 100))])
+      .gte('issue_date', dni.od)
+      .lte('issue_date', dni.do);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<WierszKwoty[]>();
   });
+  const faktury = await czytajFakturyDoParagonow(client, tenantId, wiersze.map((w) => w.id));
+  return miesiace.map((m) => bezKosztuMiesiaca(m, wiersze, kopie, faktury));
+}
+
+function bezKosztuMiesiaca(miesiac: PrzelewyMiesiaca, wiersze: readonly WierszKwoty[], kopie: Kopie, faktury: ReadonlyMap<string, string>): PrzelewZMiesiaca[] {
+  const przelewy = kandydaci(miesiac);
+  if (przelewy.length === 0) return miesiac.wMiesiacu;
+  const dni = zakres(przelewy);
+  const kwoty = new Set<number | null>(przelewy.map((p) => p.kwotaGr));
+  const swoje = wiersze.filter((w) => kwoty.has(groszeZBazy(w.gross_amount)) && w.issue_date >= dni.od && w.issue_date <= dni.do);
   // Kopia i faktura z KSeF, tak jak paragon i faktura do niego (00175), to jeden zakup. Drugi dokument odpada tylko obok pierwszego:
   // faktura wystawiona później bywa poza okresem.
-  const faktury = await czytajFakturyDoParagonow(client, tenantId, wiersze.map((w) => w.id));
-  const odczytane = new Set(wiersze.map((w) => w.id));
+  const odczytane = new Set(swoje.map((w) => w.id));
   const drugiDokument = (id: string) => [kopie.get(id), faktury.get(id)].some((pierwszy) => pierwszy !== undefined && odczytane.has(pierwszy));
-  const koszty = wiersze.filter((w) => !drugiDokument(w.id) && walutaKwoty(w) === 'PLN').map((w) => ({ wystawiony: w.issue_date, bruttoGr: groszeZBazy(w.gross_amount) }));
-  const bez = new Set(przelewyBezKosztu(kandydaci, koszty).map((p) => p.id));
-  return przelewy.filter((p) => p.okres === null || bez.has(p.kartaId));
+  const koszty = swoje.filter((w) => !drugiDokument(w.id) && walutaKwoty(w) === 'PLN').map((w) => ({ wystawiony: w.issue_date, bruttoGr: groszeZBazy(w.gross_amount) }));
+  const bez = new Set(przelewyBezKosztu(przelewy, koszty).map((p) => p.id));
+  return miesiac.wMiesiacu.filter((p) => p.okres === null || bez.has(p.kartaId));
 }
 
 /** Id kosztu z paragonu → id kosztu z połączonej z nim faktury. */
