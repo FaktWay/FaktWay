@@ -7,7 +7,7 @@ import { pracownicyBiuraFirmy } from '@/lib/biuro/widok-kwot';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 import { isAllowedPushEndpoint } from './endpoint';
-import { nazwaDlaOsobZWielomaFirmami, tytulZFirma } from './odbiorcy';
+import { adresWFirmie, nazwaFirmy, osobyZWielomaFirmami, tytulZFirma } from './odbiorcy';
 
 /** RFC 8292: subject musi być URI typu mailto: lub https: */
 function normalizeVapidSubject(raw: string): string {
@@ -95,10 +95,12 @@ type PushResult = { sent: number; failed: number };
 type SubscriptionRow = { id: string; endpoint: string; p256dh: string; auth: string };
 type AdminClient = ReturnType<typeof createAdminClient>;
 
+/** Push do jednej osoby. `tenantId`: firma, której dotyczy, żeby adres otworzył ją, a nie firmę akurat wybraną (Z-154). */
 export async function sendPushToUser(
   userId: string,
   type: NotificationType,
   payload: PushPayload,
+  tenantId: string,
 ): Promise<PushResult> {
   if (!configureVapidIfNeeded()) {
     return { sent: 0, failed: 0 };
@@ -115,7 +117,9 @@ export async function sendPushToUser(
     .eq(notifyCol, true);
 
   if (error) throw new PushReadError(`Nie można odczytać subskrypcji push: ${error.message}`);
-  return deliver(supabase, subscriptions ?? [], () => payload);
+  if (!subscriptions || subscriptions.length === 0) return { sent: 0, failed: 0 };
+  const zWieloma = await zWielomaFirmami(supabase, [userId]);
+  return deliver(supabase, subscriptions, () => zAdresemFirmy(payload, tenantId, zWieloma.has(userId)));
 }
 
 export interface OpcjePushaFirmy {
@@ -126,6 +130,14 @@ export interface OpcjePushaFirmy {
 }
 
 const komunikat = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const zWielomaFirmami = (supabase: AdminClient, osoby: readonly string[]) =>
+  osobyZWielomaFirmami(supabase as unknown as SupabaseClient, osoby).catch((e: unknown) => {
+    throw new PushReadError(komunikat(e));
+  });
+
+const zAdresemFirmy = (payload: PushPayload, tenantId: string, wieleFirm: boolean): PushPayload =>
+  payload.url ? { ...payload, url: adresWFirmie(payload.url, tenantId, wieleFirm) } : payload;
 
 /**
  * Push do aktywnych członków firmy, bez pracowników biura, które ją prowadzi:
@@ -173,15 +185,19 @@ export async function sendPushToTenant(
     throw new PushReadError(`Nie można odczytać pracowników biura do pusha: ${komunikat(e)}`);
   }
   const doWyslania = subscriptions.filter((s) => !zBiura.has(s.user_id));
-  let firma: ReadonlyMap<string, string> = new Map();
-  if (opcje.nazwaPrzyWieluFirmach) {
+  const zWieloma = await zWielomaFirmami(supabase, doWyslania.map((s) => s.user_id));
+  let nazwa: string | undefined;
+  if (opcje.nazwaPrzyWieluFirmach && zWieloma.size > 0) {
     try {
-      firma = await nazwaDlaOsobZWielomaFirmami(supabase as unknown as SupabaseClient, tenantId, [...new Set(doWyslania.map((s) => s.user_id))]);
+      nazwa = await nazwaFirmy(supabase as unknown as SupabaseClient, tenantId);
     } catch (e) {
       throw new PushReadError(komunikat(e));
     }
   }
-  return deliver(supabase, doWyslania, (s) => ({ ...payload, title: tytulZFirma(payload.title, firma.get(s.user_id)) }));
+  return deliver(supabase, doWyslania, (s) => {
+    const wieleFirm = zWieloma.has(s.user_id);
+    return { ...zAdresemFirmy(payload, tenantId, wieleFirm), title: tytulZFirma(payload.title, wieleFirm ? nazwa : undefined) };
+  });
 }
 
 async function deliver<S extends SubscriptionRow>(

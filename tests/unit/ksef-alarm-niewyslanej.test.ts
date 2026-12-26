@@ -179,6 +179,8 @@ describe('zdarzenie „wysyłka nieudana” (runNotifyFailure)', () => {
     expect(m.push).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(m.push.mock.calls[0])).not.toMatch(/odrzuc/i);
     expect(JSON.stringify(m.push.mock.calls[0])).toContain(NUMBER);
+    // Z-154: firma faktury, żeby adres otworzył ją, a nie firmę akurat wybraną.
+    expect(m.push.mock.calls[0]![3]).toBe(T);
   });
 
   it('weekend awarii: kolejne wyczerpania zadania nie dają serii maili ani pushy', async () => {

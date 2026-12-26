@@ -81,9 +81,10 @@ const baza = {
       return l;
     }
     if (tabela === 'memberships') {
+      // Z-154: lista właścicieli i administratorów, a potem firmy odbiorcy; w obu jest jeden wiersz.
       const l: Record<string, unknown> = {};
-      for (const m of ['select', 'eq', 'order', 'limit']) l[m] = () => l;
-      l.maybeSingle = async () => ({ data: { user_id: 'u1' }, error: null });
+      for (const m of ['select', 'eq', 'in', 'order', 'limit']) l[m] = () => l;
+      l.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: [{ user_id: 'u1', role: 'owner', organization_id: 'f1' }], error: null }).then(ok);
       return l;
     }
     if (tabela === 'jpk_submissions') {

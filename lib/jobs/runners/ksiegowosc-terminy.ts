@@ -42,7 +42,7 @@ import { sendTerminRozliczeniaEmail } from '@/lib/email/send';
 import { monthRange } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import type { JobContext } from '@/lib/jobs/registry';
-import { firmyWPilotazu, wlasciciel, zajmij, zamknij } from '@/lib/ksiegowosc/powiadomienia';
+import { firmyWPilotazu, odbiorcaMaila, zajmij, zamknij } from '@/lib/ksiegowosc/powiadomienia';
 import { czytajWersjeProfilu, wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { grupyFormy, niezaplacone, RODZAJE_GRUPY, terminyNaDzis, trescTerminu, type Grupa, type KwotyOdBiura, type PozycjaPrzypomnienia, type TerminNaDzis } from '@/lib/ksiegowosc/przypomnienia';
@@ -51,7 +51,7 @@ import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
 import { czytajWysylki, nadwyzkaPrzyjetej } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
-import { ODBIORCY_KSIEGOWOSCI, tagKsiegowosci, tytulZFirma } from '@/lib/push/odbiorcy';
+import { adresWFirmie, ODBIORCY_KSIEGOWOSCI, tagKsiegowosci, tytulZFirma } from '@/lib/push/odbiorcy';
 import { sendPushToTenant } from '@/lib/push/sender';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -148,7 +148,7 @@ async function przypomnijOKwotachBiura(
     if (!zBiurem) return 'pominiete';
     pozycje = pozycje.map((p) => ({ ...p, zdanie: 'biuro' }));
   }
-  return wyslijPrzypomnienie(admin, tenantId, t, { pozycje, prowadziBiuro: true });
+  return wyslijPrzypomnienie(admin, tenantId, t, { pozycje, prowadziBiuro: true, ostatniaProba });
 }
 
 /** Ponowienia zadania (rejestracja w `lib/jobs/handlers/package-b.ts`); ostatnia próba ma `attempt` równe tej liczbie. */
@@ -236,6 +236,7 @@ export async function przypomnijOTerminie(
     forma: dane.ok ? dane.wynik.profil.forma : profil.forma,
     // Po odejściu biura zapłaty nie oznacza się już na telefonie (Z-119), więc mail i push prowadzą do „Ten miesiąc” (Z-132).
     prowadziBiuro: biuro === undefined ? false : biuro === 'nieznane' ? biuro : biuro.dawne ? 'dawne-biuro' : true,
+    ostatniaProba: opcje.ostatniaProba === true,
   });
 }
 
@@ -244,7 +245,7 @@ async function wyslijPrzypomnienie(
   admin: SupabaseClient,
   tenantId: string,
   t: TerminNaDzis,
-  w: { pozycje: PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma']; prowadziBiuro: boolean | 'dawne-biuro' | 'nieznane' },
+  w: { pozycje: PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma']; prowadziBiuro: boolean | 'dawne-biuro' | 'nieznane'; ostatniaProba: boolean },
 ): Promise<WynikFirmy> {
   if (w.pozycje.length === 0) return 'pominiete';
 
@@ -262,11 +263,11 @@ async function wyslijPrzypomnienie(
   try {
     // Mail przed pushem: ma klucz idempotencji Resend, więc ponowienie po błędzie
     // pusha go nie zdubluje, a push wychodzi dopiero, gdy reszta się udała.
-    const odbiorca = await wlasciciel(admin, tenantId);
+    const odbiorca = await odbiorcaMaila(admin, tenantId, { ostatniaProba: w.ostatniaProba });
     const mail = odbiorca
       ? await sendTerminRozliczeniaEmail(
           odbiorca.email,
-          { tytul: tytulZFirma(tresc.tytul, odbiorca.firma), tresc: tresc.tresc, adres: tresc.adres, ...trescMaila },
+          { tytul: tytulZFirma(tresc.tytul, odbiorca.firma), tresc: tresc.tresc, adres: adresWFirmie(tresc.adres, tenantId, odbiorca.wieleFirm), ...trescMaila },
           { userId: odbiorca.userId, idempotencyKey: `ksiegowosc/${tenantId}/${t.miesiac}/${t.etap}` },
         )
       : null;
