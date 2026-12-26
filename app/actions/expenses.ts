@@ -144,6 +144,8 @@ export async function createManualExpenseAction(
         grossAmount: result.row.gross_amount,
         kpirColumn: result.row.kpir_column,
         isDeductible: result.row.is_deductible,
+        // Z-156: ta sama informacja co w osobnym wpisie niżej, żeby decyzja nie zależała od jednego zapisu (`czyUstalone`).
+        ...(result.odliczenieWpisane ? { vatDeductibleSet: true } : {}),
       },
     });
     // Z-156: ślad, że kwotę odliczenia podał człowiek, a nie program. Koszt już jest i nie da się go stąd cofnąć, więc nieudany

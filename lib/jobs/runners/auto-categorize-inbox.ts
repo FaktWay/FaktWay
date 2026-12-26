@@ -8,6 +8,7 @@ import { NonRetriableError } from '../errors';
 import type { JobContext } from '@/lib/jobs/registry';
 
 import { categorizeExpense } from '@/lib/categorization';
+import { uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
 import {
   fpInvoiceFacts,
   fpMarkerFromXml,
@@ -484,6 +485,16 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
       // wtedy brutto (#65), a JPK nic nie odlicza. Nieudany odczyt rzuca (ponowienie).
       // Tylko zwolnienie podmiotowe (art. 113) odbiera odliczenie — I2, AUD-68.
       const vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+      // Z-156: od noclegu i gastronomii VAT się nie odlicza. Pozycje są w pliku z archiwum, metadane skrzynki ich nie mają.
+      // Gdy pliku chwilowo nie da się odczytać, rozstrzyga nazwa sprzedawcy, a koszt zostaje do opisania, choćby kategoria była pewna:
+      // formularz czyta plik jeszcze raz i mówi człowiekowi, gdy pozycje zera nie uzasadniają (`czyZeroDoSprawdzenia`). `settled` jest
+      // prawdą także wtedy, gdy faktura nie ma pliku w archiwum i nie będzie go miała, więc takiej to nie dotyczy.
+      const pozycje = platnosc?.stan === 'odczytano' ? platnosc.pozycje : [];
+      const bezPozycji = !settled && platnosc?.stan !== 'odczytano';
+      const bezOdliczenia = vatExempt || uslugaBezOdliczenia({
+        sprzedawca: extracted.seller_name,
+        pozycje: pozycje.length > 0 ? pozycje : extracted.line_items?.map((l) => l.name),
+      }) !== null;
 
       const { data: expense, error } = await supabase
         .from('expenses')
@@ -507,7 +518,7 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
           vat_rate: extracted.vat_rate,
           vat_deductible_amount: cost.kind === 'missing_rate'
             ? 0
-            : (cost.vatDeductible ?? (vatExempt ? 0 : extracted.vat_amount)),
+            : (bezOdliczenia ? 0 : cost.vatDeductible ?? extracted.vat_amount),
           // Sam kurs NBP nie potwierdza kwot VAT z XML. Faktura walutowa
           // czeka poza KPiR na ręczny przegląd także wtedy, gdy kurs znaleziono.
           ...(needsCurrencyReview ? { is_deductible: false } : {}),
@@ -527,7 +538,7 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
           category_label: categorization.category_label,
           categorization_method: categorization.method,
           categorization_confidence: categorization.confidence,
-          is_reviewed: !needsCurrencyReview && categorization.confidence > 0.9,
+          is_reviewed: !needsCurrencyReview && !bezPozycji && categorization.confidence > 0.9,
           // Kolumny 00177 (typy bazy dojdą po wgraniu migracji, AGENTS.md).
           ...(platnosc?.stan === 'odczytano' ? kolumnyPlatnosci(platnosc.warunki, new Date().toISOString()) : {}),
         })

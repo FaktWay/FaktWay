@@ -20,6 +20,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { adresKosztu } from '@/lib/biuro/stan-miesiaca';
 import { monthLabel } from '@/lib/expenses/month';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
+import { odliczenieNowegoKosztu, uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
+import { ZDANIE_BEZ_ODLICZENIA } from '@/lib/expenses/odliczenie-vat';
 import { MANUAL_EXPENSE_CATEGORIES, manualExpenseSchema, type ManualExpenseInput } from '@/lib/expenses/manual-expense';
 
 const SAVE_FAILED = 'Nie udało się zapisać kosztu. Sprawdź połączenie i spróbuj ponownie za chwilę.';
@@ -110,7 +112,9 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
   const noVatDeduction = vatExempt || documentType !== 'invoice';
   // Z-156: do pierwszej zmiany pole pokazuje kwotę, którą policzy serwer.
   const vatKwota = Number(watch('vatAmount'));
-  const odliczenieTekst = wpisaneOdliczenie ?? (Number.isFinite(vatKwota) ? String(vatKwota) : '');
+  const dokument = { sprzedawca: watch('sellerName') };
+  const odliczenieTekst = wpisaneOdliczenie ?? (Number.isFinite(vatKwota) ? String(odliczenieNowegoKosztu(vatKwota, dokument)) : '');
+  const zdanieOdliczenia = odliczenieTekst.trim() !== '' && Number(odliczenieTekst) === 0 && vatKwota > 0 && uslugaBezOdliczenia(dokument) !== null;
   const ustawOdliczenie = (tekst: string | null) => {
     setWpisaneOdliczenie(tekst);
     setValue('vatDeductibleAmount', tekst === null ? undefined : tekst.trim() === '' ? NaN : Number(tekst), { shouldValidate: isSubmitted });
@@ -291,6 +295,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
                     value={odliczenieTekst}
                     onChange={(e) => ustawOdliczenie(e.target.value)}
                   />
+                  {zdanieOdliczenia ? <FieldDescription>{ZDANIE_BEZ_ODLICZENIA}</FieldDescription> : null}
                   <FieldError id={errId('manual-expense-vat-deductible')} errors={[errors.vatDeductibleAmount]} />
                 </FieldContent>
               </Field>

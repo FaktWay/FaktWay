@@ -10,6 +10,7 @@ import { NonRetriableError } from '../errors';
 import type { JobContext } from '@/lib/jobs/registry';
 
 import { categorizeExpense } from '@/lib/categorization';
+import { uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
 import { createProposal } from '@/lib/flo/proposals';
 import { polaczKopieFakturyKsef } from '@/lib/expenses/kopia-faktury-ksef';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
@@ -642,6 +643,8 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
         // wtedy brutto (#65), a JPK nic nie odlicza. Nieudany odczyt rzuca (ponowienie).
         // Tylko zwolnienie podmiotowe (art. 113) odbiera odliczenie — I2, AUD-68.
         const vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+        // Z-156: od noclegu i gastronomii VAT się nie odlicza; inną kwotę wpisuje człowiek w formularzu kosztu.
+        const bezOdliczenia = vatExempt || uslugaBezOdliczenia({ sprzedawca: data.seller_name, pozycje: data.line_items?.map((l) => l.name) }) !== null;
 
         const { data: expense, error } = await supabase
           .from('expenses')
@@ -663,7 +666,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
             vat_rate: data.vat_rate,
             // Waluta obca: VAT z dokumentu nie idzie do odliczenia automatycznie.
             vat_deductible_amount:
-              cost.kind === 'missing_rate' ? 0 : (cost.vatDeductible ?? (vatExempt ? 0 : data.vat_amount)),
+              cost.kind === 'missing_rate' ? 0 : (bezOdliczenia ? 0 : cost.vatDeductible ?? data.vat_amount),
             // Bez kursu kwoty są w walucie dokumentu — nie wolno ich liczyć do KPiR.
             ...(cost.kind === 'missing_rate' ? { is_deductible: false } : {}),
             notes: cost.note,

@@ -231,20 +231,28 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(kpirCostAmount(w as never)).toBe(100);
   });
 
-  // Z-156: pole „VAT do odliczenia”.
+  // Z-156 (R-0108-v1): od noclegu i gastronomii VAT się nie odlicza, a koszt w KPiR to brutto.
+  const HOTEL = { ...OK, sellerName: 'Hotel Testowy', documentType: 'invoice', documentNumber: 'FV/2', netAmount: 300, vatAmount: 24, grossAmount: 324 } as const;
+  it('faktura od hotelu: 0,00 zł do odliczenia, w KPiR 324,00 zł', async () => {
+    await createManualExpenseAction(HOTEL, TENANT);
+    expect(wiersze()[0]!.vat_deductible_amount).toBe(0);
+    expect(kpirCostAmount(wiersze()[0] as never)).toBe(324);
+    expect(m.audit).toHaveBeenCalledTimes(1);
+  });
+
   it('kwota wpisana przez człowieka zostaje i ma swój wpis w dzienniku, a firma zwolniona i paragon dalej mają 0,00 zł', async () => {
-    const FAKTURA = { ...OK, documentType: 'invoice', documentNumber: 'FV/2', netAmount: 300, vatAmount: 24, grossAmount: 324 } as const;
-    await createManualExpenseAction({ ...FAKTURA, vatDeductibleAmount: 10 }, TENANT);
+    await createManualExpenseAction({ ...HOTEL, vatDeductibleAmount: 10 }, TENANT);
     expect(wiersze()[0]!.vat_deductible_amount).toBe(10);
     expect(kpirCostAmount(wiersze()[0] as never)).toBe(314); // 300,00 zł netto i 14,00 zł VAT bez odliczenia
     expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', entityId: 'exp-1', metadata: { vatDeductibleAmount: 10 } }));
     m.audit.mockClear();
-    await createManualExpenseAction({ ...FAKTURA, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 10 }, TENANT);
+    await createManualExpenseAction({ ...HOTEL, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 10 }, TENANT);
     m.exempt = 'art. 113 ust. 1 ustawy o VAT';
-    await createManualExpenseAction({ ...FAKTURA, documentNumber: 'FV/4', vatDeductibleAmount: 10 }, TENANT);
-    expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
+    await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/4', vatDeductibleAmount: 10 }, TENANT);
+    await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/9', vatDeductibleAmount: 24 }, TENANT);
+    expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0, 0]);
     // Kwota nie została użyta, więc w dzienniku jest sam zapis kosztu, bez wpisu o decyzji.
-    expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually', 'expense.created_manually']);
+    expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(Array(3).fill('expense.created_manually'));
   });
 
   it('funkcja w bazie pilnuje zakresu sama: od 0,00 zł do VAT, w groszach, poza fakturą 0,00 zł', () => {
@@ -257,9 +265,13 @@ describe('koszt wpisany ręcznie: zapis', () => {
     const FAKTURA = { ...OK, documentType: 'invoice', documentNumber: 'FV/5', netAmount: 300, vatAmount: 24, grossAmount: 324 } as const;
     expect(await createManualExpenseAction({ ...FAKTURA, vatDeductibleAmount: 24 }, TENANT)).toEqual({ success: true, expenseId: 'exp-1', duplicate: false });
     expect(m.audit).toHaveBeenCalledTimes(1);
+    // Przy hotelu program wpisałby 0,00 zł, więc cały VAT to decyzja człowieka.
+    await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/7', vatDeductibleAmount: 24 }, TENANT);
+    expect(wiersze()[1]!.vat_deductible_amount).toBe(24);
+    expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', metadata: { vatDeductibleAmount: 24 } }));
     m.audit.mockResolvedValue(false);
     expect(await createManualExpenseAction({ ...FAKTURA, documentNumber: 'FV/6', vatDeductibleAmount: 10 }, TENANT))
-      .toMatchObject({ success: true, expenseId: 'exp-2', uwaga: expect.stringContaining('dziennika zmian') });
+      .toMatchObject({ success: true, expenseId: 'exp-3', uwaga: expect.stringContaining('dziennika zmian') });
     expect(m.sentry).toHaveBeenCalledTimes(1);
   });
 
