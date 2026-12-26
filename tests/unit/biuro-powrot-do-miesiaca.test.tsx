@@ -71,6 +71,8 @@ vi.mock('@/lib/supabase/auth-context', async (orig) => ({
   ...(await orig<object>()),
   requireUserAndActiveOrg: async () => ({ supabase: m.baza, user: { id: id(2) }, tenantId: id(1) }),
 }));
+// Z-156: strona kosztu sprawdza kluczem serwisowym, czy kwotę „VAT do odliczenia” ustalił człowiek (`audit_logs`).
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.baza }));
 vi.mock('@/lib/supabase/page-context', () => ({
   getPageContext: async () => ({ supabase: m.baza, tenantId: id(1), user: { id: id(2) }, role: 'accountant' }),
 }));
