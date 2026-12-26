@@ -175,8 +175,12 @@ describe('pliku z KSeF nie dało się odczytać przy pierwszym przebiegu', () =>
     expect(await ponowienie('Willa Testowa', 'Nocleg')).toEqual([24, 0]);
   });
 
-  it('koszt zatwierdzony, zanim przyszedł plik, też dostaje poprawną kwotę', async () => {
-    expect(await ponowienie('Hotel Testowy', 'Wynajem sali', { is_reviewed: true })).toEqual([0, 24]);
+  it('kosztu zatwierdzonego przez człowieka nie zmienia, a oznaczonego przez pewną kategorię poprawia', async () => {
+    expect(await ponowienie('Hotel Testowy', 'Wynajem sali', { is_reviewed: true })).toEqual([0, 0]);
+    expect(m.tables.audit_logs ?? []).toEqual([]);
+    m.tables.expenses = [];
+    expect(await ponowienie('Hotel Testowy', 'Wynajem sali', { is_reviewed: true, categorization_confidence: 0.95 })).toEqual([0, 24]);
+    expect(m.tables.audit_logs).toMatchObject([{ action: 'expense.vat_deduction_corrected', tenant_id: T, metadata: { vatDeductibleAmount: 24, before: 0 } }]);
   });
 
   it('faktura w euro zostaje przy 0,00 zł także wtedy, gdy koszt nie ma śladu waluty', async () => {

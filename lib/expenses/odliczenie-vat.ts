@@ -58,7 +58,9 @@ export function proponowaneOdliczenie(
   if (!obcaWaluta && !ustalone) {
     const teraz = uslugaBezOdliczenia(dokument) !== null;
     if (teraz) return 0;
-    if (koszt.deductible === 0 && uslugaBezOdliczenia({ sprzedawca: koszt.sprzedawca, pozycje }) !== null) return form.vat;
+    // 0,00 zł wpisał program: z dotychczasowej nazwy i pozycji albo z samej nazwy, zanim dał się odczytać plik z KSeF.
+    const zProgramu = uslugaBezOdliczenia({ sprzedawca: koszt.sprzedawca, pozycje }) ?? uslugaBezOdliczenia({ sprzedawca: koszt.sprzedawca });
+    if (koszt.deductible === 0 && zProgramu !== null) return form.vat;
   }
   return odliczeniePoZmianieVat(koszt, form.vat, { obcaWaluta, dokument });
 }

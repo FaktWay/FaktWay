@@ -14,7 +14,7 @@ import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices
 
 /** Wpis w dzienniku zmian, że kwotę odliczenia przy koszcie ustalił człowiek. */
 export const AKCJA_ODLICZENIA = 'expense.vat_deduction_set';
-/** Przed tym dniem pola nie było, więc nikt nie mógł ustalić kwoty. */
+/** Pole weszło na `main` 26.12.2026 (#1490), a na produkcji jest dopiero od pierwszego wydania, więc wcześniejszej decyzji nie ma. */
 const PIERWSZA_DECYZJA = '2026-12-26T00:00:00Z';
 
 /**
@@ -48,6 +48,7 @@ async function czyOdlicza(supabase: SupabaseClient, tenantId: string, pojazd: St
   }
 }
 
+/** Klient z sesji wystarcza: dziennik swojej firmy czyta każdy jej członek (`audit_logs_select_own_tenant`, 00008). */
 async function czyUstalone(supabase: SupabaseClient, koszt: Koszt, teraz: Date): Promise<boolean> {
   if (!dziennikPamietaDecyzje(koszt.created_at, teraz)) return true;
   const { data, error } = await supabase.from('audit_logs').select('id')

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -154,6 +155,21 @@ describe('formularz kosztu', () => {
     await zapisz();
     expect(wBazie().vat_deductible_amount).toBe(0);
     expect(await zakupyJpk()).toEqual([]);
+  });
+
+  it('hotel zatwierdzony z 0,00 zł, zanim przyszedł plik: pozycja „Wynajem sali” daje propozycję całego VAT', async () => {
+    m.tables.expenses = [koszt({ is_reviewed: true })];
+    m.tables.invoices![0]!.xml_storage_path = 'x.xml';
+    m.xml = '<Faktura><Fa><FaWiersz><P_7>Wynajem sali</P_7></FaWiersz></Fa></Faktura>';
+    await otworz();
+    expect(pole(ODLICZENIE)!.value).toBe('24');
+    await zapisz();
+    expect(wBazie().vat_deductible_amount).toBe(24);
+  });
+
+  it('ślad decyzji czyta każdy członek firmy: polityka dziennika zależy tylko od firmy', () => {
+    const sql = readFileSync('supabase/migrations/00008_audit_logs_refinements.sql', 'utf8');
+    expect(sql).toMatch(/CREATE POLICY "audit_logs_select_own_tenant"\s+ON public\.audit_logs\s+FOR SELECT\s+TO authenticated\s+USING \(tenant_id = public\.get_current_tenant_id\(\)\);/);
   });
 
   it('po roku dziennik nie pamięta decyzji, więc formularz nie proponuje 0,00 zł i zapis zostawia kwotę', async () => {
