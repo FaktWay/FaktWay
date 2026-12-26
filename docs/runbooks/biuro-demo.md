@@ -33,7 +33,7 @@ preferencyjne). Konto `klient-demo@ksef-saas.test` jest jej właścicielem.
 
 1. Klient ma dwa pytania: do którego auta jest paliwo za 284,60 zł i czym był przelew na 2 300,00 zł.
    Odpowiada na nie w aplikacji na telefon.
-2. Po odpowiedziach biuro ma w tej firmie trzy pozycje do obejrzenia: koszt od nowego dostawcy, koszt o nietypowej kwocie i rachunek na 2300,00 zł, którego klient jeszcze nie dodał.
+2. Po odpowiedziach biuro ma w tej firmie trzy pozycje do obejrzenia: koszt od nowego dostawcy, koszt o nietypowej kwocie i rachunek na 2 300,00 zł, którego klient jeszcze nie dodał.
    Odpowiedź „Nie wiem, zapytaj biuro” dokłada następny.
 3. Po ich sprawdzeniu biuro zatwierdza miesiąc i wysyła kwoty, a klient je widzi. Kwoty składek są tylko wtedy,
    gdy sekcje składek w parametrach roku mają podpis księgowej albo kwotę wpisało biuro. Inaczej stoi tam „brak”
