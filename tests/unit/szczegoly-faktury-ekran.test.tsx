@@ -141,6 +141,8 @@ const base: InvoiceDetailInitial = {
   can_correct: false,
   qr: null,
   upo_status: null,
+  upo_expected: true,
+  rendered_at: '2026-10-02T10:00:00.000Z',
   can_manage_send: false,
   ksef_duplicate_original: null,
   ksef_resend_facts: STORED,
