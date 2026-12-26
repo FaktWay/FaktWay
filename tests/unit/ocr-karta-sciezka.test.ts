@@ -894,6 +894,14 @@ describe('ocena odczytu zostaje przy koszcie (Z-162)', () => {
     expect(pushBodies()).toEqual(['Figma Inc. • 100.00 PLN']);
   });
 
+  it('zakupy spożywcze z reguły firmy: ta sama karta, ale pyta, zamiast pisać „Zaksięgowałem”; koszt dalej jest na liście „Do opisania”', async () => {
+    h.tables.categorization_rules = [{ id: 'r-1', tenant_id: TENANT, match_type: 'keyword', match_value: 'Figma', kpir_column: 'col_13', category_label: 'Artykuły spożywcze' }];
+    await runProcessOcr(event, ctx);
+    expect(h.tables.expenses![0]).toMatchObject({ category_label: 'Artykuły spożywcze', is_reviewed: false });
+    expect(onlyCard()).toMatchObject({ kind: 'expense.review', status: 'open', topic_key: 'expense.review:exp-1', payload: { issues: ['sensitive_category'] } });
+    expect(onlyCard().body).not.toContain('Zaksięgowałem');
+  });
+
   it('kwota ponad 5 razy inna niż zwykle u tego sprzedawcy', async () => {
     znany(10, 11, 12);
     await runProcessOcr(event, ctx);

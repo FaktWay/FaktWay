@@ -148,6 +148,9 @@ export function czyPytanieDoKlienta(
   );
 }
 
+/** Karta czytana tak, jakby program miał uwagę do kosztu: liczą się wszystkie pozostałe warunki z `czyPytanieDoKlienta`. */
+export const jakbyZUwaga = <K extends Pick<FloProposalRow, 'payload'>>(karta: K): K => ({ ...karta, payload: { ...karta.payload, issues: undefined } });
+
 /** Dlaczego biuro nie ma odpowiedzi: minął termin, klient odłożył pytanie („Nie teraz”), odpowiedział, a zapis przepadł, albo operator wyłączył pytania (Z-152). */
 export type BrakOdpowiedzi = 'termin' | 'odlozone' | 'niezapisana' | 'wylaczone';
 

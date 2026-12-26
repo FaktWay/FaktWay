@@ -76,10 +76,10 @@ export const OCR_STUCK_AFTER_MS = 3 * 60_000;
 const ALWAYS_ASK_CATEGORIES = new RegExp(
   [
     'spozyw|zywnos|jedzeni',
-    'odziez|(?<!\\p{L})(?:ubran|obuwi|buty)',
+    'odziez|(?<!\\p{L})(?:ubran|obuwi|buty(?!\\p{L}))',
     'elektronik|laptop|(?:sprzet|akcesori)\\p{L}* komputerow|(?<!\\p{L})(?:rtv|agd)(?!\\p{L})',
-    // „Elektroniczne” bywają też usługi i dokumenty: to nie zakup sprzętu.
-    '(?<!(?:uslug|podpis|faktur|dokument|komunikacj|platnos|publikacj|obieg|poczt)\\p{L}* )elektroniczn',
+    // „Elektroniczne” bywają też usługi i dokumenty: to nie zakup sprzętu. Nazwa spoza tej listy daje zbędne pytanie, a nie ciszę.
+    '(?<!(?:uslug|podpis|faktur|dokument|komunikacj|platnos|publikacj|obieg|poczt|ksiaz|prenumerat|bilet|przesyl|bankowos)\\p{L}* )elektroniczn',
   ].join('|'),
   'u',
 );
@@ -303,7 +303,7 @@ export interface BuildExpenseProposalInput {
   ocrJobId?: string;
   facts: OcrFacts;
   history: SellerHistory;
-  /** Ocena zapisana przy koszcie: karta i koszt mówią wtedy to samo. Bez niej karta ocenia koszt z `history`. */
+  /** Ocena zapisana przy koszcie: karta i koszt mówią wtedy to samo, a `history` się nie liczy. Bez niej karta ocenia koszt z `history`. */
   issues?: ExpenseIssue[] | null;
   /** Co agent ustawił sam — potrzebne do cofnięcia. */
   applied: { kpirColumn: string | null; categoryLabel: string | null };

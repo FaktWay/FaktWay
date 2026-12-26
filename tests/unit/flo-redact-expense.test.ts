@@ -182,7 +182,8 @@ describe('W-01 — ocena odczytu', () => {
   // Wszystkie nazwy, które zapisują podpowiedzi po słowach (`heuristics.ts`), i kilka od modelu.
   it.each([
     'Paliwo', 'Telekomunikacja', 'Oprogramowanie', 'Media', 'Reprezentacja', 'Podróże służbowe', 'Marketing', 'Materiały biurowe',
-    'Usługi obce', 'Usługi finansowe', 'Wynagrodzenia', 'Pozostałe wydatki', 'Usługi elektroniczne', 'Podpis elektroniczny', 'Komunikacja elektroniczna', 'Obieg dokumentów elektronicznych', 'Usługi komputerowe', 'Ubezpieczenia', null,
+    'Usługi obce', 'Usługi finansowe', 'Wynagrodzenia', 'Pozostałe wydatki', 'Usługi elektroniczne', 'Podpis elektroniczny', 'Komunikacja elektroniczna', 'Obieg dokumentów elektronicznych', 'Usługi komputerowe', 'Ubezpieczenia',
+    'Książki elektroniczne', 'Prenumerata elektroniczna', 'Bilety elektroniczne', 'Przesyłki elektroniczne', 'Bankowość elektroniczna', 'Butyle', null,
   ])('kategoria „%s” uwagi nie daje', (categoryLabel) => {
     expect(assessExpense(facts({ categoryLabel }), history).issues).toEqual([]);
   });
@@ -219,6 +220,13 @@ describe('W-01 — ocena odczytu', () => {
 });
 
 describe('W-01 — karta dla klienta', () => {
+  it('z oceną zapisaną przy koszcie (Z-162) historia sprzedawcy nie zmienia niczego na karcie', () => {
+    const karta = (historia: SellerHistory) =>
+      buildExpenseReviewProposal({ tenantId: 'ten-1', expenseId: 'exp-1', facts: facts(), history: historia, issues: [], applied: { kpirColumn: 'col_13', categoryLabel: 'Paliwo' }, now: NOW });
+    expect(karta({ count: 0, medianGross: 0 })).toEqual(karta(history));
+    expect(karta({ count: 5, medianGross: 1 })).toEqual(karta(history));
+  });
+
   it('przy pewnym odczycie melduje i daje cofnięcie', () => {
     const proposal = buildExpenseReviewProposal({
       tenantId: 'ten-1',

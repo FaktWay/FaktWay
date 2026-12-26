@@ -894,10 +894,51 @@ describe('czytelne zdjęcie kosztu nie jest pytaniem (Z-162)', () => {
     expect(wierszKosztow()).toContain('1 czeka na odpowiedź klienta');
   });
 
-  it.each<[string, unknown, boolean]>([['bez uwag', [], false], ['z uwagą', ['arithmetic'], true]])('„Starsze miesiące”: otwarta karta %s', async (_opis, issues, jest) => {
-    ustawBaze(u(zdjecie(issues), kartaKosztu(issues)));
-    await pokaz((await Dzis({ searchParams: Promise.resolve({ miesiac: '2026-12' }) })) as ReactElement);
-    expect(host.textContent!.includes('Starsze miesiące')).toBe(jest);
+  describe('„Starsze miesiące” na „Dziś” za grudzień, koszt z listopada', () => {
+    const starsze = async (ustawienia: Ustawienia) => {
+      ustawBaze(ustawienia);
+      await pokaz((await Dzis({ searchParams: Promise.resolve({ miesiac: '2026-12' }) })) as ReactElement);
+      return host.querySelector('a[href="/biuro?miesiac=2026-11"]')?.textContent ?? null;
+    };
+    const SPRAWA = 'Starsze miesiące: 1 sprawa u 1 klienta, z listopada 2026';
+    const DOMYSLNA = { category_label: 'Pozostałe wydatki', categorization_method: 'manual', categorization_confidence: '0.30' };
+
+    it.each<[string, Row, unknown, string | null]>([
+      ['czytelne zdjęcie z kategorią: nic', zdjecie([]), [], null],
+      ['koszt z uwagą: pytanie do klienta', zdjecie(['arithmetic']), ['arithmetic'], 'Starsze miesiące: 1 pytanie u 1 klienta, z listopada 2026'],
+      ['kategoria domyślna, bo limit AI się skończył', zdjecie([], DOMYSLNA), [], SPRAWA],
+      ['bez kategorii', zdjecie([], { category_label: null }), [], SPRAWA],
+      ['cofnięta kategoria', zdjecie([], { kpir_column: null }), [], SPRAWA],
+      ['karta sprzed zmiany, koszt bez oceny', zdjecie(null), [], SPRAWA],
+      ['kwota już nie w złotych', zdjecie([], { ocr_extracted_data: { currency: 'EUR', uwagi_odczytu: [] } }), [], SPRAWA],
+      ['nieczytelna kwota', zdjecie([], { gross_amount: null }), [], SPRAWA],
+      ['koszt już opisany', zdjecie([], { ...DOMYSLNA, is_reviewed: true }), [], null],
+    ])('%s', async (_opis, expense, issues, oczekiwany) => {
+      expect(await starsze(u(expense, kartaKosztu(issues)))).toBe(oczekiwany);
+    });
+
+    it('listopad ma tę samą pozycję, a „Sprawdzone” w listopadzie zdejmuje ją z „Dziś”; po zmianie kwoty wraca', async () => {
+      const expense = zdjecie([], DOMYSLNA);
+      const { strona } = await ekrany(u(expense, kartaKosztu([])));
+      expect(strona.doObejrzenia).toEqual(DO_OPISANIA);
+      const sprawdzony = u(expense, kartaKosztu([]));
+      sprawdzony.tabele!.biuro_miesiace = [zapisMiesiaca(T, { sprawdzone_wyjatki: [`koszt:${id(10)}:8000`] })];
+      expect(await starsze(sprawdzony)).toBeNull();
+      expense.gross_amount = '90.00';
+      expect(await starsze(sprawdzony)).toBe(SPRAWA);
+    });
+
+    it('ten sam koszt liczy się raz: z pytaniem o auto jako pytanie, a z odpowiedzią „nie wiem” jako jedna sprawa', async () => {
+      const auto = (o: Row = {}) => karta('expense.vehicle', { expenseId: id(10) }, { id: id(21), topic_key: `expense.vehicle:${id(10)}`, ...o });
+      expect(await starsze(u(zdjecie([], DOMYSLNA), kartaKosztu([]), auto()))).toBe('Starsze miesiące: 1 pytanie u 1 klienta, z listopada 2026');
+      expect(await starsze(u(zdjecie([], DOMYSLNA), kartaKosztu([]), auto({ status: 'dismissed', dismissed_reason: 'not_now' })))).toBe(SPRAWA);
+    });
+
+    it('koszt usunięty, połączony z KSeF albo z kartą po terminie nie jest sprawą, tak jak dotąd', async () => {
+      expect(await starsze({ tabele: { flo_proposals: [kartaKosztu([])] } })).toBeNull();
+      expect(await starsze(u(zdjecie([], { ...DOMYSLNA, ksef_invoice_id: id(510) }), kartaKosztu([])))).toBeNull();
+      expect(await starsze(u(zdjecie([], DOMYSLNA), kartaKosztu([], PO_TERMINIE)))).toBeNull();
+    });
   });
 });
 

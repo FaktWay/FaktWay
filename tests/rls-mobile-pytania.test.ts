@@ -231,11 +231,16 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     expect(miesiac.dane.koszty.dane.miesiac.flatMap((k) => (k.bezUwag ? [k.id] : []))).toEqual([bezUwag.kosztId]);
     expect(wyjatki(miesiac.dane).otwarte.flatMap((w) => (w.klucz.startsWith('koszt:') ? [w.link] : [])).sort()).toEqual([bezKategorii, domyslna].map((z) => `/expenses/${z.kosztId}`).sort());
 
-    // „Dziś” za grudzień: starsze sprawy to te same pytania, bez kart o koszty bez uwag.
+    // „Dziś” za grudzień: te same pytania, a z kart bez uwag tylko koszty bez kategorii, z kluczem pozycji z listopada.
     const pracownik = await baza('pracownik', FIRMA);
     const wiersz = { tenant_id: FIRMA, nazwa: 'Pytania 1', ksef_podlaczony: true, ksef_certyfikat_wygasl_o: null } as BiuroStanMiesiacaRow;
     const [grudzien] = await czytajDaneKlientow(pracownik, [wiersz], '2026-12', new Date());
-    expect(grudzien!.starsze).toEqual({ sprawy: pytania.map(() => ({ miesiac: MIESIAC, klucz: null })), niepelne: false });
+    const klucze = wyjatki(miesiac.dane).otwarte.flatMap((w) => (w.klucz.startsWith('koszt:') ? [w.klucz] : [])).sort();
+    expect(klucze).toHaveLength(2);
+    expect(grudzien!.starsze.niepelne).toBe(false);
+    expect(grudzien!.starsze.sprawy.every((s) => s.miesiac === MIESIAC)).toBe(true);
+    expect(grudzien!.starsze.sprawy.filter((s) => s.klucz === null)).toHaveLength(pytania.length);
+    expect(grudzien!.starsze.sprawy.flatMap((s) => s.klucz ?? []).sort()).toEqual(klucze);
   });
 
   it('zgoda, której wykonanie się nie udało (Z-124): token telefonu czyta ją z bazy i oddaje tylko odpowiedź, którą domknie', async () => {
