@@ -285,21 +285,6 @@ describe('pytanie, którego zapis odpowiedzi przerwano, i karta nie do odpowiedz
     expect(karty()[0]!.status).toBe('done');
   });
 
-  it.each(['od razu', 'rano'])('po przerwaniu (%s) nie wraca do klienta, któremu operator wyłączył w tym czasie pytania (Z-152)', async (kiedy) => {
-    const karta = await zadaj(PRZELEW);
-    const wylacz = () => Object.assign(db.tables.flo_kind_flags.find((f) => f.tenant_id === TENANT && f.kind === 'payment.unknown') ?? {}, { enabled: false });
-    if (kiedy === 'od razu') {
-      const zdrowa = db.client;
-      m.client = { from: (t: 'flo_proposals') => zdrowa.from(t), rpc: async () => (wylacz(), { data: null, error: { message: 'zerwane połączenie' } }) };
-      expect(await odpowiedz(karta, { value: 'inne' })).toMatchObject({ ok: false });
-    } else {
-      wylacz();
-      Object.assign(karty()[0]!, { status: 'executing', approved_at: '2026-11-20T09:00:00.000Z' });
-      await runFloTick(undefined, NOW, db.client, { listTenantIds: async () => [], pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }), powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }) } as unknown as FloTickSources);
-    }
-    expect(karty()[0]).toMatchObject({ status: 'expired', dismissed_reason: 'questions_off' });
-  });
-
   describe.each([['przelew', PRZELEW, 'prywatne'], ['auto', AUTO, 'pojazd_1']] as const)('baza oddaje błąd przy zamknięciu karty (%s, Z-052)', (_opis, pytanie, value) => {
     /** `inna`: kartę zdążyła zamknąć inna odpowiedź. `wszedl`: zapis się udał, zginęła tylko odpowiedź bazy. */
     function awaria(skutek: 'nic' | 'wszedl' | 'inna') {

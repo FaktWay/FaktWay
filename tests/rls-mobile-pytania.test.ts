@@ -365,5 +365,20 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
       // Cała lista: zostaje tylko „Nie teraz”, bo to decyzja klienta, a nie pytanie bez odpowiedzi.
       expect(drugie.bezOdpowiedzi).toEqual([odlozona]);
     });
+
+    it.each(['open', 'executing'])('firma bez wpisów o rodzajach: przerwana odpowiedź (%s po odpięciu) nie przechodzi na drugie biuro, a wpisów dalej nie ma', async (status) => {
+      await admin.from('flo_kind_flags').delete().eq('tenant_id', FIRMA);
+      const przerwana = await karta(FIRMA, przelew, { status: 'executing', approved_at: `${MIESIAC}-21T10:00:00Z` });
+      expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: true });
+      // Wpis dodaje `odepnijFirmeAction`.
+      await zapisz('audit_logs', [{ tenant_id: FIRMA, action: 'admin.biuro.client_detached', entity_type: 'biuro', entity_id: BIURO }]);
+      await admin.from('flo_proposals').update({ status }).eq('id', przerwana);
+      const pozniejsza = await karta(FIRMA, przelew, { created_at: '2098-01-01T00:00:00Z' });
+      expect(await podepnijFirme(operator, DRUGIE_BIURO, FIRMA, 'dzialalnosc')).toMatchObject({ ok: true });
+      expect((await karty(FIRMA)).get(przerwana)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+      // Karta powstała, gdy firma nie miała biura, jest jej własna.
+      expect((await miesiacKlienta('obcy', FIRMA)).czekaja).toEqual([pozniejsza]);
+      expect(await rodzaje(FIRMA)).toEqual([]);
+    });
   });
 });

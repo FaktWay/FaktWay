@@ -120,6 +120,7 @@ beforeEach(() => {
     biuro_miesiace: [{ id: id(41), biuro_id: BIURO, tenant_id: PODPIETA, miesiac: '2026-11-01' }],
     flo_kind_flags: [],
     flo_proposals: [],
+    audit_logs: [],
     biuro_kwoty: [{ id: id(42), tenant_id: PODPIETA, miesiac: '2026-11-01' }],
   });
   m.guard.mockResolvedValue(OPERATOR);
@@ -373,7 +374,7 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
   const ustaw = (tenant: string, enabled: boolean, rodzaje = RODZAJE) =>
     (db.tables.flo_kind_flags ??= []).push(...rodzaje.map((kind) => ({ tenant_id: tenant, kind, enabled, reason: 'wcześniejszy powód' })));
   const rodzajeFirmy = (tenant: string) => (db.tables.flo_kind_flags ?? []).filter((w) => w.tenant_id === tenant).map((w) => w.enabled);
-  const karta = (n: number, tenant_id: string, o: Row = {}): Row => ({ id: id(n), tenant_id, kind: 'payment.unknown', status: 'open', dismissed_reason: null, ...o });
+  const karta = (n: number, tenant_id: string, o: Row = {}): Row => ({ id: id(n), tenant_id, kind: 'payment.unknown', status: 'open', dismissed_reason: null, created_at: '2026-12-01T10:00:00Z', ...o });
   const stany = () => db.tables.flo_proposals!.map((k) => [k.status, k.dismissed_reason]);
   const STALE = ['expired', 'stale'];
 
@@ -440,6 +441,13 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
     expect(await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')).toMatchObject({ success: false });
     expect(powiazaniaFirmy(NOWA)).toEqual([]);
     delete db.failures['flo_proposals:update'];
+    // Pytania zgasły, a podpięcie padło: liczba zostaje w dzienniku, ale nie jako podpięcie.
+    db.failures['biuro_klienci:insert'] = AWARIA;
+    expect(await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')).toMatchObject({ success: false });
+    expect(wpisy()).toEqual([expect.objectContaining({ action: 'admin.biuro.questions_changed', metadata: { zamkniete_pytania: 1 } })]);
+    delete db.failures['biuro_klienci:insert'];
+    db.tables.flo_proposals[0]!.status = 'open';
+    m.audyt.mockClear();
     for (const f of [NOWA, SPOLKA]) expect(await podepnijFirmeAction(BIURO, f, 'dzialalnosc')).toMatchObject({ success: true });
     expect(stany()).toEqual([STALE, ['open', null]]);
     expect(wpisy().map((w) => w.metadata)).toEqual([{ rodzaj: 'dzialalnosc', zamkniete_pytania: 1 }, { rodzaj: 'dzialalnosc' }]);

@@ -14,7 +14,7 @@ import 'server-only';
 
 import { awaria, odmowa, type KlientAdmina, type Slad, type WynikZapisu } from '@/lib/admin/biura';
 import type { FloDbClient } from '@/lib/flo/db-types';
-import { RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
+import { RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, STANY_ZAJMUJACE_MIEJSCE } from '@/lib/flo/functions/pytanie-klienta';
 import { setKindForTenant } from '@/lib/flo/kind-switch';
 import { RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
@@ -70,14 +70,17 @@ type Zamkniecie = { ok: true; ile: number | null } | { ok: false };
 /**
  * Zamyka pytania tej firmy, które czekają na klienta. Warunek na stan sprawdza baza w chwili zapisu, więc odpowiedź
  * już udzielona albo właśnie zapisywana (`executing`) zostaje. Jeden UPDATE: gasną wszystkie karty albo żadna.
+ * `przed`: tylko karty sprzed tej chwili, ale razem z `executing`. Zapis, który trwa od odpięcia do podpięcia, jest przerwany.
  */
-async function zamknijPytania(klient: KlientAdmina, tenantId: string, powod: 'questions_off' | 'stale'): Promise<Zamkniecie> {
-  const { error, count } = await klient
+async function zamknijPytania(klient: KlientAdmina, tenantId: string, powod: 'questions_off' | 'stale', przed?: string): Promise<Zamkniecie> {
+  let zapis = klient
     .from('flo_proposals')
     .update({ status: 'expired', dismissed_reason: powod }, { count: 'exact' })
     .eq('tenant_id', tenantId)
     .in('kind', [...RODZAJE_PYTAN_DO_KLIENTA])
-    .in('status', [...STANY_CZEKAJACE]);
+    .in('status', przed ? [...STANY_ZAJMUJACE_MIEJSCE] : [...STANY_CZEKAJACE]);
+  if (przed) zapis = zapis.lt('created_at', przed);
+  const { error, count } = await zapis;
   if (!error) return { ok: true, ile: count };
   awaria('pytania: zamknięcie', error);
   return (await policzCzekajace(klient, [tenantId]))?.get(tenantId) === 0 ? { ok: true, ile: null } : { ok: false };
@@ -90,8 +93,8 @@ const liczbaZamknietych = (ile: number | null) => ({ zamkniete_pytania: ile ?? '
  * odpowiedzi, dostają ten sam powód, więc nie stoją w „Do obejrzenia”, a o tę samą sprawę można zapytać od nowa.
  * Odpowiedzi klienta zostają, także „Nie teraz”.
  */
-async function zamknijDlaNastepnegoBiura(klient: KlientAdmina, tenantId: string): Promise<Zamkniecie & { ile?: number | null }> {
-  const zamkniecie = await zamknijPytania(klient, tenantId, 'stale');
+async function zamknijDlaNastepnegoBiura(klient: KlientAdmina, tenantId: string, przed?: string): Promise<Zamkniecie & { ile?: number | null }> {
+  const zamkniecie = await zamknijPytania(klient, tenantId, 'stale', przed);
   if (!zamkniecie.ok) return zamkniecie;
   const { error } = await klient
     .from('flo_proposals')
@@ -106,14 +109,19 @@ async function zamknijDlaNastepnegoBiura(klient: KlientAdmina, tenantId: string)
 }
 
 /**
- * Przed podpięciem: karty, które wróciły do klienta albo powstały już po odpięciu. Poznaje się je po tym, że czekają mimo
- * wyłączonych rodzajów. Bez wpisów o rodzajach to zwykłe karty firmy, która biura jeszcze nie miała. `null`: błąd.
+ * Przed podpięciem: karty poprzedniego biura, które wróciły do klienta już po odpięciu. Przy wyłączonych rodzajach to każda
+ * karta, a bez wpisów o rodzajach tylko starsza niż odpięcie z dziennika: późniejsze są własne, firmy bez biura. `null`: błąd.
  */
 export async function zamknijPytaniaPrzyPodpieciu(klient: KlientAdmina, tenantId: string): Promise<Slad['dane'] | null> {
-  const wpisy = await wpisyPytan(klient, [tenantId]);
-  if (wpisy.error || !wpisy.data) return null;
-  if (stanPytan(wpisy.data) !== 'wylaczone') return {};
-  const zamkniecie = await zamknijDlaNastepnegoBiura(klient, tenantId);
+  const [wpisy, odpiecie] = await Promise.all([
+    wpisyPytan(klient, [tenantId]),
+    klient.from('audit_logs').select('created_at').eq('tenant_id', tenantId).eq('action', 'admin.biuro.client_detached')
+      .order('created_at', { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  if (wpisy.error || !wpisy.data || odpiecie.error) return null;
+  const przed = stanPytan(wpisy.data) === 'wylaczone' ? new Date().toISOString() : odpiecie.data?.created_at;
+  if (!przed) return {};
+  const zamkniecie = await zamknijDlaNastepnegoBiura(klient, tenantId, przed);
   if (!zamkniecie.ok) return null;
   return zamkniecie.ile === 0 ? {} : liczbaZamknietych(zamkniecie.ile);
 }

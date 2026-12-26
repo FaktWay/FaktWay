@@ -75,7 +75,7 @@ export async function szukajFirmyAction(biuroId: string, nip: string): Promise<W
 export async function podepnijFirmeAction(biuroId: string, tenantId: string, rodzaj: string): Promise<WynikAkcji> {
   const operator = await requireAdmin();
   const wynik = await podepnijFirme(createAdminClient(), biuroId, tenantId, rodzaj);
-  return zakoncz(operator, 'admin.biuro.client_attached', wynik, 'Firma podpięta do biura');
+  return zakoncz(operator, wynik.ok ? 'admin.biuro.client_attached' : 'admin.biuro.questions_changed', wynik, 'Firma podpięta do biura');
 }
 
 export async function odepnijFirmeAction(biuroId: string, tenantId: string): Promise<WynikAkcji> {
