@@ -587,7 +587,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
       }),
     )
     .sort((a, b) => a.dataWystawienia.localeCompare(b.dataWystawienia) || a.id.localeCompare(b.id));
-  const wMiesiacu = (k: KosztKlienta) => miesiacKosztu.get(k.id) === miesiac;
+  const wMiesiacu = (k: KosztKlienta) => k.dataWystawienia.slice(0, 7) === miesiac;
   return { miesiac: koszty.filter(wMiesiacu), historia: koszty.filter((k) => !wMiesiacu(k)) };
 }
 
@@ -820,7 +820,8 @@ async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: 
     .map((p) => ({ ...p, zMiesiaca: miesiacPytania(p.karta, p.koszt) }));
   return {
     miesiaca: pytania.filter((p) => p.zMiesiaca === miesiac).map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at })),
-    starsze: pytania.flatMap((p) => (p.zMiesiaca < miesiac ? [p.zMiesiaca] : [])),
+    // Usunięcie kosztu unieważnia pytanie o niego (Z-020), więc nie ma do czego wracać.
+    starsze: pytania.flatMap((p) => (p.zMiesiaca < miesiac && (p.koszt !== null || idKosztu(p.karta) === null) ? [p.zMiesiaca] : [])),
   };
 }
 

@@ -606,6 +606,7 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
     ['karta z nowszą kartą, na którą klient odpowiedział', { flo_proposals: [przelew(NIE_TERAZ), nowsza(NIE_WIE)], flo_approvals: [zgoda('prywatne', { proposal_id: id(21) })] }, []],
     ['karta z nowszą otwartą kartą: jedna sprawa, nie dwie', { flo_proposals: [przelew(NIE_TERAZ), nowsza({ expires_at: '2099-01-01T00:00:00Z' })] }, JEDNO],
     ['zamknięte pytanie o usunięty koszt', { flo_proposals: [auto(id(99), { created_at: '2026-11-21T10:00:00Z', ...NIE_TERAZ })] }, []],
+    ['otwarte pytanie o auto przy usuniętym koszcie', { flo_proposals: [auto(id(99), { created_at: '2026-11-21T10:00:00Z', expires_at: '2099-01-01T00:00:00Z' })] }, []],
     ['otwarte pytanie o opis usuniętego kosztu', { flo_proposals: [karta('expense.review', { expenseId: id(99) }, { topic_key: 'r', created_at: '2026-11-21T10:00:00Z' })] }, []],
     ['pytanie z wybranego miesiąca', { flo_proposals: [przelew({ payload: { month: GRUDZIEN, data: '2026-12-03' } }), przelew({ id: id(21), topic_key: 'x', payload: { month: GRUDZIEN }, ...NIE_TERAZ })] }, []],
     ['pytanie z miesiąca po wybranym', { flo_proposals: [przelew({ payload: { month: '2027-01', data: '2027-01-02' }, ...NIE_TERAZ })] }, []],
@@ -696,12 +697,6 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
       const tabele = przelewy('podwykonawca', '2026-11-14');
       expect((await dzis({ ...tabele, flo_proposals: [...tabele.flo_proposals!, druga] }, { pada: ['expenses'] })).wiersz).toEqual(wiersz('co najmniej 1 sprawa u 1 klienta, z listopada 2026'));
     });
-  });
-
-  it('otwarte pytanie o auto przy usuniętym koszcie liczy się, bo w swoim miesiącu też stoi jako pytanie', async () => {
-    const tabele: MemoryTables = { flo_proposals: [auto(id(99), { created_at: '2026-11-21T10:00:00Z', expires_at: '2099-01-01T00:00:00Z' })] };
-    expect((await dzis(tabele)).wiersz).toEqual(JEDNO);
-    expect((await ekrany({ tabele: { invoices: [faktura()], ...tabele } })).dzis.grupa).toBe('Czeka na klienta');
   });
 
   it('dwie firmy i dwa miesiące: suma spraw, liczba firm i najstarszy miesiąc, a po kliknięciu zostaje to, co w nim stoi', async () => {

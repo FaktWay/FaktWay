@@ -213,7 +213,7 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
      */
     const DODATKOWE = [/\/flo_approvals\?/, /\/expenses\?.*gross_amount=in\./, /\/expenses\?select=id,issue_date,gross_amount&/];
     let admin: SupabaseClient;
-    let przed: { id: string; expires_at: string }[];
+    let przed: { id: string; expires_at: string; dismissed_reason: string | null }[];
     const karty = async (zmiana: { expires_at?: string; dismissed_reason?: string | null }) => {
       const { error } = await admin.from('flo_proposals').update(zmiana).in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('status', 'open');
       if (error) throw error;
@@ -236,13 +236,13 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
 
     beforeAll(async () => {
       admin = createClient(environment!.url, environment!.serviceRoleKey, { auth: { persistSession: false } });
-      const { data, error } = await admin.from('flo_proposals').select('id, expires_at').in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('status', 'open');
+      const { data, error } = await admin.from('flo_proposals').select('id, expires_at, dismissed_reason').in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('status', 'open');
       if (error) throw error;
       przed = data as typeof przed;
     });
     beforeEach(() => void vi.setSystemTime(new Date('2027-01-05T12:00:00Z')));
     afterEach(async () => {
-      for (const { id, expires_at } of przed) expect((await admin.from('flo_proposals').update({ expires_at, dismissed_reason: null }).eq('id', id)).error).toBeNull();
+      for (const { id, ...stan } of przed) expect((await admin.from('flo_proposals').update(stan).eq('id', id)).error).toBeNull();
     });
 
     it('pytania, na które klienci mogą jeszcze odpowiedzieć: bez żadnego dodatkowego zapytania', async () => {
