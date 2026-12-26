@@ -17,18 +17,23 @@ import type { PytanieOdBiura } from '@/lib/api/kontrakt-pytania';
 import { dataPelna, kwota } from '@/lib/format';
 import {
   ileBezOdpowiedzi,
+  koniecPytan,
+  krokPoPrzelewie,
   licznik,
   nastepne,
   poOdpowiedzi,
+  poPrzelewie,
   POCZATEK,
   ponowienie,
   przyciskiPytania,
   pytaniaDoPokazania,
+  utworzDotykanie,
   utworzWysylanie,
   wierszeSprzedawcow,
   zdanieKlopotu,
   zgraj,
   type Klopot,
+  type PoPrzelewie,
   type PrzyciskPytania,
   type SkutekOdpowiedzi,
 } from '@/lib/pytania';
@@ -53,10 +58,14 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const { dane: konto, koszty, odswiezWydatki } = useStanFaktur();
   const biuro = useBiuro();
   const [wyslij] = useState(() => utworzWysylanie());
+  const [dotykanie] = useState(() => utworzDotykanie());
   const [zapamietany, setPrzebieg] = useState(POCZATEK);
   const [wysylana, setWysylana] = useState<{ p: PytanieOdBiura; odpowiedz: string }>();
   const [otwierany, setOtwierany] = useState(false);
   const [klopot, setKlopot] = useState<Klopot>();
+  /** Odpowiedź o przelewie jest zapisana, a biuro potrzebuje jeszcze dokumentu: stoi w miejscu następnego pytania. */
+  const [krok, setKrok] = useState<PoPrzelewie | null>(null);
+  const [zRachunkiem, setZRachunkiem] = useState(false);
   const [szukany, setSzukany] = useState<string>();
 
   // Powrót z formularza kosztu albo z aparatu: pytanie mogło się w tym czasie zamknąć.
@@ -76,6 +85,10 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     };
     const usun = (pytanieId: string) => {
       setPrzebieg((s) => poOdpowiedzi(s, pytanieId));
+      const nowyKrok = poPrzelewie(p, id);
+      setKrok(nowyKrok);
+      if (nowyKrok?.maRachunek) setZRachunkiem(true);
+      dotykanie.nowaTresc();
       pytania.usun(pytanieId);
       // Serwer oznaczył koszt jako opisany: bez tego Pulpit dalej prosiłby o jego opis.
       if (p.rodzaj === 'expense.review') void odswiezWydatki();
@@ -117,11 +130,13 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     if (znaleziony) otworzZnaleziony();
   }, [znaleziony]);
 
-  const dotkniecie = (p: PytanieOdBiura, { akcja }: PrzyciskPytania) => {
-    if (akcja.rodzaj === 'odpowiedz') void odpowiedz(p, akcja.id);
-    else if (akcja.rodzaj === 'koszt') void otworzKoszt(akcja);
-    else router.push('/koszty/dodaj');
-  };
+  const dotkniecie = (p: PytanieOdBiura, { akcja }: PrzyciskPytania) =>
+    dotykanie.dotknij(akcja, {
+      odpowiedz: (id) => void odpowiedz(p, id),
+      koszt: (id) => void otworzKoszt({ id }),
+      zdjecie: () => router.push('/koszty/dodaj'),
+      dalej: () => setKrok(null),
+    });
 
   if (!pytania.dane && konto.zrodlo === 'baza' && !pytania.firma && konto.stan !== 'ladowanie') {
     return (
@@ -150,7 +165,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   return (
     // Klucz pytania: następne zaczyna się od góry, także po przewinięciu długiej listy sprzedawców.
     <EkranOdczytu
-      key={przebieg.biezace ?? ''}
+      key={krok ? `po-${krok.p.id}` : (przebieg.biezace ?? '')}
       odczyt={{ ...pytania, odswiez: async () => void (await Promise.all([pytania.odswiez(), biuro.odswiez()])) }}
       tytulBledu="Nie udało się wczytać pytań"
       szkielet="Wczytujemy pytania od biura"
@@ -162,6 +177,21 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
         ) : null
       }>
       {({ mozeOdpowiadac }) => {
+        if (krok) {
+          const { tytul, opis, przyciski } = krokPoPrzelewie(krok, przebieg);
+          return (
+            <>
+              <Sekcja swobodna>
+                <Tresc p={krok.p} tytul={tytul} opis={opis} />
+              </Sekcja>
+              <View style={styles.przyciski}>
+                {przyciski.map((x) => (
+                  <Przycisk key={x.tytul} p={x} trwa={false} onPress={() => dotkniecie(krok.p, x)} />
+                ))}
+              </View>
+            </>
+          );
+        }
         const zdanie = klopot ? zdanieKlopotu(klopot, p ?? null) : undefined;
         if (!p && zdanie && klopot?.rodzaj === 'nieudana') {
           return (
@@ -174,14 +204,14 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
           );
         }
         if (!p) {
-          const koniec = przebieg.odpowiedziane.length > 0;
+          const koniec = przebieg.odpowiedziane.length > 0 ? koniecPytan(zRachunkiem) : null;
           return (
             <>
               {zdanie ? <Sekcja stopka={`${zdanie.tytul}. ${zdanie.opis}`} /> : null}
               <StanPusty
                 ikona={koniec ? 'checkbox-circle-line' : 'question-line'}
-                tytul={koniec ? 'Dziękujemy, to wszystko' : 'Nie ma pytań od biura'}
-                opis={koniec ? 'Twoje odpowiedzi są zapisane.' : 'Gdy biuro o coś zapyta, zobaczysz to tutaj i na Pulpicie.'}
+                tytul={koniec?.tytul ?? 'Nie ma pytań od biura'}
+                opis={koniec?.opis ?? 'Gdy biuro o coś zapyta, zobaczysz to tutaj i na Pulpicie.'}
                 akcja={{ tytul: 'Wróć na Pulpit', onPress: () => router.back() }}
               />
             </>
@@ -253,12 +283,17 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
 }
 
 /** Pytanie i to, czego dotyczy: kwota, sprzedawca albo odbiorca, dzień. Sprzedawcy bez dokumentu mają osobną kartę. */
-function Tresc({ p }: { p: PytanieOdBiura }) {
+function Tresc({ p, tytul = p.pytanie, opis }: { p: PytanieOdBiura; tytul?: string; opis?: string }) {
   const suma = p.kwotaGr !== null && p.waluta !== null ? kwota(p.kwotaGr, p.waluta) : null;
   const kontrahent = p.sprzedawcy.length === 0 ? p.kontrahent : null;
   return (
     <View style={styles.tresc}>
-      <Tekst styl="title3">{p.pytanie}</Tekst>
+      <Tekst styl="title3">{tytul}</Tekst>
+      {opis ? (
+        <Tekst styl="subheadline" kolor="etykietaDrugorzedna">
+          {opis}
+        </Tekst>
+      ) : null}
       {suma || kontrahent || p.data ? (
         <View style={styles.czego} accessible accessibilityLabel={[kontrahent, suma, p.data ? dataPelna(p.data) : null].filter(Boolean).join(', ')}>
           {kontrahent ? <Tekst styl="headline">{kontrahent}</Tekst> : null}

@@ -33,7 +33,7 @@ preferencyjne). Konto `klient-demo@ksef-saas.test` jest jej właścicielem.
 
 1. Klient ma dwa pytania: do którego auta jest paliwo za 284,60 zł i czym był przelew na 2 300,00 zł.
    Odpowiada na nie w aplikacji na telefon.
-2. Po odpowiedziach biuro ma w tej firmie dwa wyjątki do obejrzenia: koszt od nowego dostawcy i koszt o nietypowej kwocie.
+2. Po odpowiedziach biuro ma w tej firmie trzy pozycje do obejrzenia: koszt od nowego dostawcy, koszt o nietypowej kwocie i rachunek na 2 300,00 zł, którego klient jeszcze nie dodał.
    Odpowiedź „Nie wiem, zapytaj biuro” dokłada następny.
 3. Po ich sprawdzeniu biuro zatwierdza miesiąc i wysyła kwoty, a klient je widzi. Kwoty składek są tylko wtedy,
    gdy sekcje składek w parametrach roku mają podpis księgowej albo kwotę wpisało biuro. Inaczej stoi tam „brak”
@@ -148,7 +148,7 @@ a ze zrzutami opisuje je „Aplikacja klienta” niżej.
 |---|---|---|
 | 1 | telefon klienta | klient „Remonty Gipsoria” loguje się i odpowiada na dwa pytania |
 | 2 | „Dziś” | 8 działalności czeka na odpowiedź, a 6 jest do decyzji biura (przed odpowiedziami: 9 i 5) |
-| 3 | „Klienci”, „Remonty Gipsoria” | w „Odpowiedzi klienta” są obie odpowiedzi. W „Do obejrzenia” kliknij „Sprawdzone” przy nowym dostawcy i przy nietypowej kwocie |
+| 3 | „Klienci”, „Remonty Gipsoria” | w „Odpowiedzi klienta” są obie odpowiedzi. W „Do obejrzenia” kliknij „Sprawdzone” przy nowym dostawcy, przy nietypowej kwocie i przy rachunku, którego klient nie dodał |
 | 4 | ta sama strona, „Kwoty” | składki społeczne mają „Brak kwoty”, a „Zatwierdź miesiąc” jest nieaktywne, dopóki stawki ZUS nie mają podpisu księgowej. Wpisz 420,86 jako kwotę z programu biura i kliknij „Zapisz” |
 | 5 | ta sama strona, „Zatwierdzenie miesiąca” | na każde pytanie odpowiedz „Nie” i kliknij „Zatwierdź miesiąc” |
 | 6 | „Klienci”, „Auto Serwis Gaźnikowo” | nie ma nic do obejrzenia, są obie kwoty: 420,86 zł i 858,94 zł (zdrowotna z programu biura). Kliknij „Zatwierdź miesiąc”; gdy nad przyciskiem są pytania, najpierw odpowiedz „Nie” |
@@ -219,11 +219,11 @@ Liczby miesiąca demo pokazują „Więcej”, „Analizy” po wybraniu listopa
 
 <img src="biuro-demo/05-pytanie-auto.jpg" width="260" alt="Pytanie o auto"> <img src="biuro-demo/05-pytanie-auto-ciemny.jpg" width="260" alt="Pytanie o auto w trybie ciemnym">
 
-**A5. Drugie pytanie** otwiera się samo. Przy przelewie na 2300,00 zł wybierz „Podwykonawca, mam rachunek”.
+**A5. Drugie pytanie** otwiera się samo. Przy przelewie na 2300,00 zł wybierz „Podwykonawca, mam rachunek”. Aplikacja poprosi o zdjęcie rachunku: dotknij „Gotowe”.
 
 <img src="biuro-demo/06-pytanie-przelew.jpg" width="260" alt="Pytanie o przelew">
 
-**A6. „Dziękujemy, to wszystko”** znaczy, że obie odpowiedzi są zapisane. Dotknij „Wróć na Pulpit”.
+**A6. „Odpowiedzi zapisane”** (na zrzucie jest jeszcze dawny tytuł) znaczy, że obie odpowiedzi są zapisane. Dotknij „Wróć na Pulpit”.
 
 <img src="biuro-demo/07-koniec-pytan.jpg" width="260" alt="Koniec pytań">
 
@@ -262,7 +262,8 @@ kliknij „Zatwierdź ponownie”, a potem „Wyślij klientom”. Klient widzi 
 - **Aplikacja pisze o grudniu 2026 albo późniejszym miesiącu zamiast o listopadzie:** pokaz jest po 31 grudnia 2026 r. Bez wysłanych kwot aplikacja mówi zawsze o miesiącu poprzedzającym dzisiejszy,
   a po wysłaniu listopada dopisuje, że na nowszy biuro jeszcze nie wysłało kwot. Reset tego nie zmieni; listopad wybierzesz ikoną kalendarza w „Księgowości”.
 - **„Kwoty na tym ekranie były nieaktualne”:** biuro zmieniło kwotę, gdy klient miał otwarty arkusz. Zapłata się nie zapisała: sprawdź nową kwotę i zapisz ją jeszcze raz.
-- **W „Więcej” przy KSeF jest „Niepołączony”:** firmy demo nie mają danych logowania do KSeF. Na pokazie tego nie zmieniaj.
+- **W „Więcej” przy KSeF jest „Niepołączony”:** aplikacja i dane demo mają inne `KSEF_ENV` albo firma nie należy do biura demo. Ustaw jedno środowisko i zrób reset.
+  Firma demo ma napis o połączeniu bez daty, bo certyfikatu nie ma, choć ekran „KSeF” pisze „Certyfikat wgrany”. Faktury z niej nie wyślesz: serwer odmawia. Nie próbuj tego na pokazie.
 - **Aplikacja odmawia logowania albo nie ma pytań:** patrz „Gdy krok się nie uda” wyżej.
 
 ### Ten sam pokaz jako test

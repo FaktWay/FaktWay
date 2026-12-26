@@ -209,10 +209,12 @@ test.describe('Scenariusz demo', () => {
     await expect(odpowiedzi.getByText('Żadne pytanie nie czeka na odpowiedź.')).toBeVisible();
 
     await odpowiedzNie();
-    await expect(zatwierdzenie().getByText('2 pozycje z listy „Do obejrzenia” czekają na sprawdzenie.')).toBeVisible();
+    await expect(zatwierdzenie().getByText('3 pozycje z listy „Do obejrzenia” czekają na sprawdzenie.')).toBeVisible();
     await expect(przyciskZatwierdz()).toBeDisabled();
     await sprawdzWyjatek('Nowy dostawca');
     await sprawdzWyjatek('Nietypowa kwota');
+    // Klient odpowiedział „Podwykonawca, mam rachunek”, a rachunku nie dodał (Z-165).
+    await sprawdzWyjatek('Klient ma rachunek na 2 300,00 zł');
     await expect(sekcja('Do obejrzenia').getByText('Nie ma nic do obejrzenia w tym miesiącu.')).toBeVisible();
 
     const spoleczne = skladka('Składki społeczne ZUS');

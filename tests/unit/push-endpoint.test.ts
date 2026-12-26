@@ -34,7 +34,7 @@ vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     from: () => {
       const q = {
-        select: () => q, eq: () => q, update: () => q,
+        select: () => q, eq: () => q, limit: () => q, update: () => q,
         then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: mocks.rows, error: null }).then(ok),
       };
       return q;
@@ -108,7 +108,7 @@ describe('wysyłka', () => {
       { id: 's2', endpoint: 'https://fcm.googleapis.com/fcm/send/abc', p256dh: KEYS.p256dh, auth: KEYS.auth },
     ];
     const { sendPushToUser } = await import('@/lib/push/sender');
-    await sendPushToUser('fixture-user', 'invoice_accepted', { title: 't', body: 'b' });
+    await sendPushToUser('fixture-user', 'invoice_accepted', { title: 't', body: 'b' }, 'fixture-tenant');
     const targets = mocks.send.mock.calls.map((c) => (c[0] as { endpoint: string }).endpoint);
     expect(targets).toEqual(['https://fcm.googleapis.com/fcm/send/abc']);
     vi.unstubAllEnvs();

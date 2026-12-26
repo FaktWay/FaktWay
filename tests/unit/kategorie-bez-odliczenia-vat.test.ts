@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
+import { odliczenieNowegoKosztu, uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
 
 /**
  * Z-156 (R-0108-v1; art. 88 ust. 1 pkt 4 ustawy o VAT): od noclegu i gastronomii VAT się nie odlicza, od reszty tak.
@@ -19,6 +19,7 @@ describe('bez odliczenia', () => {
     ['Willa Testowa', ['Usługa noclegowa', 'Śniadanie'], 'nocleg'],
     ['Willa Testowa', ['Usługa noclegowa', 'Kolacja'], 'nocleg'],
     ['Willa Testowa', ['Pokój 2-osobowy'], 'nocleg'],
+    // Dokument mieszany: według zadania Z-156 program wpisuje 0,00 zł, a część za parking podaje człowiek w polu „VAT do odliczenia”.
     ['Willa Testowa', ['Parking', 'Usługa hotelowa 2 doby'], 'nocleg'],
     ['Hotel Testowy', ['Parking', 'Pokój Standard'], 'nocleg'],
     ['Hotel Testowy', ['Kolacja'], 'gastronomia'],
@@ -33,6 +34,20 @@ describe('bez odliczenia', () => {
     ['Jan Testowy', ['Konsumpcja'], 'gastronomia'],
     ['Grand Hotel Testowy', [], 'nocleg'],
     ['Restauracja Testowa', ['Lunch biznesowy'], 'gastronomia'],
+    ['Restauracja Testowa', ['Kotlet mielony'], 'gastronomia'],
+    ['Willa Testowa', ['Nocleg z dowozem z lotniska'], 'nocleg'],
+    ['Hotel Testowy', ['Room 101, 2 nights'], 'nocleg'],
+    ['Hotel Testowy', ['Accommodation'], 'nocleg'],
+    ['Hotel Kamienica Testowa', [], 'nocleg'],
+    ['Apartamenty Testowe', ['Zakwaterowanie, 2 doby'], 'nocleg'],
+    ['Willa Testowa', ['Nocleg, paragon nr 5'], 'nocleg'],
+    ['Willa Testowa', ['Nocleg - pokój ze zwierzęciem'], 'nocleg'],
+    ['Willa Testowa', ['Pokój 2-osobowy + pies'], 'nocleg'],
+    ['Restauracja Testowa', ['Obiad w lokalu'], 'gastronomia'],
+    ['Restauracja Testowa', ['Obiad, spotkanie z klientem'], 'gastronomia'],
+    ['Restauracja Testowa', ['Danie dnia na sali'], 'gastronomia'],
+    ['Restauracja Testowa', ['Pierogi z olejem', 'Gotowana kapusta'], 'gastronomia'],
+    ['Hotel Testowy', ['Obiad konferencyjny'], 'gastronomia'],
     ['Willa Testowa', ['Nocleg - rezerwacja nr 123, booking.com'], 'nocleg'],
     ['Hotel Testowy', ['Pokój Deluxe ze śniadaniem i parkingiem'], 'nocleg'],
     ['F.H.U. „Karczma Testowa”', [], 'gastronomia'],
@@ -95,7 +110,7 @@ describe('odliczenie zostaje', () => {
     ['Porcelana Testowa', ['Zestaw obiadowy 12 os.']],
     ['Księgarnia Testowa', ['Książka: obiad w pół godziny']],
     ['Śniadania Biznesowe Testowe', ['Śniadanie biznesowe, udział']],
-    // Uwagi drugiego czytelnika: słowo „hotel”, „nocleg” albo „restauracja” stoi tam, gdzie nikt noclegu ani posiłku nie sprzedaje.
+    // Słowo „hotel”, „nocleg” albo „restauracja” stoi tam, gdzie nikt noclegu ani posiłku nie sprzedaje.
     ['Wykonawca Testowy', ['Wymiana instalacji elektrycznej, kawiarnia ul. Długa 5']],
     ['Wykonawca Testowy', ['Logo restauracja']],
     ['Wykonawca Testowy', ['Szyld Restauracja']],
@@ -176,6 +191,15 @@ describe('odliczenie zostaje', () => {
     ['Restauracja Testowa', ['Sprzedaż środka trwałego']],
     ['Restauracja Testowa', ['Kosz prezentowy']],
     ['Winiarnia Testowa', ['Wino czerwone 0,75 l']],
+    ['Restauracja Testowa', ['Schabowy', 'Opakowanie']],
+    ['Restauracja Mebli Testowa', ['Restauracja']],
+    ['Konserwacja Zabytków Testowa', ['Restauracja']],
+    ['Renowacje Testowe', ['Konsumpcja']],
+    ['Meble Testowe', ['Pokój 2-osobowy']],
+    ['Testowy', ['Hotel dla psa, 3 doby']],
+    ['Restauracja Testowa', ['Sala weselna']],
+    ['Restauracja Testowa', ['Rezerwacja sali, spotkanie']],
+    ['Kawiarnia Testowa', ['Kawa mielona']],
     ['Nocleg.pl Sp. z o.o.', []],
     ['Noclegi Online Sp. z o.o.', []],
     ['Hotel Media Sp. z o.o.', []],
@@ -196,4 +220,15 @@ describe('odliczenie zostaje', () => {
 it('brak pozycji i pozycje puste to ta sama odpowiedź', () => {
   expect(uslugaBezOdliczenia({ sprzedawca: 'Hotel Testowy', pozycje: null })).toBe('nocleg');
   expect(uslugaBezOdliczenia({ sprzedawca: 'Hotel Testowy', pozycje: ['', null] })).toBe('nocleg');
+});
+
+it.each([
+  ['nocleg', 'Hotel Testowy', ['Nocleg'], 24, 0],
+  ['nocleg i parking na jednym dokumencie', 'Hotel Testowy', ['Nocleg', 'Parking'], 47, 0],
+  // Według kryterium zadania korekta na minus też ma 0,00 zł. Gdy pierwotny VAT odliczono, człowiek wpisuje kwotę korekty.
+  ['korekta noclegu na minus', 'Hotel Testowy', ['Nocleg'], -24, 0],
+  ['catering', 'Catering Testowy', ['Catering na spotkanie'], 24, 24],
+  ['nierozpoznany dokument', 'Firma Testowa', ['Room service'], 24, 24],
+])('VAT do odliczenia: %s', (_opis, sprzedawca, pozycje, vat, oczekiwane) => {
+  expect(odliczenieNowegoKosztu(vat, { sprzedawca, pozycje })).toBe(oczekiwane);
 });

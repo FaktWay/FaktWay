@@ -62,7 +62,7 @@ function baza({ faktury = [sprzedaz(), zaliczka()], tabele = {}, forma = 'ryczal
   const pamiec = memoryClient(
     {
       invoices: faktury,
-      tax_profiles: [{ id: 'p1', tenant_id: FIRMA, valid_from: '2025-01-01', forma, stawka_domyslna: forma === 'ryczalt' ? 1200 : null, zus_etap: 'preferencyjny', zus_od: '2025-01-01', chorobowe: true, nrs_zus: null, najem: false, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie' }],
+      tax_profiles: [{ id: 'p1', tenant_id: FIRMA, valid_from: '2025-01-01', forma, stawka_domyslna: forma === 'ryczalt' ? 1200 : null, zus_etap: 'preferencyjny', zus_od: '2025-01-01', chorobowe: true, nrs_zus: null, najem: false, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie' }],
       tenants: [{ id: FIRMA, nip: '1234567890', business_started_on: '2019-05-01' }],
       global_feature_flags: [{ flag: 'biuroEnabled', enabled: true }],
       biuro_klienci: [powiazanie(biuro, FIRMA, powiazano)],

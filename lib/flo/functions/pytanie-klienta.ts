@@ -176,9 +176,9 @@ export const NIE_WIEM: FloAnswer = { id: 'nie_wiem', label: 'Nie wiem, zapytaj b
 export const ODPOWIEDZ_PRYWATNE = 'prywatne';
 
 const ODPOWIEDZI_PRZELEWU: readonly FloAnswer[] = [
-  { id: 'podwykonawca', label: 'Podwykonawca, mam rachunek' },
+  { id: ID_ODPOWIEDZI.mamRachunek, label: 'Podwykonawca, mam rachunek' },
   { id: ODPOWIEDZ_PRYWATNE, label: 'Prywatne' },
-  { id: 'inne', label: 'Inne' },
+  { id: ID_ODPOWIEDZI.inne, label: 'Inne' },
   NIE_WIEM,
 ];
 

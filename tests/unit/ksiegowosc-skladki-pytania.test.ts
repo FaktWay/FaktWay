@@ -84,7 +84,9 @@ const baza = {
   },
 } as unknown as SupabaseClient;
 
-const NIE = { zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie' };
+/** Miesiąc 55 albo 60 lat daleko po rozliczanych: składka na Fundusz Pracy jest. */
+const WIEK_POZNIEJ = '2050-05';
+const NIE = { zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie', zus_miesiac_wieku: WIEK_POZNIEJ };
 const wiersz = (z: Wiersz = {}): Wiersz => ({
   id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'preferencyjny', zus_od: '2026-01-01', chorobowe: true, nrs_zus: null, najem: false, ...z,
 });
@@ -172,8 +174,8 @@ describe('odpowiedzi na pytania przy składkach społecznych', () => {
     expect(zawiera(/import [^;]*\btenMiesiac\b[^;]*from/)).toEqual(['lib/ksiegowosc/ten-miesiac-dane.ts']);
     expect(zawiera(/import [^;]*\bniezaplacone\b[^;]*from/)).toEqual(['lib/jobs/runners/ksiegowosc-terminy.ts']);
     ustaw({});
-    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg', 'zus_wyzsza_podstawa', 'zus_najnizsza_pensja'];
-    for (const w of await czytajWersjeProfilu(baza, 't1')) expect([w.inneOsoby, w.wylaczenieUlg, w.wyzszaPodstawa, w.najnizszaPensja]).toEqual([null, null, null, null]);
+    m.brakKolumn = ['zus_inne_osoby', 'zus_wylaczenie_ulg', 'zus_wyzsza_podstawa', 'zus_najnizsza_pensja', 'zus_inne_tytuly', 'zus_miesiac_wieku'];
+    for (const w of await czytajWersjeProfilu(baza, 't1')) expect([w.inneOsoby, w.wylaczenieUlg, w.wyzszaPodstawa, w.najnizszaPensja, w.inneTytuly, w.miesiacWieku]).toEqual([null, null, null, null, null, null]);
   });
 
   it('wyłączenie ulgi nie zatrzymuje pełnych składek ani etatu obok', async () => {
@@ -253,6 +255,117 @@ describe('Mały ZUS plus', () => {
     // Tak samo brak odpowiedzi zabiera tylko składki społeczne.
     ustaw({ ...z });
     expect(await reszta()).toEqual(wzor);
+  });
+});
+
+/**
+ * Z-150: składka na Fundusz Pracy i Fundusz Solidarnościowy (R-0096-v2, R-0104-v2 na 2026 r.). Kwoty są z reguł, nie z funkcji modułu:
+ * podstawa pełnych 5 652,00 zł × 2,45 % = 138,47 zł. Podpis i stopa są z atrapy.
+ */
+describe('Fundusz Pracy (Z-150)', () => {
+  const PELNE = { ...NIE, zus_etap: 'pelny', zus_od: null };
+  const WIEK = 'ukończenia 55 albo 60 lat';
+  const TYTULY = 'inne tytuły do ubezpieczeń';
+  const naEkranie = async (z: Wiersz, miesiac?: string) => {
+    ustaw(z);
+    const { klient } = await policz(miesiac);
+    if (klient?.stan !== 'kwota') throw new Error(klient?.stan === 'brak' ? klient.powod : 'bez pozycji');
+    return klient.kwotaGr;
+  };
+
+  it.each([[true, 192_676], [false, 178_829]])('pełne składki, wiek w przyszłości, chorobowe %s: biuro widzi kwotę ze składką 138,47 zł', async (chorobowe, kwotaGr) => {
+    expect(await naEkranie({ ...PELNE, chorobowe })).toBe(kwotaGr);
+    const { dane } = await policz();
+    expect(dane.ok && dane.wynik.skladki?.funduszPracyGr).toBe(13_847);
+  });
+
+  it.each([
+    ['2026-10', true, 178_829],
+    ['2026-10', false, 164_982],
+    ['2026-12', true, 192_676],
+    ['2026-12', false, 178_829],
+    ['2010-01', true, 178_829],
+  ])('wiek w miesiącu %s, chorobowe %s: za listopad %i gr', async (zus_miesiac_wieku, chorobowe, kwotaGr) => {
+    expect(await naEkranie({ ...PELNE, zus_miesiac_wieku, chorobowe })).toBe(kwotaGr);
+  });
+
+  it.each([
+    ['2026-11', 'Na listopad 2026 przypada'],
+    [null, 'brakuje odpowiedzi'],
+    ['nie_wiem', 'odpowiedź „nie wiem”'],
+  ])('wiek %s: „brak” z powodem, a przy preferencyjnych tego pytania nie ma', async (zus_miesiac_wieku, slowa) => {
+    ustaw({ ...PELNE, zus_miesiac_wieku });
+    const powod = await brak();
+    expect(powod).toContain(slowa);
+    expect(powod).toContain(WIEK);
+    expect(powod).toContain(GDZIE);
+    expect(await naEkranie({ ...NIE, zus_miesiac_wieku })).toBe(45_618);
+  });
+
+  it.each([[true, 45_618], [false, 42_086]])('preferencyjne i „nie” na inne tytuły, chorobowe %s: %i gr', async (chorobowe, kwotaGr) => {
+    expect(await naEkranie({ ...NIE, chorobowe })).toBe(kwotaGr);
+  });
+
+  it.each([PELNE, NIE].flatMap((etap) => [null, 'tak', 'nie_wiem'].map((o) => [etap === PELNE ? 'pełne' : 'preferencyjne', o, etap] as const)))(
+    '%s, inne tytuły: %s: „brak” z powodem i miejscem, bez żadnej kwoty', async (_etap, odpowiedz, etap) => {
+      ustaw({ ...etap, zus_inne_tytuly: odpowiedz });
+      const powod = await brak();
+      expect(powod).toContain(odpowiedz === 'tak' ? 'inny tytuł do ubezpieczeń' : TYTULY);
+      expect(powod).toContain(GDZIE);
+      expect(powod).not.toMatch(/\d zł/);
+    });
+
+  it('po osiągnięciu wieku emerytura i inne tytuły dalej dają „brak”', async () => {
+    ustaw({ ...PELNE, zus_miesiac_wieku: '2026-10', zus_inne_tytuly: 'tak' });
+    expect(await brak()).toContain('prawo do emerytury lub renty');
+  });
+
+  it('ustawienia sprzed tego zadania nie mają odpowiedzi, więc mają „brak”, także przed migracją 00294', async () => {
+    const { zus_inne_tytuly: _tytuly, zus_miesiac_wieku: _wiek, ...dawne } = PELNE;
+    for (const w of [dawne, { ...dawne, zus_etap: 'preferencyjny', zus_od: '2026-01-01' }]) {
+      ustaw(w);
+      expect(await brak()).toContain(TYTULY);
+    }
+    ustaw(PELNE);
+    m.brakKolumn = ['zus_inne_tytuly', 'zus_miesiac_wieku'];
+    expect(await brak()).toContain(TYTULY);
+    expect((await czytajWersjeProfilu(baza, 't1'))[0]).toMatchObject({ inneOsoby: 'nie', wyzszaPodstawa: 'nie', inneTytuly: null, miesiacWieku: null });
+  });
+
+  it('ulga na start bez nowych pytań: 0,00 zł', async () => {
+    expect(await naEkranie({ zus_etap: 'ulga_na_start', zus_od: '2026-09-01', zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie' })).toBe(0);
+  });
+
+  it('etat obok: w kwotach biura „brak”, a w module dalej zero i ta sama składka zdrowotna', async () => {
+    ustaw({ zus_etap: 'etat_obok', zus_od: null, zus_inne_osoby: 'nie', zus_najnizsza_pensja: 'nie' });
+    const { spoleczne, klient } = await policz();
+    expect(spoleczne).toMatchObject({ ok: true, kwotaGr: 0 });
+    expect(klient).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: expect.stringContaining('ile klient zarobił na etacie') });
+    // Przychód od stycznia to 20 000 zł, więc najniższy próg.
+    expect(await zdrowotna('2026-11')).toMatchObject({ stan: 'kwota', kwotaGr: 49_835 });
+  });
+
+  it('bez podpisu sekcji zus i bez stopy (także w 2027 r.) biuro widzi „brak”, choć warunku w kwotach biura już nie ma', async () => {
+    const podpisane = { ...PARAMETRY };
+    const klient = async (miesiac: string) => {
+      const dane = await czytajTenMiesiac(baza, 't1', miesiac, { odbiorca: { biuro: 'pracownik' } });
+      return kwotyKlienta(zeStanemPrzychodu(dane)).find((p) => p.rodzaj === 'zus_spoleczne');
+    };
+    try {
+      // Po osiągnięciu wieku też: bez stopy roku nie ma reguły, która to rozstrzyga.
+      for (const zus_miesiac_wieku of [WIEK_POZNIEJ, '2026-02']) {
+        ustaw({ ...PELNE, zus_miesiac_wieku });
+        podstaw(2026, { ...podpisane[2026]!, zus: { ...podpisane[2026]!.zus, sprawdzila: null } });
+        expect(await klient('2026-11')).toMatchObject({ stan: 'brak', powod: expect.stringContaining('sprawdza jeszcze FaktWay') });
+        for (const rok of [2026, 2027]) podstaw(rok, zeStopaFunduszuPracy(podpisane[rok]!, null));
+        // Prognozowanego wynagrodzenia na 2027 r. nie ma jeszcze w pliku, więc tu jest z atrapy, żeby zatrzymywała sama stopa.
+        Object.assign(PARAMETRY[2027]!.zus.liczby, { prognozowanePrzecietneWynagrodzenie: { ...PARAMETRY[2027]!.zus.liczby.prognozowanePrzecietneWynagrodzenie, wartosc: 1_000_000 } });
+        for (const miesiac of ['2026-11', '2027-01']) expect(await klient(miesiac)).toMatchObject({ stan: 'brak', powod: expect.stringContaining('Fundusz Pracy czeka na potwierdzenie') });
+        for (const [rok, p] of Object.entries(podpisane)) podstaw(Number(rok), p);
+      }
+    } finally {
+      for (const [rok, p] of Object.entries(podpisane)) podstaw(Number(rok), p);
+    }
   });
 });
 
@@ -433,15 +546,16 @@ describe('treść powodów (NZ-TRESC-04)', () => {
   it('każdy powód ma nazwę braku w pierwszym zdaniu i skutek, bez trybu rozkazującego i długich myślników', async () => {
     const powody = new Set<string>();
     for (const zus_etap of ETAPY_ZUS) {
-      for (const pole of ['zus_inne_osoby', 'zus_wylaczenie_ulg', 'zus_wyzsza_podstawa']) {
-        for (const odpowiedz of [null, 'tak', 'nie_wiem']) {
+      for (const pole of ['zus_inne_osoby', 'zus_wylaczenie_ulg', 'zus_wyzsza_podstawa', 'zus_inne_tytuly', 'zus_miesiac_wieku']) {
+        for (const odpowiedz of [null, pole === 'zus_miesiac_wieku' ? '2026-11' : 'tak', 'nie_wiem']) {
           ustaw({ ...NIE, zus_etap, zus_od: '2026-09-01', [pole]: odpowiedz });
           const { spoleczne } = await policz();
           if (!spoleczne.ok) powody.add(spoleczne.brak);
         }
       }
     }
-    expect(powody.size).toBe(10);
+    // Po trzy na każde z pięciu pytań i jeden o Małym ZUS plus.
+    expect(powody.size).toBe(16);
     for (const powod of powody) {
       expect(powod.split(/\.\s+(?=[\p{Lu}„])/u)[0]).toMatch(/ustawie|etap/iu);
       expect(powod).toMatch(/składek społecznych za listopad 2026 nie liczymy/);
@@ -474,10 +588,18 @@ describe('treść powodów (NZ-TRESC-04)', () => {
 describe('zmiana odpowiedzi w trakcie miesiąca', () => {
   const zmiana = (z: Wiersz) => ustaw(NIE, { ...NIE, id: 'p2', valid_from: '2026-11-15', ...z });
 
-  it.each([{ zus_inne_osoby: 'tak' }, { zus_wylaczenie_ulg: 'nie_wiem' }, { zus_wyzsza_podstawa: 'tak' }])('%o: brak tego miesiąca, a poprzedni bez zmian', async (z) => {
+  it.each([{ zus_inne_osoby: 'tak' }, { zus_wylaczenie_ulg: 'nie_wiem' }, { zus_wyzsza_podstawa: 'tak' }, { zus_inne_tytuly: 'tak' }])('%o: brak tego miesiąca, a poprzedni bez zmian', async (z) => {
     zmiana(z);
     expect(await brak()).toContain('zmieniają się w trakcie miesiąca (od 15.11.2026)');
     expect((await policz('2026-10')).spoleczne.ok).toBe(true);
+  });
+
+  it('zmiana miesiąca wieku w trakcie miesiąca liczy się tylko przy pełnych składkach', async () => {
+    zmiana({ zus_miesiac_wieku: '2026-10' });
+    expect((await policz()).spoleczne).toMatchObject({ ok: true, kwotaGr: 45_618 });
+    const PELNE = { ...NIE, zus_etap: 'pelny', zus_od: null };
+    ustaw(PELNE, { ...PELNE, id: 'p2', valid_from: '2026-11-15', zus_miesiac_wieku: '2026-10' });
+    expect(await brak()).toContain('zmieniają się w trakcie miesiąca (od 15.11.2026)');
   });
 
   it('nowa wersja z tymi samymi odpowiedziami niczego nie zatrzymuje', async () => {

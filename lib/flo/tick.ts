@@ -203,7 +203,8 @@ const RULES: readonly FloRule[] = [
   },
   {
     // W-04 (K1.9): „co miesiąc masz tu koszt, a w tym miesiącu nie widzę
-    // dokumentu". Sama reguła milczy przed dziesiątym dniem miesiąca.
+    // dokumentu". Przed dziesiątym dniem miesiąca tylko zamyka pytania,
+    // na które dokument już jest (Z-151).
     kind: 'expense.missing',
     sweep: ({ tenantIds, now, db, sources, cap, logger }) =>
       runMissingDocsSweep(tenantIds, now, db, sources.expenseMissing, logger, cap),

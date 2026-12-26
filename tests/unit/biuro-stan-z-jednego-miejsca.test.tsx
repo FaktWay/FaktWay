@@ -260,6 +260,65 @@ describe('sprawy, o których wiedziała tylko strona klienta', () => {
     expect(tablica).toBe('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
   });
 
+  it.each([
+    ['podwykonawca', 'Klient ma rachunek na 1 850,00 zł, jeszcze go nie dodał'],
+    ['inne', 'Przelew 1 850,00 zł bez dokumentu, klient odpowiedział „Inne”'],
+  ])('odpowiedź „%s” bez kosztu to „Do decyzji” wszędzie, dopóki klient nie doda dokumentu (Z-165)', async (value, tytul) => {
+    const zgoda = { id: id(30), tenant_id: T, proposal_id: id(20), user_id: id(6), consumed_at: CZAS, snapshot: { input: { value }, payload: { odpowiedzi: ['podwykonawca', 'inne'].map((o) => ({ id: o, label: o })) } } };
+    const przelew = { month: MIESIAC, data: '2026-11-14', kwotaGr: 185_000, waluta: 'PLN', kontrahent: 'Jan Testowy' };
+    const u = (expenses: Row[] = []): Ustawienia => ({
+      tabele: { invoices: [faktura()], expenses, flo_proposals: [karta('payment.unknown', przelew, { status: 'done', executed_at: CZAS })], flo_approvals: [zgoda] },
+    });
+    const { dzis, tablica, strona } = await ekrany(u());
+    expect(strona.doObejrzenia).toHaveLength(1);
+    for (const tekst of [tytul, 'Przelew z 14.11.2026, odbiorca: Jan Testowy.', 'Sprawdzone']) expect(strona.doObejrzenia[0]).toContain(tekst);
+    expect(strona.przeszkody).toEqual(['1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.']);
+    expect(dzis.grupa).toBe('Do decyzji');
+    expect(tablica).toBe(strona.przeszkody[0]);
+
+    // Rachunek wystawiony w grudniu: nie ma go w kosztach listopada, a pozycję zamyka.
+    const dodany = await ekrany(u([koszt({ issue_date: '2026-12-03', gross_amount: 1850, is_reviewed: true })]));
+    expect(dodany.strona).toMatchObject({ doObejrzenia: [], przeszkody: [] });
+    expect(dodany.tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+  });
+
+  /** Po jednej karcie „mam rachunek” na 1 850,00 zł na każdy podany dzień przelewu. */
+  const rachunki = (...dni: string[]): MemoryTables => ({
+    flo_proposals: dni.map((data, i) => karta('payment.unknown', { month: data.slice(0, 7), data, kwotaGr: 185_000, waluta: 'PLN', kontrahent: 'Jan Testowy' }, { id: id(20 + i), status: 'done', executed_at: CZAS })),
+    flo_approvals: dni.map((_, i) => ({
+      id: id(30 + i), tenant_id: T, proposal_id: id(20 + i), user_id: id(6), consumed_at: CZAS, snapshot: { input: { value: 'podwykonawca' }, payload: { odpowiedzi: ['podwykonawca', 'inne'].map((o) => ({ id: o, label: o })) } },
+    })),
+  });
+
+  it('zatwierdzony i wysłany miesiąc wraca do decyzji, gdy starszy przelew zabierze mu koszt, a wysłane kwoty i zatwierdzenie zostają (Z-165)', async () => {
+    const expenses = [koszt({ issue_date: '2026-11-05', gross_amount: 1850, is_reviewed: true })];
+    const u = (dni: string[], sprawdzone_wyjatki: string[] = []): Ustawienia => {
+      const kwoty = zatwierdzone(T, WYSLANE);
+      return { tabele: razem({ ...kwoty, biuro_miesiace: kwoty.biuro_miesiace!.map((w) => ({ ...w, sprawdzone_wyjatki, zatwierdzone_dokumenty: { zatwierdzono_o: CZAS, koszty: [{ id: id(10), kwota_gr: 185_000, waluta: 'PLN' }], sprzedaz: [{ id: id(60), kwota_gr: 100_000 }] } })) }, { invoices: [faktura()], expenses }, rachunki(...dni)) };
+    };
+    const WYSLANY = 'Miesiąc jest zatwierdzony, kwoty są wysłane.';
+    expect((await ekrany(u(['2026-11-14']))).tablica).toBe(WYSLANY);
+
+    const { dzis, tablica, strona } = await ekrany(u(['2026-11-14', '2026-10-20']));
+    expect(dzis.grupa).toBe('Do decyzji');
+    expect(tablica).toBe('Miesiąc jest już zatwierdzony. 1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
+    expect(strona.doObejrzenia).toHaveLength(1);
+    // Kwoty klienta się nie zmieniły, więc nikt nie prosi o ponowne zatwierdzenie.
+    expect(strona.zatwierdzenie).not.toContain('Dane się zmieniły');
+
+    expect((await ekrany(u(['2026-11-14', '2026-10-20'], [`pytanie:${id(20)}:dokument`]))).tablica).toBe(WYSLANY);
+  });
+
+  it('nieudane sprawdzenie rachunku do przelewu: strona mówi, że lista może być niepełna, i nie pozwala zatwierdzić, a listy nie zgadują stanu (Z-165)', async () => {
+    const u: Ustawienia = { tabele: razem({ invoices: [faktura()], expenses: [koszt({ issue_date: '2026-12-03', gross_amount: 1850 })] }, rachunki('2026-11-14')), pada: ['expense_receipt_matches'] };
+    const { dzis, strona } = await ekrany(u);
+    const komunikat = 'Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.';
+    expect(host.textContent).toContain(`${komunikat} Lista może być niepełna.`);
+    expect(strona.przeszkody).toEqual([komunikat]);
+    expect(dzis.grupa).not.toBe('Do decyzji');
+    expect(await przyFiltrze(u, 'gotowy')).toBe(false);
+  });
+
   it('koszt „Sprawdzone” nie liczy się nigdzie, a po zmianie kwoty wraca wszędzie', async () => {
     const z = (kwota: string): Ustawienia => ({
       tabele: { invoices: [faktura()], expenses: [koszt({ gross_amount: kwota })], biuro_miesiace: [zapisMiesiaca(T, { sprawdzone_wyjatki: [`koszt:${id(10)}:12300`] })] },

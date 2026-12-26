@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ETAPY_ZUS, FORMY, profilSchema, type ProfilWejscie } from '@/lib/ksiegowosc/profil';
 import { sprawdzSkladkiZus } from '@/lib/ksiegowosc/skladki-ksiegowej';
-import { ODPOWIEDZI, pytaniaUstawien, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
+import { MIESIAC_WIEKU, ODPOWIEDZI, pytaniaUstawien, pytaOWiek, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 /**
  * Z-100: które etapy ZUS wolno zapisać przy której formie opodatkowania.
@@ -29,7 +29,9 @@ const RESZTA = FORMY.flatMap((forma): Pick<ProfilWejscie, 'forma' | 'stawkaDomys
 );
 
 /** Każdy etap z datą i bez, z chorobowym i bez, z każdą odpowiedzią i bez niej, od dobrego i od za wczesnego dnia. */
-const NOWE_ODPOWIEDZI = [null, ...ODPOWIEDZI].flatMap((wyzszaPodstawa) => [null, ...ODPOWIEDZI].map((najnizszaPensja) => ({ wyzszaPodstawa, najnizszaPensja })));
+const NOWE_ODPOWIEDZI = [null, ...ODPOWIEDZI].flatMap((wyzszaPodstawa) => [null, ...ODPOWIEDZI].map((najnizszaPensja) => ({ wyzszaPodstawa, najnizszaPensja })))
+  // Z-150: bez odpowiedzi, z każdą i ze złym miesiącem; pary po kolei, bo iloczyn wszystkich dałby setki tysięcy zestawów.
+  .map((o, i) => ({ ...o, inneTytuly: [null, ...ODPOWIEDZI][Math.floor(i / 4) % 4]!, miesiacWieku: [null, 'nie_wiem', '2026-10', '1985-03'][(i + Math.floor(i / 4)) % 4]! }));
 const ZESTAWY = ETAPY_ZUS.flatMap((zusEtap) =>
   [null, '2027-01-01'].flatMap((zusOd) =>
     [false, true].flatMap((chorobowe) =>
@@ -69,19 +71,22 @@ describe('składki księgowej: te same odmowy co u właściciela przy każdej fo
     const wyniki = ZESTAWY.map((s) => sprawdzSkladkiZus(s, 'ryczalt'));
     expect(new Set(wyniki.flatMap((w) => (w.success ? [w.data.zusEtap] : [])))).toEqual(new Set(ETAPY_ZUS));
     const pola = new Set(wyniki.flatMap((w) => (w.success ? [] : w.error.issues.map((i) => String(i.path[0])))));
-    expect([...pola].sort()).toEqual(['inneOsoby', 'najnizszaPensja', 'validFrom', 'wylaczenieUlg', 'wyzszaPodstawa', 'zusOd']);
+    expect([...pola].sort()).toEqual(['inneOsoby', 'inneTytuly', 'miesiacWieku', 'najnizszaPensja', 'validFrom', 'wylaczenieUlg', 'wyzszaPodstawa', 'zusOd']);
   });
 
-  it('baza (00272) pyta przy tych samych ustawieniach co formularz', () => {
+  it('baza (00294) pyta przy tych samych ustawieniach co formularz', () => {
     const katalog = 'supabase/migrations';
-    const sql = readFileSync(`${katalog}/${readdirSync(katalog).find((p) => p.endsWith('_skladki_podstawa_i_pensja.sql'))}`, 'utf8');
+    const sql = readFileSync(`${katalog}/${readdirSync(katalog).find((p) => p.endsWith('_skladki_inne_tytuly_i_wiek.sql'))}`, 'utf8');
     const zPytaniem = (pole: PoleZus) => ETAPY_ZUS.flatMap((e) => FORMY.filter((f) => pytaniaUstawien(e, f).some((p) => p.pole === pole)).map((f) => `${e}/${f}`));
-    for (const pole of ['wylaczenieUlg', 'wyzszaPodstawa'] as const) {
-      const parametr = pole === 'wylaczenieUlg' ? 'p_wylaczenie_ulg' : 'p_wyzsza_podstawa';
+    for (const [pole, parametr] of [['wylaczenieUlg', 'p_wylaczenie_ulg'], ['wyzszaPodstawa', 'p_wyzsza_podstawa'], ['inneTytuly', 'p_inne_tytuly']] as const) {
       const lista = new RegExp(`p_etap IN \\(([^)]*)\\)\\) <> \\(${parametr} IS NOT NULL\\)`).exec(sql)?.[1] ?? '';
       expect(lista.split(',').map((e) => e.trim().replaceAll("'", '')).flatMap((e) => FORMY.map((f) => `${e}/${f}`)).sort()).toEqual(zPytaniem(pole).sort());
     }
     const [, etap, forma] = /p_etap = '(\w+)' AND v_przed\.forma = '(\w+)'\) <> \(p_najnizsza_pensja IS NOT NULL\)/.exec(sql) ?? [];
     expect([`${etap}/${forma}`]).toEqual(zPytaniem('najnizszaPensja'));
+    expect([/\(p_etap = '(\w+)'\) <> \(p_miesiac_wieku IS NOT NULL\)/.exec(sql)?.[1]]).toEqual(ETAPY_ZUS.filter(pytaOWiek));
+    // Ten sam wzór miesiąca w bazie i w formularzu.
+    const wzor = new RegExp(/zus_miesiac_wieku ~ '([^']+)'/.exec(sql)![1]!);
+    for (const m of ['2010-01', '2026-10', '2099-12', '2009-12', '2001-05', '1985-03', '2026-13', '2026-00', '2026-1', '10.2026', '2026-10-01']) expect(wzor.test(m), m).toBe(MIESIAC_WIEKU.test(m));
   });
 });
