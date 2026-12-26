@@ -219,11 +219,11 @@ Liczby miesiąca demo pokazują „Więcej”, „Analizy” po wybraniu listopa
 
 <img src="biuro-demo/05-pytanie-auto.jpg" width="260" alt="Pytanie o auto"> <img src="biuro-demo/05-pytanie-auto-ciemny.jpg" width="260" alt="Pytanie o auto w trybie ciemnym">
 
-**A5. Drugie pytanie** otwiera się samo. Przy przelewie na 2300,00 zł wybierz „Podwykonawca, mam rachunek”.
+**A5. Drugie pytanie** otwiera się samo. Przy przelewie na 2300,00 zł wybierz „Podwykonawca, mam rachunek”. Aplikacja poprosi o zdjęcie rachunku: dotknij „Gotowe”.
 
 <img src="biuro-demo/06-pytanie-przelew.jpg" width="260" alt="Pytanie o przelew">
 
-**A6. „Dziękujemy, to wszystko”** znaczy, że obie odpowiedzi są zapisane. Dotknij „Wróć na Pulpit”.
+**A6. „Odpowiedzi zapisane”** (na zrzucie jest jeszcze dawny tytuł) znaczy, że obie odpowiedzi są zapisane. Dotknij „Wróć na Pulpit”.
 
 <img src="biuro-demo/07-koniec-pytan.jpg" width="260" alt="Koniec pytań">
 
