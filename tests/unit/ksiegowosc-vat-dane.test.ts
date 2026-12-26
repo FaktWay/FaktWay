@@ -184,6 +184,21 @@ describe('nadwyżka z poprzedniej deklaracji (P_39)', () => {
         vi.restoreAllMocks();
       }
     });
+
+    it('kwota z pliku przyjętego przez MF albo od klienta wystarcza: o dawne biuro program nie pyta, więc błąd tego odczytu nie zabiera VAT (Z-164)', async () => {
+      const flagi = await import('@/lib/feature-flags/global-flags');
+      vi.spyOn(flagi, 'getGlobalFlagForExecution').mockResolvedValue(true);
+      try {
+        biuro.blad = true;
+        expect(await czytajVat(client, 't1', '2026-10', 500)).toMatchObject({ ok: true, nadwyzka: { zl: 500, zrodlo: 'klient' }, wynik: { ok: true } });
+        mocks.srodowisko = 'test';
+        mocks.wysylki = [przyjetaZaWrzesien(300)];
+        expect(await czytajVat(client, 't1', '2026-10', null)).toMatchObject({ ok: true, nadwyzka: { zl: 300, zrodlo: 'mf' }, wynik: { ok: true } });
+        expect(sentry.captureException).not.toHaveBeenCalled();
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
   });
 
   it('wpis klienta wygrywa z zatwierdzonym rozliczeniem, a deklaracja przyjęta przez MF z obydwoma', async () => {

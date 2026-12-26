@@ -27,6 +27,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 }));
 
 import { biuroPytaniaNotification } from '@/lib/app-notifications/texts';
+import { powiadomOKwotach } from '@/lib/biuro/powiadomienia';
 import type { ExpenseRecord } from '@/lib/flo/functions/expense-missing';
 import { runMissingDocsSweep } from '@/lib/flo/functions/expense-missing-producer';
 import { buildExpenseReviewProposal, type OcrFacts } from '@/lib/flo/functions/expense-review';
@@ -248,6 +249,16 @@ describe('poranny wpis o pytaniach, które powstały po cichu', () => {
     expect(wpisy()).toHaveLength(1);
     await przebieg(RANO);
     expect(wpisy().at(-1)).toEqual([FIRMA, '2026-11-20', tytul(2)]);
+  });
+
+  it('wpis o kwotach z tego samego dnia, późniejszy niż pytanie, porannego wpisu o pytaniach nie wycisza (Z-164)', async () => {
+    await sprawdzenieKosztu();
+    vi.setSystemTime(new Date(WIECZOR.getTime() + 3_600_000));
+    expect(await powiadomOKwotach(FIRMA, '2026-10', 1)).toEqual({ status: 'zapisane', nowe: 1 });
+    expect(tabela('app_notifications').map((w) => w.kind)).toEqual(['biuro_kwoty']);
+    expect((await przebieg(RANO)).pytania).toEqual({ firmy: 1, nieudane: 0 });
+    expect(tabela('app_notifications').map((w) => w.kind)).toEqual(['biuro_kwoty', 'biuro_pytania']);
+    expect(wpisy().at(-1)).toEqual([FIRMA, '2026-11-20', tytul(1)]);
   });
 
   it('brakujący dokument, który postawił sam poranny przebieg, jest już w tym samym wpisie', async () => {

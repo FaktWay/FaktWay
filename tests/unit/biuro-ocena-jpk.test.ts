@@ -347,6 +347,16 @@ describe('ocenJpk: korekty', () => {
     expect(ocenJpk(uklad([f], { wPliku: [f] }), { ...PELNE, korekty: false })).toMatchObject({ liczby: { zgodne: 1 }, brakujePotwierdzen: [] });
   });
 
+  it('kopie tej samej korekty: opust za okres, o którym wie tylko jedna z nich, zostaje, bez względu na kolejność (Z-164)', () => {
+    const f = pierwotna('sprzedaz');
+    const k = korekta(f);
+    const zaOkres = { ...k, korektaOkresu: true };
+    expect(wynikKorekty(uklad([f, k, { ...k }], { wPliku: [k] }))?.wynik).toBe('zgodne');
+    for (const kopie of [[k, zaOkres], [zaOkres, k]]) {
+      expect(wynikKorekty(uklad([f, ...kopie], { wPliku: [k] }))).toMatchObject({ wynik: 'do_sprawdzenia', powody: [expect.stringContaining('wszystkich dostaw z okresu')] });
+    }
+  });
+
   it('kopie tej samej korekty: różne pozycje to pozycje nieznane', () => {
     const f = pierwotna('sprzedaz');
     const k = korekta(f);
