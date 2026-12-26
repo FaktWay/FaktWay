@@ -263,7 +263,7 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     expect(JSON.stringify(dane)).not.toMatch(/83058|830,58/);
   });
 
-  it('zaliczka bez dnia wykonania (Z-125): brak, gdy z wartością zamówienia próg byłby inny; w ewidencji to kwota', async () => {
+  it('zaliczka bez dnia wykonania (Z-125): brak, gdy próg byłby z nią inny; w ewidencji to kwota', async () => {
     m.przychodGr = 5_000_000;
     const zaliczka = { id: 'z1', numer: 'ZAL/1', dzien: '2026-05-10', nettoGr: 4_000_000, waluta: 'PLN', zamowienieGr: 4_000_000, zImportu: false, calaCena: true, przychodDoGr: 4_000_000, klucz: 'k', trwa: false };
     const czeka: ZaliczkiBezDnia = { stan: 'odczytane', niesprawdzone: [zaliczka] };
