@@ -116,7 +116,8 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
           setServerError(result.error);
           return;
         }
-        toast.success(result.duplicate ? 'Ten koszt jest już zapisany.' : 'Koszt zapisany.');
+        if (result.uwaga) toast.warning(result.uwaga, { duration: 15_000 });
+        else toast.success(result.duplicate ? 'Ten koszt jest już zapisany.' : 'Koszt zapisany.');
         router.push(`/expenses/${result.expenseId}`);
       } catch {
         setServerError(SAVE_FAILED);

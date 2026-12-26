@@ -151,7 +151,7 @@ export interface ManualExpenseContext {
 }
 
 export type ManualExpenseResult =
-  | { success: true; expenseId: string; duplicate: boolean; row: Database['public']['Tables']['expenses']['Insert'] | null; odliczenieWpisane?: true }
+  | { success: true; expenseId: string; duplicate: boolean; row: Database['public']['Tables']['expenses']['Insert'] | null; /** Człowiek podał inną kwotę niż ta, którą program wpisałby sam. */ odliczenieWpisane?: true }
   | { success: false; error: string };
 
 export async function createManualExpense(ctx: ManualExpenseContext, input: unknown): Promise<ManualExpenseResult> {
@@ -253,5 +253,5 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     p_is_deductible: v.isDeductible,
   });
   if (error || typeof data !== 'string' || data === '') return { success: false, error: saveFailedMessage(error) };
-  return { success: true, expenseId: data, duplicate: false, row, ...(odlicza && wpisane !== null ? { odliczenieWpisane: true as const } : {}) };
+  return { success: true, expenseId: data, duplicate: false, row, ...(odlicza && wpisane !== null && wpisane !== v.vatAmount ? { odliczenieWpisane: true as const } : {}) };
 }

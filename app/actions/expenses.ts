@@ -1,9 +1,10 @@
 'use server';
 
+import * as Sentry from '@sentry/nextjs';
 import { revalidatePath } from 'next/cache';
 
 import { readOcrJobStatus, OCR_JOB_MISSING } from '@/lib/expenses/ocr-status';
-import { logAudit } from '@/lib/audit/log';
+import { logAudit, logAuditWithResult } from '@/lib/audit/log';
 import { createManualExpense } from '@/lib/expenses/manual-expense';
 import { AKCJA_ODLICZENIA } from '@/lib/expenses/odliczenie-vat-dane';
 import { reviewExpense, type ExpenseReviewUpdates } from '@/lib/expenses/review';
@@ -99,7 +100,8 @@ export async function deleteExpenseAction(expenseId: string) {
  * wyrenderowała formularz) tylko do porównania z firmą aktywną (UX-01).
  */
 export type ManualExpenseActionResult =
-  | { success: true; expenseId: string; duplicate: boolean }
+  /** `uwaga`: koszt jest zapisany, ale o czymś człowiek musi wiedzieć. */
+  | { success: true; expenseId: string; duplicate: boolean; uwaga?: string }
   | { success: false; error: string };
 
 export async function createManualExpenseAction(
@@ -115,6 +117,7 @@ export async function createManualExpenseAction(
   const { supabase, user, tenantId } = auth;
   const result = await createManualExpense({ supabase, userId: user.id, tenantId }, values);
   if (!result.success) return result;
+  let uwaga: string | undefined;
   if (!result.duplicate && result.row) {
     await logAudit({
       action: 'expense.created_manually',
@@ -130,14 +133,19 @@ export async function createManualExpenseAction(
         isDeductible: result.row.is_deductible,
       },
     });
-    // Z-156: ślad, że kwotę odliczenia podał człowiek, a nie program.
+    // Z-156: ślad, że kwotę odliczenia podał człowiek, a nie program. Koszt już jest i nie da się go stąd cofnąć, więc nieudany
+    // wpis mówi o tym człowiekowi i operatorowi, zamiast zniknąć.
     if (result.odliczenieWpisane) {
-      await logAudit({
+      const zapisany = await logAuditWithResult({
         action: AKCJA_ODLICZENIA, tenantId, userId: user.id, entityType: 'expense', entityId: result.expenseId,
         metadata: { vatDeductibleAmount: result.row.vat_deductible_amount ?? 0 },
       });
+      if (!zapisany) {
+        Sentry.captureMessage('Brak wpisu o ręcznym VAT do odliczenia', { level: 'error', tags: { area: 'expenses.vat_deduction' }, extra: { tenantId, expenseId: result.expenseId } });
+        uwaga = 'Koszt jest zapisany, ale wpis o kwocie VAT do odliczenia nie trafił do dziennika zmian. Napisz na pomoc@faktway.pl, dopiszemy go.';
+      }
     }
     revalidatePath('/expenses');
   }
-  return { success: true, expenseId: result.expenseId, duplicate: result.duplicate };
+  return { success: true, expenseId: result.expenseId, duplicate: result.duplicate, ...(uwaga ? { uwaga } : {}) };
 }

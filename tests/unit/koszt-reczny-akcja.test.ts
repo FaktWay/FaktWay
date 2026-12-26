@@ -115,7 +115,7 @@ vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
     return m.exempt;
   },
 }));
-vi.mock('@/lib/audit/log', () => ({ logAudit: m.audit }));
+vi.mock('@/lib/audit/log', () => ({ logAudit: m.audit, logAuditWithResult: async (wpis: unknown) => (await m.audit(wpis)) !== false }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/expenses/review', () => ({ reviewExpense: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createAdminClient: vi.fn() }));
@@ -203,6 +203,15 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
     // Kwota nie została użyta, więc w dzienniku jest sam zapis kosztu, bez wpisu o decyzji.
     expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually', 'expense.created_manually']);
+  });
+
+  it('kwota równa całemu VAT to nie osobna decyzja, a nieudany wpis w dzienniku nie ginie po cichu', async () => {
+    const FAKTURA = { ...OK, documentType: 'invoice', documentNumber: 'FV/5', netAmount: 300, vatAmount: 24, grossAmount: 324 } as const;
+    expect(await createManualExpenseAction({ ...FAKTURA, vatDeductibleAmount: 24 }, TENANT)).toEqual({ success: true, expenseId: 'exp-1', duplicate: false });
+    expect(m.audit).toHaveBeenCalledTimes(1);
+    m.audit.mockResolvedValue(false);
+    expect(await createManualExpenseAction({ ...FAKTURA, documentNumber: 'FV/6', vatDeductibleAmount: 10 }, TENANT))
+      .toMatchObject({ success: true, expenseId: 'exp-2', uwaga: expect.stringContaining('dziennika zmian') });
   });
 
   it('paragon i inny dokument z VAT: VAT nie jest odliczany, koszt w KPiR to brutto (jak koszt z odczytu)', async () => {
