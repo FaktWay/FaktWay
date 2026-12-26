@@ -177,6 +177,19 @@ describe('formularz kosztu', () => {
     expect(wpis).toMatchObject({ cost: wKpir, outflow: 324, vatDeductible: kwota });
   });
 
+  it.each([
+    ['z KSeF', koszt()],
+    ['ze zdjęcia', zeZdjecia()],
+  ])('korekta na minus %s: część VAT ze znakiem minus idzie z formularza do JPK_V7M i do KPiR', async (_opis, wiersz) => {
+    m.tables.expenses = [{ ...wiersz, net_amount: -300, vat_amount: -24, gross_amount: -324 }];
+    await otworz();
+    await wpisz(ODLICZENIE, '-10');
+    await zapisz();
+    expect(wBazie()).toMatchObject({ is_reviewed: true, vat_deductible_amount: -10 });
+    expect(await zakupyJpk()).toEqual([-10]);
+    expect(kpirCostAmount(wBazie() as never)).toBe(-314);
+  });
+
   it('dokument w obcej walucie ma 0,00 zł ze zdaniem, dopóki ktoś nie wpisze kwoty', async () => {
     m.tables.expenses = [zeZdjecia({ ocr_extracted_data: { currency: 'EUR', fx: { mid: 4.25 } } })];
     await otworz();
