@@ -1153,6 +1153,12 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(m.zapisz).toHaveBeenLastCalledWith('biuro_oznacz_dokumenty', { p_tenant: T, p_miesiac: '2026-11-01', p_komplet: false });
     });
 
+    it('przy wygasłym certyfikacie powód i przycisk stoją razem', async () => {
+      await otworz({ tabele: gotowy(), wygaslO: WYGASL_O });
+      expect(sekcjaZatwierdzenia().textContent).toMatch(/wygasł certyfikat klienta\..*oznacz je jako kompletne\./);
+      expect(oznacz()).not.toBeNull();
+    });
+
     it('przycisk jest też przy „Zatwierdź ponownie”', async () => {
       const kwoty = ['zus_spoleczne', 'zdrowotna'].map((rodzaj, i) => ({
         id: id(70 + i), biuro_id: id(9), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr: 40_000, termin: '2026-12-21',

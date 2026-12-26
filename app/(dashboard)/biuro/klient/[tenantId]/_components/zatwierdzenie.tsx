@@ -32,7 +32,7 @@ interface DaneFormularza {
 /** „Zatwierdzenie miesiąca”: zatwierdzenie z powodami, dla których jeszcze nie można, a po nim wysłanie kwot klientowi. */
 export function Zatwierdzenie({ nazwa, zatwierdzony, dokumentyKompletne, ...formularz }: DaneFormularza & {
   nazwa: string;
-  /** Tylko przy firmie bez KSeF, której miesiąc odczytano: czy biuro oznaczyło komplet. `null`: nie ma czego oznaczać. */
+  /** `kompletBezKsef`: czy biuro oznaczyło komplet firmy, której faktury nie spływają z KSeF. `null`: bez przycisku. */
   dokumentyKompletne: boolean | null;
   zatwierdzony: {
     kto: string;

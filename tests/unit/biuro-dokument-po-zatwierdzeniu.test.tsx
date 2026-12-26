@@ -480,6 +480,7 @@ describe('odczyty', () => {
     odczyty = [];
     await czytajStanyKlientow(m.baza as never, [wiersz()], MIESIAC, new Date());
     expect(odczyty.length).toBe(ODCZYTOW_NA_FIRME);
+    expect(odczyty.filter((t) => t === 'biuro_kontrole_jpk')).toHaveLength(1);
     // Bez kwot biura dokumentów się nie porównuje, a czyta się je tyle samo razy.
     const dokumentow = () => odczyty.filter((t) => ['expenses', 'invoices', 'expense_ksef_copies'].includes(t)).sort();
     const zPorownaniem = dokumentow();
