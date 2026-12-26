@@ -81,10 +81,12 @@ export interface OdbiorcaMaila {
 /**
  * Odbiorca maila z przypomnieniem: najwcześniej dołączony właściciel firmy, a gdy go nie ma, najwcześniejszy administrator.
  * Pracownicy biura, które prowadzi firmę, się nie liczą, jak w pushu (Z-154): firmę klienta mógł założyć pracownik biura,
- * a klient jest wtedy administratorem, bo właściciela nie da się zaprosić. Nazwę funkcji podaje reguła RP-PRZYP-01. `null`: po stronie klienta nikt nie ma konta.
+ * a klient jest wtedy administratorem, bo właściciela nie da się zaprosić. `null`: po stronie klienta nikt nie ma konta.
  * Błąd odczytu rzuca, więc zadanie się ponawia, zanim mail wyjdzie do niewłaściwej osoby. W ostatniej próbie nieudany
  * odczyt samych osób z biura idzie do Sentry, a mail do najwcześniejszego właściciela, jak przed Z-154: ma on dostęp do
  * firmy, a bez tego nikt nie dostałby przypomnienia.
+ *
+ * Nazwę funkcji podaje reguła RP-PRZYP-01 w `filtr/przepisy`.
  */
 export async function wlasciciel(
   admin: SupabaseClient,

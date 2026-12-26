@@ -159,8 +159,9 @@ describe('Z-154: kto nie przełącza firmy', () => {
     expect([wybrana(), h.zapisy]).toEqual([DRUGA, []]);
   });
 
-  it.each(['', 'nie-uuid'])('adres z firmą „%s”: to samo zdanie, bez błędu', async (id) => {
-    expect(await otworz(adresWFirmie('/inbox', id, true))).toContain('Nie masz dostępu do tej firmy');
+  it('adres z firmą, która nie jest UUID: to samo zdanie, bez błędu; adres bez firmy otwiera Pulpit', async () => {
+    expect(await otworz(adresWFirmie('/inbox', 'nie-uuid', true))).toContain('Nie masz dostępu do tej firmy');
+    expect(await otworz('/otworz-firme')).toBe('→ /dashboard');
   });
 
   it.each([

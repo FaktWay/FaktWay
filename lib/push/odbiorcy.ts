@@ -5,8 +5,6 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { pracownicyBiuraFirmy } from '@/lib/biuro/widok-kwot';
-
 import type { OpcjePushaFirmy } from './sender';
 
 /**
@@ -50,12 +48,3 @@ export const ODBIORCY_KSIEGOWOSCI = { role: ['owner', 'admin'], nazwaPrzyWieluFi
 
 /** Ten sam tag zastępuje poprzednie powiadomienie na urządzeniu, więc ma firmę: inaczej druga firma zabrałaby pierwszą (Z-129). */
 export const tagKsiegowosci = (tenantId: string, miesiac: string, etap: string) => `ksiegowosc-${tenantId}-${miesiac}-${etap}`;
-
-/**
- * Czy osoba z tą rolą dostaje powiadomienia księgowości tej firmy (Z-154): ta sama reguła co w `sendPushToTenant`.
- * Tylko ona widzi przełącznik „Księgowość”. Błąd odczytu osób z biura rzuca.
- */
-export async function dostajeKsiegowosc(tenantId: string, userId: string, rola: string): Promise<boolean> {
-  if (!(ODBIORCY_KSIEGOWOSCI.role as readonly string[]).includes(rola)) return false;
-  return !(await pracownicyBiuraFirmy(tenantId, [userId])).has(userId);
-}

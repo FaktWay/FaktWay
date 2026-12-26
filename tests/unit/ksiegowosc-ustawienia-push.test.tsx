@@ -15,7 +15,7 @@ vi.mock('@/hooks/use-push-notifications', () => ({
 }));
 
 /** Strona ustawień (Z-138): prawdziwe `czytajBiuroKlienta` i komponent, atrapy sesji, flagi `biuroEnabled` i wyłącznika modułu. */
-const strona = vi.hoisted(() => ({ modul: false as boolean | Error, flagaBiura: true, biuro: [] as unknown[] | Error, firmy: [] as unknown[], rola: 'owner', biuroKlienta: 'biuro-A', pracownicy: [] as { user_id: string }[] | Error }));
+const strona = vi.hoisted(() => ({ modul: false as boolean | Error, flagaBiura: true, biuro: [] as unknown[] | Error, firmy: [] as unknown[] }));
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => {
     const l = { select: () => l, eq: () => l, order: async () => ({ data: [subskrypcja], error: null }) };
@@ -28,25 +28,7 @@ vi.mock('@/lib/supabase/server', () => ({
     };
   },
 }));
-vi.mock('@/lib/dashboard-shell-data', () => ({
-  getDashboardSessionUser: async () => ({ id: 'u1' }),
-  getCachedMembershipRowsWithTenants: async () => [{ organization_id: 'firma-2', role: 'owner' }, { organization_id: 'firma-1', role: strona.rola }],
-}));
-/** Tabele biura dla prawdziwego `pracownicyBiuraFirmy` (Z-154). */
-vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => ({
-    from: (tabela: string) => {
-      const q = {
-        select: () => q,
-        eq: () => q,
-        maybeSingle: async () => ({ data: tabela === 'biuro_klienci' ? { biuro_id: strona.biuroKlienta } : null, error: null }),
-        in: async (_k: string, osoby: string[]) =>
-          strona.pracownicy instanceof Error ? { data: null, error: strona.pracownicy } : { data: strona.pracownicy.filter((p) => osoby.includes(p.user_id)), error: null },
-      };
-      return q;
-    },
-  }),
-}));
+vi.mock('@/lib/dashboard-shell-data', () => ({ getDashboardSessionUser: async () => ({ id: 'u1' }) }));
 vi.mock('@/lib/supabase/active-org', () => ({ getActiveOrgIdFromCookies: async () => 'firma-1' }));
 vi.mock('@/lib/email/settings-toggle', () => ({ readDisabledEmailCategories: async () => [] }));
 vi.mock('@/app/(dashboard)/settings/notifications/_components/email-preferences', () => ({ EmailPreferences: () => null }));
@@ -108,7 +90,7 @@ describe('Z-138: strona „Powiadomienia” w firmie z biurem', () => {
   const html = async () => renderToStaticMarkup(await NotificationsPage());
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    Object.assign(strona, { modul: false, flagaBiura: true, biuro: BIURO, firmy: [], rola: 'owner', pracownicy: [] });
+    Object.assign(strona, { modul: false, flagaBiura: true, biuro: BIURO, firmy: [] });
   });
 
   it('biuro bez modułu: przełącznik „Księgowość” jest i mówi tylko o składkach', async () => {
@@ -142,20 +124,5 @@ describe('Z-138: strona „Powiadomienia” w firmie z biurem', () => {
   ])('firma %s: przełącznika nie ma', async (_n, stan) => {
     Object.assign(strona, stan);
     expect(wlaczony(await html(), 'push-s1-notify_ksiegowosc')).toBeNull();
-  });
-
-  // Z-154: przełącznik widzą tylko osoby, które te powiadomienia dostają (`ODBIORCY_KSIEGOWOSCI`, bez pracowników biura).
-  it.each([
-    ['właściciel', { rola: 'owner' }, true],
-    ['administrator', { rola: 'admin' }, true],
-    ['księgowy', { rola: 'accountant' }, null],
-    ['członek', { rola: 'member' }, null],
-    ['właściciel, który pracuje w biurze tej firmy', { rola: 'owner', pracownicy: [{ user_id: 'u1' }] }, null],
-    ['administrator, który pracuje w biurze tej firmy', { rola: 'admin', pracownicy: [{ user_id: 'u1' }] }, null],
-    ['pracownik biura przy wyłączonym panelu biura (push idzie wtedy do niego)', { rola: 'owner', pracownicy: [{ user_id: 'u1' }], flagaBiura: false }, true],
-    ['właściciel, gdy nie udało się odczytać pracowników biura', { rola: 'owner', pracownicy: new Error('awaria') }, true],
-  ])('Z-154, moduł włączony, %s', async (_n, stan, oczekiwane) => {
-    Object.assign(strona, { modul: true }, stan);
-    expect(wlaczony(await html(), 'push-s1-notify_ksiegowosc')).toBe(oczekiwane);
   });
 });

@@ -429,6 +429,17 @@ describe('Z-154 (2): mail o terminie dostaje klient, nie pracownik biura', () =>
     expect(m.wyslane).toEqual([]);
   });
 
+  // Świadomy wybór: bez tej listy nie wiadomo, kto jest z biura. Pracownik ma dostęp do firmy i sam ją założył, więc nie jest to
+  // wyciek, a cisza znaczyłaby, że o terminie nie wie nikt. Prób jest pięć, a awaria idzie do Sentry.
+  it('ta sama awaria, gdy firmę założył pracownik biura: mail idzie do niego, jak przed zmianą, a po naprawie odczytu do klienta', async () => {
+    osoby(czlonek(FIRMA, 'z-biura', 'owner'), czlonek(FIRMA, 'administrator', 'admin'));
+    m.bledy.add('biuro_pracownicy');
+    for (let proba = 0; proba < 4; proba++) await expect(wyslijTermin(FIRMA)).rejects.toThrow('awaria biuro_pracownicy');
+    expect(m.probyMaila).toEqual([]);
+    await expect(przypomnijOTerminie(baza, FIRMA, TERMIN, { ostatniaProba: true })).rejects.toThrow('awaria biuro_pracownicy');
+    expect(doKogo()).toEqual(['z-biura']);
+  });
+
   it('po stronie klienta nikt nie ma konta (albo jest tylko członkiem): bez maila, a zadanie kończy się dobrze', async () => {
     osoby(czlonek(FIRMA, 'z-biura', 'owner'), czlonek(FIRMA, 'czlonek', 'member'), czlonek(FIRMA, 'ksiegowy', 'accountant'), czlonek(FIRMA, 'administrator', 'admin', 'suspended'));
     expect(await wyslijTermin(FIRMA)).toBe('wyslane');

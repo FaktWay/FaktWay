@@ -31,6 +31,8 @@ export default async function OtworzFirmePage({ searchParams }: {
   searchParams: Promise<{ firma?: string | string[]; cel?: string | string[] }>;
 }) {
   const { firma, cel: podanyCel } = await searchParams;
+  // Adres bez firmy (ucięty albo wpisany ręcznie) o niczyim dostępie nie mówi.
+  if (!firma) redirect(PULPIT);
   const user = await getDashboardSessionUser();
   if (!user) redirect('/login');
 
