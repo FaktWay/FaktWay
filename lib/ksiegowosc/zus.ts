@@ -132,7 +132,7 @@ export function skladkiSpoleczne(miesiac: string, wersja: WersjaProfilu, liczby:
     }
     if (polozenie === 'po') {
       // Data dla następnego rodzaju składek: wpisana o dzień za wcześnie dałaby „brak” także na jego końcu.
-      const poUldze = ulga && koniec !== null ? `Pierwszy dzień składek społecznych po uldze to ${formatIsoDatePl(koniec)}. ` : '';
+      const poUldze = ulga && koniec !== null ? `Następny rodzaj składek zaczyna się ${formatIsoDatePl(koniec)}. ` : '';
       const ostatniDzien = new Date(Date.parse(`${koniec}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
       return {
         ok: false,

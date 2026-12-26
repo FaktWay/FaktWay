@@ -550,7 +550,7 @@ describe('kreator', () => {
   it('ulga na start: opis długości ulgi i pierwszy dzień składek przy polu z datą', () => {
     pokaz();
     expect(radio('Ulga na start')!.closest('label')!.textContent).toBe(
-      'Ulga na startBez składek społecznych do końca miesiąca: przy starcie 1. dnia miesiąca przez 6 miesięcy razem z nim, ' +
+      'Ulga na startBez składek społecznych: przy starcie 1. dnia miesiąca przez 6 miesięcy razem z nim, ' +
         'a w innym dniu przez resztę tego miesiąca i 6 następnych. Składka zdrowotna jest płatna.',
     );
     const pole = kontener.querySelector('#profil-zus-od')!.closest('[data-slot="field"]')!;

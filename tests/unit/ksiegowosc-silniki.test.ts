@@ -90,7 +90,7 @@ describe('składki społeczne', () => {
     const po = skladkiSpoleczne(poUldze, ulga, liczby(poUldze));
     if (po.ok) throw new Error('po uldze ma być brak, nie kwota');
     expect(po.brak).toContain(`trwał do ${ostatni.split('-').reverse().join('.')}`);
-    expect(po.brak).toContain(`Pierwszy dzień składek społecznych po uldze to ${skladkiOd}.`);
+    expect(po.brak).toContain(`Następny rodzaj składek zaczyna się ${skladkiOd}.`);
   });
 
   it('Z-155: data z „braku” po uldze wpisana jako początek składek preferencyjnych daje kwotę od pierwszego miesiąca', () => {

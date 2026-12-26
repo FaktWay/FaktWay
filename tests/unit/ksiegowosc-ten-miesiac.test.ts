@@ -419,7 +419,7 @@ describe('Z-155: koniec ulgi na start zaczętej w trakcie miesiąca (R-0047-v2)'
     expect(w.nalezne).toBe(true);
     expect(w.wynik).toBe(
       'Etap „Ulga na start” trwał do 30.11.2026, a rozliczany miesiąc to grudzień 2026, więc składek za ten miesiąc nie liczymy. ' +
-        'Pierwszy dzień składek społecznych po uldze to 01.12.2026. Etap ZUS i jego datę zmienia się w Księgowości, w zakładce „Ustawienia podatkowe”.',
+        'Następny rodzaj składek zaczyna się 01.12.2026. Etap ZUS i jego datę zmienia się w Księgowości, w zakładce „Ustawienia podatkowe”.',
     );
   });
 
