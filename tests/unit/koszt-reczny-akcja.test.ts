@@ -190,6 +190,15 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(kpirCostAmount(w as never)).toBe(100);
   });
 
+  // Z-156 (R-0108-v1): od noclegu i gastronomii VAT się nie odlicza, a koszt w KPiR to brutto.
+  const HOTEL = { ...OK, sellerName: 'Hotel Testowy', documentType: 'invoice', documentNumber: 'FV/2', netAmount: 300, vatAmount: 24, grossAmount: 324 } as const;
+  it('faktura od hotelu: 0,00 zł do odliczenia, w KPiR 324,00 zł', async () => {
+    await createManualExpenseAction(HOTEL, TENANT);
+    expect(wiersze()[0]!.vat_deductible_amount).toBe(0);
+    expect(kpirCostAmount(wiersze()[0] as never)).toBe(324);
+    expect(m.audit).toHaveBeenCalledTimes(1);
+  });
+
   it('paragon i inny dokument z VAT: VAT nie jest odliczany, koszt w KPiR to brutto (jak koszt z odczytu)', async () => {
     await createManualExpenseAction({ ...OK, documentType: 'receipt', netAmount: 100, vatAmount: 23, grossAmount: 123 }, TENANT);
     const w = wiersze()[0]!;

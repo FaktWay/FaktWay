@@ -13,7 +13,6 @@ import {
   learnFromCorrection,
   type CategorizationResult,
 } from '@/lib/categorization';
-import { deductibleAfterVatChange } from '@/lib/categorization/vat-deduction';
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import {
   ocrAmountsAwaitingPln,
@@ -22,6 +21,7 @@ import {
   withPlnConfirmation,
   type PlnConfirmationCategoryBefore,
 } from '@/lib/expenses/ocr-currency-review';
+import { odliczeniePoZmianieVat, pozycjeZOdczytu } from '@/lib/expenses/odliczenie-vat';
 import { odmowaZmianyKosztu } from '@/lib/expenses/srodek-trwaly-dane';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -492,12 +492,14 @@ export async function reviewExpense(
     // Dokument OCR w walucie obcej: VAT nie idzie do odliczenia automatycznie
     // (`lib/ocr/currency.ts`, `vatDeductible: 0`), także po ręcznej poprawce.
     // Bez tego poprawka z 0 dawała pełne odliczenie (`before.vat === 0`).
-    patch.vat_deductible_amount = !isKsefExpense && ocrForeignCurrency(existing.ocr_extracted_data) !== null
-      ? 0
-      : deductibleAfterVatChange(
-        { vat: vatBefore, deductible: Number(existing.vat_deductible_amount ?? 0) },
-        updates.vat_amount,
-      );
+    patch.vat_deductible_amount = odliczeniePoZmianieVat(
+      { vat: vatBefore, deductible: Number(existing.vat_deductible_amount ?? 0) },
+      updates.vat_amount,
+      {
+        obcaWaluta: !isKsefExpense && ocrForeignCurrency(existing.ocr_extracted_data) !== null,
+        dokument: { sprzedawca: updates.seller_name ?? existing.seller_name, pozycje: pozycjeZOdczytu(existing.ocr_extracted_data) },
+      },
+    );
   }
 
   // Z-106: kategoria nie może zastąpić decyzji o zakupie powyżej 10 000 zł.

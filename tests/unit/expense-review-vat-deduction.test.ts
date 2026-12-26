@@ -84,6 +84,13 @@ beforeEach(() => {
   }));
 });
 
+// Z-156 (R-0108-v1): z VAT 0,00 zł nie widać proporcji, więc rozstrzyga rozpoznanie noclegu i gastronomii.
+it.each([['Hotel Testowy', 0], ['Drukarnia Testowa', 24]])('%s, VAT poprawiony z 0,00 zł na 24,00 zł: %d zł do odliczenia', async (seller_name, oczekiwane) => {
+  mocks.existing = { ...wydatek(0, 0), seller_name, source: 'ocr_photo', ksef_invoice_id: null };
+  expect(await reviewExpenseAction('exp-1', { vat_amount: 24 })).toMatchObject({ success: true });
+  expect(mocks.patches[0]).toMatchObject({ vat_amount: 24, vat_deductible_amount: oczekiwane });
+});
+
 describe('ręczne zatwierdzenie walutowej faktury KSeF', () => {
   const ksefExpense = () => ({
     ...wydatek(98.75, 0),

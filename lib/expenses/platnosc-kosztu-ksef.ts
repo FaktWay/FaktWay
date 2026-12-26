@@ -1,7 +1,8 @@
 /**
  * Warunki płatności kosztu z pliku FA(3) w archiwum firmy (krok 3.4, część 1).
- * Woła je tylko zadanie `auto-categorize-inbox` (klucz serwisowy), po
- * archiwizacji pliku (`archiveInboxInvoiceXml`).
+ * Woła je zadanie `auto-categorize-inbox` (klucz serwisowy), po
+ * archiwizacji pliku (`archiveInboxInvoiceXml`). Z tego samego pliku
+ * wychodzą nazwy pozycji, których metadane skrzynki nie mają (Z-156).
  *
  * Ponowienie od zera (worker wykonuje cały handler jeszcze raz):
  *  - odczyt jest tylko odczytem, więc można go powtarzać;
@@ -18,10 +19,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { decodeKsefXml } from '@/lib/import/ksef-xml-archive';
 import { downloadFromR2 } from '@/lib/storage/r2';
 
-import { czytajWarunkiPlatnosci, kolumnyPlatnosci, type WarunkiPlatnosciKosztu } from './platnosc-kosztu';
+import { czytajNazwyPozycji, czytajWarunkiPlatnosci, kolumnyPlatnosci, type WarunkiPlatnosciKosztu } from './platnosc-kosztu';
 
 export type OdczytWarunkowPlatnosci =
-  | { stan: 'odczytano'; warunki: WarunkiPlatnosciKosztu }
+  | { stan: 'odczytano'; warunki: WarunkiPlatnosciKosztu; pozycje: string[] }
   /** Faktura nie ma pliku w archiwum: nie ma czego czytać (rozstrzygnięte). */
   | { stan: 'brak-pliku' }
   /** Chwilowy błąd bazy albo magazynu: znacznik skrzynki zostaje, cron ponowi. */
@@ -43,7 +44,7 @@ export async function wczytajWarunkiPlatnosciKsef(
     const path = typeof row.xml_storage_path === 'string' ? row.xml_storage_path.trim() : '';
     if (!path) return { stan: 'brak-pliku' };
     const xml = decodeKsefXml(await downloadFromR2(path, tenantId));
-    return { stan: 'odczytano', warunki: czytajWarunkiPlatnosci(xml) };
+    return { stan: 'odczytano', warunki: czytajWarunkiPlatnosci(xml), pozycje: czytajNazwyPozycji(xml) };
   } catch (e) {
     Sentry.captureException(e, { tags: { area: 'expenses.payment-terms' }, extra: { invoiceId } });
     return { stan: 'blad' };

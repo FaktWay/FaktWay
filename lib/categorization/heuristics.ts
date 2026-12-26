@@ -157,7 +157,7 @@ const CALA_POZYCJA = new RegExp(
     '|^pobyt w (?:hotelu|pensjonacie)$',
   'u',
 );
-function toNocleg(pozycja: string): boolean {
+export function toNocleg(pozycja: string): boolean {
   if (NOCLEG_PEWNY.test(pozycja) && !BEZ_NOCLEGU.test(pozycja)) return true;
   return (MIEJSCE.test(pozycja) && DOBA.test(pozycja)) || POKOJ_DLA_OSOB.test(pozycja) || CALA_POZYCJA.test(pozycja);
 }
@@ -179,7 +179,7 @@ const PODROZE = HEURISTIC_RULES.find((rule) => rule.category_label === 'Podróż
 const BAR = HEURISTIC_RULES.find((rule) => rule.krotkie?.slowo === 'bar')!.krotkie!.pole;
 
 /** Małe litery, NFC i pojedyncze spacje, żeby zapis nie zmieniał wyniku. */
-function ujednolic(tekst: string | null | undefined): string {
+export function ujednolic(tekst: string | null | undefined): string {
   return (tekst ?? '').toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();
 }
 

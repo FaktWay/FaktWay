@@ -237,6 +237,8 @@ describe('ścieżki bez zmian (straż regresji)', () => {
 
   it('paragon w złotych: poprawka VAT z zera daje pełne odliczenie jak dotąd', async () => {
     mocks.existing = ocrAed({
+      // Od Z-156 hotel zostaje przy 0,00 zł (`expense-review-vat-deduction.test.ts`), więc sprzedawca jest inny.
+      seller_name: 'Drukarnia Testowa',
       is_deductible: true,
       vat_amount: 0,
       ocr_extracted_data: aedTrace({ currency: 'PLN', vat_amount: 0 }),

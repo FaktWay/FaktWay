@@ -14,7 +14,7 @@
  * Kwoty: złote, każda z najwyżej dwoma miejscami po przecinku, netto + VAT = brutto w groszach
  * (`roundToCents`), bez kwot ujemnych. VAT do odliczenia liczy ta sama reguła co przy odczycie i w
  * przeglądzie kosztu (`vatDeductionForDocument`: odlicza tylko faktura w dniu
- * jej wystawienia), a firma zwolniona podmiotowo z VAT nie odlicza nic
+ * jej wystawienia; od noclegu i gastronomii 0,00 zł), a firma zwolniona podmiotowo z VAT nie odlicza nic
  * (`isSubjectiveVatExemption`, jak w `process-ocr.ts`). Koszt w KPiR liczy
  * dotychczasowa `kpirCostAmount`. Rodzaj „simplified_invoice” (paragon z NIP
  * jako faktura uproszczona) pochodzi tylko z odczytu dokumentu: ręcznie wpisuje
@@ -32,6 +32,7 @@ import { isCalendarDate } from '@/lib/api/v1/pagination';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { documentKey, nip10 } from '@/lib/expenses/document-identity';
+import { odliczenieNowegoKosztu } from '@/lib/expenses/odliczenie-vat';
 import { vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { roundToCents, validateNipChecksum } from '@/lib/xml/invoice-calculator';
 import type { createClient } from '@/lib/supabase/server';
@@ -207,6 +208,8 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     Sentry.captureException(error, { tags: { area: 'expenses.manual' }, extra: { tenantId } });
     return { success: false, error: VAT_READ_FAILED };
   }
+  // Pozycji ręczny wpis nie ma, więc nocleg i gastronomię widać z nazwy sprzedawcy (Z-156).
+  const odliczenie = odliczenieNowegoKosztu(v.vatAmount, { sprzedawca: v.sellerName });
   const deduction = vatDeductionForDocument({ documentType: v.documentType, issueDate: v.issueDate, grossAmount: v.grossAmount });
   const row: Database['public']['Tables']['expenses']['Insert'] = {
     tenant_id: tenantId,
@@ -220,7 +223,7 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     net_amount: v.netAmount,
     vat_amount: v.vatAmount,
     gross_amount: v.grossAmount,
-    vat_deductible_amount: !vatExempt && deduction.deductible ? v.vatAmount : 0,
+    vat_deductible_amount: !vatExempt && deduction.deductible ? odliczenie : 0,
     kpir_column: v.kpirColumn,
     category_label: v.categoryLabel,
     categorization_method: 'manual',
