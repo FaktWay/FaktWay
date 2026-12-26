@@ -152,7 +152,7 @@ export interface ManualExpenseContext {
 }
 
 export type ManualExpenseResult =
-  | { success: true; expenseId: string; duplicate: boolean; row: Database['public']['Tables']['expenses']['Insert'] | null; /** Człowiek podał inną kwotę niż ta, którą program wpisałby sam. */ odliczenieWpisane?: true }
+  | { success: true; expenseId: string; duplicate: boolean; row: Database['public']['Tables']['expenses']['Insert'] | null; /** Człowiek podał inną kwotę niż ta, którą program wpisałby sam. */ odliczenieWpisane?: true; /** Koszt jest, ale wpisana część VAT się nie zapisała: zostało 0,00 zł. */ odliczenieNiezapisane?: true }
   | { success: false; error: string };
 
 export async function createManualExpense(ctx: ManualExpenseContext, input: unknown): Promise<ManualExpenseResult> {
@@ -239,6 +239,9 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     notes: v.notes.trim() === '' ? null : v.notes.trim(),
     is_reviewed: true,
   };
+  // 00212 przyjmuje tylko 0,00 zł albo cały VAT, więc część VAT dochodzi drugim zapisem. Do tego czasu koszt ma 0,00 zł.
+  const wpisaneOdliczenie = row.vat_deductible_amount ?? 0;
+  const czescVat = wpisaneOdliczenie !== 0 && wpisaneOdliczenie !== v.vatAmount;
   // Od 00127 klient sesji nie ma INSERT na expenses: zapis idzie funkcją 00212, która bierze firmę i osobę z sesji i wstawia source = 'manual'.
   const { data, error } = await (supabase as unknown as ExpenseCreateRpc).rpc('expense_create_manual', {
     p_seller_name: row.seller_name,
@@ -249,12 +252,22 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     p_net_amount: v.netAmount,
     p_vat_amount: v.vatAmount,
     p_gross_amount: v.grossAmount,
-    p_vat_deductible_amount: row.vat_deductible_amount ?? 0,
+    p_vat_deductible_amount: czescVat ? 0 : wpisaneOdliczenie,
     p_kpir_column: v.kpirColumn,
     p_category_label: v.categoryLabel,
     p_notes: row.notes ?? null,
     p_is_deductible: v.isDeductible,
   });
   if (error || typeof data !== 'string' || data === '') return { success: false, error: saveFailedMessage(error) };
+  if (czescVat) {
+    const { data: zmieniony, error: blad } = await supabase
+      .from('expenses')
+      .update({ vat_deductible_amount: wpisaneOdliczenie })
+      .eq('id', data)
+      .eq('tenant_id', tenantId)
+      .select('id')
+      .maybeSingle();
+    if (blad || !zmieniony) return { success: true, expenseId: data, duplicate: false, row: { ...row, vat_deductible_amount: 0 }, odliczenieNiezapisane: true };
+  }
   return { success: true, expenseId: data, duplicate: false, row, ...(odlicza && wpisane !== null && wpisane !== zProgramu ? { odliczenieWpisane: true as const } : {}) };
 }

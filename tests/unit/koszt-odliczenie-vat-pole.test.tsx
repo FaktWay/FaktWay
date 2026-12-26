@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -170,6 +170,30 @@ describe('formularz kosztu', () => {
   it('ślad decyzji czyta każdy członek firmy: polityka dziennika zależy tylko od firmy', () => {
     const sql = readFileSync('supabase/migrations/00008_audit_logs_refinements.sql', 'utf8');
     expect(sql).toMatch(/CREATE POLICY "audit_logs_select_own_tenant"\s+ON public\.audit_logs\s+FOR SELECT\s+TO authenticated\s+USING \(tenant_id = public\.get_current_tenant_id\(\)\);/);
+  });
+
+  it.each([
+    ['dziennik zawiódł, więc nie wiadomo', [], '24'],
+    ['decyzja w samym wpisie o koszcie', [{ vatDeductibleSet: true }], '24'],
+    ['koszt sprzed zmiany, bez decyzji', [{ documentType: 'invoice' }], '0'],
+  ])('ręczny koszt z hotelu z 24,00 zł, %s: zapis innego pola zostawia %j, pole %s zł', async (_opis, wpisy, oczekiwane) => {
+    m.tables.expenses = [koszt({ source: 'manual', ksef_invoice_id: null, vat_deductible_amount: 24 })];
+    m.tables.audit_logs = wpisy.map((metadata, i) => ({ id: `w-${i}`, tenant_id: T, entity_type: 'expense', entity_id: 'k-1', action: 'expense.created_manually', metadata }));
+    await otworz();
+    expect(pole(ODLICZENIE)!.value).toBe(oczekiwane);
+    await wpisz('expense-category', 'Delegacje');
+    await zapisz();
+    expect(wBazie()).toMatchObject({ category_label: 'Delegacje', vat_deductible_amount: Number(oczekiwane) });
+  });
+
+  it('kwotę odliczenia zapisują tylko znane miejsca (na tym opiera się `czyUstalone`)', () => {
+    const pliki = (katalogi: string[], wzor: RegExp) => katalogi
+      .flatMap((k) => readdirSync(k, { recursive: true, encoding: 'utf8' }).filter((p) => /\.(tsx?|sql)$/.test(p)).map((p) => `${k}/${p}`))
+      .filter((p) => wzor.test(readFileSync(p, 'utf8'))).sort();
+    const zapis = pliki(['app', 'lib'], /from\(\s*['"]expenses['"][^;]{0,60}?\)\s*\.(insert|update|upsert)\(/).filter((p) => readFileSync(p, 'utf8').includes('vat_deductible_amount'));
+    expect(zapis).toEqual(['lib/expenses/manual-expense.ts', 'lib/expenses/review.ts', 'lib/jobs/runners/auto-categorize-inbox.ts', 'lib/jobs/runners/process-ocr.ts']);
+    const baza = pliki(['supabase/migrations'], /(?:UPDATE\s+public\.expenses(?:(?!;)[\s\S])*?vat_deductible_amount\s*=|INSERT INTO public\.expenses(?:(?!;)[\s\S])*?vat_deductible_amount)/i);
+    expect(baza.map((p) => p.split('/').pop()!.slice(0, 5))).toEqual(['00127', '00212']);
   });
 
   it('po roku dziennik nie pamięta decyzji, więc formularz nie proponuje 0,00 zł i zapis zostawia kwotę', async () => {

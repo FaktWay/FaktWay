@@ -48,13 +48,22 @@ async function czyOdlicza(supabase: SupabaseClient, tenantId: string, pojazd: St
   }
 }
 
-/** Klient z sesji wystarcza: dziennik swojej firmy czyta każdy jej członek (`audit_logs_select_own_tenant`, 00008). */
+/**
+ * Czy kwotę ustalił człowiek. Kwotę zapisują tylko: zadania zdjęcia i skrzynki (program), wpis ręczny i `reviewExpense`; listy tych
+ * miejsc pilnuje `tests/unit/koszt-odliczenie-vat-pole.test.tsx`. `reviewExpense` bez wpisu odmawia, a wpis ręczny niesie decyzję
+ * także w `expense.created_manually`. Ręczny koszt bez żadnego wpisu znaczy, że dziennik wtedy zawiódł: nie wiadomo, więc `true`.
+ * Klient z sesji wystarcza: dziennik swojej firmy czyta każdy jej członek (`audit_logs_select_own_tenant`, 00008).
+ */
 async function czyUstalone(supabase: SupabaseClient, koszt: Koszt, teraz: Date): Promise<boolean> {
   if (!dziennikPamietaDecyzje(koszt.created_at, teraz)) return true;
-  const { data, error } = await supabase.from('audit_logs').select('id')
-    .eq('tenant_id', koszt.tenant_id).eq('entity_type', 'expense').eq('entity_id', koszt.id).eq('action', AKCJA_ODLICZENIA).limit(1);
-  if (error) console.error('[koszty] VAT do odliczenia: nie można odczytać dziennika zmian');
-  return Boolean(error) || (data ?? []).length > 0;
+  const { data, error } = await supabase.from('audit_logs').select('action, metadata')
+    .eq('tenant_id', koszt.tenant_id).eq('entity_type', 'expense').eq('entity_id', koszt.id).in('action', [AKCJA_ODLICZENIA, 'expense.created_manually']).limit(50);
+  if (error) {
+    console.error('[koszty] VAT do odliczenia: nie można odczytać dziennika zmian');
+    return true;
+  }
+  const wpisy = (data ?? []) as { action: string; metadata: { vatDeductibleSet?: boolean } | null }[];
+  return wpisy.some((w) => w.action === AKCJA_ODLICZENIA || w.metadata?.vatDeductibleSet === true) || (koszt.source === 'manual' && wpisy.length === 0);
 }
 
 /** Pole przy koszcie albo `null`, gdy go nie ma. Rodzaj i datę dokumentu sprawdza formularz, bo datę da się w nim zmienić. */

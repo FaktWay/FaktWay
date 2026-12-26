@@ -136,6 +136,8 @@ export async function createManualExpenseAction(
         grossAmount: result.row.gross_amount,
         kpirColumn: result.row.kpir_column,
         isDeductible: result.row.is_deductible,
+        // Z-156: ta sama informacja co w osobnym wpisie niżej, żeby decyzja nie zależała od jednego zapisu (`czyUstalone`).
+        ...(result.odliczenieWpisane ? { vatDeductibleSet: true } : {}),
       },
     });
     // Z-156: ślad, że kwotę odliczenia podał człowiek, a nie program. Koszt już jest i nie da się go stąd cofnąć, więc nieudany
@@ -149,6 +151,9 @@ export async function createManualExpenseAction(
         Sentry.captureMessage('Brak wpisu o ręcznym VAT do odliczenia', { level: 'error', tags: { area: 'expenses.vat_deduction' }, extra: { tenantId, expenseId: result.expenseId } });
         uwaga = 'Koszt jest zapisany, ale wpis o kwocie VAT do odliczenia nie trafił do dziennika zmian. Napisz na pomoc@faktway.pl, dopiszemy go.';
       }
+    }
+    if (result.odliczenieNiezapisane) {
+      uwaga = 'Koszt jest zapisany z 0,00 zł VAT do odliczenia, bo wpisana kwota się nie zapisała. Otwórz ten koszt i wpisz ją jeszcze raz.';
     }
     revalidatePath('/expenses');
   }
