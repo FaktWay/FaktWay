@@ -179,15 +179,15 @@ describe.skipIf(!hasDatabase)('reset danych biura demo w tle', { timeout: 60_000
 
   it('na biurze bez dokumentów daje pełny zestaw: dwa pytania klienta i stany 31, 9 i 5', async () => {
     expect(await stanResetuDemo()).toEqual({ stan: 'brak' });
+    const przedResetem = todayInWarsaw();
     await reset();
     expect(await stanResetuDemo()).toMatchObject({ stan: 'gotowe' });
     expect(await pytaniaKlienta()).toEqual(PYTANIA_KLIENTA);
     expect(await stany()).toEqual(STANY);
     // Klient demo ma też dokumenty z bieżącego miesiąca (Z-172), żaden z przyszłości. `zestaw` niżej pilnuje, że po każdym resecie są te same.
-    const dzis = todayInWarsaw();
-    const biezace = (await wiersze<{ tenant_id: string; issue_date: string }>('invoices', 'id, tenant_id, issue_date')).filter((f) => f.issue_date >= dzis.slice(0, 7));
+    const biezace = (await wiersze<{ tenant_id: string; issue_date: string }>('invoices', 'id, tenant_id, issue_date')).filter((f) => f.issue_date >= przedResetem.slice(0, 7));
     expect(biezace.map((f) => f.tenant_id)).toEqual(Array(5).fill(KLIENT));
-    expect(biezace.every((f) => f.issue_date <= dzis)).toBe(true);
+    expect(biezace.every((f) => f.issue_date <= todayInWarsaw())).toBe(true);
     pelny = await zestaw();
     expect(pelny.invoices.length).toBeGreaterThan(1000);
   });

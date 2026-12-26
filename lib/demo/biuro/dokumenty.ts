@@ -83,7 +83,8 @@ export const KWOTA_BIURA_GR = 85_894;
 /**
  * Składki, których program nie policzy „gotowej” działalności (Z-117), więc bez wpisu biura nie dałoby się jej zatwierdzić:
  * zdrowotna przy skali i podatku liniowym, a społeczne tylko, dopóki stawki roku nie mają podpisu księgowej.
- * Zdrowotna przy ryczałcie dochodzi tylko w roku, na który jej stawek jeszcze nie ma (styczeń 2027 r. przed ogłoszeniem GUS).
+ * Zdrowotna przy ryczałcie dochodzi tylko w roku, w którym program jej nie poda: nie ma stawek (styczeń 2027 r. przed ogłoszeniem GUS)
+ * albo podpisu pod nimi. Na 2026 r. stawki zdrowotnej są i mają podpis, więc liczy ją program.
  * Obie udają kwoty przepisane z programu biura, więc stoją tu wprost, a nie z silnika FaktWay.
  */
 export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwoty; kwota_gr: number }[] {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { miesiaceDemo } from '@/lib/biuro/dane-demo';
 import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
@@ -8,7 +8,7 @@ import { wyjatki } from '@/lib/biuro/wyjatki';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { shiftMonth } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
-import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
+import { brakujace, PARAMETRY, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { zWiersza } from '@/lib/ksiegowosc/profil';
 import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
@@ -63,11 +63,34 @@ describe('kwoty z programu biura (Z-117)', () => {
     expect(zSilnika.find(([m]) => m === '2027-01')).toEqual(['2027-01', 43_347]);
   });
 
-  it('styczeń 2027 r.: dopóki nie ma stawek zdrowotnej przy ryczałcie, gotowa działalność ma ją od biura (Z-172)', () => {
-    const programPodaje = brakujace(2027, ['zdrowotna']).length === 0;
-    for (const { f, gotowa, k } of kwoty('2027-01').filter((x) => x.f.forma === 'ryczalt')) {
-      expect(k.filter((x) => x.rodzaj === 'zdrowotna'), f.nazwa).toHaveLength(gotowa && !programPodaje ? 1 : 0);
-    }
+  /** Skrót kwot biura 60 firm za listopad 2026 r., policzony na `main` przed Z-172 (1a7ce1535). */
+  const LISTOPAD_PRZED_ZMIANA = '83f8233a47464e7cf41c0c6b5fa5979e5a432cd0cb076127220658a057bfa106';
+  const { zus, zdrowotna } = PARAMETRY[2026]!;
+  const oryginalne = { zus: zus.sprawdzila, zdrowotna: zdrowotna.sprawdzila, stawka: zdrowotna.liczby.ryczaltDo60Tys.wartosc };
+  const PODPIS = { kto: 'test', data: '2026-12-01' };
+  afterEach(() => {
+    zus.sprawdzila = oryginalne.zus;
+    zdrowotna.sprawdzila = oryginalne.zdrowotna;
+    zdrowotna.liczby.ryczaltDo60Tys.wartosc = oryginalne.stawka;
+  });
+
+  it('listopad 2026 r. ma te same kwoty biura co przed Z-172: stawki zdrowotnej na 2026 r. mają podpis, a ZUS jeszcze nie', () => {
+    expect(zdrowotna.sprawdzila).not.toBeNull();
+    zus.sprawdzila = null;
+    expect(createHash('sha256').update(JSON.stringify(kwoty(MIESIAC).map((x) => x.k))).digest('hex')).toBe(LISTOPAD_PRZED_ZMIANA);
+  });
+
+  // Bez podpisu program też nie podaje kwoty („czekają na sprawdzenie przez księgową”), więc bez wpisu biura firma nie byłaby gotowa.
+  it.each([
+    { stawki: 'są, z podpisem', wartosc: 49_835, podpis: PODPIS, odBiura: 0 },
+    { stawki: 'są, bez podpisu', wartosc: 49_835, podpis: null, odBiura: 1 },
+    { stawki: 'nieogłoszone, jak w styczniu 2027 r.', wartosc: null, podpis: null, odBiura: 1 },
+  ])('zdrowotna przy ryczałcie, stawki $stawki: od biura $odBiura w każdej gotowej, a w pozostałych nic', ({ wartosc, podpis, odBiura }) => {
+    zdrowotna.liczby.ryczaltDo60Tys.wartosc = wartosc;
+    zdrowotna.sprawdzila = podpis;
+    const ryczalt = kwoty(MIESIAC).filter((x) => x.f.forma === 'ryczalt');
+    expect(ryczalt.filter((x) => x.gotowa).length).toBeGreaterThan(10);
+    for (const { f, gotowa, k } of ryczalt) expect(k.filter((x) => x.rodzaj === 'zdrowotna'), f.nazwa).toHaveLength(gotowa ? odBiura : 0);
   });
 
   it('rok bez stawek zatrzymuje skrypt z powodem', () => {
