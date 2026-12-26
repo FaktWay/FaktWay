@@ -205,7 +205,7 @@ describe.skipIf(!hasDatabase)('Z-118: opisany koszt nie jest już pytaniem biura
   describe('Z-151: pytanie o brakujący dokument', () => {
     const LISTOPAD = '2026-11';
     const GRUDZIEN = '2026-12';
-    /** Karta z budowniczego. Termin na sztywno, bo baza porównuje go ze swoim zegarem; prawdziwy sprawdza `brakujacy-dokument-biuro`. */
+    /** Karta z budowniczego. Termin na sztywno, bo baza porównuje go ze swoim zegarem; prawdziwy sprawdza `flo-brakujacy-dokument-biuro`. */
     async function pytanieOBrak(month: string, ...sprzedawcy: string[]): Promise<string> {
       const karta = buildMissingDocsProposal({ tenantId: FIRMA, month, missing: sprzedawcy.map((sellerName) => ({ sellerName, month, typical: null })) })!;
       const wynik = await createProposal({ ...karta, expiresAt: new Date('2099-01-01T00:00:00Z') });

@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * przebieg, odczyt kosztów i firm z biurem oraz akcja „Dokumenty kompletne”; atrapą jest baza i sesja.
  * Na prawdziwej bazie: `tests/rls-koszt-opisany-pytanie.test.ts`.
  */
-const m = vi.hoisted(() => ({ client: null as unknown, sentry: vi.fn(), rpc: vi.fn() }));
+const m = vi.hoisted(() => ({ client: null as unknown, sentry: vi.fn(), rpc: vi.fn(), zatrzymany: false }));
 vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
-vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({ ...(await oryginal<object>()), getGlobalFlag: async () => false }));
+vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({ ...(await oryginal<object>()), getGlobalFlag: async (nazwa: string) => nazwa === 'killFloAgent' && m.zatrzymany }));
 vi.mock('@/lib/biuro/dostep', () => ({ maDostepDoBiura: async () => true }));
 vi.mock('@/lib/supabase/auth-context', async (oryginal) => ({
   ...(await oryginal<object>()),
@@ -43,7 +43,7 @@ const coMiesiac = (sprzedawca: string, ...miesiace: string[]) => miesiace.forEac
 async function rano(dzien: string) {
   const teraz = new Date(`${dzien}${RANO}`);
   await expireStale(teraz, db.client);
-  return runMissingDocsSweep([FIRMA], teraz, db.client, { ...productionExpenseMissingSources(), readGlobalKill: async () => false });
+  return runMissingDocsSweep([FIRMA], teraz, db.client, productionExpenseMissingSources());
 }
 
 const karty = (miesiac: string) => db.tables.flo_proposals.filter((k) => k.topic_key === `expense.missing:${miesiac}`) as unknown as FloProposalRow[];
@@ -58,6 +58,7 @@ function komplet(miesiac: string, chwila: string | null = '2026-12-02T09:00:00Z'
 
 beforeEach(() => {
   numer = 0;
+  m.zatrzymany = false;
   db = createFakeDb({
     flo_kind_flags: [{ tenant_id: FIRMA, kind: 'expense.missing', enabled: true, reason: 'test' }],
     biuro_klienci: [{ id: 'bk-1', tenant_id: FIRMA }],
@@ -318,6 +319,7 @@ describe('powrót pytania ma te same zasady co nowe pytanie', () => {
   });
 
   it.each<[string, () => unknown]>([
+    ['zatrzymanym agencie (killFloAgent)', () => { m.zatrzymany = true; }],
     ['wyłączonym rodzaju', () => { db.tables.flo_kind_flags[0]!.enabled = false; }],
     ['wyciszonym rodzaju', () => db.tables.flo_decisions.push({ tenant_id: FIRMA, kind: 'expense.missing', accepted: 0, dismissed: 2, muted_until: '2027-02-01T00:00:00Z' })],
   ])('przy %s nie wraca, a zamykanie dalej działa', async (_opis, ustaw) => {
@@ -386,6 +388,23 @@ describe('„Dokumenty kompletne”', () => {
     expect(await oznacz(false, '2026-12')).toEqual({ success: true });
     expect(await rano('2026-12-13')).toEqual({ asked: 0, closed: 0, failed: 0 });
     expect(karty('2026-12').map((k) => k.status)).toEqual(['expired']);
+  });
+
+  it('powrót karty między dwoma zapisami kompletu nie zostawia otwartego pytania', async () => {
+    koszt('Hosting', '2026-11-12');
+    await closeFoundDocs(FIRMA);
+    db.tables.expenses.pop();
+    // Drugi zapis kompletu zastaje bazę po próbie powrotu karty.
+    let zapisy = 0;
+    const powrot = createFakeDb(db.tables).client;
+    db = createFakeDb({ ...db.tables }, () => {
+      zapisy += 1;
+      const k = karta('2026-11');
+      if (zapisy === 2 && k.dismissed_reason === 'stale') Object.assign(k, { status: 'open', dismissed_reason: null });
+    });
+    await closeCompleteMonth(FIRMA, '2026-11', db.client);
+    expect(await closeFoundDocs(FIRMA, powrot)).toBe(0);
+    expect(karta('2026-11')).toMatchObject({ status: 'expired', dismissed_reason: 'auto_expired' });
   });
 
   it('odmowa bazy: pytanie zostaje', async () => {

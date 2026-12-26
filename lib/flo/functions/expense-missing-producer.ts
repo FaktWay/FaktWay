@@ -386,7 +386,7 @@ export async function runMissingDocsSweep(
       for (const complete of months.filter((m) => biuro?.kompletne.has(m))) {
         cleaned += await closeCompleteMonth(tenantId, complete, db);
       }
-      if (months.length > 0) cleaned += await closeFoundDocs(tenantId, db, now);
+      if (months.length > 0) cleaned += await closeFoundDocs(tenantId, db, now, sources.readGlobalKill);
       if (!asks) return { closed: cleaned };
 
       const { outcome, closed } = await produceMissingDocs(tenantId, now, db, sources, cap, biuro);

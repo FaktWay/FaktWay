@@ -73,8 +73,9 @@ export async function closeCompleteMonth(tenantId: string, month: string, db: Fl
       .eq('topic_key', missingDocsTopic(month))
       .eq('status', status)
       .select('id');
-  const otwarte = await zakoncz('open');
+  // Najpierw zamknięte: powrót karty wymaga powodu `stale`, więc od tej chwili żadna z nich się już nie otworzy.
   const zamkniete = await zakoncz('expired');
+  const otwarte = await zakoncz('open');
   const error = otwarte.error ?? zamkniete.error;
   if (error) throw new Error(`Nie można zamknąć pytania o dokumenty: ${error.message}`);
   return (otwarte.data ?? []).length;
@@ -85,7 +86,10 @@ interface Zakup {
   issueDate: string;
 }
 
-/** Zakupy firmy z datą wystawienia od pierwszego dnia `od` do końca miesiąca `do_`; bez `do_` do dziś i dalej. */
+/**
+ * Ta sama kwota i ten sam próg co `isPurchase` w porannym przebiegu: `storedGrossPln` też oddaje `gross_amount`, tylko z walutą.
+ * Zakupy firmy z datą wystawienia od pierwszego dnia `od` do końca miesiąca `do_`; bez `do_` do dziś i dalej.
+ */
 async function zakupy(tenantId: string, od: string, do_?: string): Promise<Zakup[]> {
   const koszty = await readAllById<{ id: string; seller_name: string | null; issue_date: string }>('koszty do pytania o dokument', (afterId, limit) => {
     let q = createAdminClient()
@@ -108,9 +112,10 @@ const MIESIACE_HISTORII = 12;
  * Których zdjętych sprzedawców wolno znowu dopisać do karty. Zasady nowego pytania: rodzaj włączony i niewyciszony,
  * klient nie powiedział „Nie mam” o tym sprzedawcy, a firma ma od niego jakikolwiek zakup (bez niego to dawna nazwa).
  */
-async function mogaWrocic(tenantId: string, bezDokumentu: readonly MissingDocument[], month: string, karty: readonly Karta[], db: FloDbClient, teraz: Date): Promise<MissingDocument[]> {
+async function mogaWrocic(tenantId: string, bezDokumentu: readonly MissingDocument[], month: string, karty: readonly Karta[], db: FloDbClient, teraz: Date, readGlobalKill?: () => Promise<boolean>): Promise<MissingDocument[]> {
   if (bezDokumentu.length === 0) return [];
-  if (!(await isKindEnabledForTenant(KIND, tenantId, db)).enabled || (await isMuted(tenantId, KIND, teraz, db))) return [];
+  // Ta sama funkcja co przy nowej karcie: najpierw globalny wyłącznik `killFloAgent`, potem rodzaj w tej firmie.
+  if (!(await isKindEnabledForTenant(KIND, tenantId, db, readGlobalKill)).enabled || (await isMuted(tenantId, KIND, teraz, db))) return [];
   const historia = await zakupy(tenantId, monthsBefore(month, MIESIACE_HISTORII));
   const odKogo = new Set(historia.map((z) => sellerKey(z.sellerName)));
   const nieMam = karty.filter((k) => k.status === 'dismissed' && k.dismissed_reason === 'never_subject');
@@ -134,7 +139,13 @@ function kartaMiesiaca(karty: readonly Karta[], teraz: Date): Karta | null {
 }
 
 /** Zgadza karty firmy z jej kosztami. Zwraca, ile pytań zostało zamkniętych. */
-export async function closeFoundDocs(tenantId: string, db: FloDbClient = floDb(), teraz: Date = new Date()): Promise<number> {
+export async function closeFoundDocs(
+  tenantId: string,
+  db: FloDbClient = floDb(),
+  teraz: Date = new Date(),
+  /** Bez niego `isKindEnabledForTenant` czyta `killFloAgent` samo. */
+  readGlobalKill?: () => Promise<boolean>,
+): Promise<number> {
   let zamkniete = 0;
   for (let proba = 1; proba <= PROBY; proba++) {
     const { data, error } = await db
@@ -150,7 +161,7 @@ export async function closeFoundDocs(tenantId: string, db: FloDbClient = floDb()
       const miesiac = karty.filter((k) => k.topic_key === temat);
       const karta = kartaMiesiaca(miesiac, teraz);
       if (!karta) continue;
-      const wynik = await zgodzZKosztami(tenantId, karta, miesiac, karty, db, teraz);
+      const wynik = await zgodzZKosztami(tenantId, karta, miesiac, karty, db, teraz, readGlobalKill);
       if (wynik === 'zamknieta') zamkniete += 1;
       if (wynik === 'przegrana') przegrane += 1;
     }
@@ -174,6 +185,7 @@ async function zgodzZKosztami(
   karty: readonly Karta[],
   db: FloDbClient,
   teraz: Date,
+  readGlobalKill?: () => Promise<boolean>,
 ): Promise<'zamknieta' | 'zmieniona' | 'bez_zmian' | 'przegrana'> {
   const month = monthOfTopic(karta.topic_key);
   const otwarta = karta.status === 'open';
@@ -185,7 +197,7 @@ async function zgodzZKosztami(
 
   const maDokument = new Set((await zakupy(tenantId, month, month)).map((z) => sellerKey(z.sellerName)));
   const jest = ({ sellerName }: MissingDocument) => maDokument.has(sellerKey(sellerName));
-  const wracaja = await mogaWrocic(tenantId, zdjeci.filter((s) => !jest(s)), month, karty, db, teraz);
+  const wracaja = await mogaWrocic(tenantId, zdjeci.filter((s) => !jest(s)), month, karty, db, teraz, readGlobalKill);
   if (!braki.some(jest) && wracaja.length === 0) return 'bez_zmian';
 
   const missing = [...braki.filter((s) => !jest(s)), ...wracaja];
