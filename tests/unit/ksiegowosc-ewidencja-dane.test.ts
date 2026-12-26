@@ -128,7 +128,7 @@ function atrapa(dane: Dane) {
   return { client: { from } as unknown as SupabaseClient, wywolania };
 }
 
-const PROFIL = { id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null, zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie' };
+const PROFIL = { id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null, zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie', zus_miesiac_wieku: '2050-05' };
 
 function faktura(z: Record<string, unknown> = {}) {
   return {

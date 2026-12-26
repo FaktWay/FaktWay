@@ -2,8 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BRAK_ODCZYTU_POCZATKU, BRAK_ZDROWOTNEJ_OD_DOCHODU, brakPrzychodu, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
-import { kwotyDoZapisu, przeszkody, pytaniaDoBiura } from '@/lib/biuro/zatwierdzenie';
+import { BRAK_ODCZYTU_POCZATKU, BRAK_PRZY_ETACIE, BRAK_ZDROWOTNEJ_OD_DOCHODU, brakPrzychodu, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
+import { BRAK_PO_ZASILKU, kwotyDoZapisu, przeszkody, pytaniaDoBiura } from '@/lib/biuro/zatwierdzenie';
 import { zbudujEwidencje, type FakturaEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { zbudujKpir } from '@/lib/ksiegowosc/kpir';
 import { brakujace, PARAMETRY, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
@@ -406,7 +406,9 @@ describe('zwolnienie ze składki zdrowotnej przy etacie obok i małym ryczałcie
     const w = await pazdziernik(przychodGr);
     expect(w.zdrowotnaSilnika).toMatchObject({ ok: true, kwotaGr: 49_835 });
     expect(w.zdrowotna).toEqual(oczekiwane);
-    expect(w.zus).toMatchObject({ stan: 'kwota', kwotaGr: 0 });
+    // Pensji nie znamy, więc biuro nie dostaje zera z modułu (Z-150); zdrowotnej to nie rusza.
+    expect(w.modul).toMatchObject({ ok: true, kwotaGr: 0 });
+    expect(w.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: BRAK_PRZY_ETACIE });
   });
 
   it.each([
@@ -460,29 +462,31 @@ describe('uwaga przy kwocie składek ZUS', () => {
   it('kwota od najniższej podstawy ma uwagę, co może ją zmienić, także do zera', async () => {
     expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 45_618, termin: TERMIN, uwaga: UWAGA_ZUS });
     for (const slowa of [/najniższej podstawy/, /wyższą/, /zasiłk/, /wakacji składkowych/, /emeryturę lub rentę/, /zawieszona albo zakończona/, /do zera/]) expect(UWAGA_ZUS).toMatch(slowa);
-    for (const tekst of [UWAGA_ZUS, UWAGA_ZERO_PRZY_ETACIE]) {
+    for (const tekst of [UWAGA_ZUS, BRAK_PRZY_ETACIE, BRAK_PO_ZASILKU]) {
       expect(tekst).not.toMatch(/[—–]/);
       expect(tekst).not.toMatch(TRYB_ROZKAZUJACY);
     }
   });
 
-  it('zero: w uldze na start bez uwagi, a przy etacie obok z uwagą o pensji', async () => {
+  it('ulga na start: zero bez uwagi, a etat obok: „brak”, bo pensji nie znamy (Z-150)', async () => {
     const zero = { rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 0, termin: TERMIN };
     m.profil = profil({ zusEtap: 'ulga_na_start', zusOd: '2026-08-01' });
     expect((await miesiac(LISTOPAD)).zus).toEqual(zero);
     m.profil = profil({ zusEtap: 'etat_obok', zusOd: null });
-    expect((await miesiac(LISTOPAD)).zus).toEqual({ ...zero, uwaga: UWAGA_ZERO_PRZY_ETACIE });
-    expect(UWAGA_ZERO_PRZY_ETACIE).toMatch(/części etatu/);
+    expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: BRAK_PRZY_ETACIE });
+    expect(BRAK_PRZY_ETACIE).toMatch(/części etatu/);
   });
 
   // 00271 przyjmuje tylko obie składki, więc klient, który płaci samą zdrowotną, musi mieć składki społeczne równe zero, a nie ich brak.
-  it.each<[string, Partial<WersjaProfilu>]>([
-    ['ulga na start', { zusEtap: 'ulga_na_start', zusOd: '2026-08-01' }],
-    ['etat obok (zbieg tytułów)', { zusEtap: 'etat_obok', zusOd: null }],
-  ])('%s: do bazy idą obie składki, społeczne jako 0,00 zł z terminem, i nic nie blokuje zatwierdzenia', async (_opis, ustawienia) => {
+  // Przy etacie obok zero wpisuje biuro (Z-150).
+  it.each<[string, Partial<WersjaProfilu>, number | null]>([
+    ['ulga na start', { zusEtap: 'ulga_na_start', zusOd: '2026-08-01' }, null],
+    ['etat obok (zbieg tytułów)', { zusEtap: 'etat_obok', zusOd: null }, 0],
+  ])('%s: do bazy idą obie składki, społeczne jako 0,00 zł z terminem, i nic nie blokuje zatwierdzenia', async (_opis, ustawienia, wpisanaGr) => {
     m.profil = profil(ustawienia);
     const { dane } = await miesiac(LISTOPAD);
-    const ekran = daneEkranu({ wyliczenie: ok(zeStanemPrzychodu(dane)) });
+    const kwotyBiura = wpisanaGr === null ? [] : [{ rodzaj: 'zus_spoleczne' as const, kwotaGr: wpisanaGr, kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z' }];
+    const ekran = daneEkranu({ wyliczenie: ok(zeStanemPrzychodu(dane)), kwotyBiura: ok(kwotyBiura) });
     expect(kwotyDoZapisu(ekran)).toMatchObject([
       { rodzaj: 'zus_spoleczne', kwota_gr: 0, termin: TERMIN },
       // Przychód 10 000 zł, więc najniższy próg.
