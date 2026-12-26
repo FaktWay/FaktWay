@@ -98,7 +98,7 @@ function from(name: string) {
 
 const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const m = vi.hoisted(() => ({ exempt: null as string | null, exemptError: false, audit: vi.fn(), klucz: null as unknown, sentry: vi.fn() }));
-vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry }));
+vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: m.sentry }));
 /** Klucz serwisowy: karty pytań zapisuje on, a nie sesja (00061). Te same koszty co w atrapie sesji. */
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.klucz }));
 
@@ -222,6 +222,7 @@ describe('koszt wpisany ręcznie: zapis', () => {
     m.audit.mockResolvedValue(false);
     expect(await createManualExpenseAction({ ...FAKTURA, documentNumber: 'FV/6', vatDeductibleAmount: 10 }, TENANT))
       .toMatchObject({ success: true, expenseId: 'exp-2', uwaga: expect.stringContaining('dziennika zmian') });
+    expect(m.sentry).toHaveBeenCalledTimes(1);
   });
 
   it('paragon i inny dokument z VAT: VAT nie jest odliczany, koszt w KPiR to brutto (jak koszt z odczytu)', async () => {
