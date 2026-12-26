@@ -53,7 +53,7 @@ export function PozycjaJpk({ pozycja: p, wyjatek }: { pozycja: PozycjaOceny; wyj
         </span>
         {p.numerKsef ? <span className="text-muted-foreground">Numer KSeF {p.numerKsef}</span> : null}
       </div>
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
         <span className="font-medium">{p.tytul}</span>
         {p.powody.map((powod) => <span key={powod}>{powod}</span>)}
       </div>

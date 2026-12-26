@@ -26,7 +26,7 @@ import { celeKorekt, czyKorekta, paczki, zapisyNumeru, type WierszKorekty } from
 import { pozycjeZFaktway, pozycjeZPliku, zmianaPozycji, type PozycjaKorekty, type ZmianaPozycji } from '@/lib/biuro/pozycje-korekty';
 import { shiftMonth } from '@/lib/expenses/month';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
-import { correctionStatesOf } from '@/lib/exports/data-fetcher';
+import { correctionStatesOf, dniPozycji } from '@/lib/exports/data-fetcher';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { groszeZBazy } from '@/lib/import/bank/ekran';
 import type { CorrectionLine } from '@/lib/import/fa3-parser';
@@ -148,6 +148,22 @@ function zTresciaSkrzynki(w: WierszFaktury): WierszFaktury {
 }
 
 /**
+ * Z-158: ostatni dzień dostawy faktury zbiorczej, gdy miesiąc jest pewny; inaczej `null`. Pewny jest tylko, gdy import potwierdził,
+ * że odczytał wszystkie daty (`dniPozycji`), a one, razem z dniem z nagłówka, są z jednego miesiąca. Pozycja bez swojego dnia
+ * ma dzień z nagłówka, a gdy i jego nie ma, dzień wystawienia, tak jak w `fa3ImportContent`.
+ * Skrzynka zapisuje dzień z nagłówka w `headerDay` (`null`: faktura go nie ma); bez tego pola program go nie zna.
+ */
+function ostatniZDni(w: WierszFaktury, daty: Record<string, unknown>, ilePozycji: number): string | null {
+  const dni = dniPozycji(daty);
+  if (!dni) return null;
+  const naglowek = w.origin === 'ksef_inbox' ? daty.headerDay : w.sale_date;
+  if (naglowek !== null && typeof naglowek !== 'string') return null;
+  const wszystkie = [...dni, ...(naglowek ? [naglowek] : dni.length < ilePozycji ? [w.issue_date] : [])].sort();
+  const ostatni = wszystkie[wszystkie.length - 1];
+  return wszystkie[0].slice(0, 7) === ostatni.slice(0, 7) ? ostatni : null;
+}
+
+/**
  * Treść z dokumentu FaktWay albo z pliku FA(3) z importu i ze skrzynki KSeF (`lib/ksef/inbox-content.ts`); `null`,
  * gdy zapis jej nie ma (oryginału nie odczytano, import sprzed odczytu adnotacji, JPK_FA, CSV). Brak dnia dostawy to co innego: `dostawa: 'brak'`.
  */
@@ -165,10 +181,15 @@ function tresc(w: WierszFaktury): TrescFaktury | null {
   if (!wlasna && adnotacje.cashMethod !== 1 && adnotacje.cashMethod !== 2) return null;
   const daty = obiekt(w.sale_dates);
   // Dzień z pliku faktury ze skrzynki jest w `saleDates.day`: jej kolumna `sale_date` zostaje bez zmian.
-  const dzien = w.sale_date ?? (typeof daty?.day === 'string' ? daty.day : null);
+  const niejasna = Boolean(daty?.unclear || daty?.period);
+  // Zaliczka i korekta nie mają zapisanego dnia z nagłówka, więc ich dni zostają niejasne.
+  const dzien = niejasna
+    // `stawki` mają tu po jednym wpisie na każdą pozycję pliku: brak stawki kończy odczyt wyżej.
+    ? (daty && rodzaj === 'VAT' ? ostatniZDni(w, daty, stawki.length) : null)
+    : w.sale_date ?? (typeof daty?.day === 'string' ? daty.day : null);
   return {
     rodzaj,
-    dostawa: daty?.unclear || daty?.period ? 'niejasna' : dzien ? { dzien } : 'brak',
+    dostawa: dzien ? { dzien } : niejasna ? 'niejasna' : 'brak',
     stawki: [...new Set(stawki as string[])],
     waluta: w.currency?.trim().toUpperCase() || 'nieznana',
     polskieFirmy: polskaFirma(w.seller_nip, w.seller_country) && polskaFirma(w.buyer_nip, w.buyer_country),

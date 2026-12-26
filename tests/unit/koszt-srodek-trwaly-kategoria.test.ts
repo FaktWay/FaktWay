@@ -160,8 +160,8 @@ it('odmowa z bazy (inna droga niż sprawdzenie w programie) to też „refused�
 it('koszt zapisują tylko te miejsca, a kategorię kluczem serwera zmienia samo `reviewExpense` (po sprawdzeniu prawa) i łączenie kopii', () => {
   const pliki = (katalogi: string[], wzor: RegExp) =>
     katalogi.flatMap((k) => readdirSync(k, { recursive: true, encoding: 'utf8' }).filter((p) => /\.(tsx?|sql)$/.test(p)).map((p) => `${k}/${p}`)).filter((p) => wzor.test(readFileSync(p, 'utf8'))).sort();
-  // FLO ustawia samo `is_reviewed`, a termin zapłaty same pola płatności. Wpis ręczny dopisuje klientem z sesji samą część VAT do odliczenia (Z-156), więc pilnuje go wyzwalacz 00289. `learnFromCorrection` zapisuje regułę, nie koszty.
-  expect(pliki(['app', 'lib'], /from\(\s*['"]expenses['"][^;]{0,60}?\)\s*\.(update|upsert)\(/)).toEqual(['lib/expenses/manual-expense.ts', 'lib/expenses/platnosc-kosztu-ksef.ts', 'lib/expenses/review.ts', 'lib/flo/functions/expense-review.ts']);
+  // FLO ustawia samo `is_reviewed`, a termin zapłaty same pola płatności. Wpis ręczny dopisuje klientem z sesji samą część VAT do odliczenia (Z-156), więc wyzwalacz 00289 sprawdza go jak każdą zmianę kwot (`v_kwoty` obejmuje `vat_deductible_amount`). `learnFromCorrection` zapisuje regułę, nie koszty.
+  expect(pliki(['app', 'lib'], /from\(\s*['"]expenses['"][^;]{0,60}?\)\s*\.(update|upsert)\(/)).toEqual(['lib/expenses/manual-expense.ts', 'lib/expenses/odliczenie-vat-ksef.ts', 'lib/expenses/platnosc-kosztu-ksef.ts', 'lib/expenses/review.ts', 'lib/flo/functions/expense-review.ts']);
   // Funkcje bazy, które zmieniają kategorię kosztu: opis kosztu z KSeF (woła go `reviewExpense`) i łączenie kopii. Kategorię kopii
   // zmieniła osoba z prawem albo wpisano ją od razu ręcznie, bo 00289 pilnuje jej także poza KPiR.
   const zmienia = /UPDATE\s+public\.expenses(?:(?!;)[\s\S])*?\b(category_label|kpir_column|categorization_method)\s*=/i;

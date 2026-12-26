@@ -226,7 +226,7 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(kpirCostAmount(wiersze()[0] as never)).toBe(314); // 300,00 zł netto i 14,00 zł VAT bez odliczenia
     expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', entityId: 'exp-1', metadata: { vatDeductibleAmount: 10 } }));
     m.audit.mockClear();
-    await createManualExpenseAction({ ...HOTEL, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 24 }, TENANT);
+    await createManualExpenseAction({ ...HOTEL, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 10 }, TENANT);
     m.exempt = 'art. 113 ust. 1 ustawy o VAT';
     await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/4', vatDeductibleAmount: 24 }, TENANT);
     expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
@@ -236,7 +236,7 @@ describe('koszt wpisany ręcznie: zapis', () => {
 
   it('część VAT, której nie udało się dopisać: koszt ma 0,00 zł, człowiek o tym wie, a w dzienniku nie ma decyzji', async () => {
     updateFail.on = true;
-    expect(await createManualExpenseAction({ ...HOTEL, sellerName: 'Drukarnia Testowa', vatDeductibleAmount: 10 }, TENANT))
+    expect(await createManualExpenseAction({ ...OK, documentType: 'invoice', documentNumber: 'FV/8', netAmount: 300, vatAmount: 24, grossAmount: 324, vatDeductibleAmount: 10 }, TENANT))
       .toMatchObject({ success: true, uwaga: expect.stringContaining('0,00 zł VAT do odliczenia') });
     expect(wiersze()[0]!.vat_deductible_amount).toBe(0);
     expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually']);

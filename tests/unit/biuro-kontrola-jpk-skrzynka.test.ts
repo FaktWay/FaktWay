@@ -47,6 +47,7 @@ describe('porównanie z JPK_V7M po uzupełnieniu treści', () => {
     const ocena = ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, korekty: true, wyjatki: [] });
     return ocena.faktury.find((f) => f.numerKsef === numer)!;
   }
+  const DNI_STYCZNIA = [{ stawka: '23', dzien: '2027-01-05' }, { stawka: '23', dzien: '2027-01-12' }, { stawka: '23', dzien: '2027-01-26' }];
   const zwykla: PlikFa3 = { dostawa: '<P_6>2027-01-29</P_6>' };
 
   it('zakup ze skrzynki bez treści ma „do sprawdzenia” z powodem, a z treścią dostaje wynik z listy', async () => {
@@ -58,13 +59,22 @@ describe('porównanie z JPK_V7M po uzupełnieniu treści', () => {
   it.each<[string, PlikFa3, RegExp]>([
     ['metoda kasowa', { ...zwykla, metodaKasowa: 1 }, /metodą kasową/],
     ['okres zamiast dnia', { dostawa: '<OkresFa><P_6_Od>2027-01-01</P_6_Od><P_6_Do>2027-01-31</P_6_Do></OkresFa>' }, /jednego dnia dostawy/],
-    ['pozycje z różnymi dniami', { pozycje: [{ stawka: '23', dzien: '2027-01-28' }, { stawka: '23', dzien: '2027-01-29' }] }, /jednego dnia dostawy/],
+    // Dni z jednego miesiąca są od Z-158 jasne (test niżej).
+    ['pozycje z dniami z dwóch miesięcy', { pozycje: [{ stawka: '23', dzien: '2027-01-28' }, { stawka: '23', dzien: '2027-02-03' }] }, /jednego dnia dostawy/],
+    ['dni pozycji z jednego miesiąca, a w nagłówku dzień z innego', { dostawa: '<P_6>2027-02-01</P_6>', pozycje: DNI_STYCZNIA }, /jednego dnia dostawy/],
     ['stawka spoza listy', { ...zwykla, pozycje: [{ stawka: 'zw' }] }, /stawkę inną/],
     ['dostawa po miesiącu numeru KSeF', { dostawa: '<P_6>2027-02-03</P_6>' }, /po miesiącu numeru KSeF/],
   ])('treść spoza listy: %s', async (_opis, tresc, powod) => {
     const w = await wynik([zeSkrzynki(1)], { 'id-1': tresc });
     expect(w.wynik).toBe('do_sprawdzenia');
     expect(w.powody.join('; ')).toMatch(powod);
+  });
+
+  it('Z-158: zakup zbiorczy z dostawami 5.01, 12.01 i 26.01.2027 r. jest zgodny, a metoda kasowa dalej go zatrzymuje', async () => {
+    expect(await wynik([zeSkrzynki(1)], { 'id-1': { pozycje: DNI_STYCZNIA } })).toMatchObject({ wynik: 'zgodne', powody: [] });
+    expect(await wynik([zeSkrzynki(1)], { 'id-1': { pozycje: DNI_STYCZNIA, dostawa: '<P_6>2027-01-29</P_6>' } })).toMatchObject({ wynik: 'zgodne', powody: [] });
+    const kasowa = await wynik([zeSkrzynki(1)], { 'id-1': { pozycje: DNI_STYCZNIA, metodaKasowa: 1 } });
+    expect(kasowa.powody).toEqual([expect.stringMatching(/metodą kasową/)]);
   });
 
   /** Z-092: od pliku korekty z KSeF do wyniku, razem z zakupem na 1 500 i 345 zł odliczonym w styczniu. */

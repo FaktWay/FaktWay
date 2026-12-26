@@ -649,6 +649,7 @@ export function InvoiceForm({
             vatExempt={vatExempt}
             pricesGross={pricesGross}
             pricesModeAvailable={cenyBruttoWFormularzu}
+            waluta={walutaFormularza || 'PLN'}
             onPricesGrossChange={onPricesGrossChange}
             lineItems={lineItems}
           />
@@ -656,7 +657,7 @@ export function InvoiceForm({
           <Separator />
 
           {/* Jedno podsumowanie pod oboma układami pozycji — po prawej, jak w Finorze. */}
-          <InvoiceTotals totals={totals} lines={lineItems} />
+          <InvoiceTotals totals={totals} lines={lineItems} waluta={walutaFormularza || 'PLN'} />
 
           <Separator />
 

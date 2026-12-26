@@ -9,10 +9,13 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
  */
 
 const ORG = '02000200-0000-4000-8000-00000000000a';
+const [BIURO, DRUGIE_BIURO] = ['02000200-0000-4000-8000-0000000000b1', '02000200-0000-4000-8000-0000000000b2'] as const;
 
 const m = vi.hoisted(() => ({
   client: null as unknown,
   dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
+  /** Włączone flagi globalne. */
+  flagi: [] as string[],
 }));
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
@@ -23,7 +26,7 @@ vi.mock('@/lib/audit/log-system', () => ({
 vi.mock('@/lib/feature-flags/global-flags', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/feature-flags/global-flags')>()),
   getGlobalFlag: async () => false,
-  getGlobalFlagForExecution: async () => false,
+  getGlobalFlagForExecution: async (flaga: string) => m.flagi.includes(flaga),
 }));
 vi.mock('@/lib/ksiegowosc/parametry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/ksiegowosc/parametry')>()),
@@ -34,7 +37,12 @@ vi.mock('@/lib/biuro/widok-kwot', async (importOriginal) => ({
   widziKwotyBiura: async () => true,
 }));
 
+import type { KlientAdmina } from '@/lib/admin/biura';
+import { odepnijFirme, podepnijFirme } from '@/lib/admin/biuro-firmy';
+import { przelaczPytania, zamknijPytaniaPrzyOdpieciu } from '@/lib/admin/biuro-pytania';
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
+import { unlimitedCap } from '@/lib/flo/daily-cap';
+import { runExpenseVehicleSweep } from '@/lib/flo/functions/expense-vehicle-producer';
 import { zapytajKlienta, type Pytanie } from '@/lib/flo/functions/pytanie-klienta';
 import { listOpen } from '@/lib/flo/proposals';
 import { czytajTenMiesiac } from '@/lib/ksiegowosc/ten-miesiac-dane';
@@ -100,6 +108,8 @@ const odpowiedz = (karta: { id: string; approvalVersion?: string }, value?: stri
   approveFloProposal({ tenantId: ORG, userId, role: 'owner' }, karta.id, karta.approvalVersion!, { value });
 
 async function cleanup() {
+  m.flagi = [];
+  await ok(admin.from('biura').delete().in('id', [BIURO, DRUGIE_BIURO]));
   for (const tabela of [
     'flo_approvals', 'flo_proposals', 'flo_decisions', 'flo_kind_flags', 'flo_shadow',
     'categorization_rules', 'expenses', 'tax_profiles',
@@ -134,6 +144,47 @@ describe.skipIf(!hasDatabase)('pytania biura z wyborem odpowiedzi na bazie (Z-02
   });
   afterAll(async () => {
     if (hasDatabase) await cleanup();
+  });
+
+  it('pytanie zamknięte przy odpięciu firmy (`stale`, Z-152) można zadać od nowa: druga karta obok starej, a trzeciej nie ma', async () => {
+    const pytania: Pytanie[] = [PRZELEW, { rodzaj: 'expense.vehicle', expenseId: await koszt(), pojazdy: ['Skoda WA 12345', 'Bus WB 54321'] }];
+    expect((await zapytajKlienta(ORG, pytania)).map((w) => w.status)).toEqual(['created', 'created']);
+    await ok(admin.from('flo_proposals').update({ status: 'expired', dismissed_reason: 'stale' }).eq('tenant_id', ORG));
+    expect((await zapytajKlienta(ORG, pytania)).map((w) => w.status)).toEqual(['created', 'created']);
+    expect((await zapytajKlienta(ORG, pytania)).map((w) => w.status)).toEqual(['updated', 'updated']);
+    const karty = (await wiersze('flo_proposals'))!;
+    expect(karty.filter((k) => k.dismissed_reason === 'stale')).toHaveLength(2);
+    expect(new Set(karty.filter((k) => k.status === 'open').map((k) => k.topic_key))).toEqual(new Set(karty.map((k) => k.topic_key)));
+    expect(karty).toHaveLength(4);
+  });
+
+  it('prawdziwe odpięcie i poranny przebieg po każdym jego kroku: nowe pytanie o auto dostaje dopiero następne biuro, raz', async () => {
+    const operator = admin as unknown as KlientAdmina;
+    m.flagi = ['biuroEnabled', 'pytaniaKlientaEnabled'];
+    await koszt();
+    await ok(admin.from('biura').insert([{ id: BIURO, nazwa: 'Biuro testowe' }, { id: DRUGIE_BIURO, nazwa: 'Drugie biuro testowe' }]));
+    const rano = async () => (await runExpenseVehicleSweep([ORG], LISTOPAD, unlimitedCap())).asked;
+    /** Auta wpisuje biuro; dzień podpięcia na sztywno, żeby listopad zawsze był jego miesiącem. */
+    const zAutami = (biuro: string) =>
+      ok(admin.from('biuro_klienci').update({ auta: ['Skoda WA 12345', 'Bus WB 54321'], created_at: '2026-10-15T10:00:00Z' }).eq('tenant_id', ORG).eq('biuro_id', biuro));
+    const otwarte = async () => (await wiersze('flo_proposals'))!.filter((k) => k.status === 'open').length;
+
+    expect(await podepnijFirme(operator, BIURO, ORG, 'dzialalnosc')).toMatchObject({ ok: true });
+    await zAutami(BIURO);
+    expect([await rano(), await rano()]).toEqual([1, 0]);
+
+    // Przebieg w środku odpięcia: pytania zamknięte, a firma jest jeszcze podpięta.
+    expect(await zamknijPytaniaPrzyOdpieciu(operator, ORG)).toMatchObject({ ok: true });
+    expect([await rano(), await otwarte()]).toEqual([0, 0]);
+    // Firma bez biura.
+    expect(await odepnijFirme(operator, BIURO, ORG)).toMatchObject({ ok: true });
+    expect([await rano(), await otwarte()]).toEqual([0, 0]);
+    // Drugie biuro, zanim operator włączy pytania, i po włączeniu.
+    expect(await podepnijFirme(operator, DRUGIE_BIURO, ORG, 'dzialalnosc')).toMatchObject({ ok: true });
+    await zAutami(DRUGIE_BIURO);
+    expect([await rano(), await otwarte()]).toEqual([0, 0]);
+    expect(await przelaczPytania(operator, DRUGIE_BIURO, ORG, true, 'Klient ma aplikację')).toMatchObject({ ok: true });
+    expect([await rano(), await rano(), await otwarte()]).toEqual([1, 0, 1]);
   });
 
   it('odpowiedzi zamykają karty i nie zmieniają kosztów, reguł ani „Ten miesiąc”; druga odpowiedź odrzucona', async () => {

@@ -239,7 +239,8 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     notes: v.notes.trim() === '' ? null : v.notes.trim(),
     is_reviewed: true,
   };
-  // 00212 przyjmuje tylko 0,00 zł albo cały VAT, więc część VAT dochodzi drugim zapisem. Do tego czasu koszt ma 0,00 zł.
+  // 00212 przyjmuje tylko 0,00 zł albo cały VAT, więc część VAT dochodzi drugim zapisem. Do tego czasu koszt ma 0,00 zł,
+  // więc przerwanie między zapisami nigdy nie zawyża odliczenia.
   const wpisaneOdliczenie = row.vat_deductible_amount ?? 0;
   const czescVat = wpisaneOdliczenie !== 0 && wpisaneOdliczenie !== v.vatAmount;
   // Od 00127 klient sesji nie ma INSERT na expenses: zapis idzie funkcją 00212, która bierze firmę i osobę z sesji i wstawia source = 'manual'.

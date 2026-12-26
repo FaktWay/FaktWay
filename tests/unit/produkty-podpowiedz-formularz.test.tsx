@@ -577,6 +577,26 @@ describe('faktura w walucie obcej: cena z katalogu jest w złotych (Z-109)', () 
     expect(pole<HTMLInputElement>('#line-0-unit-price').value).toBe('');
   });
 
+  it('karty: podpis ceny podaje walutę faktury i zmienia się razem z nią, przy cenach netto i brutto (Z-158)', async () => {
+    await pokazZWalutami();
+    const podpis = () => pole('label[for="line-0-unit-price"]').textContent;
+    expect(podpis()).toBe('Cena netto (zł)');
+    await waluta('EUR');
+    expect(podpis()).toBe('Cena netto (EUR)');
+    // Kwoty pozycji i suma nie mogą przeczyć podpisowi.
+    await wpisz(pole<HTMLInputElement>('#line-0-unit-price'), '100', 0);
+    const kwoty = () => `${pole('[data-testid="sekcja-pozycje"]').textContent} ${pole('[aria-label="Podsumowanie faktury"]').textContent}`.replace(/\u00a0/g, ' ');
+    expect(kwoty()).toContain('123,00 EUR');
+    expect(kwoty()).toContain('Netto: 100,00 EUR');
+    expect(kwoty()).not.toMatch(/\d zł/);
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'brutto');
+    expect(podpis()).toBe('Cena brutto (EUR)');
+    await waluta('PLN');
+    expect(podpis()).toBe('Cena brutto (zł)');
+    await wybierz(pole<HTMLSelectElement>('#prices-mode'), 'netto');
+    expect(podpis()).toBe('Cena netto (zł)');
+  });
+
   it('faktura w złotych przy włączonych walutach: cena netto i brutto z katalogu jak dotąd, bez zdania', async () => {
     await pokazZWalutami();
     await wybierzProdukt(pola(false).nazwa);
