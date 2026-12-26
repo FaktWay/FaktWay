@@ -55,7 +55,7 @@ import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
 import { manualExpenseSchema } from '@/lib/expenses/manual-expense';
 import { bladOdliczenia, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA } from '@/lib/expenses/odliczenie-vat';
-import { wczytajPoleOdliczenia } from '@/lib/expenses/odliczenie-vat-dane';
+import { dziennikPamietaDecyzje, wczytajPoleOdliczenia } from '@/lib/expenses/odliczenie-vat-dane';
 import { reviewExpense } from '@/lib/expenses/review';
 
 const T = 'firma-a';
@@ -91,10 +91,10 @@ const wBazie = () => m.tables.expenses![0]!;
 const pole = (id: string) => host.querySelector<HTMLInputElement>(`#${id}`);
 const ODLICZENIE = 'expense-vat-deductible';
 /** Otwiera formularz tak jak strona kosztu: pole wczytuje `wczytajPoleOdliczenia`. */
-async function otworz(waluta = 'PLN') {
+async function otworz(waluta = 'PLN', teraz?: Date) {
   const { czytajZapisZakupu } = await import('@/lib/expenses/zakup-z-zagranicy');
   const db = (await klient()) as never;
-  const odliczenie = await wczytajPoleOdliczenia(db, wBazie() as never, null, await czytajZapisZakupu(db, 'k-1'));
+  const odliczenie = await wczytajPoleOdliczenia(db, wBazie() as never, null, await czytajZapisZakupu(db, 'k-1'), teraz);
   await act(async () => {
     root.render(<ExpenseEditForm key={Math.random()} expense={wBazie() as never} photoUrl={null} ksefCurrency={waluta} odliczenie={odliczenie} />);
   });
@@ -133,7 +133,7 @@ describe('formularz kosztu', () => {
     expect(await zakupyJpk()).toEqual([24]);
     expect(m.tables.audit_logs).toMatchObject([{ action: 'expense.vat_deduction_set', entity_id: 'k-1', metadata: { vatDeductibleAmount: 24, before: 0 } }]);
 
-    // Decyzja człowieka zostaje, a zapis bez zmiany kwoty niczego nie wysyła.
+    // Decyzja człowieka zostaje: formularz nie proponuje 0,00 zł drugi raz i niczego nie wysyła.
     await otworz();
     expect(pole(ODLICZENIE)!.value).toBe('24');
     await zapisz();
@@ -143,6 +143,54 @@ describe('formularz kosztu', () => {
     await wpisz(ODLICZENIE, '10.5');
     await zapisz();
     expect(await zakupyJpk()).toEqual([10.5]);
+  });
+
+  it('koszt sprzed zmiany: kwoty zostają do zapisu, formularz proponuje 0,00 zł ze zdaniem, a zapis je ustawia', async () => {
+    m.tables.expenses = [koszt({ vat_deductible_amount: 24 })];
+    await otworz();
+    expect(await zakupyJpk()).toEqual([24]);
+    expect(pole(ODLICZENIE)!.value).toBe('0');
+    expect(host.textContent).toContain(ZDANIE_BEZ_ODLICZENIA);
+    await zapisz();
+    expect(wBazie().vat_deductible_amount).toBe(0);
+    expect(await zakupyJpk()).toEqual([]);
+  });
+
+  it('po roku dziennik nie pamięta decyzji, więc formularz nie proponuje 0,00 zł i zapis zostawia kwotę', async () => {
+    m.tables.expenses = [koszt({ vat_deductible_amount: 24 })];
+    await otworz('PLN', new Date('2027-12-28T10:00:00Z'));
+    expect(pole(ODLICZENIE)!.value).toBe('24');
+    await zapisz();
+    expect(wBazie().vat_deductible_amount).toBe(24);
+    expect(dziennikPamietaDecyzje('2026-11-12T10:00:00Z', new Date('2027-12-25T10:00:00Z'))).toBe(true);
+    expect(dziennikPamietaDecyzje('2027-05-10T10:00:00Z', new Date('2028-05-09T10:00:00Z'))).toBe(true);
+    expect(dziennikPamietaDecyzje('2027-05-10T10:00:00Z', new Date('2028-05-11T10:00:00Z'))).toBe(false);
+  });
+
+  it('poprawiona nazwa sprzedawcy zmienia propozycję w obie strony, także razem z VAT', async () => {
+    m.tables.expenses = [zeZdjecia({ seller_name: 'H0tel Testowy', vat_deductible_amount: 24 })];
+    await otworz();
+    expect(pole(ODLICZENIE)!.value).toBe('24');
+    await wpisz('expense-vat', '30');
+    await wpisz('expense-seller-name', 'Hotel Testowy');
+    expect(pole(ODLICZENIE)!.value).toBe('0');
+    expect(host.textContent).toContain(ZDANIE_BEZ_ODLICZENIA);
+    await zapisz();
+    expect(wBazie()).toMatchObject({ seller_name: 'Hotel Testowy', vat_amount: 30, vat_deductible_amount: 0 });
+    expect(m.tables.audit_logs).toEqual([]); // zatwierdzona propozycja to nie osobna decyzja
+
+    await otworz();
+    await wpisz('expense-seller-name', 'Drukarnia Testowa');
+    expect(pole(ODLICZENIE)!.value).toBe('30');
+    await zapisz();
+    expect(wBazie().vat_deductible_amount).toBe(30);
+  });
+
+  it('pliku z KSeF nie da się odczytać: pole pokazuje zapisaną kwotę i niczego nie proponuje', async () => {
+    m.tables.expenses = [koszt({ vat_deductible_amount: 24 })];
+    m.tables.invoices = [];
+    await otworz();
+    expect(pole(ODLICZENIE)!.value).toBe('24');
   });
 
   it('z samego żądania, VAT z 0,00 zł na 24,00 zł przy koszcie z KSeF: rozstrzyga pozycja z pliku', async () => {

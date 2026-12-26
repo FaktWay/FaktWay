@@ -1,8 +1,9 @@
 /**
- * Pole „VAT do odliczenia” przy zapisanym koszcie (Z-156): czy je pokazać i czy serwer przyjmie wpisaną kwotę.
+ * Pole „VAT do odliczenia” przy zapisanym koszcie (Z-156): czy je pokazać, co proponuje i czy serwer przyjmie wpisaną kwotę.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { MIESIACE_DZIENNIKA } from '@/lib/audit/retencja';
 import { odliczenieNowegoKosztu } from '@/lib/categorization/bez-odliczenia-vat';
 import { bladOdliczenia, pozycjeZOdczytu, type PoleOdliczenia } from '@/lib/expenses/odliczenie-vat';
 import { wczytajWarunkiPlatnosciKsef } from '@/lib/expenses/platnosc-kosztu-ksef';
@@ -13,8 +14,20 @@ import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices
 
 /** Wpis w dzienniku zmian, że kwotę odliczenia przy koszcie ustalił człowiek. */
 export const AKCJA_ODLICZENIA = 'expense.vat_deduction_set';
+/** Przed tym dniem pola nie było, więc nikt nie mógł ustalić kwoty. */
+const PIERWSZA_DECYZJA = '2026-12-26T00:00:00Z';
 
-type Koszt = CostDocumentRow & { id: string; tenant_id: string };
+/**
+ * Dziennik trzyma wpisy 12 miesięcy. Kosztowi, którego decyzji mógłby już nie pamiętać, program niczego nie proponuje:
+ * inaczej po roku zabrałby odliczenie noclegu kupionego do odsprzedaży.
+ */
+export function dziennikPamietaDecyzje(utworzono: string, teraz: Date): boolean {
+  const najwczesniej = new Date(Math.max(Date.parse(utworzono), Date.parse(PIERWSZA_DECYZJA)));
+  najwczesniej.setUTCMonth(najwczesniej.getUTCMonth() + MIESIACE_DZIENNIKA);
+  return teraz.getTime() < najwczesniej.getTime();
+}
+
+type Koszt = CostDocumentRow & { id: string; tenant_id: string; created_at: string };
 
 /** Nazwy pozycji: ze zdjęcia z zapisanego odczytu, z KSeF z pliku w archiwum. `null`: pliku nie udało się odczytać. */
 export async function pozycjeKosztu(supabase: SupabaseClient, tenantId: string, koszt: CostDocumentRow): Promise<string[] | null> {
@@ -35,12 +48,21 @@ async function czyOdlicza(supabase: SupabaseClient, tenantId: string, pojazd: St
   }
 }
 
+async function czyUstalone(supabase: SupabaseClient, koszt: Koszt, teraz: Date): Promise<boolean> {
+  if (!dziennikPamietaDecyzje(koszt.created_at, teraz)) return true;
+  const { data, error } = await supabase.from('audit_logs').select('id')
+    .eq('tenant_id', koszt.tenant_id).eq('entity_type', 'expense').eq('entity_id', koszt.id).eq('action', AKCJA_ODLICZENIA).limit(1);
+  if (error) console.error('[koszty] VAT do odliczenia: nie można odczytać dziennika zmian');
+  return Boolean(error) || (data ?? []).length > 0;
+}
+
 /** Pole przy koszcie albo `null`, gdy go nie ma. Rodzaj i datę dokumentu sprawdza formularz, bo datę da się w nim zmienić. */
 export async function wczytajPoleOdliczenia(
-  supabase: SupabaseClient, koszt: Koszt, pojazd: StanPrzyKoszcie | 'blad' | null, zapis: ZapisZakupu | null | 'blad',
+  supabase: SupabaseClient, koszt: Koszt, pojazd: StanPrzyKoszcie | 'blad' | null, zapis: ZapisZakupu | null | 'blad', teraz = new Date(),
 ): Promise<PoleOdliczenia | null> {
   if (!(await czyOdlicza(supabase, koszt.tenant_id, pojazd, zapis))) return null;
-  return { pozycje: await pozycjeKosztu(supabase, koszt.tenant_id, koszt) };
+  const [pozycje, ustalone] = await Promise.all([pozycjeKosztu(supabase, koszt.tenant_id, koszt), czyUstalone(supabase, koszt, teraz)]);
+  return { pozycje, ustalone: ustalone || pozycje === null };
 }
 
 /** Odmowa zapisu wpisanej kwoty albo `null`. Żądanie jest niezaufane, więc warunki pola sprawdzamy drugi raz. */

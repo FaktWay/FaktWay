@@ -44,7 +44,7 @@ import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import type { KsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import type { ReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
 import { uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
-import { bladOdliczenia, odliczeniePoZmianieVat, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA, type PoleOdliczenia } from '@/lib/expenses/odliczenie-vat';
+import { bladOdliczenia, proponowaneOdliczenie, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA, type PoleOdliczenia } from '@/lib/expenses/odliczenie-vat';
 import { costDocumentType, documentAllowsVatDeduction, vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { ocrAmountsAwaitingPln, ocrDocumentGross, ocrForeignCurrency } from '@/lib/expenses/ocr-currency-review';
 import { isAutoCategorized, nazwaMetody } from '@/lib/categorization/methods';
@@ -183,20 +183,22 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   const method = expense.categorization_method;
   const wasAutoClassified = isAutoCategorized(method);
 
-  // Z-156: dopóki nikt nie wpisze kwoty, pole pokazuje to, co policzy serwer (`reviewExpense`, ten sam warunek waluty). Do zapisu idzie, gdy ktoś ją wpisał
-  // albo gdy zmienił się VAT; inaczej zapis nie rusza odliczenia.
+  // Z-156: dopóki nikt nie wpisze kwoty, pole pokazuje propozycję programu (warunek waluty ten sam co w `reviewExpense`). Do zapisu
+  // idzie, gdy ktoś ją wpisał, gdy różni się od zapisanej albo gdy zmienił się VAT; inaczej zapis nie rusza odliczenia.
   const poleOdliczenia = odliczenie !== null && amountsUnit === 'zł' && !ksefCurrencyUnknown && (!foreignKsef || hasKsefRate) &&
     documentAllowsVatDeduction({ documentType: costDocumentType(expense), issueDate: form.issue_date, grossAmount: form.gross_amount });
   const obcaWaluta = !isKsefExpense && ocrForeignCurrency(expense.ocr_extracted_data) !== null;
   const vatPrzed = Number(expense.vat_amount);
   const zapisaneOdliczenie = Number(expense.vat_deductible_amount ?? 0);
-  const wyliczoneOdliczenie = !poleOdliczenia || ocrCurrency !== null ? 0 : odliczeniePoZmianieVat(
-    { vat: vatPrzed, deductible: zapisaneOdliczenie }, form.vat_amount,
-    { obcaWaluta, dokument: { sprzedawca: form.seller_name, pozycje: odliczenie.pozycje } },
+  const wyliczoneOdliczenie = !poleOdliczenia || ocrCurrency !== null ? 0 : proponowaneOdliczenie(
+    { vat: vatPrzed, deductible: zapisaneOdliczenie, sprzedawca: expense.seller_name },
+    { vat: form.vat_amount, sprzedawca: form.seller_name },
+    // Faktura z KSeF w walucie: kwotę ustala przegląd, więc program niczego nie proponuje.
+    { ...odliczenie, ustalone: odliczenie.ustalone || foreignKsef }, obcaWaluta,
   );
   const odliczenieTekst = wpisaneOdliczenie ?? String(wyliczoneOdliczenie);
   const kwotaOdliczenia = odliczenieTekst.trim() === '' ? NaN : Number(odliczenieTekst);
-  const wysylaOdliczenie = poleOdliczenia && (wpisaneOdliczenie !== null || form.vat_amount !== vatPrzed);
+  const wysylaOdliczenie = poleOdliczenia && (wpisaneOdliczenie !== null || wyliczoneOdliczenie !== zapisaneOdliczenie || form.vat_amount !== vatPrzed);
   const bladPolaOdliczenia = wysylaOdliczenie ? bladOdliczenia(kwotaOdliczenia, form.vat_amount) : null;
   const bezOdliczenia = poleOdliczenia && odliczenie.pozycje !== null && uslugaBezOdliczenia({ sprzedawca: form.seller_name, pozycje: odliczenie.pozycje }) !== null;
   const zdanieOdliczenia = kwotaOdliczenia !== 0 || form.vat_amount === 0

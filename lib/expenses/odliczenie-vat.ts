@@ -2,7 +2,7 @@
  * VAT do odliczenia przy koszcie (Z-156): kwota, którą program wpisuje i proponuje, i zakres, w jakim człowiek może ją zmienić.
  * Te same funkcje woła formularz i serwer (`lib/expenses/{review,manual-expense}.ts`). Moduł bez zależności serwerowych.
  */
-import { odliczenieNowegoKosztu, type DokumentDoRozpoznania } from '@/lib/categorization/bez-odliczenia-vat';
+import { odliczenieNowegoKosztu, uslugaBezOdliczenia, type DokumentDoRozpoznania } from '@/lib/categorization/bez-odliczenia-vat';
 import { deductibleAfterVatChange } from '@/lib/categorization/vat-deduction';
 import { formatPlMoney } from '@/lib/format/pl';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
@@ -40,6 +40,27 @@ export function odliczeniePoZmianieVat(
 export interface PoleOdliczenia {
   /** Nazwy pozycji z dokumentu, pusta lista, gdy ich nie ma; `null`, gdy pliku z KSeF nie udało się odczytać. */
   pozycje: string[] | null;
+  /** Kwotę ustalił człowiek albo nie wiadomo, czy ustalił: program nie proponuje innej. */
+  ustalone: boolean;
+}
+
+/**
+ * Kwota, którą pokazuje pole, dopóki nikt niczego nie wpisał. Bez decyzji człowieka idzie za rozpoznaniem: koszt sprzed Z-156
+ * z odliczonym noclegiem dostaje propozycję 0,00 zł, a poprawiona nazwa sprzedawcy zmienia ją w obie strony.
+ */
+export function proponowaneOdliczenie(
+  koszt: { vat: number; deductible: number; sprzedawca: string },
+  form: { vat: number; sprzedawca: string },
+  { pozycje, ustalone }: PoleOdliczenia,
+  obcaWaluta: boolean,
+): number {
+  const dokument = { sprzedawca: form.sprzedawca, pozycje };
+  if (!obcaWaluta && !ustalone) {
+    const teraz = uslugaBezOdliczenia(dokument) !== null;
+    if (teraz) return 0;
+    if (koszt.deductible === 0 && uslugaBezOdliczenia({ sprzedawca: koszt.sprzedawca, pozycje }) !== null) return form.vat;
+  }
+  return odliczeniePoZmianieVat(koszt, form.vat, { obcaWaluta, dokument });
 }
 
 /** Nazwy pozycji z odczytu zdjęcia (`ocr_extracted_data.line_items`); koszt z KSeF i ręczny ich tam nie ma. */
