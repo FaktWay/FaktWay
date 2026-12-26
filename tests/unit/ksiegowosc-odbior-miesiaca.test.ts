@@ -130,11 +130,11 @@ describe('składki społeczne za listopad 2026', () => {
     expect(w.modul).toMatchObject({ ok: true, spoleczneBezFpGr: kwotaGr });
   });
 
-  it('pełne z Funduszem Pracy: biuro widzi „brak” z powodem, preferencyjne mają kwotę i termin', async () => {
+  it('pełne ze składką 138,47 zł na Fundusz Pracy i preferencyjne bez niej: biuro widzi kwotę i termin (Z-150)', async () => {
     m.profil = profil(PELNE);
     const pelne = await miesiac(LISTOPAD);
-    expect(pelne.skladki?.funduszPracyGr).toBeGreaterThan(0);
-    expect(pelne.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: expect.stringContaining(FUNDUSZ) });
+    expect(pelne.skladki?.funduszPracyGr).toBe(13_847);
+    expect(pelne.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 192_676, termin: TERMIN, uwaga: UWAGA_ZUS });
     m.profil = profil({ chorobowe: false });
     expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 42_086, termin: TERMIN, uwaga: UWAGA_ZUS });
   });
@@ -163,11 +163,9 @@ describe('parametry bez samej stopy Funduszu Pracy', () => {
 
   it('pełne: „brak” z tym samym powodem w module i u klienta biura', async () => {
     m.profil = profil(PELNE);
-    const zeStopa = (await miesiac(LISTOPAD)).zus;
     parametry({ stopaFp: null });
     expect(brakujace(2026, ['zus'])).toMatchObject([{ powod: 'brak_liczby', liczby: ['stopaFunduszPracy'] }]);
     const w = await miesiac(LISTOPAD);
-    expect(w.zus).toEqual(zeStopa);
     expect(w.modul).toMatchObject({ ok: false, brak: expect.stringContaining(FUNDUSZ) });
     expect(w.zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: w.modul && !w.modul.ok ? w.modul.brak : '' });
     expect(w.zdrowotna).toMatchObject({ stan: 'kwota' });
@@ -523,6 +521,7 @@ describe('uwaga przy kwocie składek ZUS', () => {
   });
 
   it('„brak” nie ma uwagi', async () => {
+    parametry({ stopaFp: null });
     m.profil = profil(PELNE);
     expect((await miesiac(LISTOPAD)).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: expect.stringContaining(FUNDUSZ) });
   });
