@@ -184,7 +184,7 @@ export const PARAMETRY_2026: ParametryRoku = {
         uwagi: 'Rok składkowy od 1.04.2026 do 31.03.2027; ta sama najwyższa stopa 3,33 % i ta sama tabela ZUS na cały 2026 r.',
       }),
       stopaFunduszPracy: nieznana('pb', BRAK_STOPY_FUNDUSZU_PRACY),
-      ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'wysoka', {
+      ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'srednia', {
         odczyt: ODCZYT_SKLADEK,
         uwagi:
           '„nie podlega obowiązkowym ubezpieczeniom społecznym przez okres 6 miesięcy od dnia podjęcia działalności gospodarczej”. ' +

@@ -24,7 +24,7 @@ type Wiersz = Record<string, unknown>;
 const m = vi.hoisted(() => ({
   forma: 'ryczalt', etap: 'preferencyjny', zusOd: '2026-01-01' as string | null, chorobowe: true, inneOsoby: 'nie' as string | null, wylaczenieUlg: 'nie' as string | null,
   wyzszaPodstawa: 'nie' as string | null, najnizszaPensja: null as string | null, inneTytuly: 'nie' as string | null, miesiacWieku: '2050-01' as string | null,
-  przychodGr: 0, majatekGr: 0, miesiac: '10', wpisy: [] as [string, 'k7' | 'k13', number][], tabele: {} as Record<string, Record<string, unknown>[]>,
+  przychodGr: 0, majatekGr: 0, wczesniejGr: 0, miesiac: '10', wpisy: [] as [string, 'k7' | 'k13', number][], tabele: {} as Record<string, Record<string, unknown>[]>,
 }));
 const START = { ...m };
 
@@ -51,9 +51,9 @@ vi.mock('@/lib/ksiegowosc/ewidencja-dane', async (orig) => ({
     ok: true, wersje: await wersje(), wpisy: [],
     ewidencja: {
       rok, braki: [], pominiete: [], ryczaltWRoku: true,
-      // Zwykły przychód i sprzedaż auta firmowego (wpis `auto`), oba w rozliczanym miesiącu.
-      wiersze: [['sprzedaz', m.przychodGr], ['auto', m.majatekGr]].filter(([, gr]) => gr).map(([id, kwotaGr], lp) => ({
-        lp, dataWpisu: `${rok}-${m.miesiac}-05`, dataPrzychodu: `${rok}-${m.miesiac}-05`, dowod: `FV/${lp}`, numerKsef: null, krajKontrahenta: null, idKontrahenta: null,
+      // Przychód ze stycznia, a w rozliczanym miesiącu zwykły przychód i sprzedaż auta firmowego (wpis `auto`).
+      wiersze: ([['styczen', m.wczesniejGr, '01'], ['sprzedaz', m.przychodGr, m.miesiac], ['auto', m.majatekGr, m.miesiac]] as const).filter(([, gr]) => gr).map(([id, kwotaGr, mc], lp) => ({
+        lp, dataWpisu: `${rok}-${mc}-05`, dataPrzychodu: `${rok}-${mc}-05`, dowod: `FV/${lp}`, numerKsef: null, krajKontrahenta: null, idKontrahenta: null,
         kwotaGr, stawkaPb: 1200, uwagi: null, zrodlo: { typ: 'wpis', id },
       })),
     },
@@ -199,6 +199,21 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     expect(await telefon('2026-10')).not.toMatch(/83058|830,58|149504|1.495,04/);
   });
 
+  // Zapas to zawsze pełne składki za tyle miesięcy, ile minęło od stycznia, więc wystarcza też przy niższych (preferencyjne, ulga na start) i po zmianie rodzaju w roku.
+  // W styczniu płaci się składki za grudzień 2025, a te były niższe (podstawa z 2025 r.).
+  it.each([['pelny', null], ['preferencyjny', '2026-01-01'], ['ulga_na_start', '2026-01-01']])('zapas przy obu progach w każdym miesiącu 2026 r., etap %s', async (etap, zusOd) => {
+    for (let nr = 1; nr <= 12; nr++) {
+      for (const [progGr, kwotaGr] of [[6_000_000, 83_058], [30_000_000, 149_504]] as const) {
+        const miesiac = `2026-${String(nr).padStart(2, '0')}`;
+        const poZapasieGr = progGr + nr * 178_829;
+        for (const [przychodGr, oczekiwane] of [[poZapasieGr, { stan: 'brak' }], [poZapasieGr + 1, { stan: 'kwota', kwotaGr }]] as const) {
+          Object.assign(m, { etap, zusOd, przychodGr });
+          expect((await odczyt(miesiac, 'pracownik')).naEkranie, `${miesiac}, ${przychodGr}`).toMatchObject(oczekiwane);
+        }
+      }
+    }
+  });
+
   /**
    * Zaległe składki, zapłacone z góry albo za osobę współpracującą odejmuje się w dniu zapłaty, a program o nich nie wie (Z-102). Przychód 77 882,91 zł,
    * pełne składki 17 882,90 zł i zaległy miesiąc to już poniżej 60 000 zł, więc 498,35 zł zamiast 830,58 zł. Dlatego kwotę spoza zapasu widzi biuro
@@ -222,6 +237,12 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('najniższej pensji na etacie') });
     m.przychodGr = 240_301;
     expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'kwota', kwotaGr: 49_835 });
+    // Liczy się przychód rozliczanego miesiąca (R-0107-v1 pkt 1), a nie od stycznia: wcześniejsze 40 000 zł niczego nie zmienia po obu stronach granicy.
+    for (const [przychodGr, stan] of [[0, 'brak'], [240_300, 'brak'], [240_301, 'kwota']] as const) {
+      Object.assign(m, { przychodGr, wczesniejGr: 4_000_000 });
+      expect((await odczyt('2026-10', 'pracownik')).naEkranie, `ze styczniem, ${przychodGr}`).toMatchObject({ stan });
+    }
+    m.wczesniejGr = 0;
     // R-0107-v1: ponad połowę dopiero z oznaczoną sprzedażą auta to też „brak”.
     m.tabele.sprzedaz_majatku = [{ id: 's1', tenant_id: FIRMA, invoice_id: null, ledger_entry_id: 'auto' }];
     for (const [przychodGr, stan] of [[100_000, 'brak'], [240_300, 'brak'], [240_301, 'kwota']] as const) {

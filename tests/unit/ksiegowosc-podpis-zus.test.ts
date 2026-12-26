@@ -59,7 +59,8 @@ it('podpis obejmuje każdą liczbę sekcji: wartości z reguły, każda z aktem 
   for (const [klucz, l] of liczby) {
     if (l.wartosc === null) continue;
     expect(l.zrodlo, klucz).toMatch(/(?:Dz\.U\.|M\.P\.) 20\d\d poz\. \d+/);
-    expect(l.pewnosc, klucz).toBe('wysoka');
+    // Ulga na start: niepełny miesiąc startu rozstrzyga poradnik ZUS, a nie ustawa.
+    expect(l.pewnosc, klucz).toBe(klucz === 'ulgaNaStartMiesiecy' ? 'srednia' : 'wysoka');
   }
 });
 

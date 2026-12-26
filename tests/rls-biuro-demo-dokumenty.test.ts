@@ -369,6 +369,19 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     const przed = await dokumenty();
     expect(przed.faktury.length).toBeGreaterThan(500);
     const [karta] = przed.karty;
+    const firmaZKwota = FIRMY[NR_Z_KWOTA_BIURA]!;
+    const zatwierdz = async (kwoty: unknown) => (await sesjaKonta()).rpc('biuro_zatwierdz_miesiac', { p_tenant: firmaZKwota, p_miesiac: `${MIESIAC}-01`, p_kwoty: kwoty });
+    // Składki ZUS 2026 mają podpis, więc podaje je program, a zdrowotną przy skali biuro. Kwotę programu liczy przed zapisem serwer, bo baza zna tylko wpisy biura.
+    m.klient = await klientFirmyZSesji(await sesjaKonta(), environment!);
+    const odczytany = await czytajMiesiacKlienta(firmaZKwota, MIESIAC, TERAZ);
+    if (!odczytany.ok) throw new Error(odczytany.powod);
+    const kwoty = kwotyDoZapisu(odczytany.dane);
+    expect(kwoty).toHaveLength(2);
+    expect(kwoty).toEqual(expect.arrayContaining([
+      { rodzaj: 'zus_spoleczne', kwota_gr: 42_086, zrodlo: 'program', termin: TERMIN }, { rodzaj: 'zdrowotna', kwota_gr: KWOTA_BIURA_GR, zrodlo: 'biuro', termin: TERMIN },
+    ]));
+    // Źródło niezgodne z wpisami biura baza odrzuca, w obie strony.
+    for (const zrodlo of ['program', 'biuro']) expect((await zatwierdz(kwoty.map((k) => ({ ...k, zrodlo })))).error?.message, zrodlo).toBe('amounts_changed');
     const zmiany = [
       await admin.from('flo_proposals').update({ status: 'dismissed' }).eq('topic_key', karta!.topic_key as string),
       await admin.from('flo_decisions').insert({ tenant_id: karta!.tenant_id, kind: karta!.topic_key, dismissed: 2, muted_until: '2030-01-01T00:00:00Z' }),
@@ -378,11 +391,8 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       await admin.from('tenant_feature_flags').upsert({ tenant_id: FIRMY[59], ksiegowosc_enabled: true }, { onConflict: 'tenant_id' }),
       await admin.from('tenants').update({ ksef_credentials_encrypted: 'z-pokazu' }).eq('id', FIRMY[59]!),
       await admin.from('biuro_miesiace').insert({ biuro_id: BIURO_ID, tenant_id: FIRMY[0], miesiac: '2026-10-01', dokumenty_komplet_o: '2026-10-28T15:00:00Z', dokumenty_komplet_kto: KONTO_ID }),
-      // Miesiąc z kwotą z programu biura da się zatwierdzić, a ponowne uruchomienie cofa też to. Składki ZUS 2026 mają podpis, więc podaje je FaktWay (że liczy 420,86 zł każdej z tych firm, sprawdza test Z-099 wyżej).
-      await (await sesjaKonta()).rpc('biuro_zatwierdz_miesiac', {
-        p_tenant: FIRMY[NR_Z_KWOTA_BIURA], p_miesiac: `${MIESIAC}-01`,
-        p_kwoty: [['zus_spoleczne', 42_086, 'program'], ['zdrowotna', KWOTA_BIURA_GR, 'biuro']].map(([rodzaj, kwota_gr, zrodlo]) => ({ rodzaj, kwota_gr, zrodlo, termin: TERMIN })),
-      }),
+      // Miesiąc z kwotą z programu biura da się zatwierdzić, a ponowne uruchomienie cofa też to.
+      await zatwierdz(kwoty),
       await admin.from('biuro_kwoty_wpisane').update({ kwota_gr: 1 }).eq('tenant_id', FIRMY[NR_Z_KWOTA_BIURA]!),
       await admin.from('flo_kind_flags').upsert({ tenant_id: FIRMY[0], kind: 'expense.rule', enabled: false, reason: 'Z pokazu' }, { onConflict: 'tenant_id,kind' }),
     ];
