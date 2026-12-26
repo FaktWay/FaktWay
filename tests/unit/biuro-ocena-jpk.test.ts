@@ -507,8 +507,90 @@ describe('ocenJpk: działalność i firma o nieznanym rodzaju mają samo dopasow
         ['FV/2', 'do_sprawdzenia', 'brak w pliku, do sprawdzenia'], ['Z/3', 'do_sprawdzenia', 'inna kwota, do sprawdzenia'],
       ]);
       expect(o.faktury.every((f) => f.czekaNa.length === 0)).toBe(true);
-      expect(o.podsumowanie).toBe('W pliku z tą samą kwotą: 2 z 4; 2 faktury do sprawdzenia');
+      expect(o.podsumowanie).toBe('Bez różnic: 2 z 4; 2 faktury do sprawdzenia');
     }
+  });
+});
+
+/** Z-158, R-0110-v1: wiersz łączy się z fakturą po numerze KSeF, więc numer faktury trzeba porównać osobno. */
+describe('ocenJpk: numer faktury w pliku', () => {
+  const NA_FAKTURZE = { numerDokumentu: 'FV/12/2027' };
+  const wiersz = (f: FakturaKsef, numerDokumentu: string, o: { nettoGr?: number; vatGr?: number } = {}) =>
+    (f.kierunek === 'sprzedaz' ? plik([wS(f, { numerDokumentu, ...o })]) : plik([], [wZ(f, { numerDokumentu, ...o })]));
+  const REJESTRY = [['sprzedaż', S(NA_FAKTURZE)], ['zakupy', Z(NA_FAKTURZE)]] as const;
+  const dzialalnosc = (f: FakturaKsef, p: PlikJpkV7m) => ocenJpk(dopasuj([f], p, 'dzialalnosc')).faktury[0];
+
+  describe.each(REJESTRY)('%s', (_, f) => {
+    it.each(['FV/21/2027', 'FV 12/2027', 'FV12/2027', 'FV/12/2027/A', 'FV-12-2027', 'BRAK'])('„%s”: do sprawdzenia z oboma numerami i z tym, co zrobić', (numer) => {
+      const { przed, po, calosc } = jedna(f, wiersz(f, numer));
+      expect(po).toMatchObject({ wynik: 'do_sprawdzenia', kod: 'do_sprawdzenia', tytul: 'do sprawdzenia', czekaNa: [], inneKwoty: false });
+      expect(po.powody).toEqual([
+        `numer faktury w pliku to „${numer}”, a na fakturze „FV/12/2027”: przed wysłaniem pliku popraw go w programie biura, a po wysłaniu popraw samą ewidencję, w 14 dni od stwierdzenia błędu`,
+      ]);
+      expect(calosc.liczby).toMatchObject({ razem: 1, zgodne: 0, doSprawdzenia: 1 });
+      // Potwierdzenia mogą jeszcze pokazać zły miesiąc, więc ekran dalej o nie pyta, a numery widać od razu.
+      expect(przed.czekaNa).toEqual(['spolka', f.kierunek]);
+      expect(przed.powody).toEqual([expect.stringContaining('czeka na potwierdzenie'), po.powody[0]]);
+      expect(dzialalnosc(f, wiersz(f, numer))).toMatchObject({ wynik: 'do_sprawdzenia', tytul: 'do sprawdzenia', powody: po.powody });
+    });
+
+    it.each(['FV/12/2027', 'fv/12/2027', '  FV/12/2027 '])('„%s” to ten sam numer', (numer) => {
+      expect(jedna(f, wiersz(f, numer)).po).toMatchObject({ wynik: 'zgodne', powody: [] });
+      expect(dzialalnosc(f, wiersz(f, numer))).toMatchObject({ wynik: null, tytul: 'ta sama kwota', powody: [] });
+    });
+
+    it('podwójna spacja w środku to dalej ten sam numer, a brak spacji już nie', () => {
+      const zeSpacja = { ...f, numerDokumentu: 'FV 12/2027' };
+      expect(jedna(zeSpacja, wiersz(zeSpacja, 'fv  12/2027')).po.wynik).toBe('zgodne');
+      expect(jedna(zeSpacja, wiersz(zeSpacja, 'FV12/2027')).po.wynik).toBe('do_sprawdzenia');
+    });
+
+    it.each([null, '', ' '])('numeru faktury program nie zna (%o): wynik jak bez porównania', (numerDokumentu) => {
+      const bez = { ...f, numerDokumentu };
+      expect(jedna(bez, wiersz(bez, 'FV/21/2027')).po).toMatchObject({ wynik: 'zgodne', powody: [] });
+      expect(dzialalnosc(bez, wiersz(bez, 'FV/21/2027'))).toMatchObject({ wynik: null, powody: [] });
+    });
+
+    it('dawny zapis numeru z importu („&#47;”) to ten sam numer, a inny numer dalej widać', () => {
+      const dawny = { ...f, numerDokumentu: 'FV&#47;12/2027' };
+      for (const numer of ['FV/12/2027', 'FV&#47;12/2027']) expect(jedna(dawny, wiersz(dawny, numer)).po.wynik).toBe('zgodne');
+      expect(jedna(dawny, wiersz(dawny, 'FV/21/2027')).po.wynik).toBe('do_sprawdzenia');
+    });
+  });
+
+  it.each([
+    ['zły miesiąc', faktura(1, { wyst: '2027-01-05', dostawa: '2026-12-31' }, NA_FAKTURZE), {}, { wynik: 'blad', kod: 'zly_miesiac', tytul: 'błąd: zły miesiąc', miesiac: '2026-12' }],
+    ['odliczone za wcześnie', zakup(1, { wyst: '2027-02-10' }, NA_FAKTURZE), {}, { wynik: 'blad', kod: 'za_wczesnie' }],
+    ['inna kwota sprzedaży', S(NA_FAKTURZE), { nettoGr: 1 }, { wynik: 'niezgodne_kwoty', kod: 'niezgodne_kwoty', inneKwoty: true }],
+    ['wyższy VAT w zakupach', Z(NA_FAKTURZE), { vatGr: 23_001 }, { wynik: 'niezgodne_kwoty', kod: 'niezgodne_kwoty', inneKwoty: true }],
+    ['do sprawdzenia z innego powodu', S({ ...NA_FAKTURZE, ...T({ waluta: 'EUR' }) }), {}, { wynik: 'do_sprawdzenia', kod: 'do_sprawdzenia' }],
+  ] as const)('%s zostaje i dostaje dodatkowy powód', (_, f, kwoty, oczekiwany) => {
+    const [ten, inny] = ['FV/12/2027', 'FV/21/2027'].map((numer) => jedna(f, wiersz(f, numer, kwoty)).po);
+    expect(ten).toMatchObject(oczekiwany);
+    expect(inny).toMatchObject(oczekiwany);
+    expect(ten.powody.length).toBeGreaterThan(0);
+    expect(inny.powody).toEqual([...ten.powody, expect.stringContaining('„FV/21/2027”')]);
+  });
+
+  it('niższy VAT w zakupach to sama informacja, ale z innym numerem trzeba ją sprawdzić', () => {
+    const f = Z(NA_FAKTURZE);
+    expect(jedna(f, wiersz(f, 'FV/12/2027', { vatGr: 1 })).po.wynik).toBe('informacja');
+    const po = jedna(f, wiersz(f, 'FV/21/2027', { vatGr: 1 })).po;
+    expect(po).toMatchObject({ wynik: 'do_sprawdzenia', inneKwoty: true });
+    expect(po.powody).toEqual([expect.stringContaining('VAT w pliku jest niższy'), expect.stringContaining('„FV/21/2027”')]);
+  });
+
+  it('działalność: inna kwota i inny numer to dwa powody', () => {
+    const f = S(NA_FAKTURZE);
+    expect(dzialalnosc(f, wiersz(f, 'FV/21/2027', { nettoGr: 1 }))).toMatchObject({
+      wynik: 'do_sprawdzenia', kod: 'niezgodne_kwoty', powody: ['kwoty w pliku są inne niż na fakturze', expect.stringContaining('„FV/21/2027”')],
+    });
+  });
+
+  it('dwa wiersze tej samej faktury: powód podaje tylko inne numery, każdy raz', () => {
+    const f = S(NA_FAKTURZE);
+    const po = jedna(f, plik([wS(f), wS(f, { numerDokumentu: 'FV/21/2027' }), wS(f, { numerDokumentu: 'fv/21/2027' })])).po;
+    expect(po.powody.filter((p) => p.startsWith('numer faktury'))).toEqual([expect.stringContaining('w pliku to „FV/21/2027”, a na fakturze')]);
   });
 });
 

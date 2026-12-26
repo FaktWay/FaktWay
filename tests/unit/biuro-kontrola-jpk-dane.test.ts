@@ -1,8 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { porownajZJpk } from '@/lib/biuro/kontrola-jpk';
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
 import { czytajKontroleJpk } from '@/lib/biuro/kontrola-jpk-zapis';
+import { ocenJpk } from '@/lib/biuro/ocena-jpk';
 import { parseFa3Xml } from '@/lib/import/fa3-parser';
 import { buildImportedInvoiceRow, importedInvoiceContent } from '@/lib/import/imported-invoice-row';
 import type { PlikJpkV7m } from '@/lib/import/jpk-v7m-parser';
@@ -241,6 +243,40 @@ describe('czytajFakturyFirmy: treść do oceny', () => {
     expect((await jedna(pola)).tresc).toMatchObject(tresc);
   });
 
+  /** Z-158: faktura zbiorcza. Pewny jest tylko komplet dni z jednego miesiąca. */
+  describe('kilka dni dostaw', () => {
+    const STYCZEN = ['2027-01-05', '2027-01-12', '2027-01-26'];
+    const kilka = (dni: string[], o: Wiersz = {}) => ({ unclear: true, onlySeveralDays: true, lines: dni.map((date, i) => ({ ordinal: i + 1, date })), ...o });
+    const zDniami = (sale_dates: Wiersz, o: Wiersz = {}) => ({ ...zPliku, issue_date: '2027-01-31', sale_date: null, file_lines: pozycje('23', '23', '23'), sale_dates, ...o });
+    const skrzynka = (saleDates: Wiersz, o: Wiersz = {}) => ({
+      direction: 'incoming', ksef_number: nr(1, '20270131'), origin: 'ksef_inbox', sale_date: null, issue_date: '2027-01-31',
+      inbox_content: { invoiceTypeCode: 'VAT', lines: pozycje('23', '23', '23'), annotations: { cashMethod: 2 }, saleDates, ...o },
+    });
+    const dostawa = async (o: Wiersz) => (await czytajFakturyFirmy(baza([wiersz(1, o)]), T, '2027-01', PUSTY, '2027-02-20')).faktury[0].tresc!.dostawa;
+
+    it.each<[string, Wiersz, unknown]>([
+      ['trzy dni stycznia: ostatni', zDniami(kilka(STYCZEN)), { dzien: '2027-01-26' }],
+      ['kolejność pozycji nie ma znaczenia', zDniami(kilka([...STYCZEN].reverse())), { dzien: '2027-01-26' }],
+      ['dzień z nagłówka z tego miesiąca', zDniami(kilka(STYCZEN), { sale_date: '2027-01-29' }), { dzien: '2027-01-29' }],
+      ['dzień z nagłówka z innego miesiąca', zDniami(kilka(STYCZEN), { sale_date: '2027-02-01' }), 'niejasna'],
+      ['dni z dwóch miesięcy', zDniami(kilka(['2027-01-28', '2027-02-03'])), 'niejasna'],
+      ['ten sam miesiąc innego roku', zDniami(kilka(['2026-01-28', '2027-01-28', '2027-01-28'])), 'niejasna'],
+      ['okres', zDniami(kilka(STYCZEN, { period: { from: '2027-01-01', to: '2027-01-31' } })), 'niejasna'],
+      ['bez potwierdzenia, że to wszystkie daty', zDniami(kilka(STYCZEN, { onlySeveralDays: undefined })), 'niejasna'],
+      // Pozycja bez dnia przy braku dnia w nagłówku ma dzień wystawienia (`fa3ImportContent`).
+      ['pozycja bez dnia, wystawiona w tym miesiącu', zDniami(kilka(['2027-01-05', '2027-01-12'])), { dzien: '2027-01-31' }],
+      ['pozycja bez dnia, wystawiona w następnym miesiącu', zDniami(kilka(['2027-01-05', '2027-01-12']), { issue_date: '2027-02-02' }), 'niejasna'],
+      ['pozycja bez dnia ma dzień z nagłówka', zDniami(kilka(['2027-01-05', '2027-01-12']), { issue_date: '2027-02-02', sale_date: '2027-01-20' }), { dzien: '2027-01-20' }],
+      ['zaliczka: dnia z nagłówka import nie zapisuje', zDniami(kilka(STYCZEN), { file_type: 'ZAL' }), 'niejasna'],
+      ['korekta: dnia z nagłówka import nie zapisuje', zDniami(kilka(STYCZEN), { file_type: 'KOR', invoice_kind: 'correction' }), 'niejasna'],
+      ['skrzynka: faktura bez dnia w nagłówku', skrzynka(kilka(STYCZEN, { headerDay: null })), { dzien: '2027-01-26' }],
+      ['skrzynka: dzień z nagłówka z innego miesiąca', skrzynka(kilka(STYCZEN, { headerDay: '2027-02-01' })), 'niejasna'],
+      ['skrzynka: zapis, w którym nie ma nic o nagłówku', skrzynka(kilka(STYCZEN)), 'niejasna'],
+    ])('%s', async (_, pola, oczekiwana) => {
+      expect(await dostawa(pola)).toEqual(oczekiwana);
+    });
+  });
+
   it.each([
     ['zakup ze skrzynki KSeF', { direction: 'incoming', ksef_number: nr(1, '20261110'), origin: 'ksef_inbox', metadata_type: 'Vat' }],
     ['import bez adnotacji', { ...zPliku, annotations: null }],
@@ -288,6 +324,25 @@ describe('czytajFakturyFirmy: treść do oceny', () => {
       const xml = generateFA3Xml(faktura, { validate: false }); // fikcyjny NIP z AGENTS.md nie ma sumy kontrolnej
       expect(xml).toContain(`<P_16>${kasowa ? 1 : 2}</P_16>`);
       expect((await czytaj([await zImportu(xml)]))[0]).toMatchObject({ numerDokumentu: 'FV/1', nettoGr: 11_000, vatGr: 2_380, tresc });
+    });
+
+    /** Z-158: od pliku faktury zbiorczej do wyniku kontroli. Plik za styczeń 2027 r., faktura z 3.02.2027 r. */
+    it.each<[(string | undefined)[], string, object]>([
+      [['2027-01-05', '2027-01-12', '2027-01-26'], '', { wynik: 'zgodne', powody: [] }],
+      // Pozycja bez P_6A ma dzień wystawienia, czyli tu luty.
+      [['2027-01-05', '2027-01-12', undefined], '', { wynik: 'do_sprawdzenia', powody: ['faktura nie ma jednego dnia dostawy dla wszystkich pozycji'] }],
+      [['2027-01-05', '2027-01-28', '2027-02-03'], '', { wynik: 'do_sprawdzenia', powody: ['faktura nie ma jednego dnia dostawy dla wszystkich pozycji'] }],
+      [['2027-01-05', '2027-01-12', '2027-01-26'], '<P_6>2027-02-01</P_6>', { wynik: 'do_sprawdzenia', powody: ['faktura nie ma jednego dnia dostawy dla wszystkich pozycji'] }],
+    ])('sprzedaż z dostawami %o i nagłówkiem „%s”', async (dni, naglowek, oczekiwany) => {
+      const w = { ...await zImportu(plikFa3({ numer: 'FV/1', wystawiona: '2027-02-03', dostawa: naglowek, pozycje: dni.map((dzien) => ({ stawka: '23', dzien })) })), seller_nip: '5252241585', buyer_nip: '1234567890' };
+      const plik: PlikJpkV7m = {
+        naglowek: { kodSystemowy: 'JPK_V7M (3)', nip: '1234567890', rok: 2027, miesiac: 1, cel: 'zlozenie' }, zakupy: [],
+        sprzedaz: [{ lp: 1, numerDokumentu: 'FV/1', nipKontrahenta: '1234567890', numerKontrahenta: '1234567890', krajKontrahenta: null, dataWystawienia: '2027-02-03', oznaczenie: { rodzaj: 'numer', numer: nr(1, '20261110') }, nettoGr: 100_000, vatGr: 23_000, marzaBruttoGr: 0, typDokumentu: null, dataSprzedazy: null }],
+      };
+      const dane = await czytajFakturyFirmy(baza([w], { klienci: [{ tenant_id: T, rodzaj: 'spolka' }] }), T, '2027-01', plik, '2027-02-20');
+      const porownanie = porownajZJpk(dane, plik);
+      if (!porownanie.ok) throw new Error(porownanie.komunikat);
+      expect(ocenJpk(porownanie.dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, korekty: true, wyjatki: [] }).faktury).toMatchObject([oczekiwany]);
     });
 
     it('dzień dostawy równy dniowi wystawienia nie jest na fakturze, a marża z pliku jest rozpoznana', async () => {

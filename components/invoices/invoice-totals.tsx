@@ -2,6 +2,7 @@ import {
   summarizeVatPerRate,
   type InvoiceTotals as Totals,
 } from '@/lib/xml/invoice-calculator';
+import { currencySymbol } from '@/components/invoices/invoice-row-types';
 import { formatPlMoney } from '@/lib/format/pl';
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
@@ -42,12 +43,15 @@ function etykietaStawki(rate: string): string {
 export function InvoiceTotals({
   totals,
   lines,
+  waluta = 'PLN',
   className,
 }: {
   totals: Totals;
   lines: InvoiceLineItem[];
+  waluta?: string;
   className?: string;
 }) {
+  const znak = currencySymbol(waluta);
   const stawki = summarizeVatPerRate(lines).filter(
     (s) => s.netSum !== 0 || s.vatSum !== 0,
   );
@@ -60,13 +64,13 @@ export function InvoiceTotals({
         <dl className="space-y-1.5">
           <div className="flex items-baseline justify-between gap-3">
             <dt className="text-muted-foreground">Razem netto</dt>
-            <dd className="font-medium tabular-nums">{formatPlMoney(totals.netTotal)} zł</dd>
+            <dd className="font-medium tabular-nums">{formatPlMoney(totals.netTotal)} {znak}</dd>
           </div>
 
           {stawki.map((s) => (
             <div key={s.rate} className="flex items-baseline justify-between gap-3">
               <dt className="text-muted-foreground">{etykietaStawki(s.rate)}</dt>
-              <dd className="font-medium tabular-nums">{formatPlMoney(s.vatSum)} zł</dd>
+              <dd className="font-medium tabular-nums">{formatPlMoney(s.vatSum)} {znak}</dd>
             </div>
           ))}
         </dl>
@@ -75,7 +79,7 @@ export function InvoiceTotals({
 
         <div className="flex items-baseline justify-between gap-3">
           <span className="font-medium">Do zapłaty</span>
-          <span className="text-base font-semibold tabular-nums">{formatPlMoney(totals.grossTotal)} zł</span>
+          <span className="text-base font-semibold tabular-nums">{formatPlMoney(totals.grossTotal)} {znak}</span>
         </div>
       </section>
     </div>
