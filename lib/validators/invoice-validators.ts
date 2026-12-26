@@ -93,6 +93,9 @@ const dateSchema = z
 /** D35: przyczyny korekty (kolumna `invoices.correction_cause`); dwie ostatnie z Z-076 (00293). */
 export const CORRECTION_CAUSES = ['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc', 'bledny_nip', 'cofniecie_korekty'] as const;
 export type CorrectionCause = (typeof CORRECTION_CAUSES)[number];
+/** Z-076: przy innych kwotach księgi dają brak, a korekty przyjętej w KSeF nie da się zmienić, więc odmowa jest przed zapisem. */
+export const WRONG_NIP_NEEDS_CANCELLATION =
+  'Przy błędnym NIP nabywcy korekta zeruje całą fakturę, więc jako typ korekty wybierz „Anulowanie faktury”. Na poprawny NIP wystawia się nową fakturę.';
 
 export const invoiceLineSchema = z.object({
   name: z
@@ -410,6 +413,10 @@ export const correctionInvoiceSchema = z
     if (data.linesAfter?.some((l) => l.vatRate === 'np_ii')) fields.push('linesAfter');
     if (data.correctionType === 'amount_change' && data.amountChange?.vatRate === 'np_ii') fields.push('amountChange');
     for (const field of fields) ctx.addIssue({ code: 'custom', message, path: [field] });
+  })
+  .refine((data) => data.correctionCause !== 'bledny_nip' || data.correctionType === 'cancellation', {
+    message: WRONG_NIP_NEEDS_CANCELLATION,
+    path: ['correctionCause'],
   })
   .refine((data) => new Date(data.paymentDueDate) >= new Date(data.issueDate), {
     message: 'Termin płatności nie może być przed datą wystawienia',

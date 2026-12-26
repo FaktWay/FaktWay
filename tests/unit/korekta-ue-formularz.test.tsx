@@ -148,12 +148,12 @@ function setValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
   el.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-async function chooseAmountChange(el: HTMLElement) {
+async function chooseAmountChange(el: HTMLElement, label = 'Korekta kwotowa') {
   // E1: Base UI Select — otwieramy listę prawdziwym triggerem (mousedown) i klikamy opcję.
   const trigger = [...el.querySelectorAll<HTMLElement>('[role="combobox"]')].find((t) =>
     /Korekta|Typ/.test(t.textContent ?? ''),
   );
-  await chooseOption(trigger, 'Korekta kwotowa');
+  await chooseOption(trigger, label);
 }
 
 /** Otwiera listę i klika opcję; zwraca wszystkie opcje z listy. */
@@ -326,7 +326,7 @@ describe('czego dotyczy korekta (Z-076)', () => {
     ]);
     expect(przyczyna?.textContent).toContain('Błędny NIP nabywcy');
     expect(opis()).toContain('korekta zeruje całą fakturę');
-    expect(opis()).toContain('nie przygotuje JPK_V7M');
+    expect(opis()).toContain('w ogóle nie przygotuje pliku JPK_V7M');
     expect(opis()).toContain('Oczywista omyłka to błąd widoczny od razu, np. zamienione cyfry. Cena źle przepisana z cennika to inny błąd.');
 
     await chooseAmountChange(el);
@@ -336,8 +336,16 @@ describe('czego dotyczy korekta (Z-076)', () => {
       setValue(el.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Np. błąd"]')!, 'Błędny NIP');
       setValue(el.querySelector<HTMLInputElement>('#amount-change-description')!, 'Błędny NIP');
     });
-    await act(async () => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Zapisz szkic')!.click());
-    await act(async () => {});
-    expect(mocks.saveDraft.mock.calls[0]![0]).toMatchObject({ correctionCause: 'bledny_nip' });
+    const zapisz = async () => {
+      await act(async () => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Zapisz szkic')!.click());
+      await act(async () => {});
+    };
+    // Korekta kwotowa nie zeruje faktury: formularz odmawia przy polu i niczego nie zapisuje.
+    await zapisz();
+    expect(mocks.saveDraft).not.toHaveBeenCalled();
+    expect([...el.querySelectorAll('[role="alert"]')].map((x) => x.textContent).join()).toContain('wybierz „Anulowanie faktury”');
+    await chooseAmountChange(el, 'Anulowanie faktury');
+    await zapisz();
+    expect(mocks.saveDraft.mock.calls[0]![0]).toMatchObject({ correctionCause: 'bledny_nip', correctionType: 'cancellation' });
   });
 });
