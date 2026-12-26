@@ -9,6 +9,7 @@
 
 import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 
+import { ID_ODPOWIEDZI } from '@/lib/api/mobile/kontrakt-pytania';
 import { dziennikPamietaOd } from '@/lib/audit/retencja';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { czytajZapisaneDokumenty, type ZapisaneDokumenty } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
@@ -21,12 +22,12 @@ import { firmyZKontemKlienta } from '@/lib/biuro/powiadomienia';
 import { poczatekPrzychodu, type PrzychodOdStycznia } from '@/lib/biuro/przychod-od-stycznia';
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
-import { miesiacPytania, opisPytania, type KosztTresci, type OpisPytania } from '@/lib/biuro/tresc-pytania';
+import { miesiacPytania, opisPytania, trescPytania, type KosztTresci, type OpisPytania } from '@/lib/biuro/tresc-pytania';
 import { PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
-import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia } from '@/lib/biuro/zgody-odpowiedzi';
+import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
@@ -38,7 +39,8 @@ import {
   brakOdpowiedzi, czyPytanieDoKlienta, czytajZgodyPrzerwanych, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type BrakOdpowiedzi, type KosztPytania,
 } from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
-import { todayInWarsaw } from '@/lib/format/warsaw-date';
+import { addDaysToIsoDate, todayInWarsaw } from '@/lib/format/warsaw-date';
+import { okresKosztow, przelewyBezKosztu } from '@/lib/import/bank/bez-dokumentu';
 import { groszeZBazy, parseBankOperationsRpc } from '@/lib/import/bank/ekran';
 import { KOLUMNA_NUMERU_Z_ORYGINALU, numerDokumentu } from '@/lib/import/numer-z-importu';
 import { readTenantBusinessStart } from '@/lib/invoices/business-start';
@@ -90,6 +92,18 @@ export interface NieWiem extends OpisPytania {
   /** Tylko bez odpowiedzi (Z-124). */
   brak?: BrakOdpowiedzi;
   kosztId: string | null;
+}
+
+/** Przelew, przy którym klient odpowiedział „mam rachunek” albo „Inne”, a kosztu na tę kwotę jeszcze nie ma (Z-165). */
+export interface PrzelewBezKosztu {
+  kartaId: string;
+  odpowiedz: 'mamRachunek' | 'inne';
+  /** `null` w tym i w następnych polach: karta tego nie podaje. */
+  kwota: { kwotaGr: number; waluta: string } | null;
+  odbiorca: string | null;
+  data: string | null;
+  /** Dni wystawienia, z których koszt zamknie tę pozycję; `null`: przelew nie w złotych, bez dnia albo bez kwoty, więc zamyka go tylko „Sprawdzone”. */
+  okres: { od: string; do: string } | null;
 }
 
 export interface SumaSprzedazy {
@@ -175,6 +189,7 @@ export interface DaneKlienta {
   sprzedaz: Odczyt<SprzedazMiesiaca>;
   pytania: Odczyt<PytanieKlienta[]>;
   nieWiem: Odczyt<NieWiem[]>;
+  bezKosztu: Odczyt<PrzelewBezKosztu[]>;
   bank: Odczyt<WplatyMiesiaca>;
   /** `null` dla spółki: składek właściciela działalności jej nie liczymy. Wyłączony moduł to udany odczyt z „brakiem” `BEZ_WYLICZENIA`. */
   wyliczenie: Odczyt<WyliczenieKlienta | null>;
@@ -290,18 +305,22 @@ async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tena
   kopie.catch(() => undefined);
   const zapisany = czytajZapis(client, tenantId, miesiac);
   zapisany.catch(() => undefined);
-  const [firma, koszty, sprzedaz, pytania, nieWiem, wyliczenie, kwotyBiura, zapis, zatwierdzone] = await Promise.all([
+  const [firma, koszty, sprzedaz, pytania, odpowiedzi, wyliczenie, kwotyBiura, zapis, zatwierdzone] = await Promise.all([
     czesc('firma', 'Nie udało się odczytać nazwy firmy ani połączenia z KSeF.', czytajNazweIKsef),
     odczytKosztow(client, tenantId, miesiac, kopie),
     czytajSprzedaz(client, tenantId, miesiac, rodzaj, teraz),
     czesc('pytania', 'Nie udało się odczytać pytań do klienta.', async () => czytajPytania(client, tenantId, miesiac, teraz, await kopie)),
-    czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajNieWiem(client, tenantId, miesiac, teraz, await kopie)),
+    czesc('odpowiedzi', 'Nie udało się odczytać odpowiedzi klienta.', async () => czytajOdpowiedzi(client, tenantId, miesiac, teraz, await kopie)),
     czytajWyliczenie({ client, userId, biuroId, rodzaj }, tenantId, miesiac, teraz, () => zapisany),
     czytajKwotyBiura(client, tenantId, miesiac, rodzaj, biuroId),
     czesc('zapis miesiąca', 'Nie udało się odczytać, co biuro już sprawdziło w tym miesiącu.', () => zapisany),
     czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
   ]);
-  return { miesiac, rodzaj, biuroId, firma, koszty, sprzedaz, pytania, nieWiem, wyliczenie, kwotyBiura, zapis, zatwierdzone };
+  const nieWiem: DaneStanu['nieWiem'] = odpowiedzi.ok ? { ok: true, dane: odpowiedzi.dane.nieWiem } : odpowiedzi;
+  const bezKosztu: DaneStanu['bezKosztu'] = odpowiedzi.ok
+    ? await czesc('koszty do przelewów', 'Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.', async () => czytajBezKosztu(client, tenantId, odpowiedzi.dane, await kopie))
+    : odpowiedzi;
+  return { miesiac, rodzaj, biuroId, firma, koszty, sprzedaz, pytania, nieWiem, bezKosztu, wyliczenie, kwotyBiura, zapis, zatwierdzone };
 }
 
 /** Dla wysyłki do wielu firm naraz (Z-054): te same odczyty co na stronie klienta, bez reszty miesiąca. Dostęp do firmy sprawdza `otworzKlienta`, zanim cokolwiek przeczyta. */
@@ -418,6 +437,7 @@ export async function czytajNazwy(client: SupabaseClient, osoby: string[]): Prom
 /** Id połączonej kopii → id kosztu z KSeF, który jest dokumentem. */
 type Kopie = ReadonlyMap<string, string>;
 
+/** Wszystkie połączone kopie firmy, bez granicy dat: `czytajBezKosztu` pyta też o koszty z innych miesięcy. */
 export async function czytajPolaczoneKopie(client: SupabaseClient, tenantId: string): Promise<Kopie> {
   const wiersze = await readAllById<{ id: string; copy_expense_id: string; ksef_expense_id: string }>('połączone kopie', (afterId, limit) => {
     let q = client.from('expense_ksef_copies').select('id, copy_expense_id, ksef_expense_id').eq('tenant_id', tenantId).eq('status', 'linked');
@@ -427,12 +447,22 @@ export async function czytajPolaczoneKopie(client: SupabaseClient, tenantId: str
   return new Map(wiersze.map((w) => [w.copy_expense_id, w.ksef_expense_id]));
 }
 
-interface WierszKosztu {
+/** Kwota brutto kosztu i to, z czego wynika jej waluta. */
+interface WierszKwoty {
   id: string;
   issue_date: string;
+  gross_amount: number | string | null;
+  source: string;
+  ksef_invoice_id: string | null;
+  ocr_extracted_data: Json | null;
+  faktura: { currency: string | null } | null;
+}
+const KOLUMNY_KWOTY = 'issue_date, gross_amount, source, ksef_invoice_id, ocr_extracted_data, faktura:invoices!expenses_ksef_invoice_id_fkey(currency)';
+const walutaKwoty = (w: WierszKwoty) => expenseAmountsCurrency(w, w.faktura?.currency);
+
+interface WierszKosztu extends WierszKwoty {
   seller_name: string | null;
   seller_nip: string | null;
-  gross_amount: number | string | null;
   is_reviewed: boolean;
   is_deductible: boolean;
   net_amount: number | string | null;
@@ -442,11 +472,7 @@ interface WierszKosztu {
   kpir_column: string | null;
   category_label: string | null;
   categorization_method: string | null;
-  source: string;
-  ksef_invoice_id: string | null;
-  ocr_extracted_data: Json | null;
   created_at: string;
-  faktura: { currency: string | null } | null;
 }
 
 /** Bez względu na środowisko KSeF, tak jak liczy koszty `biuro_stan_miesiaca` (00244, decyzja w Z-060). */
@@ -456,8 +482,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
     let q = client
       .from('expenses')
       .select(
-        'id, issue_date, seller_name, seller_nip, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, is_reviewed, is_deductible, source, ksef_invoice_id, ocr_extracted_data, created_at, ' +
-          'faktura:invoices!expenses_ksef_invoice_id_fkey(currency)',
+        `id, seller_name, seller_nip, net_amount, vat_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, is_reviewed, is_deductible, created_at, ${KOLUMNY_KWOTY}`,
       )
       .eq('tenant_id', tenantId)
       .gte('issue_date', od)
@@ -468,7 +493,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
   const srodki = await srodkiTrwale(client, tenantId, wiersze.filter((w) => w.is_deductible && !kopie.has(w.id) && w.issue_date.slice(0, 7) === miesiac));
   // Samochód z innego kraju UE ma swoją sprawę (Z-093), więc o środek trwały nie pytamy drugi raz.
   const pojazdy = srodki.size > 0 ? await stanyPojazdow(client, tenantId) : new Map<string, never>();
-  const kwota = (w: WierszKosztu) => ({ id: w.id, utworzono: w.created_at, bruttoGr: groszeZBazy(w.gross_amount), waluta: expenseAmountsCurrency(w, w.faktura?.currency) });
+  const kwota = (w: WierszKosztu) => ({ id: w.id, utworzono: w.created_at, bruttoGr: groszeZBazy(w.gross_amount), waluta: walutaKwoty(w) });
   const miesiacKosztu = new Map(wiersze.map((w) => [w.id, w.issue_date.slice(0, 7)]));
   const kopieKosztu = new Map<string, KosztKlienta['kopie']>();
   for (const w of wiersze) {
@@ -735,7 +760,7 @@ function zastapione(karty: readonly Karta[]): Set<string> {
  * Odpowiedź ze zgody, która zamknęła kartę (Z-109). Karta otwarta i zamknięta drugi raz ma nową zgodę, więc liczy się ostatnia odpowiedź.
  * Pytanie bez odpowiedzi (Z-124) zostaje, dopóki biuro nie zada go jeszcze raz albo nie oznaczy jako sprawdzonego.
  */
-async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<NieWiem[]> {
+async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<Odpowiedzi> {
   // Celowo bez granicy czasu, tak jak dotąd przy „nie wiem”: miesiąc pytania liczy się z daty kosztu, a tę można poprawić na dowolny późniejszy
   // miesiąc, więc granica po dniu zadania zgubiłaby sprawę. Odczyt idzie stronami, a naraz czeka najwyżej 5 takich pytań (Z-135).
   const wszystkie = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi));
@@ -750,7 +775,7 @@ async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: 
       ({ karta, koszt, brak }) => (karta.status === 'done' || brak !== null) && (koszt !== null || idKosztu(karta) === null) && miesiacPytania(karta, koszt) === miesiac,
     );
   const zgody = await czytajZgody(client, tenantId, karty.flatMap(({ karta }) => (karta.status === 'done' ? [karta.id] : [])));
-  return karty
+  const nieWiem = karty
     .filter(({ karta, brak }) => brak !== null || odpowiedzZeZgody(zgodaZamkniecia(karta, zgody))?.id === NIE_WIEM.id)
     .map(({ karta, koszt, brak }) => ({
       kartaId: karta.id,
@@ -758,6 +783,70 @@ async function czytajNieWiem(client: SupabaseClient, tenantId: string, miesiac: 
       ...opisPytania(karta, koszt),
       kosztId: dokument(koszt, kopie),
     }));
+  const przelewy = przelewyZDokumentem(karty.map(({ karta }) => karta), zgody);
+
+  // Koszt zamyka jeden przelew, także z innego miesiąca, więc o koszt na tę samą kwotę ubiegają się wszystkie takie przelewy firmy.
+  const kwoty = new Set(przelewy.flatMap((p) => (p.okres && p.kwota ? [p.kwota.kwotaGr] : [])));
+  const inne = wszystkie.flatMap(({ karta, koszt }) =>
+    kwoty.size > 0 && karta.kind === 'payment.unknown' && karta.status === 'done' && miesiacPytania(karta, koszt) !== miesiac && kwoty.has(trescPytania(karta, null)?.kwotaGr ?? 0) ? [karta] : [],
+  );
+  return { nieWiem, przelewy, zInnychMiesiecy: przelewyZDokumentem(inne, await czytajZgody(client, tenantId, inne.map((k) => k.id))) };
+}
+
+interface Odpowiedzi {
+  nieWiem: NieWiem[];
+  /** Przelewy miesiąca, przy których klient odpowiedział „mam rachunek” albo „Inne”. */
+  przelewy: PrzelewBezKosztu[];
+  /** Takie same przelewy na te same kwoty z pozostałych miesięcy. */
+  zInnychMiesiecy: PrzelewBezKosztu[];
+}
+
+function przelewyZDokumentem(karty: readonly Karta[], zgody: readonly Zgoda[]): PrzelewBezKosztu[] {
+  return karty.flatMap((karta) => {
+    if (karta.kind !== 'payment.unknown' || karta.status !== 'done') return [];
+    const id = odpowiedzZeZgody(zgodaZamkniecia(karta, zgody))?.id;
+    const odpowiedz = (['mamRachunek', 'inne'] as const).find((o) => ID_ODPOWIEDZI[o] === id);
+    if (!odpowiedz) return [];
+    const tresc = trescPytania(karta, null);
+    const kwota = tresc && tresc.kwotaGr !== null && tresc.waluta !== null ? { kwotaGr: tresc.kwotaGr, waluta: tresc.waluta } : null;
+    const data = tresc?.data && addDaysToIsoDate(tresc.data, 0) !== null ? tresc.data : null;
+    return [{ kartaId: karta.id, odpowiedz, kwota, odbiorca: tresc?.kontrahent ?? null, data, okres: kwota?.waluta === 'PLN' && data !== null ? okresKosztow(data) : null }];
+  });
+}
+
+/** Przelewy miesiąca bez kosztu. Koszty czytamy osobno, bo dokument bywa z pierwszej połowy następnego miesiąca, a tych strona nie czyta. */
+async function czytajBezKosztu(client: SupabaseClient, tenantId: string, { przelewy, zInnychMiesiecy }: Odpowiedzi, kopie: Kopie): Promise<PrzelewBezKosztu[]> {
+  const kandydaci = [...przelewy, ...zInnychMiesiecy].flatMap((p) => (p.okres && p.kwota ? [{ id: p.kartaId, kwotaGr: p.kwota.kwotaGr, okres: p.okres }] : []));
+  if (kandydaci.length === 0) return przelewy;
+  const wiersze = await readAllById<WierszKwoty>('koszty do przelewów', (afterId, limit) => {
+    let q = client
+      .from('expenses')
+      .select(`id, ${KOLUMNY_KWOTY}`)
+      .eq('tenant_id', tenantId)
+      .in('gross_amount', [...new Set(kandydaci.map((p) => p.kwotaGr / 100))])
+      .gte('issue_date', kandydaci.map((p) => p.okres.od).sort()[0]!)
+      .lte('issue_date', kandydaci.map((p) => p.okres.do).sort().at(-1)!);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit).returns<WierszKwoty[]>();
+  });
+  // Kopia i faktura z KSeF, tak jak paragon i faktura do niego (00175), to jeden zakup. Drugi dokument odpada tylko obok pierwszego:
+  // faktura wystawiona później bywa poza okresem.
+  const faktury = await czytajFakturyDoParagonow(client, tenantId, wiersze.map((w) => w.id));
+  const odczytane = new Set(wiersze.map((w) => w.id));
+  const drugiDokument = (id: string) => [kopie.get(id), faktury.get(id)].some((pierwszy) => pierwszy !== undefined && odczytane.has(pierwszy));
+  const koszty = wiersze.filter((w) => !drugiDokument(w.id) && walutaKwoty(w) === 'PLN').map((w) => ({ wystawiony: w.issue_date, bruttoGr: groszeZBazy(w.gross_amount) }));
+  const bez = new Set(przelewyBezKosztu(kandydaci, koszty).map((p) => p.id));
+  return przelewy.filter((p) => p.okres === null || bez.has(p.kartaId));
+}
+
+/** Id kosztu z paragonu → id kosztu z połączonej z nim faktury. */
+async function czytajFakturyDoParagonow(client: SupabaseClient, tenantId: string, paragony: string[]): Promise<ReadonlyMap<string, string>> {
+  const pary = await readAllByIdInList<{ id: string; invoice_expense_id: string; receipt_expense_id: string }>('faktury do paragonów', paragony, (ids, afterId, limit) => {
+    let q = client.from('expense_receipt_matches').select('id, invoice_expense_id, receipt_expense_id').eq('tenant_id', tenantId).eq('status', 'linked').in('receipt_expense_id', ids);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  return new Map(pary.map((p) => [p.receipt_expense_id, p.invoice_expense_id]));
 }
 
 /** `payment_imports` jest zamknięta dla sesji (00074), więc czyta funkcja ekranu „Bank” (00180) dla firmy z nagłówka;

@@ -122,6 +122,22 @@ export function okresKosztow(dzienPrzelewu: string): { od: string; do: string } 
   return { od, do: `${shiftMonth(dzienPrzelewu.slice(0, 7), 1)}-${DZIEN_FAKTURY_DO_PRZEDPLATY}` };
 }
 
+/**
+ * Przelewy w złotych, do których wciąż nie ma kosztu na tę samą kwotę z okresu `okresKosztow` (Z-165). Jeden koszt zamyka jeden przelew.
+ * Późniejszy przelew ma późniejszy początek i nie wcześniejszy koniec okresu, więc branie po kolei najstarszego pasującego kosztu
+ * zamyka ich najwięcej, ile się da. Dopasowanie nie patrzy na sprzedawcę: przy dwóch równych kwotach zostaje przelew późniejszy.
+ */
+export function przelewyBezKosztu<P extends { id: string; kwotaGr: number; okres: { od: string; do: string } }>(przelewy: readonly P[], koszty: readonly Pick<KosztZDokumentem, 'wystawiony' | 'bruttoGr'>[]): P[] {
+  const wolne = [...koszty].sort((a, b) => a.wystawiony.localeCompare(b.wystawiony));
+  return [...przelewy]
+    .sort((a, b) => a.okres.od.localeCompare(b.okres.od) || a.id.localeCompare(b.id))
+    .filter(({ kwotaGr, okres }) => {
+      const i = wolne.findIndex((k) => k.bruttoGr === kwotaGr && k.wystawiony >= okres.od && k.wystawiony <= okres.do);
+      if (i >= 0) wolne.splice(i, 1);
+      return i < 0;
+    });
+}
+
 function maDokument(op: BankOperation, rachunek: string, { doZaplaty, koszty }: DanePrzelewow): boolean {
   if (dopasujKoszty(op, doZaplaty) !== null) return true;
   const okres = okresKosztow(op.bookingDate);

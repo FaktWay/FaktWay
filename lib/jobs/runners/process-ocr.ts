@@ -399,7 +399,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
           body: `${source.facts.sellerName} • ${source.amountLabel}`,
           url: `/expenses/${expenseId}`,
           tag: `ocr-${ocrJobId}`,
-        });
+        }, tenantId);
       });
 
       return { success: true as const, expenseId };
@@ -494,7 +494,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
             body: trescPowiadomienia(komunikatBleduOdczytu(ocrResult.error)),
             url: '/expenses',
             tag: `ocr-${ocrJobId}`,
-          });
+          }, tenantId);
         } catch (e) {
           logger.warn('OCR: push „nie rozpoznano” nieudany — karta i status zadania zostają', {
             ocrJobId,

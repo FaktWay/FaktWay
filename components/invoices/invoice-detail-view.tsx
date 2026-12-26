@@ -81,6 +81,8 @@ export interface InvoiceDetailInitial {
   ksef_status: string;
   ksef_number: string | null;
   ksef_accepted_at: string | null;
+  /** Data wysyłki: zastępuje datę przyjęcia, gdy KSeF jej nie podał (Z-163). */
+  submitted_to_ksef_at?: string | null;
   xml_storage_path: string | null;
   net_total: string | number | null;
   vat_total: string | number | null;
@@ -128,6 +130,10 @@ export interface InvoiceDetailInitial {
   /** E3 / P4: kod QR weryfikacji w KSeF (KOD I); `null` — faktura nie ma pliku XML ani numeru KSeF. */
   qr: InvoiceQrData | null;
   upo_status: Database['public']['Enums']['upo_status_enum'] | null;
+  /** Z-163: czy UPO przyjdzie do FaktWay (`readUpoExpected`); `null` = nie udało się sprawdzić. */
+  upo_expected: boolean | null;
+  /** Czas serwera przy budowaniu strony: od niego liczy się godzina czekania na UPO. */
+  rendered_at: string;
   /** Rola zalogowanej osoby w firmie faktury dopuszcza „Wyślij ponownie” / „Wróć do szkicu”. */
   can_manage_send: boolean;
   /** D-A4-1b-3: dane faktury, którą KSeF ma już pod tym numerem (nierozstrzygnięty 440). */
@@ -314,6 +320,7 @@ export function InvoiceDetailView({ initial }: { initial: InvoiceDetailInitial }
               ksef_accepted_at:
                 (row.ksef_accepted_at as string | null | undefined) ??
                 prev.ksef_accepted_at,
+              submitted_to_ksef_at: (row.submitted_to_ksef_at as string | null | undefined) ?? prev.submitted_to_ksef_at,
               xml_storage_path:
                 (row.xml_storage_path as string | null | undefined) ??
                 prev.xml_storage_path,
@@ -463,6 +470,9 @@ export function InvoiceDetailView({ initial }: { initial: InvoiceDetailInitial }
                 invoiceId={inv.id}
                 ksefNumber={inv.ksef_number}
                 upoStatus={inv.upo_status}
+                upoExpected={inv.upo_expected}
+                acceptedAt={inv.ksef_accepted_at ?? inv.submitted_to_ksef_at ?? null}
+                renderedAt={inv.rendered_at}
               />
             )}
 

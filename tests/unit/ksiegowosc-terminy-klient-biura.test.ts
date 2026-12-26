@@ -166,7 +166,7 @@ beforeEach(() => {
     biuro_miesiace: [],
     biuro_pracownicy: [{ id: 'bp1', biuro_id: 'biuro-A', user_id: 'z-biura' }],
     biuro_kwoty: kwoty(KLIENT),
-    memberships: osoby.map(([organization_id, user_id]) => ({ organization_id, user_id, role: 'owner', status: 'active' })),
+    memberships: osoby.map(([organization_id, user_id], i) => ({ id: `m${i}`, joined_at: `2026-01-0${i + 1}T00:00:00Z`, organization_id, user_id, role: 'owner', status: 'active' })),
     push_subscriptions: osoby.map(([, user_id]) => ({
       id: `s-${user_id}`, user_id, endpoint: `https://fcm.googleapis.com/fcm/send/${user_id}`, p256dh: 'B' + 'A'.repeat(86), auth: 'A'.repeat(22), is_active: true, notify_ksiegowosc: true,
     })),

@@ -33,7 +33,7 @@ preferencyjne). Konto `klient-demo@ksef-saas.test` jest jej właścicielem.
 
 1. Klient ma dwa pytania: do którego auta jest paliwo za 284,60 zł i czym był przelew na 2 300,00 zł.
    Odpowiada na nie w aplikacji na telefon.
-2. Po odpowiedziach biuro ma w tej firmie dwa wyjątki do obejrzenia: koszt od nowego dostawcy i koszt o nietypowej kwocie.
+2. Po odpowiedziach biuro ma w tej firmie trzy pozycje do obejrzenia: koszt od nowego dostawcy, koszt o nietypowej kwocie i rachunek na 2 300,00 zł, którego klient jeszcze nie dodał.
    Odpowiedź „Nie wiem, zapytaj biuro” dokłada następny.
 3. Po ich sprawdzeniu biuro zatwierdza miesiąc i wysyła kwoty, a klient je widzi. Kwoty składek są tylko wtedy,
    gdy sekcje składek w parametrach roku mają podpis księgowej albo kwotę wpisało biuro. Inaczej stoi tam „brak”
@@ -148,7 +148,7 @@ a ze zrzutami opisuje je „Aplikacja klienta” niżej.
 |---|---|---|
 | 1 | telefon klienta | klient „Remonty Gipsoria” loguje się i odpowiada na dwa pytania |
 | 2 | „Dziś” | 8 działalności czeka na odpowiedź, a 6 jest do decyzji biura (przed odpowiedziami: 9 i 5) |
-| 3 | „Klienci”, „Remonty Gipsoria” | w „Odpowiedzi klienta” są obie odpowiedzi. W „Do obejrzenia” kliknij „Sprawdzone” przy nowym dostawcy i przy nietypowej kwocie |
+| 3 | „Klienci”, „Remonty Gipsoria” | w „Odpowiedzi klienta” są obie odpowiedzi. W „Do obejrzenia” kliknij „Sprawdzone” przy nowym dostawcy, przy nietypowej kwocie i przy rachunku, którego klient nie dodał |
 | 4 | ta sama strona, „Kwoty” | składki społeczne mają „Brak kwoty”, a „Zatwierdź miesiąc” jest nieaktywne, dopóki stawki ZUS nie mają podpisu księgowej. Wpisz 420,86 jako kwotę z programu biura i kliknij „Zapisz” |
 | 5 | ta sama strona, „Zatwierdzenie miesiąca” | na każde pytanie odpowiedz „Nie” i kliknij „Zatwierdź miesiąc” |
 | 6 | „Klienci”, „Auto Serwis Gaźnikowo” | nie ma nic do obejrzenia, są obie kwoty: 420,86 zł i 858,94 zł (zdrowotna z programu biura). Kliknij „Zatwierdź miesiąc”; gdy nad przyciskiem są pytania, najpierw odpowiedz „Nie” |
