@@ -89,12 +89,12 @@ const wBazie = () => m.tables.expenses![0]!;
 const pole = (id: string) => host.querySelector<HTMLInputElement>(`#${id}`);
 const ODLICZENIE = 'expense-vat-deductible';
 /** Otwiera formularz tak jak strona kosztu: pole wczytuje `wczytajPoleOdliczenia`. */
-async function otworz() {
+async function otworz(waluta = 'PLN') {
   const { czytajZapisZakupu } = await import('@/lib/expenses/zakup-z-zagranicy');
   const db = (await klient()) as never;
   const odliczenie = await wczytajPoleOdliczenia(db, wBazie() as never, null, await czytajZapisZakupu(db, 'k-1'));
   await act(async () => {
-    root.render(<ExpenseEditForm key={Math.random()} expense={wBazie() as never} photoUrl={null} ksefCurrency="PLN" odliczenie={odliczenie} />);
+    root.render(<ExpenseEditForm key={Math.random()} expense={wBazie() as never} photoUrl={null} ksefCurrency={waluta} odliczenie={odliczenie} />);
   });
 }
 async function wpisz(id: string, tekst: string) {
@@ -163,14 +163,28 @@ describe('formularz kosztu', () => {
     expect(wBazie().vat_deductible_amount).toBe(24);
   });
 
-  it('zmiana samego VAT zachowuje proporcję', async () => {
+  it('zmiana samego VAT zachowuje proporcję i nie jest osobną decyzją', async () => {
     m.tables.expenses = [koszt({ seller_name: 'Drukarnia Testowa', vat_deductible_amount: 12 })];
     await otworz();
     await wpisz('expense-vat', '30');
     expect(pole(ODLICZENIE)!.value).toBe('15');
     await zapisz();
     expect(wBazie()).toMatchObject({ vat_amount: 30, vat_deductible_amount: 15 });
-    expect(m.tables.audit_logs).toMatchObject([{ metadata: { vatDeductibleAmount: 15, before: 12 } }]);
+    expect(m.tables.audit_logs).toEqual([]);
+  });
+
+  it('faktura z KSeF w euro: zmiana samego VAT liczy się tak samo w polu i na serwerze', async () => {
+    const slad = { source: 'ksef_inbox', currency: 'EUR', fx: { currency: 'EUR', mid: 4.25, tableNo: '219/A/NBP/2026', effectiveDate: '2026-11-10', appliedFor: '2026-11-12' } };
+    m.tables.invoices![0]!.currency = 'EUR';
+    for (const [zapisane, pokazane] of [[12, 15], [0, 0]] as const) {
+      m.tables.expenses = [koszt({ vat_deductible_amount: zapisane, is_deductible: false, ocr_extracted_data: slad })];
+      await otworz('EUR');
+      await wpisz('expense-vat', '30');
+      expect(pole(ODLICZENIE)!.value).toBe(String(pokazane));
+      expect(await zmien({ vat_amount: 30, is_deductible: false, confirmForeignCurrencyReview: true })).toMatchObject({ success: true });
+      expect(wBazie().vat_deductible_amount).toBe(pokazane);
+    }
+    expect(m.tables.audit_logs).toEqual([]);
   });
 
   it('dokument w obcej walucie ma 0,00 zł ze zdaniem, dopóki ktoś nie wpisze kwoty', async () => {

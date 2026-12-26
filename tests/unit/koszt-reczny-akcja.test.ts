@@ -203,10 +203,13 @@ describe('koszt wpisany ręcznie: zapis', () => {
     await createManualExpenseAction({ ...HOTEL, vatDeductibleAmount: 24 }, TENANT);
     expect(wiersze()[0]!.vat_deductible_amount).toBe(24);
     expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', entityId: 'exp-1', metadata: { vatDeductibleAmount: 24 } }));
+    m.audit.mockClear();
     await createManualExpenseAction({ ...HOTEL, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 24 }, TENANT);
     m.exempt = 'art. 113 ust. 1 ustawy o VAT';
     await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/4', vatDeductibleAmount: 24 }, TENANT);
     expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
+    // Kwota nie została użyta, więc w dzienniku jest sam zapis kosztu, bez wpisu o decyzji.
+    expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually', 'expense.created_manually']);
   });
 
   it('paragon i inny dokument z VAT: VAT nie jest odliczany, koszt w KPiR to brutto (jak koszt z odczytu)', async () => {

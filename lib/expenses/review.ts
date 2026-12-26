@@ -511,6 +511,7 @@ export async function reviewExpense(
 
   // Z-156: kwota od człowieka zastępuje wyliczoną, także przy kosztach w walucie, gdy są już w złotych.
   const odliczenie = updates.vat_deductible_amount;
+  const bezDecyzji = patch.vat_deductible_amount ?? Number(existing.vat_deductible_amount ?? 0);
   if (odliczenie !== undefined) {
     const odmowa = await odmowaOdliczenia(supabase, tenantId, { ...existing, id: expenseId }, {
       kwota: odliczenie,
@@ -528,17 +529,19 @@ export async function reviewExpense(
   const refusal = await odmowaZmianyKosztu(supabase, tenantId, beforeSave, { ...beforeSave, ...patch });
   if (refusal) return refuse('refused', refusal);
 
-  // Ślad decyzji przed zapisem kosztu: bez niego formularz proponowałby potem inną kwotę, więc nieudany wpis to odmowa.
-  if (odliczenie !== undefined) {
-    const vat = updates.vat_amount ?? vatBefore;
-    const sprzedawca = updates.seller_name ?? existing.seller_name;
-    if (await czyDecyzjaCzlowieka(supabase, tenantId, existing, { kwota: odliczenie, vat, sprzedawca })) {
-      const zapisany = await logAuditWithResult({
-        action: AKCJA_ODLICZENIA, tenantId, userId, entityType: 'expense', entityId: expenseId,
-        metadata: { vatDeductibleAmount: odliczenie, before: Number(existing.vat_deductible_amount ?? 0) },
-      });
-      if (!zapisany) return refuse('write_failed', 'Nie udało się zapisać kwoty VAT do odliczenia. Spróbuj ponownie za chwilę.');
-    }
+  // Ślad decyzji przed zapisem kosztu, tylko gdy kwota nie wynika z samej zmiany VAT i różni się od tej, którą program wpisałby sam.
+  // Nieudany wpis to odmowa. Kolejność celowa: wpis o zapisie, który się potem nie udał, niczego nie zmienia, a kwota od człowieka
+  // bez wpisu wyglądałaby jak z programu. `review_ksef_expense` przyjmuje `vat_deductible_amount` od migracji 00127.
+  const vat = updates.vat_amount ?? vatBefore;
+  if (
+    odliczenie !== undefined && (odliczenie !== bezDecyzji || vat === vatBefore) &&
+    await czyDecyzjaCzlowieka(supabase, tenantId, existing, { kwota: odliczenie, vat, sprzedawca: updates.seller_name ?? existing.seller_name })
+  ) {
+    const zapisany = await logAuditWithResult({
+      action: AKCJA_ODLICZENIA, tenantId, userId, entityType: 'expense', entityId: expenseId,
+      metadata: { vatDeductibleAmount: odliczenie, before: Number(existing.vat_deductible_amount ?? 0) },
+    });
+    if (!zapisany) return refuse('write_failed', 'Nie udało się zapisać kwoty VAT do odliczenia. Spróbuj ponownie za chwilę.');
   }
 
   if (isKsefExpense) {

@@ -183,7 +183,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   const method = expense.categorization_method;
   const wasAutoClassified = isAutoCategorized(method);
 
-  // Z-156: dopóki nikt nie wpisze kwoty, pole pokazuje to, co policzy serwer. Do zapisu idzie, gdy ktoś ją wpisał
+  // Z-156: dopóki nikt nie wpisze kwoty, pole pokazuje to, co policzy serwer (`reviewExpense`, ten sam warunek waluty). Do zapisu idzie, gdy ktoś ją wpisał
   // albo gdy zmienił się VAT; inaczej zapis nie rusza odliczenia.
   const poleOdliczenia = odliczenie !== null && amountsUnit === 'zł' && !ksefCurrencyUnknown && (!foreignKsef || hasKsefRate) &&
     documentAllowsVatDeduction({ documentType: costDocumentType(expense), issueDate: form.issue_date, grossAmount: form.gross_amount });
@@ -192,7 +192,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   const zapisaneOdliczenie = Number(expense.vat_deductible_amount ?? 0);
   const wyliczoneOdliczenie = !poleOdliczenia || ocrCurrency !== null ? 0 : odliczeniePoZmianieVat(
     { vat: vatPrzed, deductible: zapisaneOdliczenie }, form.vat_amount,
-    { obcaWaluta: obcaWaluta || foreignKsef, dokument: { sprzedawca: form.seller_name, pozycje: odliczenie.pozycje } },
+    { obcaWaluta, dokument: { sprzedawca: form.seller_name, pozycje: odliczenie.pozycje } },
   );
   const odliczenieTekst = wpisaneOdliczenie ?? String(wyliczoneOdliczenie);
   const kwotaOdliczenia = odliczenieTekst.trim() === '' ? NaN : Number(odliczenieTekst);
