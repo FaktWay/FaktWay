@@ -128,6 +128,7 @@ describe('koszt „Paliwo” w firmie z dwoma autami', () => {
       expect(pytania()[0]!.status).toBe('dismissed');
     }],
     ['po terminie', async () => void Object.assign(pytania()[0]!, { expires_at: '2026-12-01T07:00:00.000Z' })],
+    ['po wyłączeniu i ponownym włączeniu pytań (Z-152)', async () => void Object.assign(pytania()[0]!, { status: 'expired', dismissed_reason: 'questions_off' })],
     ['po zmianie nazw przez biuro', async () => void Object.assign(tabela('biuro_klienci')[0]!, { auta: ['Skoda', 'Fiat'] })],
   ])('drugi raz o ten sam koszt nie pyta: %s', async (_opis, zdarzenie) => {
     await przebieg();
@@ -136,6 +137,26 @@ describe('koszt „Paliwo” w firmie z dwoma autami', () => {
     for (const dni of [1, 2]) expect(pytanieOAuto(await przebieg(dzienPozniej(dni))).asked).toBe(0);
     expect(pytania()).toHaveLength(1);
     expect(JSON.stringify(pytania()[0]!.payload)).toBe(tresc);
+  });
+
+  it('pytanie zamknięte przy odpięciu firmy (Z-152) następne biuro zadaje od nowa, raz: inaczej nikt by o tym aucie nie wiedział', async () => {
+    await przebieg();
+    Object.assign(pytania()[0]!, { status: 'expired', dismissed_reason: 'stale' });
+    expect(pytanieOAuto(await przebieg(dzienPozniej(1))).asked).toBe(1);
+    expect(pytanieOAuto(await przebieg(dzienPozniej(2))).asked).toBe(0);
+    expect(pytania().map((k) => k.status)).toEqual(['expired', 'open']);
+  });
+
+  it('kwota kosztu zmieniona po pytaniu: odpowiedź się nie zapisuje, a rano jest jedno nowe pytanie z nową kwotą', async () => {
+    await przebieg();
+    const [karta] = await listOpen(FIRMA);
+    db.tables.expenses[0]!.gross_amount = 450;
+    expect(await approveFloProposal(OSOBA, karta!.id, karta!.approvalVersion!, { value: NIE_WIEM.id })).toMatchObject({ ok: false });
+    expect(pytania()[0]).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+    expect(pytanieOAuto(await przebieg(dzienPozniej(1))).asked).toBe(1);
+    expect((await listOpen(FIRMA)).map((k) => k.title)).toEqual(['Stacja Testowa, 450,00 zł. Do którego auta?']);
+    await odpowiedz(1);
+    expect(pytanieOAuto(await przebieg(dzienPozniej(2))).asked).toBe(0);
   });
 
   it('zdjęcie i ta sama faktura z KSeF to jeden zakup: jedno pytanie, także gdy fakturę połączono po pytaniu', async () => {
@@ -152,6 +173,11 @@ describe('koszt „Paliwo” w firmie z dwoma autami', () => {
     db.tables.expense_ksef_copies.push({ id: 'kopia-1', tenant_id: FIRMA, copy_expense_id: 'paliwo', ksef_expense_id: 'ksef', status: 'linked' });
     await przebieg(dzienPozniej(2));
     expect(oKoszty()).toEqual(['paliwo']);
+
+    // Pytanie o zdjęcie zamknęło odpięcie firmy (Z-152): nowe jest jedno, o fakturę, a nie dwa.
+    Object.assign(pytania()[0]!, { status: 'expired', dismissed_reason: 'stale' });
+    for (const dni of [3, 4]) await przebieg(dzienPozniej(dni));
+    expect(oKoszty()).toEqual(['paliwo', 'ksef']);
   });
 });
 

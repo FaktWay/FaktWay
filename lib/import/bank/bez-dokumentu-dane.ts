@@ -160,7 +160,7 @@ async function czytajZnane(client: SupabaseClient, keys: readonly string[]): Pro
   return znane;
 }
 
-type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'topic_key' | 'status' | 'expires_at' | 'payload' | 'executed_at'>;
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'topic_key' | 'status' | 'expires_at' | 'payload' | 'executed_at' | 'dismissed_reason'>;
 
 /** Jeden odczyt kart, z którego liczą się i wolne miejsca, i przelewy już przekazane: razem opisują tę samą chwilę. */
 async function czytajPytania(tenantId: string, teraz: Date): Promise<{ przekazane: Set<string>; czekaja: Set<string>; prywatni: Set<string>; otwarte: number }> {
@@ -168,7 +168,7 @@ async function czytajPytania(tenantId: string, teraz: Date): Promise<{ przekazan
   const karty = await readAllById<Karta>('pytania o przelewy', (afterId, limit) => {
     let q = db
       .from('flo_proposals')
-      .select('id, kind, topic_key, status, expires_at, payload, executed_at')
+      .select('id, kind, topic_key, status, expires_at, payload, executed_at, dismissed_reason')
       .eq('tenant_id', tenantId)
       .in('kind', [...RODZAJE_Z_WYBOREM]);
     if (afterId) q = q.gt('id', afterId);
@@ -188,7 +188,11 @@ async function czytajPytania(tenantId: string, teraz: Date): Promise<{ przekazan
   const zajmujace = karty.filter((k) => (STANY_ZAJMUJACE_MIEJSCE as readonly string[]).includes(k.status) && Date.parse(k.expires_at) > teraz.getTime());
   const klucze = (lista: readonly Karta[]) => new Set(lista.map((k) => k.topic_key.slice(tematPrzelewu('').length)));
   return {
-    przekazane: klucze(przelewy),
+    // Bez `stale`. Karta przelewu dostaje ten powód tylko w dwóch przypadkach: przy odpięciu firmy (`zamknijPytaniaPrzyOdpieciu`, Z-152),
+    // a wtedy biuro jej nie widzi i przelew można przekazać jeszcze raz, albo gdy tę samą sprawę prowadzi inna karta (`zadajPytanie`,
+    // `expireSuperseded`), a wtedy blokuje ona. Re-walidacja jej nie gasi: odcisk przelewu liczy się z samej karty (`kartaPrzelewu`).
+    // Drugą kartę wpuszcza `flo_proposals_topic_live` (00061), bo obejmuje tylko `open` i `approved`. `prywatni` liczą się z kart `done`.
+    przekazane: klucze(przelewy.filter((k) => k.dismissed_reason !== 'stale')),
     czekaja: klucze(zajmujace.filter((k) => k.kind === 'payment.unknown' && k.status === 'open')),
     prywatni: new Set(prywatni.filter((n): n is string => n !== null)),
     otwarte: zajmujace.length,
