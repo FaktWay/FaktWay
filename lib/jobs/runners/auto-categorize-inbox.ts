@@ -8,7 +8,7 @@ import { NonRetriableError } from '../errors';
 import type { JobContext } from '@/lib/jobs/registry';
 
 import { categorizeExpense } from '@/lib/categorization';
-import { uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
+import { odliczenieNowegoKosztu } from '@/lib/categorization/bez-odliczenia-vat';
 import {
   fpInvoiceFacts,
   fpMarkerFromXml,
@@ -24,6 +24,7 @@ import {
   extractedInvoiceSchema,
   type ExtractedInvoice,
 } from '@/lib/ocr/schema';
+import { poprawOdliczeniePoPliku } from '@/lib/expenses/odliczenie-vat-ksef';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { nbpRateForCost } from '@/lib/nbp/client';
 import { costInPln, documentCurrency, HOME_CURRENCY } from '@/lib/ocr/currency';
@@ -325,7 +326,9 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
       // wysyła drugi raz (stały identyfikator, UNIQUE dostawy w 00187).
       await emitWebhookEvent({ tenantId, type: 'expense.ksef_received', entityId: invoiceId });
       if (platnosc?.stan === 'odczytano') {
-        const { warunki } = platnosc;
+        const { warunki, pozycje } = platnosc;
+        // Z-156: przed warunkami płatności, bo ich zapis zamyka tę poprawkę. Jej błąd idzie do Sentry i nie blokuje terminu ani rachunku.
+        await step.run('correct-vat-deduction', () => poprawOdliczeniePoPliku(supabase, { tenantId, invoiceId, pozycje }));
         await step.run('apply-payment-terms', () =>
           zapiszWarunkiNaKoszcie(supabase, { tenantId, invoiceId, warunki }));
       }
@@ -487,14 +490,16 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
       const vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
       // Z-156: od noclegu i gastronomii VAT się nie odlicza. Pozycje są w pliku z archiwum, metadane skrzynki ich nie mają.
       // Gdy pliku chwilowo nie da się odczytać, rozstrzyga nazwa sprzedawcy, a koszt zostaje do opisania, choćby kategoria była pewna:
-      // formularz czyta plik jeszcze raz i mówi człowiekowi, gdy pozycje zera nie uzasadniają (`czyZeroDoSprawdzenia`). `settled` jest
+      // ponowienie z plikiem poprawia kwotę kosztu, którego nikt nie dotknął (`poprawOdliczeniePoPliku`), a przy innym zdanie w formularzu
+      // mówi, gdy pozycje zera nie uzasadniają (`czyZeroDoSprawdzenia`). `settled` jest
       // prawdą także wtedy, gdy faktura nie ma pliku w archiwum i nie będzie go miała, więc takiej to nie dotyczy.
       const pozycje = platnosc?.stan === 'odczytano' ? platnosc.pozycje : [];
       const bezPozycji = !settled && platnosc?.stan !== 'odczytano';
-      const bezOdliczenia = vatExempt || uslugaBezOdliczenia({
+      // Jedyna reguła kwoty od nowego kosztu; tę samą woła poprawka po odczycie pliku. Pojazdu i części odliczenia program nie zgaduje.
+      const odliczenie = vatExempt ? 0 : odliczenieNowegoKosztu(extracted.vat_amount, {
         sprzedawca: extracted.seller_name,
         pozycje: pozycje.length > 0 ? pozycje : extracted.line_items?.map((l) => l.name),
-      }) !== null;
+      });
 
       const { data: expense, error } = await supabase
         .from('expenses')
@@ -518,7 +523,7 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
           vat_rate: extracted.vat_rate,
           vat_deductible_amount: cost.kind === 'missing_rate'
             ? 0
-            : (bezOdliczenia ? 0 : cost.vatDeductible ?? extracted.vat_amount),
+            : (odliczenie === 0 ? 0 : cost.vatDeductible ?? odliczenie),
           // Sam kurs NBP nie potwierdza kwot VAT z XML. Faktura walutowa
           // czeka poza KPiR na ręczny przegląd także wtedy, gdy kurs znaleziono.
           ...(needsCurrencyReview ? { is_deductible: false } : {}),
@@ -595,7 +600,9 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
     // `hasExpense`, raz (`payment_terms IS NULL`), zanim znacznik zgaśnie.
     // Bez tego koszt utworzony bez pliku zostawał bez terminu i rachunku (#802).
     if (created.skipped && platnosc?.stan === 'odczytano') {
-      const { warunki } = platnosc;
+      const { warunki, pozycje } = platnosc;
+      // Z-156: przed warunkami płatności, bo ich zapis zamyka tę poprawkę. Jej błąd idzie do Sentry i nie blokuje terminu ani rachunku.
+      await step.run('correct-vat-deduction', () => poprawOdliczeniePoPliku(supabase, { tenantId, invoiceId, pozycje }));
       await step.run('apply-payment-terms', () =>
         zapiszWarunkiNaKoszcie(supabase, { tenantId, invoiceId, warunki }));
     }
