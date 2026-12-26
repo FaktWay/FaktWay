@@ -31,6 +31,8 @@ const m = vi.hoisted(() => ({
   flaga: true,
   /** `null`: odczyt wyłącznika się nie udał. `prawdziwy`: `czyKsiegowoscWlaczona` bez atrapy, z obiema flagami z bazy. */
   modul: true as boolean | null | 'prawdziwy',
+  /** Odpowiedź akcji zapisu aut nie wraca do przeglądarki. */
+  brakOdpowiedzi: false,
   baza: null as unknown,
   naglowki: [] as (string | undefined)[],
   ustawCiasteczko: vi.fn(),
@@ -65,6 +67,13 @@ vi.mock('@supabase/ssr', () => ({
 }));
 // Drogę wysłania od bazy do wyniku sprawdza `biuro-wysylka.test.ts`; tu chodzi o okno na tej stronie.
 vi.mock('@/app/actions/biuro-wysylka', () => ({ podsumujWysylkeAction: m.podsumuj, wyslijKwotyAction: m.wyslij }));
+vi.mock('@/app/actions/biuro-miesiac', async (orig) => {
+  const prawdziwe = await orig<typeof import('@/app/actions/biuro-miesiac')>();
+  return { ...prawdziwe, zapiszAutaAction: async (...a: Parameters<typeof prawdziwe.zapiszAutaAction>) => {
+    if (m.brakOdpowiedzi) throw new TypeError('Failed to fetch');
+    return prawdziwe.zapiszAutaAction(...a);
+  } };
+});
 vi.mock('sonner', () => ({ toast: { error: m.blad, success: () => {} } }));
 vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: m.przelacz }));
 vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({ ...(await orig<object>()), getGlobalFlag: async () => m.flaga }));
@@ -185,6 +194,7 @@ beforeEach(() => {
   for (const atrapa of [m.ustawCiasteczko, m.przelacz, m.zapisz, m.push, m.blad, m.revalidate, m.sentry]) atrapa.mockReset();
   m.flaga = true;
   m.modul = true;
+  m.brakOdpowiedzi = false;
   m.naglowki = [];
   m.przelacz.mockResolvedValue({ success: true });
   m.dziennik.mockReset().mockResolvedValue(true);
@@ -2173,27 +2183,121 @@ describe('„Auta klienta” (Z-137)', () => {
   const wyslij = () => act(async () => sekcja('Auta klienta')!.querySelector('form')!.requestSubmit());
   const zapisane = () => m.zapisz.mock.calls.filter(([f]) => f === 'biuro_zapisz_auta').map(([, a]) => a);
 
-  it('pięć pól z etykietami i przycisk formularza, więc działają z klawiatury; są też u spółki', async () => {
+  const auta = () => sekcja('Auta klienta')!;
+  const otworzFormularz = () => kliknij(przycisk('Wpisz auta klienta', auta()) ?? przycisk('Zmień auta klienta', auta()));
+
+  it.each<Rodzaj>(['dzialalnosc', 'spolka'])('%s: na co dzień jeden wiersz z nazwami i ani jednego pola (Z-169)', async (rodzaj) => {
+    await otworz({ ...zAutami([]), rodzaj });
+    expect(auta().textContent).toBe('Auta klientaNie wpisano autWpisz');
+    expect([pola().length, auta().querySelector('form'), przycisk('Wpisz auta klienta', auta())!.getAttribute('aria-expanded')]).toEqual([0, null, 'false']);
+    await act(async () => root.render(null));
+    await otworz({ ...zAutami(['Bus dostawczy', 'Auto osobowe']), rodzaj });
+    expect(auta().textContent).toBe('Auta klientaBus dostawczy, Auto osoboweZmień');
+    expect([pola().length, przycisk('Zmień auta klienta', auta())!.textContent]).toEqual([0, 'Zmień']);
+  });
+
+  it('formularz: pięć pól z etykietami, kursor w pierwszym i przycisk formularza, więc działa z klawiatury; jest też u spółki', async () => {
     for (const rodzaj of ['dzialalnosc', 'spolka'] as const) {
+      await act(async () => root.render(null));
       await otworz({ ...zAutami(['Bus dostawczy', 'Auto osobowe']), rodzaj });
+      await otworzFormularz();
       expect(pola().map((p) => [p.labels![0]!.textContent, p.value, p.tabIndex])).toEqual([
         ['Auto 1', 'Bus dostawczy', 0], ['Auto 2', 'Auto osobowe', 0], ['Auto 3', '', 0], ['Auto 4', '', 0], ['Auto 5', '', 0],
       ]);
+      expect(document.activeElement).toBe(pola()[0]);
       expect(przycisk('Zapisz auta')!.getAttribute('type')).toBe('submit');
+      // Czytnik ekranu: nazwa z sekcją, stan otwarcia i formularz, którego dotyczy.
+      const zmien = przycisk('Zmień auta klienta', auta())!;
+      expect(zmien.getAttribute('aria-expanded')).toBe('true');
+      expect(document.getElementById(zmien.getAttribute('aria-controls')!)).toBe(auta().querySelector('form'));
     }
   });
 
-  it('zapis: do bazy idą same nazwy, bez pustych pól i zbędnych odstępów', async () => {
+  it('zapis: do bazy idą same nazwy, bez pustych pól i zbędnych odstępów, a wiersz pokazuje to, co w bazie', async () => {
     await otworz(zAutami([]));
+    await otworzFormularz();
     await wpisz(0, '  Bus   dostawczy ');
     await wpisz(2, 'Auto osobowe');
-    expect(sekcja('Auta klienta')!.textContent).toContain('Zmiany nie są zapisane.');
+    expect(auta().textContent).toContain('Zmiany nie są zapisane.');
     await wyslij();
     expect(zapisane()).toEqual([{ p_tenant: T, p_auta: ['Bus dostawczy', 'Auto osobowe'] }]);
-    expect(sekcja('Auta klienta')!.querySelector('[role=status]')!.textContent).toBe('Zapisane.');
-    // Na ekranie to, co w bazie, a nie to, co wpisano.
-    expect(pola().map((p) => p.value)).toEqual(['Bus dostawczy', 'Auto osobowe', '', '', '']);
+    // Formularz się zamknął, czytnik słyszy wynik, a kursor wraca na przycisk, który ma już inną nazwę.
+    expect(auta().textContent).toBe('Auta klientaBus dostawczy, Auto osoboweZmieńZapisane.');
+    expect(auta().querySelector('[role=status]')!.textContent).toBe('Zapisane.');
+    expect(document.activeElement).toBe(przycisk('Zmień auta klienta', auta()));
+    expect(przycisk('Zmień auta klienta', auta())!.getAttribute('aria-expanded')).toBe('false');
     expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
+    await otworzFormularz();
+    expect(pola().map((p) => p.value)).toEqual(['Bus dostawczy', 'Auto osobowe', '', '', '']);
+    expect(auta().textContent).not.toContain('Zapisane.');
+  });
+
+  it.each(['Anuluj', 'Zmień auta klienta'])('„%s” zamyka bez zapisu i przywraca nazwy, a kursor wraca na przycisk', async (czym) => {
+    await otworz(zAutami(['Bus dostawczy']));
+    await otworzFormularz();
+    await wpisz(0, 'Inna nazwa');
+    await kliknij(przycisk(czym, auta()));
+    expect(auta().textContent).toBe('Auta klientaBus dostawczyZmień');
+    expect(document.activeElement).toBe(przycisk('Zmień auta klienta', auta()));
+    expect(zapisane()).toEqual([]);
+    await otworzFormularz();
+    expect(pola()[0]!.value).toBe('Bus dostawczy');
+  });
+
+  it('powtórzona nazwa zostawia formularz z nazwami i powodem, a „Anuluj” go kasuje', async () => {
+    await otworz(zAutami(['Bus']));
+    await otworzFormularz();
+    await wpisz(1, 'bus');
+    await wyslij();
+    expect(pola().slice(0, 2).map((p) => p.value)).toEqual(['Bus', 'bus']);
+    const powod = auta().querySelector('[role=alert]')!;
+    expect(powod.textContent).toContain('jest wpisana dwa razy');
+    expect(pola()[0]!.getAttribute('aria-describedby')).toBe(powod.id);
+    expect(zapisane()).toEqual([]);
+    await kliknij(przycisk('Anuluj', auta()));
+    await otworzFormularz();
+    expect(auta().querySelector('[role=alert]')).toBeNull();
+  });
+
+  it('kto pisze dalej w trakcie zapisu, nie traci tego: formularz zostaje, a „Anuluj” wraca do zapisanych nazw', async () => {
+    let odpowiedz: (w: unknown) => void = () => {};
+    m.zapisz.mockReturnValue(new Promise((tak) => (odpowiedz = tak)));
+    await otworz(zAutami([]));
+    await otworzFormularz();
+    await wpisz(0, 'Bus');
+    await wyslij();
+    await wpisz(1, 'Auto osobowe');
+    // Przycisk nad formularzem niczego w tym czasie nie zamyka.
+    await kliknij(przycisk('Wpisz auta klienta', auta()));
+    await act(async () => odpowiedz({ data: null, error: null }));
+    expect(pola().slice(0, 2).map((p) => p.value)).toEqual(['Bus', 'Auto osobowe']);
+    expect(auta().textContent).toContain('Zmiany nie są zapisane.');
+    await kliknij(przycisk('Anuluj', auta()));
+    expect(auta().textContent).toBe('Auta klientaBusZmień');
+  });
+
+  it('zapis nie zabiera kursora komuś, kto przeszedł już do pola kwoty', async () => {
+    let odpowiedz: (w: unknown) => void = () => {};
+    m.zapisz.mockReturnValue(new Promise((tak) => (odpowiedz = tak)));
+    await otworz(zAutami([]));
+    await otworzFormularz();
+    await wpisz(0, 'Bus');
+    await wyslij();
+    const kwota = sekcja('Kwoty')!.querySelector('input')!;
+    kwota.focus();
+    await act(async () => odpowiedz({ data: null, error: null }));
+    expect(auta().textContent).toBe('Auta klientaBusZmieńZapisane.');
+    expect(document.activeElement).toBe(kwota);
+  });
+
+  it('nazwy zmienione przez inną osobę: wiersz pokazuje nowe po odświeżeniu, a otwarte pola zostają', async () => {
+    await otworz(zAutami(['Bus']));
+    await otworz(zAutami(['Bus', 'Laweta']));
+    expect(auta().textContent).toBe('Auta klientaBus, LawetaZmień');
+    await otworzFormularz();
+    await wpisz(0, 'Bus dostawczy');
+    await otworz(zAutami(['Laweta']));
+    expect(pola().slice(0, 2).map((p) => p.value)).toEqual(['Bus dostawczy', 'Laweta']);
   });
 
   it.each<[string, () => void, string]>([
@@ -2202,6 +2306,7 @@ describe('„Auta klienta” (Z-137)', () => {
     ['brak sieci', () => m.sesja.mockRejectedValue(new Error('sieć')), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
   ])('nieudany zapis (%s) zostawia nazwy w polach i mówi dlaczego', async (_opis, zepsuj, error) => {
     await otworz(zAutami(['Bus dostawczy']));
+    await otworzFormularz();
     zepsuj();
     await wpisz(1, 'Auto osobowe');
     await wyslij();
@@ -2228,6 +2333,16 @@ describe('„Auta klienta” (Z-137)', () => {
     expect(zapisane().map((a) => a.p_auta)).toEqual([['x'.repeat(60)], []]);
   });
 
+  it('odpowiedź, która nie wróciła z serwera, zostawia formularz otwarty z nazwami', async () => {
+    await otworz(zAutami([]));
+    await otworzFormularz();
+    await wpisz(0, 'Bus');
+    m.brakOdpowiedzi = true;
+    await wyslij();
+    expect(pola()[0]!.value).toBe('Bus');
+    expect(auta().querySelector('[role=alert]')!.textContent).toBe('Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.');
+  });
+
   it('nieudany odczyt mówi to zamiast pustych pól, a przy odświeżeniu nie zabiera wpisanych nazw', async () => {
     await otworz(zAutami(null));
     expect(sekcja('Auta klienta')!.textContent).toContain('Nie udało się odczytać aut klienta');
@@ -2235,6 +2350,7 @@ describe('„Auta klienta” (Z-137)', () => {
     expect(sekcja('Lista kontrolna')).not.toBeNull();
 
     await otworz(zAutami([]));
+    await otworzFormularz();
     await wpisz(0, 'Bus dostawczy');
     await otworz(zAutami(null));
     expect(sekcja('Auta klienta')!.textContent).toContain('Nie udało się odczytać aut klienta');
