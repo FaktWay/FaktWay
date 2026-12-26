@@ -219,9 +219,10 @@ const scenarios: Scenario[] = [
   { name: 'MFA do potwierdzenia (strona)', path: '/invoices', setup: () => { fixture.aal = 'aal1'; }, status: 307, location: '/login/two-factor?redirect=%2Finvoices' },
   // Przy HS256 odmowa pada zwykle już w `getClaims()`, czyli na innym wyjściu.
   // Token weryfikowany lokalnie zawsze dochodzi do kontroli MFA, dlatego te
-  // scenariusze idą na kluczu asymetrycznym. Parametr w adresie odróżnia wyjścia:
-  // kontrola MFA go czyści, a wyjście „brak użytkownika” zachowuje.
-  { name: 'sesja odrzucona przy weryfikacji (strona)', path: '/invoices?x=1', setup: () => { fixture.keys = 'es256'; fixture.authUser = 'rejected'; }, status: 307, location: '/login?redirect=%2Finvoices', userCalls: 1 },
+  // scenariusze idą na kluczu asymetrycznym. Wyjścia odróżnia `userCalls`: tylko
+  // kontrola MFA pyta wtedy GoTrue o użytkownika. Adres jest ten sam na obu, bo oba
+  // oddają cel razem z parametrami (Z-154).
+  { name: 'sesja odrzucona przy weryfikacji (strona)', path: '/invoices?x=1', setup: () => { fixture.keys = 'es256'; fixture.authUser = 'rejected'; }, status: 307, location: '/login?redirect=%2Finvoices%3Fx%3D1', userCalls: 1 },
   // Odmowy.
   { name: 'przerwa techniczna (API)', path: '/api/invoices', setup: () => { mocks.maintenance.mockResolvedValue(true); }, status: 503, error: 'maintenance' },
   { name: 'MFA do potwierdzenia (API)', path: '/api/invoices', setup: () => { fixture.aal = 'aal1'; }, status: 403, error: 'mfa_required' },
@@ -266,11 +267,11 @@ describe('odświeżona sesja w proxy', () => {
   // Odświeżenie, a zaraz potem GoTrue mówi, że sesji już nie ma: biblioteka
   // woła `setAll` drugi raz w tym samym żądaniu, tym razem z kasowaniem.
   // Wygrywa ostatni zapis — ciasteczka i nagłówki. Przy HS256 dzieje się to
-  // w `getClaims()` (wyjście „brak użytkownika”, parametr w adresie zostaje),
-  // przy kluczu asymetrycznym w kontroli MFA (parametr znika).
+  // w `getClaims()` (wyjście „brak użytkownika”), przy kluczu asymetrycznym
+  // w kontroli MFA. Oba wracają potem pod ten sam pełny adres (Z-154).
   it.each([
-    { keys: 'hs256', location: '/login?x=1&redirect=%2Finvoices' },
-    { keys: 'es256', location: '/login?redirect=%2Finvoices' },
+    { keys: 'hs256', location: '/login?redirect=%2Finvoices%3Fx%3D1' },
+    { keys: 'es256', location: '/login?redirect=%2Finvoices%3Fx%3D1' },
   ] as const)('odświeżenie, potem sesja usunięta w GoTrue ($keys): dwa zapisy w jednym żądaniu, oba bez wspólnego cache', async ({ keys, location }) => {
     fixture.keys = keys;
     fixture.authUser = 'gone';

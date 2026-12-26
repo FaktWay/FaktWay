@@ -199,6 +199,16 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(m.audit).toHaveBeenCalledTimes(1);
   });
 
+  it('kwota wpisana przez człowieka zostaje i ma swój wpis w dzienniku, a firma zwolniona i paragon dalej mają 0,00 zł', async () => {
+    await createManualExpenseAction({ ...HOTEL, vatDeductibleAmount: 24 }, TENANT);
+    expect(wiersze()[0]!.vat_deductible_amount).toBe(24);
+    expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', entityId: 'exp-1', metadata: { vatDeductibleAmount: 24 } }));
+    await createManualExpenseAction({ ...HOTEL, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 24 }, TENANT);
+    m.exempt = 'art. 113 ust. 1 ustawy o VAT';
+    await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/4', vatDeductibleAmount: 24 }, TENANT);
+    expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
+  });
+
   it('paragon i inny dokument z VAT: VAT nie jest odliczany, koszt w KPiR to brutto (jak koszt z odczytu)', async () => {
     await createManualExpenseAction({ ...OK, documentType: 'receipt', netAmount: 100, vatAmount: 23, grossAmount: 123 }, TENANT);
     const w = wiersze()[0]!;

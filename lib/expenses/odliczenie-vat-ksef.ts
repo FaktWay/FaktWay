@@ -10,10 +10,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { odliczenieNowegoKosztu } from '@/lib/expenses/odliczenie-vat';
+import { AKCJA_ODLICZENIA } from '@/lib/expenses/odliczenie-vat-dane';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
-
-/** Wpis w dzienniku zmian, że kwotę odliczenia przy koszcie ustalił człowiek. */
-export const AKCJA_ODLICZENIA = 'expense.vat_deduction_set';
 
 export async function poprawOdliczeniePoPliku(
   supabase: SupabaseClient,
@@ -22,12 +20,16 @@ export async function poprawOdliczeniePoPliku(
   if (pozycje.length === 0) return { poprawiono: false };
   const { data: koszt, error } = await supabase
     .from('expenses')
-    .select('id, seller_name, vat_amount, vat_deductible_amount, ocr_extracted_data, updated_at')
+    .select('id, seller_name, vat_amount, vat_deductible_amount, updated_at')
     .eq('tenant_id', tenantId).eq('ksef_invoice_id', invoiceId).is('payment_terms', null)
     .maybeSingle();
   if (error) throw new Error(`Nie można sprawdzić odliczenia VAT kosztu: ${error.message}`);
-  // Ślad waluty: koszt walutowy ma 0,00 zł do przeglądu.
-  if (!koszt || koszt.ocr_extracted_data != null) return { poprawiono: false };
+  if (!koszt) return { poprawiono: false };
+
+  // Koszt z faktury w obcej walucie ma 0,00 zł do przeglądu przez człowieka, także bez kursu.
+  const { data: faktura, error: waluta } = await supabase.from('invoices').select('currency').eq('id', invoiceId).eq('tenant_id', tenantId).maybeSingle();
+  if (waluta) throw new Error(`Nie można sprawdzić waluty faktury z KSeF: ${waluta.message}`);
+  if (faktura?.currency?.trim().toUpperCase() !== 'PLN') return { poprawiono: false };
 
   const vat = Number(koszt.vat_amount ?? 0);
   const zNazwy = odliczenieNowegoKosztu(vat, { sprzedawca: koszt.seller_name });

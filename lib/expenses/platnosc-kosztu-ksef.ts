@@ -1,7 +1,8 @@
 /**
  * Warunki płatności kosztu z pliku FA(3) w archiwum firmy (krok 3.4, część 1).
  * Woła je zadanie `auto-categorize-inbox` (klucz serwisowy), po
- * archiwizacji pliku (`archiveInboxInvoiceXml`). Z tego samego pliku
+ * archiwizacji pliku (`archiveInboxInvoiceXml`), a sam odczyt także strona
+ * kosztu (klient z sesji, `odliczenie-vat-dane.ts`): z tego samego pliku
  * wychodzą nazwy pozycji, których metadane skrzynki nie mają (Z-156).
  *
  * Ponowienie od zera (worker wykonuje cały handler jeszcze raz):

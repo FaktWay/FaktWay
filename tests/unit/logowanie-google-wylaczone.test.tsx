@@ -116,6 +116,28 @@ describe('Google włączone w GoTrue', () => {
     });
   });
 
+  // Z-154: ten sam `next`, którego używa reset hasła; `/auth/callback` sprawdza go `safeRedirectPath`.
+  it('cel z adresu logowania jedzie w obu formularzach, a do Google w `next`; adres spoza aplikacji nie', async () => {
+    goTrue(true);
+    const CEL = '/otworz-firme?firma=f1&cel=%2Finbox';
+    const { default: LoginPage } = await import('@/app/(auth)/login/page');
+    const { loginWithGoogle } = await import('@/app/(auth)/login/actions');
+    const pola = async (redirect: string) =>
+      renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({ redirect }) })).match(/<input[^>]*name="redirect"[^>]*>/g) ?? [];
+    expect((await pola(CEL)).map((pole) => /value="([^"]*)"/.exec(pole)?.[1]?.replaceAll('&amp;', '&'))).toEqual([CEL, CEL]);
+    expect(await pola('//inny.adres')).toEqual([]);
+
+    const dokad = async (redirect: string) => {
+      const f = new FormData();
+      f.set('redirect', redirect);
+      await loginWithGoogle(f).catch(() => undefined);
+      return mocks.signInWithOAuth.mock.lastCall![0].options.redirectTo as string;
+    };
+    const url = new URL(await dokad(CEL));
+    expect([url.origin + url.pathname, [...url.searchParams]]).toEqual(['https://app.example.test/auth/callback', [['next', CEL]]]);
+    expect(await dokad('//inny.adres')).toBe('https://app.example.test/auth/callback');
+  });
+
   it('pyta GoTrue kluczem anon i pamięta wynik — jedno zapytanie na kilka wejść', async () => {
     goTrue(true);
     const { isGoogleLoginEnabled } = await import('@/lib/auth/oauth-providers');

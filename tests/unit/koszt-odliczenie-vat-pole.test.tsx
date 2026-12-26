@@ -1,0 +1,306 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { MemoryTables, Row } from './helpers/baza-w-pamieci';
+
+/**
+ * Z-156 (R-0108-v1): pole „VAT do odliczenia” w formularzu kosztu i przy wpisie ręcznym.
+ * Prawdziwe: formularz, `wczytajPoleOdliczenia`, `reviewExpense`, eksport i deklaracja. Atrapy: baza w pamięci, funkcje bazy, magazyn, sesja.
+ */
+const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: '', wyslane: [] as Record<string, unknown>[], recznie: vi.fn() }));
+
+async function klient() {
+  const { memoryClient } = await import('./helpers/baza-w-pamieci');
+  return {
+    ...memoryClient(m.tables),
+    rpc: async (nazwa: string, args: { p_patch?: Row }) => {
+      if (nazwa === 'pojazd_z_ue_stan') return { data: [{ stan: 'zwykly', ma_biuro: false, moze_zmienic: true, moze_zamknac: true }], error: null };
+      if (nazwa === 'review_ksef_expense') Object.assign(m.tables.expenses![0]!, args.p_patch, { updated_at: 'po-zapisie' });
+      return { data: 'k-1', error: null };
+    },
+  };
+}
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/supabase/admin', async () => {
+  const { memoryClient } = await import('./helpers/baza-w-pamieci');
+  return { createAdminClient: () => ({ ...memoryClient(m.tables), rpc: async (n: string, a: { p_patch?: Row }) => (await klient()).rpc(n, a) }) };
+});
+vi.mock('@/lib/supabase/server', async () => {
+  const { memoryClient } = await import('./helpers/baza-w-pamieci');
+  return { createAdminClient: () => memoryClient(m.tables), createClient: klient };
+});
+vi.mock('@/lib/storage/r2', () => ({ downloadFromR2: async () => Buffer.from(m.xml) }));
+vi.mock('@/lib/categorization', () => ({ learnFromCorrection: vi.fn(), categorizeExpense: vi.fn(), DEFAULT_CATEGORIZATION: {} }));
+vi.mock('@/lib/biuro/opisany-koszt', () => ({ oznaczOpisanyKoszt: vi.fn() }));
+vi.mock('@/lib/expenses/srodek-trwaly-dane', async (orig) => ({ ...(await orig<object>()), odmowaZmianyKosztu: async () => null }));
+vi.mock('@/app/actions/expenses', () => ({
+  deleteExpenseAction: vi.fn(),
+  createManualExpenseAction: m.recznie,
+  reviewExpenseAction: async (id: string, zmiany: Record<string, unknown>) => {
+    m.wyslane.push(zmiany);
+    const { reviewExpense } = await import('@/lib/expenses/review');
+    return reviewExpense({ supabase: (await klient()) as never, userId: 'u-1', tenantId: 'firma-a' }, id, zmiany);
+  },
+}));
+
+import { ExpenseEditForm } from '@/components/expenses/expense-edit-form';
+import { ManualExpenseForm } from '@/components/expenses/manual-expense-form';
+import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
+import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
+import { manualExpenseSchema } from '@/lib/expenses/manual-expense';
+import { bladOdliczenia, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA } from '@/lib/expenses/odliczenie-vat';
+import { wczytajPoleOdliczenia } from '@/lib/expenses/odliczenie-vat-dane';
+import { reviewExpense } from '@/lib/expenses/review';
+
+const T = 'firma-a';
+const koszt = (o: Row = {}): Row => ({
+  id: 'k-1', tenant_id: T, source: 'ksef_inbox', ksef_invoice_id: 'f-1', seller_name: 'Hotel Testowy', seller_nip: '5260001246', document_number: 'FV/12/2026',
+  document_type: 'invoice', issue_date: '2026-11-12', net_amount: 300, vat_amount: 24, gross_amount: 324, vat_deductible_amount: 0, vat_rate: '8',
+  kpir_column: 'col_13', category_label: 'Podróże służbowe', categorization_method: 'manual', categorization_confidence: null, is_deductible: true,
+  is_reviewed: false, notes: null, ocr_extracted_data: null, updated_at: 'przed', created_at: '2026-11-12T10:00:00Z', ...o,
+});
+const zeZdjecia = (o: Row = {}): Row => koszt({ source: 'ocr_photo', ksef_invoice_id: null, ocr_extracted_data: { currency: 'PLN' }, ...o });
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  vi.stubEnv('KSEF_ENV', 'test');
+  Object.assign(m, { xml: '', wyslane: [] });
+  m.recznie.mockReset().mockResolvedValue({ success: true, expenseId: 'k-9', duplicate: false });
+  m.tables = {
+    expenses: [koszt()], tenants: [{ id: T, vat_exemption_basis: null }], audit_logs: [], zakupy_z_zagranicy: [], flo_proposals: [],
+    invoices: [{ id: 'f-1', tenant_id: T, direction: 'incoming', ksef_status: 'accepted', ksef_environment: 'test', currency: 'PLN', issue_date: '2026-11-12', ksef_number: 'n', xml_storage_path: null }],
+  };
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllEnvs();
+});
+
+const wBazie = () => m.tables.expenses![0]!;
+const pole = (id: string) => host.querySelector<HTMLInputElement>(`#${id}`);
+const ODLICZENIE = 'expense-vat-deductible';
+/** Otwiera formularz tak jak strona kosztu: pole wczytuje `wczytajPoleOdliczenia`. */
+async function otworz() {
+  const { czytajZapisZakupu } = await import('@/lib/expenses/zakup-z-zagranicy');
+  const db = (await klient()) as never;
+  const odliczenie = await wczytajPoleOdliczenia(db, wBazie() as never, null, await czytajZapisZakupu(db, 'k-1'));
+  await act(async () => {
+    root.render(<ExpenseEditForm key={Math.random()} expense={wBazie() as never} photoUrl={null} ksefCurrency="PLN" odliczenie={odliczenie} />);
+  });
+}
+async function wpisz(id: string, tekst: string) {
+  const el = pole(id)!;
+  await act(async () => {
+    const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, tekst);
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+}
+async function zapisz() {
+  await act(async () => {
+    [...host.querySelectorAll('button')].find((b) => /^(Zaakceptuj|Zapisz zmiany)$/.test(b.textContent?.trim() ?? ''))!.click();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+}
+const zakupyJpk = async () => {
+  const dane = await fetchInvoicesForExport({ tenantId: T, periodStart: '2026-11-01', periodEnd: '2026-11-30', direction: 'issued', okresVat: true, includeExpenses: true });
+  return vatPurchases(dane.expenses ?? []).map((e) => e.vatDeductibleAmount);
+};
+const zmien = async (zmiany: Parameters<typeof reviewExpense>[2]) => reviewExpense({ supabase: (await klient()) as never, userId: 'u-1', tenantId: T }, 'k-1', zmiany);
+
+describe('formularz kosztu', () => {
+  it('hotel: 0,00 zł ze zdaniem, a wpisane 24,00 zł wraca do odliczenia i do JPK_V7M, także po ponownym otwarciu', async () => {
+    await otworz();
+    expect(pole(ODLICZENIE)!.value).toBe('0');
+    expect(host.textContent).toContain(ZDANIE_BEZ_ODLICZENIA);
+    expect(await zakupyJpk()).toEqual([]);
+
+    await wpisz(ODLICZENIE, '24');
+    expect(host.textContent).not.toContain(ZDANIE_BEZ_ODLICZENIA);
+    await zapisz();
+    expect(wBazie().vat_deductible_amount).toBe(24);
+    expect(await zakupyJpk()).toEqual([24]);
+    expect(m.tables.audit_logs).toMatchObject([{ action: 'expense.vat_deduction_set', entity_id: 'k-1', metadata: { vatDeductibleAmount: 24, before: 0 } }]);
+
+    // Decyzja człowieka zostaje, a zapis bez zmiany kwoty niczego nie wysyła.
+    await otworz();
+    expect(pole(ODLICZENIE)!.value).toBe('24');
+    await zapisz();
+    expect(m.wyslane.at(-1)).not.toHaveProperty('vat_deductible_amount');
+    expect(wBazie().vat_deductible_amount).toBe(24);
+    await otworz();
+    await wpisz(ODLICZENIE, '10.5');
+    await zapisz();
+    expect(await zakupyJpk()).toEqual([10.5]);
+  });
+
+  it('z samego żądania, VAT z 0,00 zł na 24,00 zł przy koszcie z KSeF: rozstrzyga pozycja z pliku', async () => {
+    m.tables.invoices![0]!.xml_storage_path = 'x.xml';
+    for (const [pozycja, oczekiwane] of [['Wynajem sali', 24], ['Usługa noclegowa', 0]] as const) {
+      m.xml = `<Faktura><Fa><FaWiersz><P_7>${pozycja}</P_7></FaWiersz></Fa></Faktura>`;
+      m.tables.expenses = [koszt({ vat_amount: 0 })];
+      await zmien({ vat_amount: 24 });
+      expect(wBazie()).toMatchObject({ vat_amount: 24, vat_deductible_amount: oczekiwane });
+    }
+  });
+
+  it('wynajem sali w hotelu z pliku KSeF: bez propozycji, zapis nie rusza odliczenia', async () => {
+    m.tables.expenses = [koszt({ vat_deductible_amount: 24 })];
+    m.tables.invoices![0]!.xml_storage_path = 'x.xml';
+    m.xml = '<Faktura><Fa><FaWiersz><P_7>Wynajem sali</P_7></FaWiersz></Fa></Faktura>';
+    await otworz();
+    expect(pole(ODLICZENIE)!.value).toBe('24');
+    await zapisz();
+    expect(wBazie().vat_deductible_amount).toBe(24);
+  });
+
+  it('zmiana samego VAT zachowuje proporcję', async () => {
+    m.tables.expenses = [koszt({ seller_name: 'Drukarnia Testowa', vat_deductible_amount: 12 })];
+    await otworz();
+    await wpisz('expense-vat', '30');
+    expect(pole(ODLICZENIE)!.value).toBe('15');
+    await zapisz();
+    expect(wBazie()).toMatchObject({ vat_amount: 30, vat_deductible_amount: 15 });
+    expect(m.tables.audit_logs).toMatchObject([{ metadata: { vatDeductibleAmount: 15, before: 12 } }]);
+  });
+
+  it('dokument w obcej walucie ma 0,00 zł ze zdaniem, dopóki ktoś nie wpisze kwoty', async () => {
+    m.tables.expenses = [zeZdjecia({ ocr_extracted_data: { currency: 'EUR', fx: { mid: 4.25 } } })];
+    await otworz();
+    expect(pole(ODLICZENIE)!.value).toBe('0');
+    expect(host.textContent).toContain(ZDANIE_OBCA_WALUTA);
+    await wpisz(ODLICZENIE, '24');
+    await zapisz();
+    expect(wBazie().vat_deductible_amount).toBe(24);
+  });
+
+  it.each([
+    ['ujemna przy zwykłej fakturze', 24, '-5'],
+    ['większa niż VAT', 24, '24.01'],
+    ['z innym znakiem niż korekta', -24, '5'],
+    ['większa niż VAT korekty', -24, '-30'],
+    ['pusta', 24, ''],
+  ])('kwota %s: komunikat przy polu i nic nie idzie do zapisu', async (_opis, vat, tekst) => {
+    m.tables.expenses = [koszt({ vat_amount: vat, net_amount: vat > 0 ? 300 : -300, gross_amount: vat > 0 ? 324 : -324 })];
+    await otworz();
+    await wpisz(ODLICZENIE, tekst);
+    expect(host.querySelector(`#${ODLICZENIE}-opis [role="alert"]`)?.textContent).toMatch(/VAT do odliczenia/);
+    await zapisz();
+    expect(m.wyslane).toEqual([]);
+  });
+
+  it.each([
+    ['firma zwolniona z VAT', () => { m.tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT' }]; }],
+    ['paragon bez NIP', () => { m.tables.expenses = [zeZdjecia({ document_type: 'receipt' })]; }],
+    ['odpowiedź „obcy VAT”', () => { m.tables.expenses = [zeZdjecia()]; m.tables.zakupy_z_zagranicy = [{ expense_id: 'k-1', odpowiedz: 'obcy_vat', dzien_uslugi: null }]; }],
+  ])('%s: pola nie ma, a kwota z samego żądania jest odrzucona', async (_opis, ustaw) => {
+    ustaw();
+    await otworz();
+    expect(pole(ODLICZENIE)).toBeNull();
+    expect(await zmien({ vat_deductible_amount: 24 })).toMatchObject({ success: false });
+    expect(wBazie().vat_deductible_amount).toBe(0);
+  });
+});
+
+describe('serwer', () => {
+  it.each([-5, 24.01, 10.005, Number.NaN, 'x'])('kwota %s z samego żądania: odmowa', async (kwota) => {
+    m.tables.expenses = [zeZdjecia()];
+    expect(await zmien({ vat_deductible_amount: kwota as number })).toMatchObject({ success: false, error: expect.stringMatching(/VAT do odliczenia/) });
+    expect(wBazie().is_reviewed).toBe(false);
+  });
+
+  it('korekta na minus przyjmuje kwotę ze swoim znakiem', () => {
+    expect([bladOdliczenia(-10, -24), bladOdliczenia(0, -24), bladOdliczenia(0, 24), bladOdliczenia(24, 24)]).toEqual([null, null, null, null]);
+    expect(bladOdliczenia(10, -24)).toContain('Przy korekcie na minus');
+  });
+
+  it('VAT poprawiony z 0,00 zł na 24,00 zł: hotel dalej 0,00 zł, zwykła faktura 24,00 zł', async () => {
+    m.tables.expenses = [zeZdjecia({ vat_amount: 0 })];
+    await zmien({ vat_amount: 24 });
+    expect(wBazie()).toMatchObject({ vat_amount: 24, vat_deductible_amount: 0 });
+    m.tables.expenses = [zeZdjecia({ vat_amount: 0, seller_name: 'Drukarnia Testowa' })];
+    await zmien({ vat_amount: 24 });
+    expect(wBazie()).toMatchObject({ vat_amount: 24, vat_deductible_amount: 24 });
+  });
+
+  it('zapis z telefonu nie ma tego pola: kwota od człowieka i kwota sprzed zmiany zostają', async () => {
+    for (const kwota of [12, 24]) {
+      m.tables.expenses = [zeZdjecia({ vat_deductible_amount: kwota })];
+      await zmien({ vat_amount: 24, net_amount: 300, gross_amount: 324, category_label: 'Podróże służbowe', is_deductible: true });
+      expect(wBazie()).toMatchObject({ is_reviewed: true, vat_deductible_amount: kwota });
+    }
+  });
+});
+
+describe('wpis ręczny', () => {
+  const R = 'manual-expense-vat-deductible';
+  const wypelnij = async (sprzedawca: string) => {
+    await act(async () => { root.render(<ManualExpenseForm tenantId={T} today="2026-11-16" vatExempt={false} />); });
+    expect(pole(R)).toBeNull(); // „Inny dokument” odliczenia nie daje
+    await wpisz('manual-expense-type', 'invoice');
+    await wpisz('manual-expense-seller', sprzedawca);
+    await wpisz('manual-expense-net', '300');
+    await wpisz('manual-expense-vat', '24');
+    await wpisz('manual-expense-category', 'Podróże służbowe');
+  };
+  const wyslij = () => act(async () => {
+    host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
+  it('hotel ma 0,00 zł ze zdaniem, zwykła faktura cały VAT, a bez zmiany pola liczy serwer', async () => {
+    await wypelnij('Drukarnia Testowa');
+    expect(pole(R)!.value).toBe('24');
+    await wpisz('manual-expense-seller', 'Hotel Testowy');
+    expect(pole(R)!.value).toBe('0');
+    expect(host.textContent).toContain(ZDANIE_BEZ_ODLICZENIA);
+    await wyslij();
+    expect(m.recznie.mock.calls[0]![0].vatDeductibleAmount).toBeUndefined();
+  });
+
+  it('zła kwota ma komunikat przy polu, a dobra idzie do zapisu', async () => {
+    await wypelnij('Hotel Testowy');
+    await wpisz(R, '30');
+    await wyslij();
+    expect(host.querySelector(`#${R}-error`)?.textContent).toContain('od 0,00 zł do 24,00 zł');
+    expect(m.recznie).not.toHaveBeenCalled();
+    await wpisz(R, '10');
+    await wyslij();
+    expect(m.recznie.mock.calls[0]![0]).toMatchObject({ vatDeductibleAmount: 10 });
+  });
+
+  it('zmiana rodzaju dokumentu kasuje wpisaną kwotę razem z polem', async () => {
+    await wypelnij('Hotel Testowy');
+    await wpisz(R, '30');
+    await wpisz('manual-expense-type', 'receipt');
+    expect(pole(R)).toBeNull();
+    await wyslij();
+    expect(m.recznie.mock.calls[0]![0].vatDeductibleAmount).toBeUndefined();
+  });
+
+  it('firma zwolniona nie ma pola', async () => {
+    await act(async () => { root.render(<ManualExpenseForm tenantId={T} today="2026-11-16" vatExempt />); });
+    await wpisz('manual-expense-type', 'invoice');
+    expect(pole(R)).toBeNull();
+  });
+
+  it('serwer sprawdza kwotę z samego żądania', () => {
+    const dane = {
+      sellerName: 'Hotel Testowy', sellerNip: '', documentType: 'invoice', documentNumber: '', issueDate: '2026-11-12', netAmount: 300, vatAmount: 24, grossAmount: 324,
+      categoryLabel: 'Podróże służbowe', kpirColumn: 'col_13', notes: '', isDeductible: true,
+    };
+    for (const zla of [-1, 24.5, 'x']) {
+      expect(manualExpenseSchema.safeParse({ ...dane, vatDeductibleAmount: zla }).error?.issues[0]?.path).toEqual(['vatDeductibleAmount']);
+    }
+    expect(manualExpenseSchema.safeParse({ ...dane, vatDeductibleAmount: 24 }).success).toBe(true);
+  });
+});

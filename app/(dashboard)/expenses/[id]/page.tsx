@@ -12,6 +12,7 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { getPageContext } from '@/lib/supabase/page-context';
 import { loadKsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import { loadReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
+import { wczytajPoleOdliczenia } from '@/lib/expenses/odliczenie-vat-dane';
 import { czytajStanPojazdu } from '@/lib/expenses/pojazd-z-ue';
 import { czytajDecyzjePrzyKoszcie } from '@/lib/expenses/srodek-trwaly-dane';
 import { czyPokazacPoleSprzedawcy, czyPytacOSprzedawce, czytajZapisZakupu, dzienUslugi, rozpoznajZakupZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
@@ -73,6 +74,8 @@ export default async function ExpenseDetailPage({
     dzienUslugi: dzienUslugi(zakup),
   };
 
+  const odliczenie = await wczytajPoleOdliczenia(supabase, expense, pojazd, zapisZakupu);
+
   let photoUrl: string | null = null;
   if (
     expense.source === 'ocr_photo' &&
@@ -91,6 +94,7 @@ export default async function ExpenseDetailPage({
         receiptMatch={receiptMatch}
         ksefCopy={ksefCopy}
         powrot={powrot}
+        odliczenie={odliczenie}
         pojazdSection={
           <>
             <PojazdZUeKarta tenantId={expense.tenant_id} expenseId={expense.id} pojazd={pojazd} />

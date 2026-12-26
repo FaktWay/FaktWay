@@ -195,3 +195,23 @@ describe('trwająca sesja na stronie głównej i na logowaniu', () => {
     expect(h.flaga).not.toHaveBeenCalled();
   });
 });
+
+// Z-154: adres z powiadomienia niesie firmę i cel w parametrach, a z maila o terminie miesiąc.
+describe('cel z powiadomienia zostaje po zalogowaniu i po kodzie', () => {
+  const ADRESY = [
+    `/otworz-firme?firma=${FIRMA_A}&cel=${encodeURIComponent('/reports/ten-miesiac?month=11&year=2026')}`,
+    '/reports/ten-miesiac?month=11&year=2026',
+  ];
+  it.each(ADRESY)('%s: gość idzie na logowanie, a po nim dokładnie tam', async (adres) => {
+    h.zalogowany = false;
+    const logowanie = cel(await updateSession(zadanie(adres)))!;
+    expect(logowanie).toBe(`/login?${new URLSearchParams({ redirect: adres })}`);
+    h.zalogowany = true;
+    expect(cel(await updateSession(zadanie(logowanie)))).toBe(adres);
+  });
+
+  it.each(ADRESY)('%s: bez drugiego kroku idzie na ekran kodu z tym samym celem', async (adres) => {
+    h.czynniki = [{ id: 'f-1', factor_type: 'totp', status: 'verified' }];
+    expect(cel(await updateSession(zadanie(adres)))).toBe(`/login/two-factor?${new URLSearchParams({ redirect: adres })}`);
+  });
+});

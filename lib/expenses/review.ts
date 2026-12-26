@@ -13,6 +13,7 @@ import {
   learnFromCorrection,
   type CategorizationResult,
 } from '@/lib/categorization';
+import { logAuditWithResult } from '@/lib/audit/log';
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import {
   ocrAmountsAwaitingPln,
@@ -21,7 +22,8 @@ import {
   withPlnConfirmation,
   type PlnConfirmationCategoryBefore,
 } from '@/lib/expenses/ocr-currency-review';
-import { odliczeniePoZmianieVat, pozycjeZOdczytu } from '@/lib/expenses/odliczenie-vat';
+import { odliczeniePoZmianieVat } from '@/lib/expenses/odliczenie-vat';
+import { AKCJA_ODLICZENIA, czyDecyzjaCzlowieka, odmowaOdliczenia, pozycjeKosztu } from '@/lib/expenses/odliczenie-vat-dane';
 import { odmowaZmianyKosztu } from '@/lib/expenses/srodek-trwaly-dane';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -59,6 +61,8 @@ export type ExpenseReviewUpdates = {
   net_amount?: number;
   vat_amount?: number;
   gross_amount?: number;
+  /** VAT do odliczenia wpisany albo zaproponowany w formularzu (Z-156); bez pola kwota zostaje w dotychczasowej proporcji. */
+  vat_deductible_amount?: number;
   /** Potwierdzenie porównania walutowej faktury KSeF z XML i kwotami PLN. */
   confirmForeignCurrencyReview?: boolean;
   /**
@@ -115,6 +119,7 @@ const ksefReviewSchema = z.strictObject({
   net_amount: moneySchema.optional(),
   vat_amount: moneySchema.optional(),
   gross_amount: moneySchema.optional(),
+  vat_deductible_amount: z.number().optional(),
   confirmForeignCurrencyReview: z.boolean().optional(),
 });
 
@@ -492,20 +497,49 @@ export async function reviewExpense(
     // Dokument OCR w walucie obcej: VAT nie idzie do odliczenia automatycznie
     // (`lib/ocr/currency.ts`, `vatDeductible: 0`), także po ręcznej poprawce.
     // Bez tego poprawka z 0 dawała pełne odliczenie (`before.vat === 0`).
+    // Pozycje potrzebne tylko przy VAT 0,00 zł, bo wtedy nie widać proporcji; koszt z KSeF ma je w pliku.
+    const pozycje = vatBefore === 0 ? await pozycjeKosztu(supabase, tenantId, existing) : [];
     patch.vat_deductible_amount = odliczeniePoZmianieVat(
       { vat: vatBefore, deductible: Number(existing.vat_deductible_amount ?? 0) },
       updates.vat_amount,
       {
         obcaWaluta: !isKsefExpense && ocrForeignCurrency(existing.ocr_extracted_data) !== null,
-        dokument: { sprzedawca: updates.seller_name ?? existing.seller_name, pozycje: pozycjeZOdczytu(existing.ocr_extracted_data) },
+        dokument: { sprzedawca: updates.seller_name ?? existing.seller_name, pozycje },
       },
     );
+  }
+
+  // Z-156: kwota od człowieka zastępuje wyliczoną, także przy kosztach w walucie, gdy są już w złotych.
+  const odliczenie = updates.vat_deductible_amount;
+  if (odliczenie !== undefined) {
+    const odmowa = await odmowaOdliczenia(supabase, tenantId, { ...existing, id: expenseId }, {
+      kwota: odliczenie,
+      vat: updates.vat_amount ?? vatBefore,
+      data: updates.issue_date ?? existing.issue_date,
+      brutto: updates.gross_amount ?? existing.gross_amount,
+      kwotyWWalucie: awaitingPlnCurrency !== null && !plnConfirmed,
+    });
+    if (odmowa) return refuse('refused', odmowa);
+    patch.vat_deductible_amount = odliczenie;
   }
 
   // Z-106: kategoria nie może zastąpić decyzji o zakupie powyżej 10 000 zł.
   const beforeSave = { ...existing, id: expenseId };
   const refusal = await odmowaZmianyKosztu(supabase, tenantId, beforeSave, { ...beforeSave, ...patch });
   if (refusal) return refuse('refused', refusal);
+
+  // Ślad decyzji przed zapisem kosztu: bez niego formularz proponowałby potem inną kwotę, więc nieudany wpis to odmowa.
+  if (odliczenie !== undefined) {
+    const vat = updates.vat_amount ?? vatBefore;
+    const sprzedawca = updates.seller_name ?? existing.seller_name;
+    if (await czyDecyzjaCzlowieka(supabase, tenantId, existing, { kwota: odliczenie, vat, sprzedawca })) {
+      const zapisany = await logAuditWithResult({
+        action: AKCJA_ODLICZENIA, tenantId, userId, entityType: 'expense', entityId: expenseId,
+        metadata: { vatDeductibleAmount: odliczenie, before: Number(existing.vat_deductible_amount ?? 0) },
+      });
+      if (!zapisany) return refuse('write_failed', 'Nie udało się zapisać kwoty VAT do odliczenia. Spróbuj ponownie za chwilę.');
+    }
+  }
 
   if (isKsefExpense) {
     // The only privileged write path for a KSeF expense. The service-role-only

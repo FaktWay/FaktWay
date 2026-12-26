@@ -179,11 +179,18 @@ describe('pliku z KSeF nie dało się odczytać przy pierwszym przebiegu', () =>
     expect(await ponowienie('Hotel Testowy', 'Wynajem sali', { is_reviewed: true })).toEqual([0, 24]);
   });
 
+  it('faktura w euro zostaje przy 0,00 zł także wtedy, gdy koszt nie ma śladu waluty', async () => {
+    m.xml = plikKsef('Wynajem sali');
+    m.tables.invoices = [zakup('Hotel Testowy', { currency: 'EUR', expenses: [{ id: 'k-eur' }] })];
+    m.tables.expenses = [{ id: 'k-eur', tenant_id: T, ksef_invoice_id: F, seller_name: 'Hotel Testowy', vat_amount: 24, vat_deductible_amount: 0, payment_terms: null }];
+    await runAutoCategorizeInbox({ invoiceId: F, tenantId: T, environment: 'test' }, ctx);
+    expect(m.tables.expenses[0]!.vat_deductible_amount).toBe(0);
+  });
+
   it('kwoty ustalonej przez człowieka, innej niż z programu i firmy zwolnionej nie rusza', async () => {
-    m.tables.expenses = [];
     m.tables.audit_logs = [{ id: 'a-1', tenant_id: T, entity_type: 'expense', entity_id: 'k-decyzja', action: 'expense.vat_deduction_set' }];
     expect(await ponowienie('Hotel Testowy', 'Wynajem sali', { id: 'k-decyzja' })).toEqual([0, 0]);
-    m.tables.expenses = [];
+    Object.assign(m.tables, { expenses: [], audit_logs: [] });
     m.tables.expenses = [];
     expect(await ponowienie('Willa Testowa', 'Nocleg', { vat_deductible_amount: 10 })).toEqual([24, 10]);
     m.tables.expenses = [];

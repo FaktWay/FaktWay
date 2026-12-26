@@ -14,7 +14,7 @@
  * Kwoty: złote, każda z najwyżej dwoma miejscami po przecinku, netto + VAT = brutto w groszach
  * (`roundToCents`), bez kwot ujemnych. VAT do odliczenia liczy ta sama reguła co przy odczycie i w
  * przeglądzie kosztu (`vatDeductionForDocument`: odlicza tylko faktura w dniu
- * jej wystawienia; od noclegu i gastronomii 0,00 zł), a firma zwolniona podmiotowo z VAT nie odlicza nic
+ * jej wystawienia; od noclegu i gastronomii 0,00 zł, chyba że człowiek wpisał kwotę), a firma zwolniona podmiotowo z VAT nie odlicza nic
  * (`isSubjectiveVatExemption`, jak w `process-ocr.ts`). Koszt w KPiR liczy
  * dotychczasowa `kpirCostAmount`. Rodzaj „simplified_invoice” (paragon z NIP
  * jako faktura uproszczona) pochodzi tylko z odczytu dokumentu: ręcznie wpisuje
@@ -32,7 +32,7 @@ import { isCalendarDate } from '@/lib/api/v1/pagination';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { documentKey, nip10 } from '@/lib/expenses/document-identity';
-import { odliczenieNowegoKosztu } from '@/lib/expenses/odliczenie-vat';
+import { bladOdliczenia, odliczenieNowegoKosztu } from '@/lib/expenses/odliczenie-vat';
 import { vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { roundToCents, validateNipChecksum } from '@/lib/xml/invoice-calculator';
 import type { createClient } from '@/lib/supabase/server';
@@ -103,6 +103,8 @@ export const manualExpenseSchema = z
     netAmount: money,
     vatAmount: money,
     grossAmount: money.refine((v) => v > 0, 'Kwota brutto musi być większa od zera.'),
+    /** Kwota wpisana przez człowieka (Z-156); bez niej liczy ją program. */
+    vatDeductibleAmount: z.unknown().optional(),
     categoryLabel: z.string().trim().min(1, 'Wpisz kategorię kosztu.').max(200, 'Kategoria jest za długa.'),
     kpirColumn: z.enum(MANUAL_EXPENSE_KPIR_COLUMNS, { message: 'Wybierz kolumnę KPiR.' }),
     notes: z.string().max(10_000, 'Uwagi są za długie.'),
@@ -113,6 +115,8 @@ export const manualExpenseSchema = z
     if (roundToCents(v.netAmount + v.vatAmount) !== v.grossAmount) {
       ctx.addIssue({ code: 'custom', path: ['grossAmount'], message: 'Netto i VAT muszą dawać kwotę brutto.' });
     }
+    const odliczenie = v.vatDeductibleAmount === undefined || v.documentType !== 'invoice' ? null : bladOdliczenia(v.vatDeductibleAmount, v.vatAmount);
+    if (odliczenie) ctx.addIssue({ code: 'custom', path: ['vatDeductibleAmount'], message: odliczenie });
     if (isCalendarDate(v.issueDate)) {
       if (v.issueDate > todayInWarsaw()) ctx.addIssue({ code: 'custom', path: ['issueDate'], message: 'Data kosztu nie może być z przyszłości.' });
       else if (v.issueDate < MANUAL_EXPENSE_MIN_DATE) ctx.addIssue({ code: 'custom', path: ['issueDate'], message: 'Data kosztu jest zbyt odległa.' });
@@ -147,7 +151,7 @@ export interface ManualExpenseContext {
 }
 
 export type ManualExpenseResult =
-  | { success: true; expenseId: string; duplicate: boolean; row: Database['public']['Tables']['expenses']['Insert'] | null }
+  | { success: true; expenseId: string; duplicate: boolean; row: Database['public']['Tables']['expenses']['Insert'] | null; odliczenieWpisane?: true }
   | { success: false; error: string };
 
 export async function createManualExpense(ctx: ManualExpenseContext, input: unknown): Promise<ManualExpenseResult> {
@@ -209,7 +213,8 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     return { success: false, error: VAT_READ_FAILED };
   }
   // Pozycji ręczny wpis nie ma, więc nocleg i gastronomię widać z nazwy sprzedawcy (Z-156).
-  const odliczenie = odliczenieNowegoKosztu(v.vatAmount, { sprzedawca: v.sellerName });
+  const wpisane = typeof v.vatDeductibleAmount === 'number' ? v.vatDeductibleAmount : null;
+  const odliczenie = wpisane ?? odliczenieNowegoKosztu(v.vatAmount, { sprzedawca: v.sellerName });
   const deduction = vatDeductionForDocument({ documentType: v.documentType, issueDate: v.issueDate, grossAmount: v.grossAmount });
   const row: Database['public']['Tables']['expenses']['Insert'] = {
     tenant_id: tenantId,
@@ -248,5 +253,5 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     p_is_deductible: v.isDeductible,
   });
   if (error || typeof data !== 'string' || data === '') return { success: false, error: saveFailedMessage(error) };
-  return { success: true, expenseId: data, duplicate: false, row };
+  return { success: true, expenseId: data, duplicate: false, row, ...(wpisane !== null ? { odliczenieWpisane: true as const } : {}) };
 }

@@ -43,8 +43,10 @@ import { ReceiptMatchAlert } from '@/components/expenses/receipt-match-alert';
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import type { KsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import type { ReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
-import { costDocumentType, vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
-import { ocrAmountsAwaitingPln, ocrDocumentGross } from '@/lib/expenses/ocr-currency-review';
+import { uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
+import { bladOdliczenia, odliczeniePoZmianieVat, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA, type PoleOdliczenia } from '@/lib/expenses/odliczenie-vat';
+import { costDocumentType, documentAllowsVatDeduction, vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
+import { ocrAmountsAwaitingPln, ocrDocumentGross, ocrForeignCurrency } from '@/lib/expenses/ocr-currency-review';
 import { isAutoCategorized, nazwaMetody } from '@/lib/categorization/methods';
 import { companyInitials, shortenLegalForm } from '@/lib/format/legal-form';
 import { formatPlMoney } from '@/lib/format/pl';
@@ -100,6 +102,8 @@ interface ExpenseEditFormProps {
   pojazdSection?: ReactNode;
   /** Z-116: adres „Miesiąca klienta”, z którego biuro otworzyło koszt; bez niego powrót i zapis prowadzą do listy. */
   powrot?: string | null;
+  /** Z-156: pole „VAT do odliczenia”; `null`, gdy firma albo dokument odliczenia nie daje. */
+  odliczenie?: PoleOdliczenia | null;
 }
 
 interface FormState {
@@ -132,12 +136,13 @@ function buildInitialForm(expense: ExpenseRow): FormState {
   };
 }
 
-export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSection, receiptMatch = null, ksefCopy = null, pojazdSection, powrot = null }: ExpenseEditFormProps) {
+export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSection, receiptMatch = null, ksefCopy = null, pojazdSection, powrot = null, odliczenie = null }: ExpenseEditFormProps) {
   const poZapisie = powrot ?? '/expenses';
   const router = useRouter();
   const [form, setForm] = useState<FormState>(() => buildInitialForm(expense));
   const [confirmedForeignCurrency, setConfirmedForeignCurrency] = useState(false);
   const [confirmedPln, setConfirmedPln] = useState(false);
+  const [wpisaneOdliczenie, setWpisaneOdliczenie] = useState<string | null>(null);
   const [isSaving, startSave] = useTransition();
   const [isDeleting, startDelete] = useTransition();
 
@@ -178,7 +183,31 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   const method = expense.categorization_method;
   const wasAutoClassified = isAutoCategorized(method);
 
+  // Z-156: dopóki nikt nie wpisze kwoty, pole pokazuje to, co policzy serwer. Do zapisu idzie, gdy ktoś ją wpisał
+  // albo gdy zmienił się VAT; inaczej zapis nie rusza odliczenia.
+  const poleOdliczenia = odliczenie !== null && amountsUnit === 'zł' && !ksefCurrencyUnknown && (!foreignKsef || hasKsefRate) &&
+    documentAllowsVatDeduction({ documentType: costDocumentType(expense), issueDate: form.issue_date, grossAmount: form.gross_amount });
+  const obcaWaluta = !isKsefExpense && ocrForeignCurrency(expense.ocr_extracted_data) !== null;
+  const vatPrzed = Number(expense.vat_amount);
+  const zapisaneOdliczenie = Number(expense.vat_deductible_amount ?? 0);
+  const wyliczoneOdliczenie = !poleOdliczenia || ocrCurrency !== null ? 0 : odliczeniePoZmianieVat(
+    { vat: vatPrzed, deductible: zapisaneOdliczenie }, form.vat_amount,
+    { obcaWaluta: obcaWaluta || foreignKsef, dokument: { sprzedawca: form.seller_name, pozycje: odliczenie.pozycje } },
+  );
+  const odliczenieTekst = wpisaneOdliczenie ?? String(wyliczoneOdliczenie);
+  const kwotaOdliczenia = odliczenieTekst.trim() === '' ? NaN : Number(odliczenieTekst);
+  const wysylaOdliczenie = poleOdliczenia && (wpisaneOdliczenie !== null || form.vat_amount !== vatPrzed);
+  const bladPolaOdliczenia = wysylaOdliczenie ? bladOdliczenia(kwotaOdliczenia, form.vat_amount) : null;
+  const bezOdliczenia = poleOdliczenia && odliczenie.pozycje !== null && uslugaBezOdliczenia({ sprzedawca: form.seller_name, pozycje: odliczenie.pozycje }) !== null;
+  const zdanieOdliczenia = kwotaOdliczenia !== 0 || form.vat_amount === 0
+    ? null
+    : obcaWaluta || foreignKsef ? ZDANIE_OBCA_WALUTA : bezOdliczenia ? ZDANIE_BEZ_ODLICZENIA : null;
+
   const handleSave = () => {
+    if (bladPolaOdliczenia) {
+      document.getElementById('expense-vat-deductible')?.focus();
+      return;
+    }
     startSave(async () => {
       const result = await reviewExpenseAction(expense.id, {
         seller_name: form.seller_name,
@@ -192,6 +221,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
         category_label: form.category_label,
         is_deductible: form.is_deductible,
         confirmForeignCurrencyReview: foreignKsef && confirmedForeignCurrency,
+        ...(wysylaOdliczenie ? { vat_deductible_amount: kwotaOdliczenia } : {}),
         // Tylko dla kosztu OCR bez kursu: ścisły schemat KSeF odrzuca to pole.
         ...(ocrCurrency !== null ? { confirmPlnAmounts: confirmedPln } : {}),
         notes: form.notes.trim() ? form.notes.trim() : undefined,
@@ -586,6 +616,27 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
                       Kwota brutto jest taka sama jak na dokumencie w {ocrCurrency}. Sprawdź, czy to na pewno złote.
                     </p>
                   ) : null}
+                </div>
+              ) : null}
+              {poleOdliczenia ? (
+                <div className="space-y-2 sm:col-span-3">
+                  <Field label="VAT do odliczenia (zł)" htmlFor="expense-vat-deductible">
+                    <Input
+                      id="expense-vat-deductible"
+                      type="number"
+                      step="0.01"
+                      inputMode="decimal"
+                      value={odliczenieTekst}
+                      onChange={(e) => setWpisaneOdliczenie(e.target.value)}
+                      aria-invalid={bladPolaOdliczenia !== null}
+                      aria-describedby="expense-vat-deductible-opis"
+                      className="text-right tabular-nums"
+                    />
+                  </Field>
+                  <div id="expense-vat-deductible-opis" className="space-y-1 text-sm">
+                    {bladPolaOdliczenia ? <p role="alert" className="text-destructive">{bladPolaOdliczenia}</p> : null}
+                    {zdanieOdliczenia ? <p className="text-muted-foreground">{zdanieOdliczenia}</p> : null}
+                  </div>
                 </div>
               ) : null}
             </CardContent>
