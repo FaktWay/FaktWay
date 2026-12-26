@@ -309,6 +309,7 @@ export const AUDIT_ACTIONS_WITHOUT_CLIENT_LABEL: Readonly<Record<string, string>
   'admin.biuro.member_role_changed': OPERATOR_BEZ_FIRMY,
   'admin.biuro.member_removed': OPERATOR_BEZ_FIRMY,
   'ops.flag.disabled': 'Zapis bramki operatora (migracja 00100) bez tenant_id: reguła RLS dziennika klienta go nie pokazuje.',
+  'ops.biuro.flags_changed': 'Włączenie albo wyłączenie panelu biura skryptem operatora (scripts/ops/panel-biura.sql) bez tenant_id: dotyczy wszystkich biur, więc dziennik klienta go nie pokazuje.',
   'biuro.updated': 'Zmiana nazwy albo logo biura (migracja 00243) bez tenant_id: dotyczy biura, nie firmy, więc dziennik klienta jej nie pokazuje.',
   'biuro.deleted': 'Biuro zniknęło razem z kontem ostatniej osoby (lib/gdpr/account-deletion-steps.ts), bez tenant_id: dotyczy biura, nie firmy.',
 };

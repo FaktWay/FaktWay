@@ -254,6 +254,41 @@ describe('przełącznik na liście firm', () => {
   });
 });
 
+describe('stan flag globalnych (Z-160)', () => {
+  const flagi = (biuroEnabled: boolean, pytaniaKlientaEnabled: boolean) =>
+    (db.tables.global_feature_flags = Object.entries({ biuroEnabled, pytaniaKlientaEnabled }).map(([flag, enabled]) => ({ flag, enabled })));
+  const strona = async () => renderToStaticMarkup(await BiuroPage({ params: Promise.resolve({ id: BIURO }) }));
+  const NIE_DOSTAJE = '>włączone, ale klient ich jeszcze nie dostaje<';
+
+  it.each([
+    ['obie włączone', () => flagi(true, true), 'Panel biura i pytania do klienta są włączone', '>włączone<'],
+    ['obie wyłączone', () => flagi(false, false), 'Panel biura i pytania do klienta są wyłączone', NIE_DOSTAJE],
+    ['bez wierszy flag', () => {}, 'Panel biura i pytania do klienta są wyłączone', NIE_DOSTAJE],
+    ['tylko panel', () => flagi(true, false), 'Włączone niepełnie: biura widzą swój panel, ale żaden klient nie dostaje pytań', NIE_DOSTAJE],
+    ['tylko pytania', () => flagi(false, true), 'Włączone niepełnie: biura nie widzą swojego panelu, a klienci nie dostają pytań', NIE_DOSTAJE],
+    [
+      'nieudany odczyt', () => (flagi(true, true), (db.failures['global_feature_flags:select'] = AWARIA)),
+      'Nie udało się sprawdzić, czy panel biura i pytania do klienta są włączone', '>włączone, ale nie udało się sprawdzić, czy klient je dostaje<',
+    ],
+  ])('%s: jedno zdanie nad listą i prawdziwy opis przy firmie z włączonymi pytaniami', async (_opis, przygotuj, zdanie, opis) => {
+    ustaw(FIRMA, true);
+    ustaw(SPOLKA, false);
+    przygotuj();
+    const [przedLista] = (await strona()).split('>Firma</th>');
+    expect(przedLista).toContain(zdanie);
+    expect(await wiersz('Pracownia Testowa')).toContain(opis);
+    // Przy wyłączonych pytaniach firmy flaga niczego nie zmienia.
+    expect(await wiersz('Spółka Testowa')).toContain('>wyłączone<');
+  });
+
+  it('czyta flagi wprost z bazy, więc zmianę widać od razu po odświeżeniu strony', async () => {
+    flagi(false, false);
+    expect(await strona()).toContain('są wyłączone');
+    flagi(true, true);
+    expect(await strona()).toContain('są włączone');
+  });
+});
+
 it('klient czyta w swoim dzienniku nazwę zdarzenia, nie kod', () => {
   expect(ACTION_LABELS['admin.biuro.questions_changed']).toMatch(/pytania od biura/);
 });
