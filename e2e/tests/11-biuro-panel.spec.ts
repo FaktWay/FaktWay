@@ -4,6 +4,7 @@ import { monthLabel, shiftMonth } from '../../lib/expenses/month';
 import { omijajTurnstile } from '../helpers/auth';
 import { biuroDemoE2E, zbierajBledy, type BiuroDemoE2E, type DaneBiuraDemo } from '../helpers/biuro-demo';
 import { czekajNaReact } from '../helpers/hydratacja';
+import { sprawdzListeZWaskimPrzyciskiem } from '../helpers/lista-wyboru';
 
 /**
  * Panel biura w zestawie dymnym (Z-097): droga pracownika biura na jednej karcie.
@@ -126,6 +127,7 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Klienci' })).toBeVisible();
     await expect(tresc().getByText('Liczba klientów: 60', { exact: true })).toBeVisible();
 
+    await sprawdzListeZWaskimPrzyciskiem(page, page.getByRole('combobox', { name: 'Stan', exact: true }));
     await wybierz('Stan', 'Czeka na klienta');
     await expect(tresc().getByText('Pokazano 9 z 60 klientów', { exact: true })).toBeVisible();
     await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: do zrobienia');
