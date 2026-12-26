@@ -2108,7 +2108,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „ZUS preferencyjny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Tabela składek ZUS na 2026 r. podaje przy tej podstawie te same sumy, bez Funduszu Pracy. Klientowi z innym tytułem do ubezpieczeń ta składka może się należeć, więc odpowiedź inna niż „nie” na pytanie o inne tytuły, emeryturę i rentę daje „brak” (Z-150). Tak samo pytanie o wyższą podstawę (Z-111) i o wyłączenia z art. 18a ust. 2 (Z-099). Mały ZUS plus (art. 18c): zawsze „brak”. O zasiłku, wakacjach składkowych i zawieszeniu mówi uwaga przy kwocie, a o zasiłek i wakacje biuro odpowiada przed zatwierdzeniem miesiąca (Z-103)."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Tabela składek ZUS na 2026 r. podaje przy tej podstawie te same sumy, bez Funduszu Pracy, a za 2026 r. rozstrzyga to R-0096-v2 (osobny wpis, razem ze stopą). Klientowi z innym tytułem do ubezpieczeń ta składka może się należeć, więc odpowiedź inna niż „nie” na pytanie o inne tytuły, emeryturę i rentę daje „brak” (Z-150). Tak samo pytanie o wyższą podstawę (Z-111) i o wyłączenia z art. 18a ust. 2 (Z-099). Mały ZUS plus (art. 18c): zawsze „brak”. O zasiłku, wakacjach składkowych i zawieszeniu mówi uwaga przy kwocie, a biuro odpowiada o nie przed zatwierdzeniem miesiąca (Z-103)."
     },
     {
       "id": "RP-ZUS-ULGA-01",
@@ -2157,7 +2157,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Ulga na start”",
       "stan": "dziala",
-      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0001-v1 (6 miesięcy) i R-0047-v2 (start w trakcie miesiąca, tak samo liczy ZUS w poradniku). Program liczy tak od Z-155. O prawo do ulgi pyta w ustawieniach (Z-099); o rezygnację i zawieszenie nie pyta."
+      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0001-v1 (6 miesięcy) i R-0047-v2 (start w trakcie miesiąca, tak samo liczy ZUS w poradniku). Program liczy tak od Z-155. O inną działalność i byłego pracodawcę pyta w ustawieniach (Z-099), a o zawieszenie przed zatwierdzeniem miesiąca (Z-103). O rezygnację z ulgi i o KRUS nie pyta."
     },
     {
       "id": "RP-ZUS-ETAP-01",
