@@ -38,7 +38,7 @@ export async function ExpensesGrossCell({
   month,
   label = 'Wydatki w miesiącu'
 }: ExpenseStatsProps & {
-  /** Kafle sekcji Kosztów liczą bieżący miesiąc niezależnie od filtra tabeli — „w tym miesiącu”. */
+  /** Kafel sekcji Kosztów mówi, który miesiąc liczy: „w tym miesiącu” albo nazwa miesiąca z listy (Z-166). */
   label?: string
 }) {
   return loadStatCell(label, async () => {
@@ -52,8 +52,16 @@ export async function ExpensesGrossCell({
   })
 }
 
-export async function ExpensesVatCell({ supabase, tenantId, month }: ExpenseStatsProps) {
-  return loadStatCell('VAT do odliczenia', async () => {
+export async function ExpensesVatCell({
+  supabase,
+  tenantId,
+  month,
+  label = 'VAT do odliczenia'
+}: ExpenseStatsProps & {
+  /** Z nazwą miesiąca, gdy lista jest otwarta za wybrany miesiąc (Z-166). */
+  label?: string
+}) {
+  return loadStatCell(label, async () => {
     const stats = await loadMonthTotals(supabase, tenantId, month)
     return {
       value: formatPlCompactMoney(stats.vatDeductible),

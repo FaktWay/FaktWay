@@ -10,6 +10,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { adresKosztu } from '@/lib/biuro/stan-miesiaca';
 import type { ListaDoZaplaty } from '@/lib/expenses/do-zaplaty';
 import type { GrupaIdentyfikatora } from '@/lib/expenses/identyfikator-zbiorczy';
 import { formatPlMoney } from '@/lib/format/pl';
@@ -50,10 +51,13 @@ export function KosztyDoZaplaty({
   rachunekFirmy = null,
   grupy = [],
   mozeTworzycIdentyfikator = false,
+  miesiacPowrotu,
 }: {
   lista: ListaDoZaplaty;
   dzis: string;
   mozeOznaczac: boolean;
+  /** Miesiąc „Miesiąca klienta”, z którego biuro otworzyło listę (RRRR-MM). */
+  miesiacPowrotu?: string;
   /** Zapytanie oddało pełną paczkę: suma dotyczy tylko pokazanych kosztów. */
   obcieta?: boolean;
   /** Rachunek firmy z Ustawień (26 cyfr): rachunek zleceniodawcy w pliku przelewów. */
@@ -149,7 +153,7 @@ export function KosztyDoZaplaty({
                     ) : null}
                     <div className="min-w-0">
                       <CardTitle className="truncate" title={koszt.sprzedawca}>
-                        <Link href={`/expenses/${koszt.id}`} className="hover:underline">
+                        <Link href={adresKosztu(koszt.id, miesiacPowrotu)} className="hover:underline">
                           {shortenLegalForm(koszt.sprzedawca)}
                         </Link>
                       </CardTitle>
