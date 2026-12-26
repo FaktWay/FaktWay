@@ -136,8 +136,11 @@ it('koszt usuwa tylko akcja strony, w sesji klienta', () => {
   const akcja = readFileSync('app/actions/expenses.ts', 'utf8').split('export async function deleteExpenseAction')[1]!.split('export ')[0]!;
   expect(akcja).toContain('requireUserAndActiveOrg()');
   expect(akcja).not.toContain('createAdminClient');
-  // Jeden zapis w całej akcji: przed odmową bazy nic nie znika.
-  expect(akcja.match(/\bawait\b/g)).toHaveLength(2);
+  // Jeden zapis przed odpowiedzią bazy: po jej odmowie nic nie znika.
+  const [przed, po] = akcja.split('if (error)') as [string, string];
+  expect(przed.match(/\bawait\b/g)).toHaveLength(2);
+  // Po usunięciu kosztu tylko pytania o brakujący dokument (Z-151): kosztów ani plików to nie rusza.
+  expect(po.match(/\bawait\b.*/g)).toEqual(['await closeFoundDocsAfterSave(tenantId, expenseId);']);
 
   // Żadna funkcja bazy nie usuwa kosztów, a anonimizację dziennika definiują tylko 00052 i 00282.
   const migracje = readdirSync('supabase/migrations').map((p) => [p, readFileSync(`supabase/migrations/${p}`, 'utf8')] as const);

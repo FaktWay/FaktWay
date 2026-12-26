@@ -25,6 +25,7 @@ vi.mock('@/lib/supabase/auth-context', async (oryginal) => ({
   requireUserAndActiveOrg: async () => ({ supabase: m.klient, tenantId: FIRMA, user: { id: m.userId }, role: 'owner' }),
   requireVerifiedUser: async () => ({ supabase: m.biuro, user: { id: m.biuroId } }),
 }));
+vi.mock('@/lib/audit/log', () => ({ logAudit: async () => undefined }));
 vi.mock('@/lib/biuro/dostep', async (oryginal) => ({ ...(await oryginal<object>()), maDostepDoBiura: async () => true }));
 vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({
   ...(await oryginal<object>()),
@@ -34,7 +35,7 @@ vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({
 }));
 
 import { oznaczDokumentyAction } from '@/app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty';
-import { reviewExpenseAction } from '@/app/actions/expenses';
+import { createManualExpenseAction, deleteExpenseAction, reviewExpenseAction } from '@/app/actions/expenses';
 import type { PytaniaOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
 import { officeQuestionsForMobile } from '@/lib/api/mobile/pytania';
 import { answerQuestionFromMobile } from '@/lib/api/mobile/pytania-odpowiedz';
@@ -257,6 +258,31 @@ describe.skipIf(!hasDatabase)('Z-118: opisany koszt nie jest już pytaniem biura
       expect(await stanKarty(karta)).toEqual({ status: 'open', dismissed_reason: null });
       expect((await widokBiura()).pytania).toBe(1);
       expect(await lista()).toMatchObject([{ id: karta, kontrahent: 'Hosting' }]);
+    });
+
+    it('wpis ręczny zamyka pytanie od razu, a usunięcie tego kosztu je przywraca', async () => {
+      // Bez żadnego wcześniejszego kosztu od tego sprzedawcy pytanie by nie powstało ani nie wróciło.
+      await dokument('Hosting', '2026-10-05');
+      const karta = await pytanieOBrak(LISTOPAD, 'Hosting');
+      const wynik = await createManualExpenseAction({
+        sellerName: 'Hosting', sellerNip: '', documentType: 'other', documentNumber: '', issueDate: '2026-11-25', netAmount: 49, vatAmount: 0,
+        grossAmount: 49, kpirColumn: 'col_13', categoryLabel: 'Usługi obce', notes: '', isDeductible: true,
+      }, FIRMA);
+      if (!wynik.success) throw new Error(wynik.error);
+      expect(await stanKarty(karta)).toEqual({ status: 'expired', dismissed_reason: 'stale' });
+      expect((await widokBiura()).pytania).toBe(0);
+      expect(await lista()).toEqual([]);
+      expect(await deleteExpenseAction(wynik.expenseId)).toEqual({ success: true });
+      expect((await lista()).map((p) => p.id)).toEqual([karta]);
+    });
+
+    it.each(DROGI)('%s: poprawiona nazwa sprzedawcy zamyka pytanie od razu', async (_nazwa, opisz) => {
+      const karta = await pytanieOBrak(LISTOPAD, FORMULARZ.seller_name);
+      await ok(admin.from('expenses').insert({
+        ...FORMULARZ, seller_name: 'Hurtownla', id: KOSZT, tenant_id: FIRMA, created_by: m.userId, source: 'ocr_photo', is_reviewed: false, is_deductible: true,
+      }));
+      await opisz({ is_deductible: true, notes: 'Towar' });
+      expect(await stanKarty(karta)).toEqual({ status: 'expired', dismissed_reason: 'stale' });
     });
 
     it('karta o dwóch sprzedawcach zostaje przy drugim, a odpowiedź na poprzednią wersję dostaje 409', async () => {

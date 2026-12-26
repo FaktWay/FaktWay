@@ -4,6 +4,7 @@ import { fakePostgrest } from '@/lib/demo/fake-postgrest';
 import { readOcrJobStatus } from '@/lib/expenses/ocr-status';
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import { assertFresh } from '@/lib/flo/fingerprint';
+import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { toProposalView } from '@/lib/flo/proposals';
 import type { JobContext } from '@/lib/jobs/registry';
 import { onProcessOcrExhausted, runProcessOcr } from '@/lib/jobs/runners/process-ocr';
@@ -147,13 +148,17 @@ vi.mock('@/lib/supabase/admin', async () => {
     const run = async (): Promise<Result> => {
       const error = failure(`${table}:update`);
       if (error) return { data: null, error };
-      const hits = (h.tables[table] ?? []).filter((row) => filters.every(([k, v]) => row[k] === v));
+      const hits = (h.tables[table] ?? []).filter((row) => filters.every(([k, v]) => (Array.isArray(v) ? v.includes(row[k]) : row[k] === v)));
       hits.forEach((row) => Object.assign(row, patch));
       return { data: hits, error: null };
     };
     const query = {
       eq(column: string, value: unknown) {
         filters.push([column, value]);
+        return query;
+      },
+      in(column: string, values: unknown[]) {
+        filters.push([column, values]);
         return query;
       },
       select(selection: string) {
@@ -773,5 +778,88 @@ describe('porażka odczytu: zdanie dla klienta, zapis dla operatora (LIM-05)', (
     await onProcessOcrExhausted(new Error(''), event, ctx);
 
     expect(await statusRead()).toBe('Nie udało się rozpoznać paragonu. Spróbuj ponownie za kilka minut.');
+  });
+});
+
+describe('pytanie o brakujący dokument znika ze zdjęciem tego dokumentu (Z-151)', () => {
+  function pytanie(month: string, sellerName = 'Figma Inc.'): Row {
+    const { kind, topicKey, payload, fingerprint } = buildMissingDocsProposal({ tenantId: TENANT, month, missing: [{ sellerName, month, typical: null }] })!;
+    const wiersz = { id: `brak-${month}`, tenant_id: TENANT, kind, topic_key: topicKey, payload, fingerprint, status: 'open', dismissed_reason: null };
+    h.tables.flo_proposals!.push(wiersz);
+    return wiersz;
+  }
+
+  it('zamyka pytanie o miesiąc z daty dokumentu, a o inny miesiąc i innego sprzedawcę zostawia', async () => {
+    const wrzesien = pytanie('2026-09');
+    const pazdziernik = pytanie('2026-10');
+    const inny = pytanie('2026-08', 'Hosting');
+    await runProcessOcr(event, ctx);
+    expect(wrzesien).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+    expect([pazdziernik.status, inny.status]).toEqual(['open', 'open']);
+    expect(h.sentry).not.toHaveBeenCalled();
+  });
+
+  it('błąd odczytu pytań: koszt zapisany, zadanie zakończone, klient dostaje powiadomienie, błąd jest w Sentry', async () => {
+    const wrzesien = pytanie('2026-09');
+    // Pierwszy odczyt kart w tym zadaniu to właśnie pytania o brakujący dokument.
+    h.failures['flo_proposals:select'] = { message: 'baza nie odpowiada', times: 1 };
+    expect(await runProcessOcr(event, ctx)).toEqual({ success: true, expenseId: 'exp-1' });
+    expect(wrzesien.status).toBe('open');
+    expect(h.tables.ocr_jobs![0]).toMatchObject({ status: 'completed', expense_id: 'exp-1' });
+    expect(pushBodies()).toHaveLength(1);
+    expect(h.sentry).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: expect.stringContaining('baza nie odpowiada') }),
+      { tags: { step: 'close-missing-docs', tenant_id: TENANT }, extra: { expenseId: 'exp-1' } },
+    );
+  });
+});
+
+describe('koszt opisany, zanim powstała karta (Z-151)', () => {
+  /** Klient opisuje koszt w chwili, gdy zadanie robi krok o tej nazwie. */
+  const opisanyPrzed = (krok: string): JobContext => ({
+    ...ctx,
+    step: { ...ctx.step, run: async (nazwa, fn) => {
+      if (nazwa === krok) h.tables.expenses![0]!.is_reviewed = true;
+      return fn();
+    } },
+  });
+
+  it('opis między zapisem kosztu a kartą: ani karty, ani powiadomienia', async () => {
+    expect(await runProcessOcr(event, opisanyPrzed('flo-review-card'))).toEqual({ success: true, expenseId: 'exp-1' });
+    expect(cards()).toHaveLength(0);
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  /** Opis wchodzi razem z kartą: `closeReviewCard` z formularza jeszcze jej nie widział. */
+  const opisWTrakcie = () => {
+    const karty = h.tables.flo_proposals!;
+    karty.push = (...nowe) => {
+      h.tables.expenses![0]!.is_reviewed = true;
+      return Array.prototype.push.apply(karty, nowe);
+    };
+  };
+
+  it('opis zapisany w trakcie tworzenia karty gasi ją od razu', async () => {
+    opisWTrakcie();
+    await runProcessOcr(event, ctx);
+    expect(onlyCard()).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it('błąd zgaszenia karty jest w Sentry i nie cofa kosztu, a ponowienie zadania ją gasi', async () => {
+    opisWTrakcie();
+    // `closeFailedCard` też zapisuje karty i rzuca, więc awaria zaczyna się dopiero przy karcie kosztu.
+    const zAwaria: JobContext = { ...ctx, step: { ...ctx.step, run: async (nazwa, fn) => {
+      if (nazwa === 'flo-review-card') h.failures['flo_proposals:update'] = { message: 'baza nie odpowiada' };
+      return fn();
+    } } };
+    expect(await runProcessOcr(event, zAwaria)).toEqual({ success: true, expenseId: 'exp-1' });
+    expect(onlyCard().status).toBe('open');
+    expect(h.sentry).toHaveBeenCalledTimes(1);
+
+    delete h.failures['flo_proposals:update'];
+    await runProcessOcr(event, ctx);
+    expect(h.tables.expenses).toHaveLength(1);
+    expect(onlyCard()).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
   });
 });

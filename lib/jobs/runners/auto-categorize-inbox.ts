@@ -38,6 +38,7 @@ import {
   inboxBackfillAttempts,
   markInboxInvoiceProcessed,
 } from '@/lib/ksef/inbox-pending';
+import { closeFoundDocsAfterSave } from '@/lib/flo/functions/expense-missing-close';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import type { KsefEnvironment } from '@/types/ksef';
 import { emitWebhookEvent } from '@/lib/webhooks/emit';
@@ -333,6 +334,7 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
         await matchReceiptForFpInvoice({ supabase, tenantId, invoiceId, expenseId: current.expenseId, step, logger });
         // FZ-022, D29: ponowienie po błędzie łączenia kopii (znacznik został) łączy teraz; drugie wywołanie nic nie zmienia.
         await linkKsefCopy({ supabase, tenantId, invoiceId, expenseId: current.expenseId, environment, step, logger });
+        await step.run('close-missing-docs', () => closeFoundDocsAfterSave(tenantId, String(current.expenseId)));
       }
       if (settled) {
         await closeInboxInvoice({ supabase, tenantId, invoiceId, step, logger });
@@ -550,6 +552,9 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
 
       return { skipped: false as const, expenseId: expense.id };
     });
+
+    // Pytanie o brakujący dokument znika z tym dokumentem (Z-151). Błąd idzie do Sentry i nie ponawia joba.
+    await step.run('close-missing-docs', () => closeFoundDocsAfterSave(tenantId, String(created.expenseId)));
 
     // Webhook „nowa faktura kosztowa ze skrzynki” (krok 7.1, część 3). Fail-open:
     // awaria kolejki nie cofa kosztu i nie ponawia joba; przy wyłączonej fladze

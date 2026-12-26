@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { readOcrJobStatus, OCR_JOB_MISSING } from '@/lib/expenses/ocr-status';
 import { logAudit } from '@/lib/audit/log';
 import { createManualExpense } from '@/lib/expenses/manual-expense';
+import { closeFoundDocsAfterSave } from '@/lib/flo/functions/expense-missing-close';
 import { reviewExpense, type ExpenseReviewUpdates } from '@/lib/expenses/review';
 import { isUuid } from '@/lib/supabase/active-org';
 import { createClient } from '@/lib/supabase/server';
@@ -86,6 +87,8 @@ export async function deleteExpenseAction(expenseId: string) {
   if (count === 0) {
     return { success: false as const, error: 'Wydatek nie istnieje' };
   }
+  // Usunięty koszt mógł być dokumentem, który zamknął pytanie o brak: wtedy pytanie wraca (Z-151).
+  await closeFoundDocsAfterSave(tenantId, expenseId);
 
   revalidatePath('/expenses');
   return { success: true as const };
@@ -114,6 +117,8 @@ export async function createManualExpenseAction(
   const { supabase, user, tenantId } = auth;
   const result = await createManualExpense({ supabase, userId: user.id, tenantId }, values);
   if (!result.success) return result;
+  // Tutaj, a nie w `createManualExpense`: tamten plik ładuje też formularz w przeglądarce.
+  await closeFoundDocsAfterSave(tenantId, result.expenseId);
   if (!result.duplicate && result.row) {
     await logAudit({
       action: 'expense.created_manually',
