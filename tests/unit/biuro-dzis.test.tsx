@@ -76,7 +76,7 @@ const BEZ_KSEF = { ksef_podlaczony: false };
 const WYGASL = { ...BEZ_KSEF, ksef_certyfikat_wygasl_o: '2026-11-09T23:30:00+00:00' };
 const NIEWYSLANY = { zatwierdzono_o: '2026-12-10T10:00:00Z' };
 const ZATWIERDZONY = { ...NIEWYSLANY, kwoty_wyslano_o: '2026-12-11T10:00:00Z' };
-const BEZ_KSEF_POWOD = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.';
+const BEZ_KSEF_POWOD = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.';
 
 let host: HTMLElement;
 let root: Root;
@@ -417,7 +417,7 @@ describe('lista pracy', () => {
     [{ ...SPOLKA, ...BEZ_KSEF }, 'Brakuje: kompletu dokumentów, połączenia z KSeF.'],
     [BEZ_KSEF, BEZ_KSEF_POWOD],
     [{ ...BEZ_KSEF, ...DECYZJA }, '2 pozycje z listy „Do obejrzenia” czekają na sprawdzenie. I jeszcze 1 powód.'],
-    [WYGASL, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.'],
+    [WYGASL, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.'],
     [{ ...SPOLKA, ...WYGASL }, 'Brakuje: kompletu dokumentów, ważnego certyfikatu KSeF (wygasł 10 listopada 2026).'],
     [NIEWYSLANY, 'Miesiąc jest zatwierdzony, kwoty czekają na wysłanie.'],
   ])('zdanie dla %o', async (zmiany, zdanie) => {

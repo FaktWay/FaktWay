@@ -246,6 +246,7 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     p_net_amount: v.netAmount,
     p_vat_amount: v.vatAmount,
     p_gross_amount: v.grossAmount,
+    // Od 00295 funkcja przyjmuje kwotę od 0,00 zł do VAT z dokumentu, wcześniej tylko 0,00 zł albo cały VAT.
     p_vat_deductible_amount: row.vat_deductible_amount ?? 0,
     p_kpir_column: v.kpirColumn,
     p_category_label: v.categoryLabel,

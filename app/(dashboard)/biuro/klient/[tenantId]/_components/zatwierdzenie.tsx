@@ -1,8 +1,9 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
+import { PrzyciskDokumenty } from '@/app/(dashboard)/biuro/klienci/_components/przycisk-dokumenty';
 import { WyslijKlientom } from '@/app/(dashboard)/biuro/klienci/_components/wyslij-klientom';
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { zatwierdzMiesiacAction } from '@/app/actions/biuro-miesiac';
@@ -29,8 +30,10 @@ interface DaneFormularza {
 }
 
 /** „Zatwierdzenie miesiąca”: zatwierdzenie z powodami, dla których jeszcze nie można, a po nim wysłanie kwot klientowi. */
-export function Zatwierdzenie({ nazwa, zatwierdzony, ...formularz }: DaneFormularza & {
+export function Zatwierdzenie({ nazwa, zatwierdzony, dokumentyKompletne, ...formularz }: DaneFormularza & {
   nazwa: string;
+  /** `kompletBezKsef`: czy biuro oznaczyło komplet firmy, której faktury nie spływają z KSeF. `null`: bez przycisku. */
+  dokumentyKompletne: boolean | null;
   zatwierdzony: {
     kto: string;
     kiedy: string;
@@ -47,6 +50,13 @@ export function Zatwierdzenie({ nazwa, zatwierdzony, ...formularz }: DaneFormula
   const niezapisane = useNiezapisaneKwoty();
   const doZatwierdzenia = zatwierdzony === null || zatwierdzony.ponowienie !== null;
   const doWyslania = !doZatwierdzenia && zatwierdzony.wyslano === null;
+  // Powód o KSeF jest w `przeszkody` zawsze ostatni, więc przycisk stoi tuż pod nim.
+  const dokumenty = dokumentyKompletne === null ? null : (
+    <div className="flex flex-wrap items-center gap-3">
+      {dokumentyKompletne ? <p>Dokumenty tego miesiąca są oznaczone jako kompletne.</p> : null}
+      <PrzyciskDokumenty tenantId={tenantId} nazwa={nazwa} miesiac={miesiac} komplet={dokumentyKompletne} />
+    </div>
+  );
 
   return (
     <section aria-labelledby="zatwierdzenie" className="flex flex-col gap-2">
@@ -64,10 +74,13 @@ export function Zatwierdzenie({ nazwa, zatwierdzony, ...formularz }: DaneFormula
         {zatwierdzony?.granica ? <p className="text-muted-foreground">{zatwierdzony.granica}</p> : null}
         {doZatwierdzenia ? (
           // Klucz ze skrótem: po zmianie danych biuro odpowiada na pytania od nowa.
-          <Formularz key={formularz.skrot} {...formularz} ponownie={zatwierdzony !== null} />
+          <Formularz key={formularz.skrot} {...formularz} ponownie={zatwierdzony !== null} dokumenty={dokumenty} />
         ) : (
           // Listy mają wtedy przy firmie „Do decyzji” z tym samym powodem (Z-117).
-          <Powody id={`${id}-powody`} naglowek="Po zatwierdzeniu doszło:" powody={przeszkody} />
+          <>
+            <Powody id={`${id}-powody`} naglowek="Po zatwierdzeniu doszło:" powody={przeszkody} />
+            {dokumenty}
+          </>
         )}
         {doWyslania ? <DoZrobienia id={`${id}-przed-wyslaniem`} zdania={niezapisane} /> : null}
         <div className={doZatwierdzenia ? 'contents' : 'flex flex-wrap items-center gap-3'}>
@@ -89,7 +102,7 @@ export function Zatwierdzenie({ nazwa, zatwierdzony, ...formularz }: DaneFormula
  * Pytania i przycisk „Zatwierdź miesiąc”. Przycisk oddaje tylko skrót danych z ekranu i odpowiedzi biura:
  * kwoty i wszystkie warunki serwer liczy jeszcze raz.
  */
-function Formularz({ tenantId, miesiac, skrot, przeszkody, pytania, bezOdpowiedzi, ponownie }: DaneFormularza & { ponownie: boolean }) {
+function Formularz({ tenantId, miesiac, skrot, przeszkody, pytania, bezOdpowiedzi, ponownie, dokumenty }: DaneFormularza & { ponownie: boolean; dokumenty: ReactNode }) {
   const [odpowiedzi, setOdpowiedzi] = useState<OdpowiedziBiura>({});
   const [zapisuje, setZapisuje] = useState(false);
   const id = useId();
@@ -141,6 +154,7 @@ function Formularz({ tenantId, miesiac, skrot, przeszkody, pytania, bezOdpowiedz
         </div>
       ))}
       <Powody id={`${id}-powody`} naglowek="Nie można jeszcze zatwierdzić:" powody={przeszkody} />
+      {dokumenty}
       <DoZrobienia id={`${id}-do-zrobienia`} zdania={doZrobienia} />
       <div className="flex flex-wrap items-center gap-3">
         <Button

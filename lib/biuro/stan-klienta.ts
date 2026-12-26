@@ -6,6 +6,7 @@
 
 import { BRAK_ODCZYTU_POCZATKU, BRAK_ODCZYTU_ZALICZEK } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneStanu, Odczyt } from '@/lib/biuro/miesiac-klienta-dane';
+import { powodKontroliJpk } from '@/lib/biuro/powod-kontroli-jpk';
 import { etapDokumentow, NIEZNANY, type StanFirmy, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import { brakZasadyBiura } from '@/lib/biuro/widok-kwot';
 import { wyjatki } from '@/lib/biuro/wyjatki';
@@ -55,20 +56,26 @@ export function stanFirmy(dane: DaneStanu, teraz: Date): StanFirmy {
   const trwa = !miesiacZakonczony(dane.miesiac, todayInWarsaw(teraz));
   const inne = przeszkodyStrony.filter((p) => p !== PO_KONCU_MIESIACA && p !== pytaniaCzekaja(pytania.length));
   const ponowienie = spolka ? null : powodPonowienia(dane);
+  // Po przeszkodach: miesiąca nie wstrzymuje, więc nie zasłania powodu, od którego zależy zatwierdzenie (Z-167).
+  const kontrolaJpk = powodKontroliJpk(dane);
+  const doDecyzji = [...inne, ...(kontrolaJpk === null ? [] : [kontrolaJpk])];
 
   const kwoty = !spolka && dane.zatwierdzone.ok ? (dane.zatwierdzone.dane?.kwoty ?? null) : null;
   const zatwierdzony = kwoty !== null;
   const wyslany = zatwierdzony && kwoty.length > 0 && kwoty.every((k) => k.wyslano_o !== null);
   const komplet = dane.zapis.ok ? Boolean(dane.zapis.dane?.dokumenty_komplet_o) : null;
   const ksef = dane.firma.ok && dane.firma.dane.ksefPodlaczony;
-  const stan = rozstrzygnij({ spolka, pytan: pytania.length, ponowienie: ponowienie !== null, inne: inne.length, komplet: komplet === true, trwa, zatwierdzony, wyslany });
+  const stan = rozstrzygnij({ spolka, pytan: pytania.length, ponowienie: ponowienie !== null, inne: doDecyzji.length, komplet: komplet === true, trwa, zatwierdzony, wyslany });
 
-  const powody = [...(pytania.length > 0 ? [pytaniaCzekaja(pytania.length)] : []), ...(ponowienie === null ? [] : [ponowienie]), ...inne];
+  const powody = [...(pytania.length > 0 ? [pytaniaCzekaja(pytania.length)] : []), ...(ponowienie === null ? [] : [ponowienie]), ...doDecyzji];
+  // Nieodczytana kontrola JPK mogłaby dołożyć tylko ostatni powód: przy innym stan jest pewny, a bez niego „niczego nie brakuje” udawałoby zgodność.
+  if (powody.length === 0 && !dane.kontrolaJpk.ok) return NIEZNANY;
   const etap = (zrobiony: boolean) => (zrobiony ? ('zrobione' as const) : ('otwarte' as const));
   return {
     stan,
     powod: powody[0] ?? null,
     pozostale: Math.max(0, powody.length - 1),
+    doKontroliJpk: kontrolaJpk !== null && powody[0] === kontrolaJpk,
     pytania: pytania.length,
     najstarszePytanie,
     zatwierdzony,

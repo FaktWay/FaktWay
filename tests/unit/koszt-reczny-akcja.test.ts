@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -21,10 +23,18 @@ const rpcCalls: Array<{ name: string; args: Row }> = [];
  * więc zapis idzie przez funkcję expense_create_manual (00212). Atrapa odtwarza jej skutek:
  * źródło `manual` na sztywno, firma i osoba z sesji, pola odczytu puste.
  */
+/** Warunek kwoty z najnowszej definicji funkcji w migracjach: 00212 przyjmowała tylko 0,00 zł albo cały VAT, 00295 każdą kwotę do VAT. */
+const DEFINICJA = readdirSync('supabase/migrations').sort().map((p) => readFileSync(`supabase/migrations/${p}`, 'utf8'))
+  .filter((sql) => sql.includes('CREATE OR REPLACE FUNCTION public.expense_create_manual(')).at(-1)!;
+const TYLKO_ZERO_ALBO_CALY_VAT = DEFINICJA.includes('p_vat_deductible_amount NOT IN (0, p_vat_amount)');
+
 async function rpc(name: string, args: Row) {
   rpcCalls.push({ name, args });
   if (name !== 'expense_create_manual') return { data: null, error: { message: `nieznana funkcja ${name}` } };
   if (insertFail.on) return { data: null, error: { message: 'boom', ...(insertFail.code ? { code: insertFail.code } : {}) } };
+  const odliczenie = Number(args.p_vat_deductible_amount);
+  const zaDuzo = TYLKO_ZERO_ALBO_CALY_VAT ? ![0, Number(args.p_vat_amount)].includes(odliczenie) : odliczenie > Number(args.p_vat_amount);
+  if (odliczenie < 0 || zaDuzo || (args.p_document_type !== 'invoice' && odliczenie !== 0)) return { data: null, error: { message: 'Invalid manual expense amounts', code: '23514' } };
   const row: Row = {
     id: `exp-${(tables.expenses ??= []).length + 1}`,
     created_at: new Date().toISOString(),
@@ -213,6 +223,12 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
     // Kwota nie została użyta, więc w dzienniku jest sam zapis kosztu, bez wpisu o decyzji.
     expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually', 'expense.created_manually']);
+  });
+
+  it('funkcja w bazie pilnuje zakresu sama: od 0,00 zł do VAT, w groszach, poza fakturą 0,00 zł', () => {
+    for (const warunek of ['p_vat_deductible_amount < 0', 'p_vat_deductible_amount > p_vat_amount', 'p_vat_deductible_amount <> pg_catalog.round(p_vat_deductible_amount, 2)', "p_document_type <> 'invoice' AND p_vat_deductible_amount <> 0"]) {
+      expect(DEFINICJA).toContain(warunek);
+    }
   });
 
   it('kwota równa całemu VAT to nie osobna decyzja, a nieudany wpis w dzienniku nie ginie po cichu', async () => {
