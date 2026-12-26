@@ -8,10 +8,9 @@ import {
   ODLICZENIE_ZDROWOTNEJ,
   PIT_STAWKI_I_LIMITY,
   PLACA_MINIMALNA_2027,
-  PRAWO_PRZEDSIEBIORCOW,
-  USTAWA_SUS,
-  USTAWA_WYPADKOWA,
   USTAWA_ZDROWOTNA,
+  ZUS_KOMUNIKAT_2026,
+  ZUS_SKLADKI_2026,
 } from './zrodla';
 
 const NA_2027 = 'Pewność średnia: przepis w brzmieniu odczytanym 23.12.2026, a ZUS nie ogłosił jeszcze składek na 2027 r.';
@@ -21,8 +20,8 @@ const RYCZALT_2027 =
   'liczy kwotę od przeciętnego wynagrodzenia „w czwartym kwartale roku poprzedniego”, a za IV kw. 2026 r. GUS ogłosi je w styczniu 2027 r.';
 
 /**
- * Parametry 2027, stan 5.11.2026; składki ZUS i zdrowotna z podpisem dwóch
- * kluczy księgowej AI, stan 23.12.2026.
+ * Parametry 2027, stan 5.11.2026; składka zdrowotna z podpisem dwóch kluczy
+ * księgowej AI, stan 23.12.2026.
  *
  * Reguła pewności: liczba potwierdzona w źródle NA 2027 r. ma `wysoka`;
  * stawka ustawowa bez komunikatu na 2027 r. ma `srednia` i powód w `uwagi`.
@@ -131,66 +130,31 @@ export const PARAMETRY_2027: ParametryRoku = {
   },
   zus: {
     liczby: {
-      placaMinimalna: liczba(495_000, 'gr', PLACA_MINIMALNA_2027, 'wysoka', {
-        odczyt: ODCZYT_SKLADEK,
-        uwagi: '„Od dnia 1 stycznia 2027 r. ustala się minimalne wynagrodzenie za pracę w wysokości 4950 zł”.',
-      }),
-      prognozowanePrzecietneWynagrodzenie: liczba(1_003_300, 'gr', 'Obwieszczenie MRPiPS z 3.11.2026, M.P. 2026 poz. 1098', 'wysoka', {
-        odczyt: ODCZYT_SKLADEK,
-        uwagi: '„przyjęta do jej ustalenia kwota prognozowanego przeciętnego wynagrodzenia wynosi 10 033 zł”. Podstawa składek społecznych, nie zdrowotnej.',
-      }),
-      podstawaPelnaProc: liczba(6000, 'pb', `${USTAWA_SUS}, art. 18 ust. 8`, 'srednia', {
-        odczyt: ODCZYT_SKLADEK,
-        uwagi: '„nieniższa jednak niż 60 % prognozowanego przeciętnego wynagrodzenia miesięcznego”: podstawa 6 019,80 zł. ' + NA_2027,
-      }),
-      podstawaPreferencyjnaProc: liczba(3000, 'pb', `${USTAWA_SUS}, art. 18a ust. 1`, 'srednia', {
-        odczyt: ODCZYT_SKLADEK,
-        uwagi: '„nieniższa jednak niż 30 % kwoty minimalnego wynagrodzenia”: podstawa 1 485 zł. ' + NA_2027,
-      }),
-      stopaEmerytalna: liczba(1952, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 1`, 'srednia', {
-        odczyt: ODCZYT_SKLADEK,
-        uwagi: '„19,52 % podstawy wymiaru – na ubezpieczenie emerytalne”. ' + NA_2027,
-      }),
-      stopaRentowa: liczba(800, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 2`, 'srednia', {
-        odczyt: ODCZYT_SKLADEK,
-        uwagi: '„8,00 % podstawy wymiaru – na ubezpieczenia rentowe”. ' + NA_2027,
-      }),
-      stopaChorobowa: liczba(245, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 3`, 'srednia', {
-        odczyt: ODCZYT_SKLADEK,
-        uwagi: '„2,45 % podstawy wymiaru – na ubezpieczenie chorobowe”; dla przedsiębiorcy dobrowolne. ' + NA_2027,
-      }),
-      stopaWypadkowaDoMarca: liczba(167, 'pb', `${USTAWA_WYPADKOWA}, art. 28 ust. 1`, 'srednia', {
-        odczyt: ODCZYT_SKLADEK,
-        uwagi:
-          'Rok składkowy od 1.04.2026 do 31.03.2027. Płatnik zgłaszający „nie więcej niż 9 ubezpieczonych”: „50 % najwyższej stopy ' +
-          'procentowej ustalonej na dany rok składkowy dla grup działalności”, czyli z 3,33 % (załącznik nr 2, t.j. Dz.U. 2025 poz. 1874); ' +
-          'połowę zaokrągla się do 1,67 % (§ 6 ust. 2 rozporządzenia). Od 10 ubezpieczonych stopę ustala ZUS (ust. 2). ' +
-          NA_2027,
+      placaMinimalna: liczba(495_000, 'gr', PLACA_MINIMALNA_2027, 'wysoka'),
+      prognozowanePrzecietneWynagrodzenie: nieznana(
+        'gr',
+        'Obwieszczenie MRPiPS (zwykle w listopadzie); w projekcie ustawy budżetowej 10 033 zł, nieostateczne.',
+      ),
+      podstawaPelnaProc: liczba(6000, 'pb', ZUS_KOMUNIKAT_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
+      podstawaPreferencyjnaProc: liczba(3000, 'pb', ZUS_KOMUNIKAT_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
+      stopaEmerytalna: liczba(1952, 'pb', ZUS_KOMUNIKAT_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
+      stopaRentowa: liczba(800, 'pb', ZUS_KOMUNIKAT_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
+      stopaChorobowa: liczba(245, 'pb', ZUS_KOMUNIKAT_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
+      stopaWypadkowaDoMarca: liczba(167, 'pb', ZUS_SKLADKI_2026, 'srednia', {
+        uwagi: 'Rok składkowy od 1.04.2026 do 31.03.2027; ZUS liczy nim kwoty 2026 r.',
       }),
       stopaWypadkowaOdKwietnia: nieznana(
         'pb',
-        'Rok składkowy od 1.04.2027 do 31.03.2028: stopy dla grup działalności na ten rok jeszcze nie ustalono. ' +
-          'Rozporządzenie sprawdza się w marcu 2027 r.',
+        'Rok składkowy od 1.04.2027: 50 % najwyższej stopy dla grup działalności; ZUS informuje do 20.04.2027.',
       ),
       stopaFunduszPracy: nieznana('pb', BRAK_STOPY_FUNDUSZU_PRACY),
-      ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'srednia', {
-        odczyt: ODCZYT_SKLADEK,
-        uwagi:
-          '„nie podlega obowiązkowym ubezpieczeniom społecznym przez okres 6 miesięcy od dnia podjęcia działalności gospodarczej”. ' +
-          'Składka zdrowotna jest płatna. ' +
-          NA_2027,
+      ulgaNaStartMiesiecy: liczba(6, 'mies', 'art. 18 ust. 1 ustawy Prawo przedsiębiorców (Dz.U. 2025 poz. 1480)', 'srednia', {
+        odczyt: '2026-11-04',
+        uwagi: BEZ_ZAPOWIEDZI_ZMIAN,
       }),
-      preferencyjnyMiesiecy: liczba(24, 'mies', `${USTAWA_SUS}, art. 18a ust. 1`, 'srednia', {
-        odczyt: ODCZYT_SKLADEK,
-        uwagi:
-          '„w okresie pierwszych 24 miesięcy kalendarzowych od dnia rozpoczęcia wykonywania działalności gospodarczej”; ' +
-          'po uldze na start od dnia objęcia ubezpieczeniami (art. 18aa ust. 3). ' +
-          NA_2027,
-      }),
+      preferencyjnyMiesiecy: liczba(24, 'mies', ZUS_KOMUNIKAT_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
     },
-    // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.
-    // Kolejność dat: reguły zatwierdzone 20 grudnia, akty odczytane ponownie przy wpisie 23 grudnia.
-    // Podpis odsłania kwoty tylko pracownikowi biura (Z-018); klient widzi kwotę dopiero po „Wyślij klientom”: tests/unit/biuro-zdrowotna-z-podpisem.test.ts.
-    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0004-v1', data: '2026-12-20' },
+    // Bez podpisu: na 2027 r. nie ma reguły o składce na Fundusz Pracy, także przy składkach preferencyjnych, więc każda kwota ZUS roku to „brak”.
+    sprawdzila: null,
   },
 };

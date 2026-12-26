@@ -77,10 +77,10 @@ describe('każda liczba ma źródło', () => {
     }
   });
 
-  it('poza składkami ZUS i zdrowotną żadna sekcja nie jest jeszcze potwierdzona przez księgową (B4)', () => {
+  it('poza składkami ZUS na 2026 r. i zdrowotną żadna sekcja nie jest jeszcze potwierdzona przez księgową (B4)', () => {
     // Podpisy `zus` i `zdrowotna`: ksiegowosc-podpis-zus.test.ts i ksiegowosc-podpis-zdrowotnej.test.ts.
     for (const p of LATA) {
-      for (const sekcja of SEKCJE.filter((x) => x !== 'zus' && x !== 'zdrowotna')) expect(p[sekcja].sprawdzila, `${p.rok} ${sekcja}`).toBeNull();
+      for (const sekcja of SEKCJE.filter((x) => x !== 'zdrowotna' && !(x === 'zus' && p.rok === 2026))) expect(p[sekcja].sprawdzila, `${p.rok} ${sekcja}`).toBeNull();
     }
   });
 });
@@ -182,9 +182,8 @@ describe('fail-closed', () => {
       expect.arrayContaining(['przecietneWynagrodzenieIvKw', 'ryczaltDo60Tys', 'ryczaltDo300Tys', 'ryczaltPonad300Tys']),
     );
     const zus = brakujace(2027, ['zus']).find((b) => b.powod === 'brak_liczby');
-    // Prognozowane wynagrodzenie na 2027 r. jest ogłoszone (M.P. 2026 poz. 1098). Stopa Funduszu Pracy
-    // nie ma zatwierdzonej reguły, więc jest pusta (Z-023).
-    expect([...(zus?.liczby ?? [])].sort()).toEqual(['stopaFunduszPracy', 'stopaWypadkowaOdKwietnia']);
+    // Na 2027 r. nie ma zatwierdzonej reguły o stopie Funduszu Pracy, więc też jest pusta (Z-023).
+    expect([...(zus?.liczby ?? [])].sort()).toEqual(['prognozowanePrzecietneWynagrodzenie', 'stopaFunduszPracy', 'stopaWypadkowaOdKwietnia']);
   });
 
   it('komunikaty dla klienta bez trybu rozkazującego i długich myślników (D8)', () => {
@@ -271,7 +270,7 @@ describe('liczby 2026 odtwarzają tabele ZUS co do grosza', () => {
     expect(emerytalna + rentowe + wypadkowa + fp).toBe(178_829);
   });
 
-  it('stopa Funduszu Pracy jest pusta w obu latach, dopóki nie ma zatwierdzonej reguły (Z-023)', () => {
+  it('stopa Funduszu Pracy jest pusta w obu latach, dopóki nie wejdzie z podpisem swojej reguły (Z-023)', () => {
     // Pozostałe testy biorą stopę z `helpers/fundusz-pracy`, więc wartości z pliku pilnuje tylko ten.
     for (const rok of LATA) expect(rok.zus.liczby.stopaFunduszPracy.wartosc, String(rok.rok)).toBeNull();
     expect(STOPA_FUNDUSZU_PRACY_PB).toBe(245);

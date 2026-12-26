@@ -9,7 +9,7 @@ import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
 /**
  * Kto widzi składki ZUS i zdrowotną po podpisie „księgowa AI, dwa klucze”
  * (Z-018) i kiedy zamiast kwoty jest „brak” (Z-086, Z-087, Z-099,
- * Z-102, Z-111, Z-121, Z-125).
+ * Z-102, Z-111, Z-121, Z-125, Z-150, Z-155).
  *
  * Prawdziwe: parametry i podpisy z `lib/ksiegowosc/parametry`, bramka
  * `brakujace()`, odczyt ustawień z odpowiedziami na pytania (`tax_profiles`),
@@ -25,7 +25,7 @@ const FIRMA = 'firma-1';
 type Wiersz = Record<string, unknown>;
 const m = vi.hoisted(() => ({
   forma: 'ryczalt', etap: 'preferencyjny', zusOd: '2026-01-01' as string | null, chorobowe: true, inneOsoby: 'nie' as string | null, wylaczenieUlg: 'nie' as string | null,
-  wyzszaPodstawa: 'nie' as string | null, najnizszaPensja: null as string | null,
+  wyzszaPodstawa: 'nie' as string | null, najnizszaPensja: null as string | null, inneTytuly: 'nie' as string | null, miesiacWieku: '2050-01' as string | null,
   przychodGr: 0, majatekGr: 0, miesiac: '10', wpisy: [] as [string, 'k7' | 'k13', number][], tabele: {} as Record<string, Record<string, unknown>[]>,
 }));
 const START = { ...m };
@@ -34,6 +34,7 @@ const START = { ...m };
 const ustawienia = () => ({
   id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: m.forma, stawka_domyslna: m.forma === 'ryczalt' ? 1200 : null, zus_etap: m.etap, zus_od: m.zusOd,
   chorobowe: m.chorobowe, nrs_zus: null, najem: false, zus_inne_osoby: m.inneOsoby, zus_wylaczenie_ulg: m.wylaczenieUlg, zus_wyzsza_podstawa: m.wyzszaPodstawa, zus_najnizsza_pensja: m.najnizszaPensja,
+  zus_inne_tytuly: m.inneTytuly, zus_miesiac_wieku: m.miesiacWieku,
 });
 const wersje = async () => {
   const { zWiersza } = await vi.importActual<typeof import('@/lib/ksiegowosc/profil')>('@/lib/ksiegowosc/profil');
@@ -88,7 +89,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => baza }));
 const { PARAMETRY } = await import('@/lib/ksiegowosc/parametry');
 const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { monthForMobile } = await import('@/lib/api/mobile/ksiegowosc');
-const { BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } = await import('@/lib/biuro/kwoty-miesiaca');
+const { BRAK_PRZY_ETACIE, BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS } = await import('@/lib/biuro/kwoty-miesiaca');
 
 const TYLKO_BIURO = 'Kwoty z tej części (składka zdrowotna) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.';
 const TYLKO_BIURO_ZUS = TYLKO_BIURO.replace('składka zdrowotna', 'składki ZUS');
@@ -123,10 +124,9 @@ async function telefon(miesiac: string): Promise<string> {
   return (await monthForMobile(wywolujacy, new Request(`https://x.test/api/mobile/v1/ksiegowosc?miesiac=${miesiac}`))).text();
 }
 
-it('podpis mają obie sekcje w obu latach (księgowa AI, nie atrapa)', () => {
-  for (const rok of [2026, 2027]) {
-    for (const sekcja of ['zdrowotna', 'zus'] as const) expect(PARAMETRY[rok]![sekcja].sprawdzila?.kto).toMatch(/^księgowa AI, dwa klucze, R-\d{4}-v\d+$/);
-  }
+it('podpisy w pliku: zdrowotna w obu latach, składki ZUS tylko na 2026 r.', () => {
+  for (const p of [PARAMETRY[2026]!.zdrowotna, PARAMETRY[2026]!.zus, PARAMETRY[2027]!.zdrowotna]) expect(p.sprawdzila?.kto).toMatch(/^księgowa AI, dwa klucze, R-\d{4}-v\d+$/);
+  expect(PARAMETRY[2027]!.zus.sprawdzila).toBeNull();
 });
 
 describe('kwotę ma tylko pracownik biura', () => {
@@ -152,8 +152,6 @@ describe('kwotę ma tylko pracownik biura', () => {
   it.each([
     ['preferencyjne z chorobową, styczeń 2026', '2026-01', { chorobowe: true }, 45_618, /45618|456,18/],
     ['preferencyjne bez chorobowej, październik 2026', '2026-10', { chorobowe: false }, 42_086, /42086|420,86/],
-    ['preferencyjne bez chorobowej, styczeń 2027', '2027-01', { chorobowe: false }, 43_347, /43347|433,47/],
-    ['preferencyjne z chorobową, marzec 2027', '2027-03', { chorobowe: true }, 46_985, /46985|469,85/],
   ])('składki ZUS %s: kwota na ekranie biura, klient i obcy pracownik bez kwoty', async (_opis, miesiac, z, kwotaGr, zapis) => {
     Object.assign(m, z);
     expect((await odczyt(miesiac, 'pracownik')).zus).toMatchObject({ stan: 'kwota', kwotaGr, uwaga: UWAGA_ZUS });
@@ -167,14 +165,11 @@ describe('kwotę ma tylko pracownik biura', () => {
     expect(naTelefonie).not.toMatch(zapis);
   });
 
-  it.each([
-    ['ulga na start', { etap: 'ulga_na_start', zusOd: '2026-06-01' }, undefined],
-    ['etat obok, z uwagą o pensji', { etap: 'etat_obok', zusOd: null }, UWAGA_ZERO_PRZY_ETACIE],
-  ])('%s: składki społeczne 0,00 zł to kwota', async (_opis, z, uwaga) => {
-    Object.assign(m, z);
-    const { zus } = await odczyt('2026-10', 'pracownik');
-    expect(zus).toMatchObject({ stan: 'kwota', kwotaGr: 0 });
-    expect(zus && 'uwaga' in zus ? zus.uwaga : undefined).toBe(uwaga);
+  it('ulga na start: 0,00 zł to kwota; etat obok: „brak”, bo pensji nie znamy (Z-150)', async () => {
+    Object.assign(m, { etap: 'ulga_na_start', zusOd: '2026-06-01' });
+    expect((await odczyt('2026-10', 'pracownik')).zus).toMatchObject({ stan: 'kwota', kwotaGr: 0 });
+    Object.assign(m, { etap: 'etat_obok', zusOd: null });
+    expect((await odczyt('2026-10', 'pracownik')).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: BRAK_PRZY_ETACIE });
   });
 
   it('przy wyłączonej fladze panelu biura kwoty nie dostaje także pracownik biura', async () => {
@@ -224,8 +219,13 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     ['podstawa wyższa niż najniższa', { wyzszaPodstawa: 'tak' }, 'podstawę składek wyższą niż najniższa'],
     ['podstawa: „nie wiem”', { wyzszaPodstawa: 'nie_wiem' }, 'odpowiedź „nie wiem”'],
     ['podstawa: bez odpowiedzi', { wyzszaPodstawa: null }, 'brakuje odpowiedzi'],
+    // Etat 3 500 zł i podstawa 1 441,80 zł to razem ponad płacę minimalną, więc należy się też Fundusz Pracy: 491,50 zł, a nie 456,18 zł (R-0096-v2).
+    ['inny tytuł do ubezpieczeń, emerytura albo renta', { inneTytuly: 'tak' }, 'inny tytuł do ubezpieczeń'],
+    ['inny tytuł: „nie wiem”', { inneTytuly: 'nie_wiem' }, 'odpowiedź „nie wiem”'],
+    ['inny tytuł: bez odpowiedzi', { inneTytuly: null }, 'brakuje odpowiedzi'],
     ['Mały ZUS plus (art. 18c ustawy o sus)', { etap: 'maly_zus_plus' }, 'Mały ZUS plus'],
     ['pełne składki: stopa Funduszu Pracy bez reguły', { etap: 'pelny', zusOd: null }, 'Fundusz Pracy czeka na potwierdzenie'],
+    ['pełne składki po 55 albo 60 latach, stopa dalej pusta', { etap: 'pelny', zusOd: null, miesiacWieku: '2026-01' }, 'Fundusz Pracy czeka na potwierdzenie'],
     ['koniec 24 miesięcy preferencji', { zusOd: '2024-10-01' }, 'trwał do 30.09.2026'],
     ['start preferencji w trakcie miesiąca', { zusOd: '2026-10-15' }, 'w trakcie miesiąca'],
   ])('składki ZUS, %s: brak', async (_opis, z, powod) => {
@@ -233,9 +233,14 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     expect((await odczyt('2026-10', 'pracownik')).zus).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: expect.stringContaining(powod) });
   });
 
-  it('składki ZUS od kwietnia 2027: brak, bo stopy wypadkowej na nowy rok składkowy nie ogłoszono', async () => {
-    expect((await odczyt('2027-03', 'pracownik')).zus).toMatchObject({ stan: 'kwota' });
-    expect((await odczyt('2027-04', 'pracownik')).zus).toMatchObject({ stan: 'brak', powod: expect.stringContaining('Brak części parametrów ZUS') });
+  it.each([
+    ['preferencyjne, styczeń', '2027-01', {}], ['preferencyjne, marzec', '2027-03', { chorobowe: false }], ['preferencyjne, kwiecień', '2027-04', {}],
+    ['pełne, styczeń', '2027-01', { etap: 'pelny', zusOd: null }], ['ulga na start, styczeń', '2027-01', { etap: 'ulga_na_start', zusOd: '2026-12-01' }],
+  ])('składki ZUS 2027, %s: brak, bo rok nie ma podpisu', async (_opis, miesiac, z) => {
+    Object.assign(m, z);
+    const { dane, zus } = await odczyt(miesiac, 'pracownik');
+    expect(zus).toMatchObject({ stan: 'brak', stawki: [{ rok: 2027, sekcja: 'zus' }] });
+    expect(JSON.stringify(dane)).not.toMatch(/46985|469,85|43347|433,47/);
   });
 
   /**
@@ -259,10 +264,10 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'kwota', kwotaGr: 83_058 });
   });
 
-  // Start 5 maja: według zatwierdzonej reguły o uldze składek nie ma do 30 listopada. Program liczy 6 miesięcy od dnia startu (Z-155), więc za listopad daje „brak”, a nie złą kwotę.
+  // R-0047-v2 (Z-155): start 5 maja, ulga do 30 listopada; start 1 stycznia, ulga do 30 czerwca.
   it.each([
-    ['2026-05-05', '2026-05', 0], ['2026-05-05', '2026-10', 0], ['2026-05-05', '2026-11', 'w trakcie miesiąca'], ['2026-05-05', '2026-12', 'trwał do'],
-    ['2026-01-01', '2026-06', 0], ['2026-01-01', '2026-07', 'trwał do'],
+    ['2026-05-05', '2026-05', 0], ['2026-05-05', '2026-10', 0], ['2026-05-05', '2026-11', 0], ['2026-05-05', '2026-12', 'trwał do 30.11.2026'],
+    ['2026-01-01', '2026-06', 0], ['2026-01-01', '2026-07', 'trwał do 30.06.2026'],
   ])('ulga na start od %s, składki za %s: %s', async (zusOd, miesiac, oczekiwane) => {
     Object.assign(m, { etap: 'ulga_na_start', zusOd });
     expect((await odczyt(miesiac, 'pracownik')).zus).toMatchObject(oczekiwane === 0 ? { stan: 'kwota', kwotaGr: 0 } : { stan: 'brak', powod: expect.stringContaining(String(oczekiwane)) });

@@ -29,7 +29,7 @@ export const LIMIT_VAT =
   'https://www.biznes.gov.pl/pl/portal/00246';
 
 /**
- * Akty, z których są liczby składek ZUS i zdrowotnej (teksty jednolite, odczyt
+ * Akty, z których są liczby składek ZUS (2026 r.) i zdrowotnej (teksty jednolite, odczyt
  * 23.12.2026). Strony ZUS wyżej są kontrolą pomocniczą, nie źródłem tych liczb.
  */
 export const ODCZYT_SKLADEK = '2026-12-23';
@@ -52,8 +52,7 @@ export const PLACA_MINIMALNA_2027 =
 
 /** Stopa bez wartości w obu latach (Z-023): pełnych składek nie pokazujemy, dopóki jej nie ma. */
 export const BRAK_STOPY_FUNDUSZU_PRACY =
-  'Fundusz Pracy i Fundusz Solidarnościowy: stopa wejdzie osobnym wpisem, gdy program zapyta o warunki tej składki (m.in. wiek i inne ubezpieczenia). ' +
-  'Reguła jest zatwierdzona na 2026 r., na 2027 r. jeszcze nie.';
+  'Fundusz Pracy i Fundusz Solidarnościowy: stopa na 2026 r. wejdzie osobnym wpisem, z podpisem swojej reguły. Na 2027 r. zatwierdzonej reguły jeszcze nie ma.';
 
 /** Rok bez komunikatu na ten rok: liczba przeniesiona z ustawy, `pewnosc: 'srednia'`. */
 export const BEZ_ZAPOWIEDZI_ZMIAN =

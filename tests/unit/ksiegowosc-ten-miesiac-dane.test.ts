@@ -98,7 +98,7 @@ const { czytajRozliczenia, czytajTenMiesiac: czytaj, doZatwierdzenia } = await i
 const czytajTenMiesiac: typeof czytaj = (c, t, m, opcje) => czytaj(c, t, m, { odbiorca: { biuro: 'u1' }, ...opcje });
 const { zbudujKpir } = await import('@/lib/ksiegowosc/kpir');
 
-// Preferencyjny ZUS: jego liczby na 2027 r. są znane (pełny czeka na stopę Funduszu Pracy).
+// Preferencyjny ZUS: jego liczby na 2027 r. są znane (pełny czeka na prognozowane przeciętne wynagrodzenie).
 const PROFIL: WersjaProfilu = {
   id: 'p1',
   validFrom: '2026-01-01',

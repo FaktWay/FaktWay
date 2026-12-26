@@ -18,9 +18,9 @@ import { zdrowotnaOdDochodu, zdrowotnaRyczaltu } from '@/lib/ksiegowosc/zdrowotn
 const podpis = (rok: number) => PARAMETRY[rok]!.zdrowotna.sprawdzila;
 
 describe('które sekcje mają podpis', () => {
-  it('tylko zdrowotna i ZUS, oba lata; podpis zdrowotnej ze swoją regułą', () => {
+  it('zdrowotna w obu latach, ZUS tylko w 2026 r.; podpis zdrowotnej ze swoją regułą', () => {
     const podpisane = Object.values(PARAMETRY).flatMap((p) => SEKCJE.filter((s) => p[s].sprawdzila !== null).map((s) => `${p.rok} ${s}`));
-    expect(podpisane).toEqual(['2026 zdrowotna', '2026 zus', '2027 zdrowotna', '2027 zus']);
+    expect(podpisane).toEqual(['2026 zdrowotna', '2026 zus', '2027 zdrowotna']);
     expect(podpis(2026)).toEqual({ kto: 'księgowa AI, dwa klucze, R-0002-v1', data: '2026-12-20' });
     expect(podpis(2027)).toEqual({ kto: 'księgowa AI, dwa klucze, R-0005-v1', data: '2026-12-20' });
   });
