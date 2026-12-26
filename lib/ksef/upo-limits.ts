@@ -60,6 +60,35 @@ export function isPermanentUpoError(errorCode: string | undefined): boolean {
   return errorCode !== undefined && UPO_PERMANENT_ERROR_CODES.includes(errorCode);
 }
 
+/** Firma nie ma w FaktWay poświadczeń KSeF. */
+export const UPO_NO_CREDENTIALS = 'NO_CREDENTIALS';
+/** KSeF odmówił logowania: certyfikat albo token odrzucony, cofnięty, zablokowany albo bez uprawnień. */
+export const UPO_CREDENTIALS_REJECTED = 'CREDENTIALS_REJECTED';
+
+/**
+ * Przyczyny, które usunie tylko klient, wgrywając certyfikat (Z-163). Po limicie prób
+ * kod stoi w `last_error` zaraz po `UPO_RETRY_EXHAUSTED`, a strażnik nie robi wtedy alarmu.
+ * Każda inna przyczyna zostaje bez kodu i alarmuje.
+ */
+const CLIENT_CERTIFICATE_CODES: readonly string[] = [UPO_NO_CREDENTIALS, UPO_CREDENTIALS_REJECTED];
+
+/** Czy wpis po limicie prób czeka na certyfikat klienta. Czyta stały kod, nie treść zdania. */
+export function waitsForClientCertificate(lastError: unknown): boolean {
+  return typeof lastError === 'string' &&
+    CLIENT_CERTIFICATE_CODES.some((code) => lastError.startsWith(`${UPO_RETRY_EXHAUSTED} ${code}: `));
+}
+
+/**
+ * Dlaczego I3X nie alarmuje; `null`: alarmuje. Jedna reguła dla alarmu, raportu i panelu, żeby „czeka na
+ * certyfikat klienta” liczyło tylko wpisy, które nowy certyfikat ruszy (bez sesji i z innego środowiska: nie).
+ */
+export function upoAlarmSilence(rawDetail: unknown, environment: string | null): 'no-session' | 'other-environment' | 'client-certificate' | null {
+  const detail = typeof rawDetail === 'object' && rawDetail !== null ? (rawDetail as Record<string, unknown>) : {};
+  if (detail.no_session === true) return 'no-session';
+  if (environment !== null && typeof detail.ksef_environment === 'string' && detail.ksef_environment !== environment) return 'other-environment';
+  return waitsForClientCertificate(detail.last_error) ? 'client-certificate' : null;
+}
+
 interface UpoAttemptCount {
   /** `download_attempts` odczytane tuż przed zapisem. */
   current: number;
@@ -96,8 +125,7 @@ export function failedUpoAttempt(input: UpoAttemptCount & {
       last_error: `${UPO_PERMANENT_ERROR} ${input.errorCode}: ${input.error}`,
     };
   }
-  return {
-    download_attempts: counted,
-    last_error: counted >= UPO_MAX_DOWNLOAD_ATTEMPTS ? `${UPO_RETRY_EXHAUSTED}: ${input.error}` : input.error,
-  };
+  if (counted < UPO_MAX_DOWNLOAD_ATTEMPTS) return { download_attempts: counted, last_error: input.error };
+  const cause = input.errorCode !== undefined && CLIENT_CERTIFICATE_CODES.includes(input.errorCode) ? ` ${input.errorCode}` : '';
+  return { download_attempts: counted, last_error: `${UPO_RETRY_EXHAUSTED}${cause}: ${input.error}` };
 }
