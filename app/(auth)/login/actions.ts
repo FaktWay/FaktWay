@@ -19,6 +19,7 @@ import { getClientIp } from '@/lib/auth/get-client-ip';
 import { isAuthRateLimited, isAuthServiceFailure, logAuthServiceFailure } from '@/lib/auth/gotrue-errors';
 import { isGoogleLoginEnabled } from '@/lib/auth/oauth-providers';
 import { isPhoneUserAgent } from '@/lib/auth/phone-user-agent';
+import { safeRedirectPath } from '@/lib/auth/safe-redirect';
 import { readAccessTokenFacts, sessionAuditMetadata } from '@/lib/auth/sessions/access-token';
 import { requestNewLoginCheck } from '@/lib/auth/sessions/new-login-check';
 import { checkLoginRateLimit } from '@/lib/rate-limit/auth';
@@ -36,23 +37,35 @@ async function applyRememberMe(remember: boolean): Promise<void> {
   else store.set(REMEMBER_ME_COOKIE, '', clearedCookieOptions());
 }
 
+/** Strona, na którą szła osoba przed logowaniem (ukryte pole `redirect`), tylko ścieżka w aplikacji; bez niej Pulpit. */
+const cel = (formData: FormData) => safeRedirectPath(String(formData.get('redirect') ?? ''));
+
+/** `redirect` do dopisania w adresie logowania; pusty, gdy celem jest Pulpit, więc zwykłe logowanie ma adresy jak dotąd. */
+const zCelem = (dokad: string): Record<string, string> => (dokad === '/dashboard' ? {} : { redirect: dokad });
+
+/** Nieudana próba nie gubi celu: następna zaczyna od tego samego adresu. */
+const zBledem = (error: string, dokad: string, reszta: Record<string, string> = {}) =>
+  `/login?${new URLSearchParams({ error, ...reszta, ...zCelem(dokad) })}`;
+
 /**
  * Server Action: logowanie email+hasło.
  * Na błąd → redirect na /login z query `?error=...`.
- * Na sukces → redirect na /dashboard (pulpit aplikacji), a pracownik biura do /biuro.
+ * Na sukces → redirect na stronę z pola `redirect` (Z-154), a bez niej na /dashboard
+ * (pulpit aplikacji), pracownik biura do /biuro.
  */
 export async function loginWithEmail(formData: FormData): Promise<void> {
+  const dokad = cel(formData);
   const email = String(formData.get('email') ?? '').trim().toLowerCase();
   const password = String(formData.get('password') ?? '');
 
   if (!email || !password) {
-    redirect('/login?error=missing_fields');
+    redirect(zBledem('missing_fields', dokad));
   }
 
   // Pole-pułapka: człowiek go nie widzi, prosty bot wypełnia. Przed
   // Turnstile, żeby taki bot nie kosztował nawet zapytania do Cloudflare.
   if (isHoneypotTripped(formData)) {
-    redirect('/login?error=bot_check_failed');
+    redirect(zBledem('bot_check_failed', dokad));
   }
 
   const ip = await getClientIp();
@@ -62,14 +75,14 @@ export async function loginWithEmail(formData: FormData): Promise<void> {
   // Bypass: LOAD_TEST_MODE=true + nagłówek x-turnstile-bypass (nigdy na prod) — Faza 28.
   const bot = await checkBotBeforeGoTrue(formData, ip, { allowLoadTestBypass: true });
   if (!bot.ok) {
-    redirect('/login?error=bot_check_failed');
+    redirect(zBledem('bot_check_failed', dokad));
   }
 
   // Anti brute-force / credential stuffing — sprawdzamy PRZED Supabase
   // żeby nawet nieprawidłowy email nie liczył się jako kosztowny call.
   const rl = await checkLoginRateLimit(ip, email);
   if (!rl.allowed) {
-    redirect(`/login?error=rate_limited&retry=${rl.retryAfter}`);
+    redirect(zBledem('rate_limited', dokad, { retry: String(rl.retryAfter) }));
   }
 
   const supabase = await createClient();
@@ -81,14 +94,14 @@ export async function loginWithEmail(formData: FormData): Promise<void> {
 
   if (error) {
     // Odmowa captcha przychodzi z GoTrue jako 500, więc najpierw ona.
-    if (isGoTrueCaptchaRejection(error)) redirect('/login?error=bot_check_failed');
+    if (isGoTrueCaptchaRejection(error)) redirect(zBledem('bot_check_failed', dokad));
     // Limit (429) i awaria GoTrue to nie „złe hasło” (plan skalowania 3000,
     // sesja 7): klient, który ponawia hasło, tylko dokłada prób.
     if (isAuthServiceFailure(error)) {
       logAuthServiceFailure('login', error);
-      redirect(isAuthRateLimited(error) ? '/login?error=auth_busy' : '/login?error=auth_unavailable');
+      redirect(zBledem(isAuthRateLimited(error) ? 'auth_busy' : 'auth_unavailable', dokad));
     }
-    redirect('/login?error=invalid_credentials');
+    redirect(zBledem('invalid_credentials', dokad));
   }
 
   await applyRememberMe(formData.get('remember') !== null);
@@ -130,14 +143,14 @@ export async function loginWithEmail(formData: FormData): Promise<void> {
   const { data: aal } =
     await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
   if (aal?.currentLevel === 'aal1' && aal?.nextLevel === 'aal2') {
-    redirect('/login/two-factor');
+    redirect(dokad === '/dashboard' ? '/login/two-factor' : `/login/two-factor?${new URLSearchParams(zCelem(dokad))}`);
   }
 
-  const [cel] = await Promise.all([
-    celPoLogowaniu(supabase, '/dashboard'),
+  const [strona] = await Promise.all([
+    celPoLogowaniu(supabase, dokad),
     signedIn ? zapamietajFirmePoLogowaniu(supabase, signedIn.id) : undefined,
   ]);
-  redirect(cel);
+  redirect(strona);
 }
 
 /**
@@ -146,9 +159,10 @@ export async function loginWithEmail(formData: FormData): Promise<void> {
  * Przy wyłączonym dostawcy w GoTrue wraca z komunikatem zamiast wysyłać
  * klienta na błąd JSON z GoTrue (`lib/auth/oauth-providers.ts`).
  */
-export async function loginWithGoogle(): Promise<void> {
+export async function loginWithGoogle(formData?: FormData): Promise<void> {
+  const dokad = formData ? cel(formData) : '/dashboard';
   if (!(await isGoogleLoginEnabled())) {
-    redirect('/login?error=oauth_disabled');
+    redirect(zBledem('oauth_disabled', dokad));
   }
 
   const headersList = await headers();
@@ -162,12 +176,13 @@ export async function loginWithGoogle(): Promise<void> {
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: `${origin}/auth/callback`,
+      // Bez celu adres jak dotąd; `next` czyta `/auth/callback`, tak samo jak przy resecie hasła.
+      redirectTo: `${origin}/auth/callback${dokad === '/dashboard' ? '' : `?${new URLSearchParams({ next: dokad })}`}`,
     },
   });
 
   if (error || !data.url) {
-    redirect('/login?error=oauth_failed');
+    redirect(zBledem('oauth_failed', dokad));
   }
 
   redirect(data.url);

@@ -263,6 +263,8 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
   }
 
   const path = request.nextUrl.pathname;
+  // Dokąd wrócić po zalogowaniu i po kodzie: z parametrami, bo w nich jest miesiąc albo firma i cel z powiadomienia (Z-154).
+  const powrot = path + request.nextUrl.search;
   const isApi = path === '/api' || path.startsWith('/api/');
   const isAdmin = path === '/admin' || path.startsWith('/admin/');
 
@@ -389,7 +391,8 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
     }
     const url = request.nextUrl.clone();
     url.pathname = '/login';
-    url.searchParams.set('redirect', path);
+    url.search = '';
+    url.searchParams.set('redirect', powrot);
     const res = NextResponse.redirect(url);
     withSessionCookies(res);
     return res;
@@ -451,7 +454,7 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
       const url = request.nextUrl.clone();
       url.pathname = '/login';
       url.search = '';
-      url.searchParams.set('redirect', path);
+      url.searchParams.set('redirect', powrot);
       const res = NextResponse.redirect(url);
       withSessionCookies(res);
       return res;
@@ -461,7 +464,7 @@ async function decideSession(request: NextRequest, gate: SupabaseDeadline) {
       const url = request.nextUrl.clone();
       url.pathname = '/login/two-factor';
       url.search = '';
-      url.searchParams.set('redirect', path);
+      url.searchParams.set('redirect', powrot);
       const res = NextResponse.redirect(url);
       withSessionCookies(res);
       return res;

@@ -306,7 +306,7 @@ describe('sprawy, o których wiedziała tylko strona klienta', () => {
     // Kwoty klienta się nie zmieniły, więc nikt nie prosi o ponowne zatwierdzenie.
     expect(strona.zatwierdzenie).not.toContain('Dane się zmieniły');
 
-    expect((await ekrany(u(['2026-11-14', '2026-10-20'], [`pytanie:${id(20)}`]))).tablica).toBe(WYSLANY);
+    expect((await ekrany(u(['2026-11-14', '2026-10-20'], [`pytanie:${id(20)}:dokument`]))).tablica).toBe(WYSLANY);
   });
 
   it('nieudane sprawdzenie rachunku do przelewu: strona mówi, że lista może być niepełna, i nie pozwala zatwierdzić, a listy nie zgadują stanu (Z-165)', async () => {

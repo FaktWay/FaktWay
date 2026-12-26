@@ -10,7 +10,7 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
  * A1 i A2 to klienci biura; w A2 pracownik nie ma membership. Odpowiedź zapisuje
  * prawdziwa zgoda klienta (`approveFloProposal`), nie wiersze wpisane ręcznie.
  */
-const m = vi.hoisted(() => ({ admin: null as unknown, klient: null as unknown as (org: string) => Promise<unknown> }));
+const m = vi.hoisted(() => ({ admin: null as unknown, flagi: [] as string[], klient: null as unknown as (org: string) => Promise<unknown> }));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: (org: string) => m.klient(org) }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.admin }));
@@ -18,7 +18,7 @@ vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: async () => {} }));
 vi.mock('@/lib/feature-flags/global-flags', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/feature-flags/global-flags')>()),
   getGlobalFlag: async () => false,
-  getGlobalFlagForExecution: async (nazwa: string) => ['pytaniaKlientaEnabled', 'biuroEnabled'].includes(nazwa),
+  getGlobalFlagForExecution: async (nazwa: string) => m.flagi.includes(nazwa),
 }));
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
@@ -132,7 +132,10 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
     if (flagi.error) throw flagi.error;
   }, 60_000);
 
-  beforeEach(wyczysc);
+  beforeEach(async () => {
+    m.flagi = [];
+    await wyczysc();
+  });
   afterAll(async () => {
     if (hasDatabase) await sprzatnij();
   });
@@ -188,6 +191,7 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
   }, 30_000);
 
   it('„mam rachunek” z telefonu daje pozycję w panelu, dodany koszt ją zamyka, a o ten sam przelew nikt nie pyta drugi raz (Z-165)', async () => {
+    m.flagi = ['pytaniaKlientaEnabled', 'biuroEnabled'];
     const sesja = await createClient(environment!.url, environment!.anonKey, opcje).auth.signInWithPassword({ email: email('wlasciciel'), password: PASS });
     if (sesja.error || !sesja.data.session) throw sesja.error ?? new Error('signIn');
     const telefon = createMobileDbClient(sesja.data.session.access_token, { activeOrg: A1, target: { url: environment!.url, anonKey: environment!.anonKey } });
@@ -222,7 +226,7 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ wersja: karta!.approvalVersion, odpowiedz: ID_ODPOWIEDZI.mamRachunek }),
     });
     expect((await answerQuestionFromMobile(caller, zadane.id, zadanie)).status).toBe(200);
-    expect(await doObejrzenia()).toMatchObject([{ klucz: `pytanie:${zadane.id}`, tytul: 'Klient ma rachunek na 1 850,00 zł, jeszcze go nie dodał' }]);
+    expect(await doObejrzenia()).toMatchObject([{ klucz: `pytanie:${zadane.id}:dokument`, tytul: 'Klient ma rachunek na 1 850,00 zł, jeszcze go nie dodał' }]);
 
     // Rachunek z grudnia: strona listopada nie ma go w kosztach.
     const rachunek = await zapisz('expenses', {

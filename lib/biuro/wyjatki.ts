@@ -350,7 +350,10 @@ function obejmuje(zapisany: string, klucz: string): boolean {
   return typ === 'koszt' && zTyp === typ && zId === id && zKwota === kwota && odpowiedzi.every((o) => zOdpowiedzi.includes(o));
 }
 
-/** Znika sam po dodaniu kosztu. Klucz to karta pytania, jak przy „nie wiem”, więc „Sprawdzone” zamyka pozycję na stałe. */
+/**
+ * Znika sam po dodaniu kosztu. Klucz to karta pytania, więc „Sprawdzone” zamyka pozycję na stałe. Końcówka odróżnia go od „nie wiem”
+ * o tej samej karcie: sprawdzone „nie wiem” nie może zamknąć rachunku, o którym klient powiedział później.
+ */
 function wyjatekBezKosztu(p: PrzelewBezKosztu): Wyjatek {
   const kwota = p.kwota && kwotaSlownie(p.kwota);
   const przelew = [
@@ -359,7 +362,7 @@ function wyjatekBezKosztu(p: PrzelewBezKosztu): Wyjatek {
     p.odbiorca === null ? 'wyciąg nie podał odbiorcy' : `odbiorca: ${p.odbiorca}`,
   ].join(', ');
   return {
-    klucz: `pytanie:${p.kartaId}`,
+    klucz: `pytanie:${p.kartaId}:dokument`,
     tytul:
       p.odpowiedz === 'mamRachunek'
         ? `Klient ma rachunek${kwota === null ? '' : ` na ${kwota}`}, jeszcze go nie dodał`
