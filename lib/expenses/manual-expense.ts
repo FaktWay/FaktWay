@@ -32,7 +32,8 @@ import { isCalendarDate } from '@/lib/api/v1/pagination';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { documentKey, nip10 } from '@/lib/expenses/document-identity';
-import { bladOdliczenia, odliczenieNowegoKosztu } from '@/lib/expenses/odliczenie-vat';
+import { odliczenieNowegoKosztu } from '@/lib/categorization/bez-odliczenia-vat';
+import { bladOdliczenia } from '@/lib/expenses/odliczenie-vat';
 import { vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { roundToCents, validateNipChecksum } from '@/lib/xml/invoice-calculator';
 import type { createClient } from '@/lib/supabase/server';
@@ -151,7 +152,7 @@ export interface ManualExpenseContext {
 }
 
 export type ManualExpenseResult =
-  | { success: true; expenseId: string; duplicate: boolean; row: Database['public']['Tables']['expenses']['Insert'] | null; odliczenieWpisane?: true }
+  | { success: true; expenseId: string; duplicate: boolean; row: Database['public']['Tables']['expenses']['Insert'] | null; /** Człowiek podał inną kwotę niż ta, którą program wpisałby sam. */ odliczenieWpisane?: true }
   | { success: false; error: string };
 
 export async function createManualExpense(ctx: ManualExpenseContext, input: unknown): Promise<ManualExpenseResult> {
@@ -214,7 +215,8 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
   }
   // Pozycji ręczny wpis nie ma, więc nocleg i gastronomię widać z nazwy sprzedawcy (Z-156).
   const wpisane = typeof v.vatDeductibleAmount === 'number' ? v.vatDeductibleAmount : null;
-  const odliczenie = wpisane ?? odliczenieNowegoKosztu(v.vatAmount, { sprzedawca: v.sellerName });
+  const zProgramu = odliczenieNowegoKosztu(v.vatAmount, { sprzedawca: v.sellerName });
+  const odliczenie = wpisane ?? zProgramu;
   const deduction = vatDeductionForDocument({ documentType: v.documentType, issueDate: v.issueDate, grossAmount: v.grossAmount });
   const odlicza = !vatExempt && deduction.deductible;
   const row: Database['public']['Tables']['expenses']['Insert'] = {
@@ -254,5 +256,5 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     p_is_deductible: v.isDeductible,
   });
   if (error || typeof data !== 'string' || data === '') return { success: false, error: saveFailedMessage(error) };
-  return { success: true, expenseId: data, duplicate: false, row, ...(odlicza && wpisane !== null ? { odliczenieWpisane: true as const } : {}) };
+  return { success: true, expenseId: data, duplicate: false, row, ...(odlicza && wpisane !== null && wpisane !== zProgramu ? { odliczenieWpisane: true as const } : {}) };
 }

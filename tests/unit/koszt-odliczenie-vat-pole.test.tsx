@@ -49,6 +49,8 @@ vi.mock('@/app/actions/expenses', () => ({
 
 import { ExpenseEditForm } from '@/components/expenses/expense-edit-form';
 import { ManualExpenseForm } from '@/components/expenses/manual-expense-form';
+import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
+import { getCosts } from '@/lib/dashboard/costs';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
 import { manualExpenseSchema } from '@/lib/expenses/manual-expense';
@@ -187,6 +189,19 @@ describe('formularz kosztu', () => {
     expect(m.tables.audit_logs).toEqual([]);
   });
 
+  it.each([
+    ['z KSeF', koszt(), 10, 314],
+    ['ze zdjęcia', zeZdjecia(), 10, 314],
+    ['ze zdjęcia, cały VAT', zeZdjecia(), 24, 300],
+    ['ze zdjęcia, bez odliczenia', zeZdjecia({ vat_deductible_amount: 24 }), 0, 324],
+  ])('koszt %s: VAT, którego się nie odlicza, wchodzi do kosztu w KPiR', async (_opis, wiersz, kwota, wKpir) => {
+    m.tables.expenses = [{ ...wiersz }];
+    expect(await zmien({ vat_deductible_amount: kwota })).toEqual({ success: true });
+    expect(kpirCostAmount(wBazie() as never)).toBe(wKpir);
+    const [wpis] = await getCosts((await klient()) as never, T, { from: '2026-11-01', toExclusive: '2026-12-01' });
+    expect(wpis).toMatchObject({ cost: wKpir, outflow: 324, vatDeductible: kwota });
+  });
+
   it('dokument w obcej walucie ma 0,00 zł ze zdaniem, dopóki ktoś nie wpisze kwoty', async () => {
     m.tables.expenses = [zeZdjecia({ ocr_extracted_data: { currency: 'EUR', fx: { mid: 4.25 } } })];
     await otworz();
@@ -230,6 +245,14 @@ describe('serwer', () => {
     m.tables.expenses = [zeZdjecia()];
     expect(await zmien({ vat_deductible_amount: kwota as number })).toMatchObject({ success: false, error: expect.stringMatching(/VAT do odliczenia/) });
     expect(wBazie().is_reviewed).toBe(false);
+  });
+
+  it.each([['w euro bez kursu', 'EUR'], ['bez znanej waluty', null]])('faktura z KSeF %s: pola nie ma, a kwota z samego żądania jest odrzucona', async (_opis, waluta) => {
+    m.tables.invoices![0]!.currency = waluta;
+    await otworz(waluta ?? '');
+    expect(pole(ODLICZENIE)).toBeNull();
+    expect(await zmien({ vat_deductible_amount: 24, is_deductible: false })).toMatchObject({ success: false, error: expect.stringContaining('w złotych') });
+    expect(wBazie()).toMatchObject({ vat_deductible_amount: 0, is_reviewed: false });
   });
 
   it('korekta na minus przyjmuje kwotę ze swoim znakiem', () => {

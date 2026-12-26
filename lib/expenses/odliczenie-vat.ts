@@ -2,7 +2,7 @@
  * VAT do odliczenia przy koszcie (Z-156): kwota, którą program wpisuje i proponuje, i zakres, w jakim człowiek może ją zmienić.
  * Te same funkcje woła formularz i serwer (`lib/expenses/{review,manual-expense}.ts`). Moduł bez zależności serwerowych.
  */
-import { uslugaBezOdliczenia, type DokumentDoRozpoznania } from '@/lib/categorization/bez-odliczenia-vat';
+import { odliczenieNowegoKosztu, type DokumentDoRozpoznania } from '@/lib/categorization/bez-odliczenia-vat';
 import { deductibleAfterVatChange } from '@/lib/categorization/vat-deduction';
 import { formatPlMoney } from '@/lib/format/pl';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
@@ -21,9 +21,6 @@ export function bladOdliczenia(kwota: unknown, vat: number): string | null {
   if (vat < 0) return kwota > 0 || kwota < vat ? `Przy korekcie na minus VAT do odliczenia to kwota od ${formatPlMoney(vat)} zł do 0,00 zł.` : null;
   return kwota < 0 || kwota > vat ? `VAT do odliczenia to kwota od 0,00 zł do ${formatPlMoney(vat)} zł, czyli do kwoty VAT z dokumentu.` : null;
 }
-
-/** Nowy koszt czynnego podatnika z dokumentu, który daje odliczenie: cały VAT albo 0,00 zł od noclegu i gastronomii. */
-export const odliczenieNowegoKosztu = (vat: number, dokument: DokumentDoRozpoznania): number => (uslugaBezOdliczenia(dokument) !== null ? 0 : vat);
 
 /**
  * Odliczenie po zmianie samej kwoty VAT: ta sama proporcja co przed zmianą. Dokument w obcej walucie zostaje przy 0,00 zł,

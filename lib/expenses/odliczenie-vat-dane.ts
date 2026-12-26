@@ -3,7 +3,8 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { bladOdliczenia, odliczenieNowegoKosztu, pozycjeZOdczytu, type PoleOdliczenia } from '@/lib/expenses/odliczenie-vat';
+import { odliczenieNowegoKosztu } from '@/lib/categorization/bez-odliczenia-vat';
+import { bladOdliczenia, pozycjeZOdczytu, type PoleOdliczenia } from '@/lib/expenses/odliczenie-vat';
 import { wczytajWarunkiPlatnosciKsef } from '@/lib/expenses/platnosc-kosztu-ksef';
 import { czytajStanPojazdu, type StanPrzyKoszcie } from '@/lib/expenses/pojazd-z-ue';
 import { costDocumentType, documentAllowsVatDeduction, type CostDocumentRow } from '@/lib/expenses/vat-deduction-document';

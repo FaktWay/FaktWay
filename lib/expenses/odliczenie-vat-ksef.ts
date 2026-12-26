@@ -9,7 +9,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { odliczenieNowegoKosztu } from '@/lib/expenses/odliczenie-vat';
+import { odliczenieNowegoKosztu } from '@/lib/categorization/bez-odliczenia-vat';
 import { AKCJA_ODLICZENIA } from '@/lib/expenses/odliczenie-vat-dane';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 

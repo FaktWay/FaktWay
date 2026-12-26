@@ -115,7 +115,7 @@ vi.mock('@/lib/invoices/vat-exemption', async (orig) => ({
     return m.exempt;
   },
 }));
-vi.mock('@/lib/audit/log', () => ({ logAudit: m.audit }));
+vi.mock('@/lib/audit/log', () => ({ logAudit: m.audit, logAuditWithResult: async (wpis: unknown) => (await m.audit(wpis)) !== false }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/expenses/review', () => ({ reviewExpense: vi.fn() }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createAdminClient: vi.fn() }));
@@ -200,9 +200,10 @@ describe('koszt wpisany ręcznie: zapis', () => {
   });
 
   it('kwota wpisana przez człowieka zostaje i ma swój wpis w dzienniku, a firma zwolniona i paragon dalej mają 0,00 zł', async () => {
-    await createManualExpenseAction({ ...HOTEL, vatDeductibleAmount: 24 }, TENANT);
-    expect(wiersze()[0]!.vat_deductible_amount).toBe(24);
-    expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', entityId: 'exp-1', metadata: { vatDeductibleAmount: 24 } }));
+    await createManualExpenseAction({ ...HOTEL, vatDeductibleAmount: 10 }, TENANT);
+    expect(wiersze()[0]!.vat_deductible_amount).toBe(10);
+    expect(kpirCostAmount(wiersze()[0] as never)).toBe(314); // 300,00 zł netto i 14,00 zł VAT bez odliczenia
+    expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', entityId: 'exp-1', metadata: { vatDeductibleAmount: 10 } }));
     m.audit.mockClear();
     await createManualExpenseAction({ ...HOTEL, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 24 }, TENANT);
     m.exempt = 'art. 113 ust. 1 ustawy o VAT';
@@ -210,6 +211,19 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
     // Kwota nie została użyta, więc w dzienniku jest sam zapis kosztu, bez wpisu o decyzji.
     expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually', 'expense.created_manually']);
+  });
+
+  it('kwota równa całemu VAT to nie osobna decyzja, a nieudany wpis w dzienniku nie ginie po cichu', async () => {
+    const FAKTURA = { ...OK, documentType: 'invoice', documentNumber: 'FV/5', netAmount: 300, vatAmount: 24, grossAmount: 324 } as const;
+    expect(await createManualExpenseAction({ ...FAKTURA, vatDeductibleAmount: 24 }, TENANT)).toEqual({ success: true, expenseId: 'exp-1', duplicate: false });
+    expect(m.audit).toHaveBeenCalledTimes(1);
+    // Przy hotelu program wpisałby 0,00 zł, więc cały VAT to decyzja człowieka.
+    await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/7', vatDeductibleAmount: 24 }, TENANT);
+    expect(wiersze()[1]!.vat_deductible_amount).toBe(24);
+    expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', metadata: { vatDeductibleAmount: 24 } }));
+    m.audit.mockResolvedValue(false);
+    expect(await createManualExpenseAction({ ...FAKTURA, documentNumber: 'FV/6', vatDeductibleAmount: 10 }, TENANT))
+      .toMatchObject({ success: true, expenseId: 'exp-3', uwaga: expect.stringContaining('dziennika zmian') });
   });
 
   it('paragon i inny dokument z VAT: VAT nie jest odliczany, koszt w KPiR to brutto (jak koszt z odczytu)', async () => {

@@ -119,7 +119,7 @@ const ksefReviewSchema = z.strictObject({
   net_amount: moneySchema.optional(),
   vat_amount: moneySchema.optional(),
   gross_amount: moneySchema.optional(),
-  vat_deductible_amount: z.number().optional(),
+  vat_deductible_amount: moneySchema.optional(),
   confirmForeignCurrencyReview: z.boolean().optional(),
 });
 
@@ -352,6 +352,7 @@ export async function reviewExpense(
   // jest waluta powiązanej faktury, a nie opcjonalny JSON przy wydatku.
   let excludedWithoutCurrencyReview = false;
   let missingKsefFxRate = false;
+  let nieznanaWalutaKsef = false;
   if (existing.source === 'ksef_inbox') {
     const { data: invoice, error: invoiceError } = existing.ksef_invoice_id
       ? await supabase
@@ -369,6 +370,7 @@ export async function reviewExpense(
         return refuse('refused', 'Nie można potwierdzić waluty faktury KSeF');
       }
       excludedWithoutCurrencyReview = true;
+      nieznanaWalutaKsef = true;
     } else if (currency !== 'PLN') {
       missingKsefFxRate = !hasKsefCurrencyRate(
         existing.ocr_extracted_data,
@@ -518,7 +520,8 @@ export async function reviewExpense(
       vat: updates.vat_amount ?? vatBefore,
       data: updates.issue_date ?? existing.issue_date,
       brutto: updates.gross_amount ?? existing.gross_amount,
-      kwotyWWalucie: awaitingPlnCurrency !== null && !plnConfirmed,
+      // Te same warunki co pole w formularzu: bez kursu albo potwierdzenia kwoty nie są w złotych.
+      kwotyWWalucie: (awaitingPlnCurrency !== null && !plnConfirmed) || missingKsefFxRate || nieznanaWalutaKsef,
     });
     if (odmowa) return refuse('refused', odmowa);
     patch.vat_deductible_amount = odliczenie;

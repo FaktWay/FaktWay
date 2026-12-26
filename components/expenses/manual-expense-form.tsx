@@ -18,8 +18,8 @@ import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLab
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
-import { uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
-import { odliczenieNowegoKosztu, ZDANIE_BEZ_ODLICZENIA } from '@/lib/expenses/odliczenie-vat';
+import { odliczenieNowegoKosztu, uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
+import { ZDANIE_BEZ_ODLICZENIA } from '@/lib/expenses/odliczenie-vat';
 import { MANUAL_EXPENSE_CATEGORIES, manualExpenseSchema, type ManualExpenseInput } from '@/lib/expenses/manual-expense';
 
 const SAVE_FAILED = 'Nie udało się zapisać kosztu. Sprawdź połączenie i spróbuj ponownie za chwilę.';
@@ -120,7 +120,8 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
           setServerError(result.error);
           return;
         }
-        toast.success(result.duplicate ? 'Ten koszt jest już zapisany.' : 'Koszt zapisany.');
+        if (result.uwaga) toast.warning(result.uwaga, { duration: 15_000 });
+        else toast.success(result.duplicate ? 'Ten koszt jest już zapisany.' : 'Koszt zapisany.');
         router.push(`/expenses/${result.expenseId}`);
       } catch {
         setServerError(SAVE_FAILED);
