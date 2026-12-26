@@ -248,6 +248,17 @@ describe('Z-132 (R-0032-v4, R-0076-v4): faktura rozliczająca wystawiona przed w
     expect(tekst).toMatch(/^Faktura KOR-1 to korekta faktury ROZ-1 z dniem wykonania 10\.02\.2027.*Pomocy\.$/);
   });
 
+  it.each(['nowa_okolicznosc', 'blad_rachunkowy'])('korekta zaliczki z takiego zamówienia (%s) nie idzie za zaliczką: stoi na liście pominiętych, a brak mają tylko zaliczka i rozliczenie (Z-164)', async (correction_cause) => {
+    const faktury = [
+      zaliczka('zal-1', '2027-01-12', 5_000),
+      rozliczajaca('roz-1', '2027-01-25', 20_000, ['zal-1'], { sale_date: '2027-02-10' }),
+      korekta('kor-1', '2027-01-20', -1_000, 'zal-1', { correction_cause }),
+    ];
+    const { wiersze, pominiete, braki } = await miesiaceBrakow(2027, faktury);
+    expect({ wiersze, pominiete }).toEqual({ wiersze: [], pominiete: ['KOR-1'] });
+    expect(braki.map((b) => b.join(' ')).sort()).toEqual(['ROZ-1 2027-01', 'ROZ-1 2027-02', 'ZAL-1 2027-01']);
+  });
+
   it('dwa rozliczenia tej samej zaliczki: decyduje wcześniejsze wykonanie, bez względu na kolejność z bazy', async () => {
     const zwykle = (id: string) => rozliczajaca(id, '2027-01-20', 8_000, ['zal-1']);
     const przed = (id: string) => rozliczajaca(id, '2027-01-25', 20_000, ['zal-1'], { sale_date: '2027-02-10' });

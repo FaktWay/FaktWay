@@ -351,6 +351,23 @@ describe('koszt, który jest dokumentem przelewu 2 300,00 zł z 12.11.2026 r.', 
     expect(pominiete.dokument).toBe(zdejmuje ? 1 : 0);
   });
 
+  /**
+   * Z-164: koszty czyta się raz dla całego pliku, od najwcześniejszego do najpóźniejszego okresu jego przelewów. Przy jednym
+   * przelewie koszt spoza okresu odpada już w zapytaniu; przy dwóch dochodzi i odrzucić go musi samo dopasowanie.
+   */
+  it.each<[string, string, string, boolean]>([
+    ['październikowy, koszt z 15. dnia następnego miesiąca', '2026-10-12', '2026-11-15', true],
+    ['październikowy, koszt z 16. dnia następnego miesiąca', '2026-10-12', '2026-11-16', false],
+    ['listopadowy, koszt 60 dni przed przelewem', '2026-11-12', '2026-09-13', true],
+    ['listopadowy, koszt 61 dni przed przelewem', '2026-11-12', '2026-09-12', false],
+  ])('dwa przelewy z różnych miesięcy, %s', async (_opis, dzien, wystawiony, zdejmuje) => {
+    db.tables.expenses.push(koszt({ gross_amount: 2300, issue_date: wystawiony }));
+    const drugi: Przelew = { kwota: '999.00', rachunek: INNY, nazwa: 'Inny Odbiorca', dzien: dzien === '2026-10-12' ? '2026-11-12' : '2026-10-12' };
+    const { przelewy, pominiete } = await lista(camt([{ ...JANA, dzien }, drugi]));
+    expect(przelewy.map((p) => p.kwotaGr)).toEqual(zdejmuje ? [99_900] : [230_000, 99_900]);
+    expect(pominiete.dokument).toBe(zdejmuje ? 1 : 0);
+  });
+
   it('przelew potwierdzony wcześniej jako zapłata kosztu ma dokument, a pominięty nie wraca', async () => {
     const [jan] = (await lista(camt([JANA]))).przelewy;
     m.znane = [{ key: jan!.key, state: 'confirmed' }];

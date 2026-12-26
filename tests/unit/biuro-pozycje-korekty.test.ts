@@ -49,6 +49,22 @@ describe('zmiana pozycji w korekcie z pliku FA(3)', () => {
     expect(zPliku(wiersze, kwoty)).toBeNull();
   });
 
+  // Z-164: na zaokrąglenia zostaje grosz na każdą poprawioną pozycję, a pozycja bez zmian go nie dokłada.
+  const DWIE = w('A', '-300.00') + w('B', '-200.00');
+  const BEZ_ZMIAN = w('C', '80.00', { przed: true }) + w('C', '80.00');
+  it.each<[string, string, [string, string], boolean]>([
+    ['jedna pozycja, grosz różnicy', w('A', '-500.00'), ['-500.01', '-115.00'], true],
+    ['jedna pozycja, 2 grosze', w('A', '-500.00'), ['-500.02', '-115.00'], false],
+    ['jedna pozycja, 2 grosze w drugą stronę', w('A', '-500.00'), ['-499.98', '-115.00'], false],
+    ['dwie pozycje, 2 grosze', DWIE, ['-500.02', '-115.00'], true],
+    ['dwie pozycje, 3 grosze', DWIE, ['-500.03', '-115.00'], false],
+    ['jedna poprawiona obok pozycji bez zmian, 2 grosze', w('A', '1500.00', { przed: true }) + w('A', '1000.00') + BEZ_ZMIAN, ['-500.02', '-115.00'], false],
+    ['ceny brutto, grosz różnicy', w('A', '-615.00', { pole: 'P_11A' }), ['-500.00', '-115.01'], true],
+    ['ceny brutto, 2 grosze', w('A', '-615.00', { pole: 'P_11A' }), ['-500.00', '-115.02'], false],
+  ])('zgodność pozycji z kwotą korekty: %s', (_, wiersze, kwoty, zgodne) => {
+    expect(zPliku(wiersze, kwoty)).toEqual(zgodne ? W_DOL : null);
+  });
+
   it('kwoty korekty nie znamy: zmiany też nie; zwykła faktura nie ma pozycji korekty', () => {
     expect(zmianaPozycji([{ nazwa: 'A', stawka: '23', nettoGr: -1 }], { nettoGr: null, vatGr: null })).toBeNull();
     expect(parseFa3Xml(plikFa3())).not.toHaveProperty('correctionLines');

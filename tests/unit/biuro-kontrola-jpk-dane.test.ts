@@ -401,6 +401,12 @@ describe('czytajFakturyFirmy: dane do oceny korekt', () => {
     expect(await odczyt([styczniowa, dawna], zNumerami(nr(1, '20270110')))).toMatchObject({ faktury: ['FV/1'], kontekst: ['FV/2'] });
   });
 
+  it('korekta z 31.10 z numerem KSeF z listopada też ma doczytaną fakturę, a z numerem z października nie (Z-164)', async () => {
+    const zNumerem = (dzien: string) => kor(1, '2026-10-31', { ksef_number: nr(1, dzien) });
+    expect(await odczyt([zNumerem('20261102'), dawna])).toMatchObject({ faktury: ['FV/1'], kontekst: ['FV/2'] });
+    expect(await odczyt([zNumerem('20261031'), dawna])).toMatchObject({ faktury: ['FV/1'], kontekst: [] });
+  });
+
   it('dawniejsza korekta bez środowiska KSeF: korekty dawnych faktur bez oceny, a zwykłe faktury jak dotąd', async () => {
     const bez = kor(3, '2026-04-10', { ksef_environment: null, fa3_data: { invoiceType: 'Kor' } });
     expect(await odczyt([kor(1, '2026-11-20'), dawna, bez, wiersz(4)])).toMatchObject({ faktury: ['FV/1', 'FV/4'], kontekst: [] });
