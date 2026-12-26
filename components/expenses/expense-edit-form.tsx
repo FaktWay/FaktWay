@@ -199,7 +199,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   );
   const odliczenieTekst = wpisaneOdliczenie ?? String(wyliczoneOdliczenie);
   const kwotaOdliczenia = odliczenieTekst.trim() === '' ? NaN : Number(odliczenieTekst);
-  const wysylaOdliczenie = poleOdliczenia && (wpisaneOdliczenie !== null || wyliczoneOdliczenie !== zapisaneOdliczenie || form.vat_amount !== vatPrzed);
+  const wysylaOdliczenie = poleOdliczenia && (wpisaneOdliczenie !== null || (ocrCurrency === null && wyliczoneOdliczenie !== zapisaneOdliczenie) || form.vat_amount !== vatPrzed);
   const bladPolaOdliczenia = wysylaOdliczenie ? bladOdliczenia(kwotaOdliczenia, form.vat_amount) : null;
   const bezOdliczenia = poleOdliczenia && uslugaBezOdliczenia({ sprzedawca: form.seller_name, pozycje: odliczenie.pozycje }) !== null;
   const zdanieOdliczenia = kwotaOdliczenia !== 0 || form.vat_amount === 0

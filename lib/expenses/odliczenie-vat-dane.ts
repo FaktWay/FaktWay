@@ -100,10 +100,16 @@ export async function odmowaOdliczenia(
   return odlicza ? null : 'Przy tym koszcie VAT się nie odlicza: firma jest zwolniona z VAT, VAT jest z innego kraju albo to samochód z innego kraju UE.';
 }
 
-/** Czy kwota to decyzja człowieka: inna niż ta, którą program wpisałby sam. Bez odczytanego pliku nie wiadomo, więc tak. */
+/**
+ * Czy kwota to decyzja człowieka: inna niż ta, którą program wpisałby sam. Przy zwykłym dokumencie kwota w dotychczasowej proporcji
+ * po zmianie VAT (`zProporcji`) nią nie jest, a przy noclegu i gastronomii każda kwota inna niż 0,00 zł jest. Bez odczytanego pliku
+ * nie wiadomo, więc tak.
+ */
 export async function czyDecyzjaCzlowieka(
-  supabase: SupabaseClient, tenantId: string, koszt: CostDocumentRow, zapis: { kwota: number; vat: number; sprzedawca: string },
+  supabase: SupabaseClient, tenantId: string, koszt: CostDocumentRow, zapis: { kwota: number; vat: number; sprzedawca: string; zProporcji: number | null },
 ): Promise<boolean> {
   const pozycje = await pozycjeKosztu(supabase, tenantId, koszt);
-  return pozycje === null || zapis.kwota !== odliczenieNowegoKosztu(zapis.vat, { sprzedawca: zapis.sprzedawca, pozycje });
+  if (pozycje === null) return true;
+  const zProgramu = odliczenieNowegoKosztu(zapis.vat, { sprzedawca: zapis.sprzedawca, pozycje });
+  return zapis.kwota !== zProgramu && (zProgramu === 0 || zapis.kwota !== zapis.zProporcji);
 }

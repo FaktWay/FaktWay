@@ -26,6 +26,10 @@ vi.mock('@/lib/storage/r2', () => ({ downloadFromR2: async () => {
 vi.mock('@/lib/categorization', () => ({
   categorizeExpense: async () => ({ kpir_column: 'col_13', category_label: 'Podróże służbowe', method: 'ml_heuristic', confidence: m.pewnosc }),
 }));
+vi.mock('@/lib/nbp/client', async (orig) => ({
+  ...(await orig<object>()),
+  nbpRateForCost: async () => ({ found: true, rate: { currency: 'EUR', mid: 4.25, tableNo: '218/A/NBP/2026', effectiveDate: '2026-11-10' }, gapDays: 1 }),
+}));
 vi.mock('@/lib/ai/tenant-ai-budget', () => ({ checkTenantAiBudget: async () => ({ allowed: true }), recordTenantAiUsage: async () => undefined }));
 vi.mock('@/lib/ocr/engine', () => ({ extractInvoiceFromImage: async () => ({ success: true, data: m.doc, inputTokens: 1, outputTokens: 1, processingTimeMs: 1 }) }));
 vi.mock('@/lib/storage/expenses', () => ({ downloadExpensePhoto: async () => ({ buffer: Buffer.from('x'), mimeType: 'image/jpeg' }) }));
@@ -112,6 +116,12 @@ it('faktura z KSeF od hotelu: 0,00 zł do odliczenia, nie ma jej w JPK_V7M, do z
   expect(wpis).toMatchObject({ vatDeductible: 0, cost: 324, outflow: 324, vat: 24 });
   expect(kpirCostAmount(koszt as unknown as KpirCostInput)).toBe(324);
   expect(await vatListopada()).toEqual({ doZaplaty: 230_000, zakupy: 0 });
+});
+
+it('hotel w euro z kursem NBP: 0,00 zł ze skrzynki i ze zdjęcia', async () => {
+  expect(await zeSkrzynki(zakup('Hotel Testowy', { currency: 'EUR' }))).toMatchObject({ vat_deductible_amount: 0 });
+  m.tables.expenses = [];
+  expect(await zeZdjecia('Hotel Testowy', ['Nocleg'], { currency: 'EUR' })).toMatchObject({ gross_amount: 1377, vat_deductible_amount: 0 });
 });
 
 it('zwykła faktura z KSeF dalej się odlicza', async () => {

@@ -518,7 +518,7 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
           vat_rate: extracted.vat_rate,
           vat_deductible_amount: cost.kind === 'missing_rate'
             ? 0
-            : (cost.vatDeductible ?? (bezOdliczenia ? 0 : extracted.vat_amount)),
+            : (bezOdliczenia ? 0 : cost.vatDeductible ?? extracted.vat_amount),
           // Sam kurs NBP nie potwierdza kwot VAT z XML. Faktura walutowa
           // czeka poza KPiR na ręczny przegląd także wtedy, gdy kurs znaleziono.
           ...(needsCurrencyReview ? { is_deductible: false } : {}),

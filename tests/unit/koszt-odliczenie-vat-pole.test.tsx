@@ -183,6 +183,31 @@ describe('formularz kosztu', () => {
     expect(await wczytajPoleOdliczenia((await klient()) as never, wBazie() as never, null, null)).toEqual({ pozycje: [], ustalone: false });
   });
 
+  it('hotel sprzed zmiany: VAT zmieniony na 30,00 zł i wpisane 30,00 zł to decyzja, więc zostaje po zapisie innego pola', async () => {
+    m.tables.expenses = [koszt({ vat_deductible_amount: 24 })];
+    await otworz();
+    await wpisz('expense-vat', '30');
+    await wpisz(ODLICZENIE, '30');
+    await zapisz();
+    expect(m.tables.audit_logs).toMatchObject([{ action: 'expense.vat_deduction_set', metadata: { vatDeductibleAmount: 30, before: 24 } }]);
+    await otworz();
+    await wpisz('expense-category', 'Delegacje');
+    await zapisz();
+    expect(wBazie()).toMatchObject({ category_label: 'Delegacje', vat_deductible_amount: 30 });
+  });
+
+  it('zdjęcie w walucie bez kursu: po potwierdzeniu złotych formularz nie wysyła odliczenia, serwer wpisuje 0,00 zł', async () => {
+    m.tables.expenses = [zeZdjecia({ seller_name: 'Drukarnia Testowa', vat_deductible_amount: 5, is_deductible: false, ocr_extracted_data: { currency: 'AED' } })];
+    await otworz();
+    expect(pole(ODLICZENIE)).toBeNull();
+    const zgoda = [...host.querySelectorAll('label')].find((l) => l.textContent?.includes('są w złotych'))!.querySelector<HTMLElement>('[role="checkbox"]')!;
+    await act(async () => zgoda.click());
+    expect(pole(ODLICZENIE)!.value).toBe('0');
+    await zapisz();
+    expect(m.wyslane.at(-1)).not.toHaveProperty('vat_deductible_amount');
+    expect(wBazie().vat_deductible_amount).toBe(0);
+  });
+
   it('osoba, która nie widzi dziennika (np. biuro przy koszcie klienta): decyzja człowieka zostaje, a zapis innego pola jej nie rusza', async () => {
     m.tables.expenses = [koszt({ vat_deductible_amount: 24 })];
     m.tables.audit_logs = [{ id: 'w-1', tenant_id: T, entity_type: 'expense', entity_id: 'k-1', action: 'expense.vat_deduction_set', metadata: { vatDeductibleAmount: 24 } }];
