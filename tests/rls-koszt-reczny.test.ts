@@ -198,7 +198,10 @@ describe.skipIf(!hasDatabase)('koszt wpisany ręcznie na prawdziwym PostgREST', 
     ['kolumna przychodowa col_7', { p_kpir_column: 'col_7' }],
     ['kolumna spoza enumu', { p_kpir_column: 'col_99' }],
     ['rodzaj dokumentu spoza listy', { p_document_type: 'simplified_invoice' }],
-    ['VAT do odliczenia inny niż 0 i cały VAT', { p_document_type: 'invoice', p_net_amount: 100, p_vat_amount: 23, p_gross_amount: 123, p_vat_deductible_amount: 10 }],
+    ['VAT do odliczenia większy niż VAT', { p_document_type: 'invoice', p_net_amount: 100, p_vat_amount: 23, p_gross_amount: 123, p_vat_deductible_amount: 23.01 }],
+    ['VAT do odliczenia ujemny', { p_document_type: 'invoice', p_net_amount: 100, p_vat_amount: 23, p_gross_amount: 123, p_vat_deductible_amount: -1 }],
+    ['VAT do odliczenia z ułamkiem grosza', { p_document_type: 'invoice', p_net_amount: 100, p_vat_amount: 23, p_gross_amount: 123, p_vat_deductible_amount: 10.005 }],
+    ['część VAT do odliczenia z paragonu', { p_document_type: 'receipt', p_net_amount: 100, p_vat_amount: 23, p_gross_amount: 123, p_vat_deductible_amount: 10 }],
     ['VAT do odliczenia z paragonu', { p_document_type: 'receipt', p_net_amount: 100, p_vat_amount: 23, p_gross_amount: 123, p_vat_deductible_amount: 23 }],
     ['data z przyszłości', { p_issue_date: '2099-01-01' }],
     ['pusty sprzedawca', { p_seller_name: '  ' }],
@@ -217,20 +220,15 @@ describe.skipIf(!hasDatabase)('koszt wpisany ręcznie na prawdziwym PostgREST', 
     expect(r.error).toBeNull();
   });
 
-  // Z-156: funkcja nie przyjmuje części VAT, więc `createManualExpense` dopisuje ją klientem z sesji.
-  it('część VAT do odliczenia dopisuje członek firmy, a obca firma nie', async () => {
+  it('część VAT do odliczenia zapisuje się od razu z kosztem (00295)', async () => {
     const member = await signedIn('member', ORG);
     const { data: id, error } = await member.rpc(
       'expense_create_manual',
-      rpcArgs({ p_document_type: 'invoice', p_document_number: 'FV/2/2026', p_net_amount: 100, p_vat_amount: 23, p_gross_amount: 123, p_vat_deductible_amount: 0 }),
+      rpcArgs({ p_document_type: 'invoice', p_document_number: 'FV/2/2026', p_net_amount: 100, p_vat_amount: 23, p_gross_amount: 123, p_vat_deductible_amount: 10.5 }),
     );
     expect(error).toBeNull();
-    const other = await signedIn('other', OTHER_ORG);
-    const obcy = await other.from('expenses').update({ vat_deductible_amount: 5 }).eq('id', id).select('id');
-    expect(obcy.data ?? []).toEqual([]);
-    const swoj = await member.from('expenses').update({ vat_deductible_amount: 10 }).eq('id', id).eq('tenant_id', ORG).select('vat_deductible_amount').maybeSingle();
-    expect(swoj.error).toBeNull();
-    expect(Number(swoj.data?.vat_deductible_amount)).toBe(10);
+    const { data } = await admin.from('expenses').select('tenant_id, vat_amount, vat_deductible_amount').eq('id', id).single();
+    expect({ ...data, vat_amount: Number(data?.vat_amount), vat_deductible_amount: Number(data?.vat_deductible_amount) }).toEqual({ tenant_id: ORG, vat_amount: 23, vat_deductible_amount: 10.5 });
   });
 
   it('obca firma nie widzi kosztu', async () => {
