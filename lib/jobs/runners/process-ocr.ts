@@ -95,6 +95,12 @@ async function findOcrJobExpense(
   return data;
 }
 
+/** Dzień wysłania zdjęcia: z zadania, a nie z zegara, więc ponowienie po miesiącu ocenia datę dokumentu tak samo. */
+function sentOn(createdAt: string | null | undefined): string | undefined {
+  const chwila = new Date(createdAt ?? '');
+  return Number.isNaN(chwila.getTime()) ? undefined : todayInWarsaw(chwila);
+}
+
 /** Treść karty przeglądu i powiadomienia o rozpoznanym wydatku. */
 interface ExpenseReviewSource {
   facts: OcrFacts;
@@ -121,7 +127,7 @@ const savedOcrTraceSchema = z.object({
  * Zgodne z pierwszym przebiegiem: kwoty w złotych albo w walucie dokumentu
  * (bez kursu NBP), pewność odczytu ze śladu OCR, kategoria z wiersza.
  */
-function reviewSourceFromSaved(expense: SavedExpense): ExpenseReviewSource {
+function reviewSourceFromSaved(expense: SavedExpense, job: Pick<OcrJobRow, 'created_at'>): ExpenseReviewSource {
   const trace = savedOcrTraceSchema.safeParse(expense.ocr_extracted_data);
   const currency = documentCurrency({ currency: trace.success ? trace.data.currency : null });
   const withoutRate = currency !== HOME_CURRENCY && !(trace.success && trace.data.fx);
@@ -133,7 +139,7 @@ function reviewSourceFromSaved(expense: SavedExpense): ExpenseReviewSource {
       vatAmount: expense.vat_amount,
       grossAmount: expense.gross_amount,
       issueDate: expense.issue_date,
-      readOn: todayInWarsaw(),
+      sentOn: sentOn(job.created_at),
       // Nieczytelny ślad (nie powinien się zdarzyć): pewność 0 daje kartę-pytanie,
       // nie meldunek „zaksięgowałem”.
       confidence: trace.success ? (trace.data.ocr_confidence ?? null) : 0,
@@ -443,7 +449,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
     };
 
     const finishSaved = (expense: SavedExpense) =>
-      finish(expense.id, reviewSourceFromSaved(expense), { kind: 'saved', isReviewed: expense.is_reviewed });
+      finish(expense.id, reviewSourceFromSaved(expense, job), { kind: 'saved', isReviewed: expense.is_reviewed });
 
     // Ponowienie (pg-boss powtarza cały job) po zapisie wydatku: koniec od razu,
     // bez pobierania zdjęcia, budżetu AI, płatnego OCR i kategoryzacji (E15).
@@ -716,7 +722,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
           vatAmount: plnOrDocument.vat,
           grossAmount: plnOrDocument.gross,
           issueDate: extractedData.issue_date,
-          readOn: todayInWarsaw(),
+          sentOn: sentOn(job.created_at),
           confidence: extractedData.ocr_confidence,
           categoryLabel: categorization.category_label,
           // Waluta KWOT, nie dokumentu: po przeliczeniu kursem są już w złotych.

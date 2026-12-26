@@ -865,6 +865,26 @@ describe('koszt opisany, zanim powstała karta (Z-151)', () => {
 });
 
 describe('uwagi do odczytu z prawdziwego zadania', () => {
+  beforeEach(() => void (jobRow().created_at = NOW));
+
+  it('dzień wysłania to `created_at` zadania w Warszawie: ponowienie po trzech miesiącach nie zmienia oceny', async () => {
+    // 10 grudnia 2026 r. po północy w Polsce, w UTC jeszcze 9 grudnia.
+    jobRow().created_at = '2026-12-09T23:30:00.000Z';
+    h.extract.mockImplementation(async () => receipt({ issue_date: '2026-06-01' }));
+    vi.setSystemTime(new Date('2027-03-03T12:00:00.000Z'));
+    await runProcessOcr(event, ctx);
+    expect(onlyCard().payload.issues).toEqual([]);
+    // To samo z zapisanego kosztu, gdy pierwszy przebieg nie doszedł do karty.
+    h.tables.flo_proposals = [];
+    await runProcessOcr(event, ctx);
+    expect(onlyCard().payload.issues).toEqual([]);
+
+    h.tables.flo_proposals = [];
+    h.tables.expenses![0]!.issue_date = '2026-05-31';
+    await runProcessOcr(event, ctx);
+    expect(onlyCard().payload.issues).toEqual(['unusual_date']);
+  });
+
   it.each<[string, Row, string]>([
     ['data sprzed dziesięciu lat', { issue_date: '2016-09-28' }, 'unusual_date'],
     ['data z przyszłości', { issue_date: '2062-09-28' }, 'unusual_date'],

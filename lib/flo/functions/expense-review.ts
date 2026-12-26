@@ -24,6 +24,7 @@
 import * as Sentry from '@sentry/nextjs';
 
 import { isAlwaysAskCategory } from '@/lib/categorization/always-ask';
+import { shiftMonth } from '@/lib/expenses/month';
 import { addDaysToIsoDate } from '@/lib/format/warsaw-date';
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { renderCopyVariant } from '@/lib/flo/copy';
@@ -66,8 +67,8 @@ const HISTORY_MIN = 3;
  */
 const UNKNOWN_SELLER_LIMIT_PLN = 500;
 
-/** Starszy dokument daje pytanie o datę. Zdjęcia z poprzedniego miesiąca, robione do 20. dnia następnego, mieszczą się w tym czasie. */
-const USUAL_AGE_DAYS = 60;
+/** Dokument sprzed pierwszego dnia miesiąca, który był tyle miesięcy przed wysłaniem zdjęcia, daje pytanie o datę (Z-175). */
+const USUAL_AGE_MONTHS = 6;
 
 /** Po tylu minutach odczyt uznajemy za porzucony. */
 export const OCR_STUCK_AFTER_MS = 3 * 60_000;
@@ -83,8 +84,8 @@ export interface OcrFacts {
   vatAmount: number | null;
   grossAmount: number | null;
   issueDate: string | null;
-  /** Dzień odczytu zdjęcia, RRRR-MM-DD. Bez niego daty dokumentu nie ma z czym porównać. */
-  readOn?: string;
+  /** Dzień wysłania zdjęcia w Warszawie, RRRR-MM-DD. Bez niego daty dokumentu nie ma z czym porównać. */
+  sentOn?: string;
   confidence: number | null;
   categoryLabel: string | null;
   /**
@@ -152,7 +153,7 @@ const ISSUE_REASON: Record<ExpenseIssue, string> = {
     'Kwota jest w obcej walucie, a kursu NBP do niej nie mam — do KPiR wejdzie dopiero z kwotą w złotych.',
   low_confidence: 'Zdjęcie jest słabo czytelne, więc nie ufam swojemu odczytowi.',
   missing_field: 'Nie odczytałem wszystkiego, czego potrzebuję.',
-  unusual_date: 'Data na dokumencie jest z przyszłości albo sprzed ponad dwóch miesięcy.',
+  unusual_date: 'Data na dokumencie jest późniejsza niż dzień wysłania zdjęcia albo sprzed ponad pół roku.',
   arithmetic: 'Kwoty na paragonie mi się nie sumują.',
   magnitude: 'Ta kwota mocno odbiega od tego, co zwykle płacisz u tego sprzedawcy.',
   unknown_seller: 'Pierwszy raz widzę tego sprzedawcę, a kwota jest niemała.',
@@ -180,9 +181,10 @@ export function assessExpense(
   }
 
   // Koszt ze źle odczytaną datą stanąłby w miesiącu, którego nikt nie otworzy.
-  if (facts.issueDate && facts.readOn) {
-    const oldest = addDaysToIsoDate(facts.readOn, -USUAL_AGE_DAYS)!;
-    if (addDaysToIsoDate(facts.issueDate, 0) === null || facts.issueDate > facts.readOn || facts.issueDate < oldest) issues.push('unusual_date');
+  if (facts.issueDate && facts.sentOn) {
+    const oldest = `${shiftMonth(facts.sentOn.slice(0, 7), -USUAL_AGE_MONTHS)}-01`;
+    const realDay = addDaysToIsoDate(facts.issueDate, 0) !== null;
+    if (!realDay || facts.issueDate > facts.sentOn || facts.issueDate < oldest) issues.push('unusual_date');
   }
 
   if (facts.confidence !== null && facts.confidence < CONFIDENCE_MIN) {

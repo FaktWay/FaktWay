@@ -188,11 +188,17 @@ describe('W-01 — ocena odczytu', () => {
     expect(assessExpense(facts({ categoryLabel }), history).issues).toEqual([]);
   });
 
-  // Z-162: koszt ze źle odczytaną datą stanąłby w miesiącu, którego nikt nie otworzy.
+  // Z-175, punkt 1: koszt ze źle odczytaną datą stanąłby po cichu w miesiącu, którego nikt nie otworzy.
   it.each([
-    ['2026-12-10', false], ['2026-12-11', true], ['2062-11-19', true], ['2016-11-19', true], ['2026-10-11', false], ['2026-10-10', true], ['2026-13-45', true],
-  ])('zdjęcie odczytane 10.12.2026, data na dokumencie %s: uwaga %s', (issueDate, uwaga) => {
-    expect(assessExpense(facts({ issueDate, readOn: '2026-12-10' }), history).issues).toEqual(uwaga ? ['unusual_date'] : []);
+    ['2026-12-10', false], ['2026-12-11', true], ['2026-06-01', false], ['2026-05-31', true], ['2023-12-03', true], ['2062-12-03', true], ['2026-11-31', true],
+  ])('zdjęcie wysłane 10.12.2026, data na dokumencie %s: uwaga %s', (issueDate, uwaga) => {
+    expect(assessExpense(facts({ issueDate, sentOn: '2026-12-10' }), history).issues).toEqual(uwaga ? ['unusual_date'] : []);
+  });
+
+  it('sześć miesięcy wstecz liczy się także przez granicę roku, a bez dnia wysłania daty nie oceniamy', () => {
+    expect(assessExpense(facts({ issueDate: '2025-07-01', sentOn: '2026-01-31' }), history).issues).toEqual([]);
+    expect(assessExpense(facts({ issueDate: '2025-06-30', sentOn: '2026-01-31' }), history).issues).toEqual(['unusual_date']);
+    expect(assessExpense(facts({ issueDate: '2016-01-01' }), history).issues).toEqual([]);
   });
 
   it('AWARIA 2: nieznany sprzedawca przy większej kwocie', () => {
