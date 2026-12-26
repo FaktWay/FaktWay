@@ -11,10 +11,10 @@ vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), addBreadcrumb: vi.
 vi.mock('@/lib/supabase/auth-context', () => ({
   requireUserAndActiveOrg: async () => ({ tenantId: '00340034-0000-4000-8000-000000000001', user: { id: 'klient' }, role: 'owner' }),
 }));
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => zOsobami(m.client as FloDbClient, { biuro_klienci: klienci, biuro_pracownicy: pracownicy, memberships: [] }) }));
 vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: async () => m.sesja }));
 vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: async () => {} }));
-vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => false, getGlobalFlagForExecution: async () => false }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => false, getGlobalFlagForExecution: async (nazwa: string) => nazwa === 'biuroEnabled' }));
 
 import { approveProposal, dismissProposal } from '@/app/actions/flo';
 import { czytajOdpowiedziKlienta, type OdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
@@ -23,7 +23,10 @@ import { formatMoneyPlain } from '@/lib/flo/money';
 import { NIE_WIEM, zapytajKlienta } from '@/lib/flo/functions/pytanie-klienta';
 import { listOpen } from '@/lib/flo/proposals';
 
+import type { FloDbClient } from '@/lib/flo/db-types';
+
 import { createFakeDb } from './flo-fake-db';
+import { zOsobami } from './helpers/osoby-firmy';
 
 const id = (n: number) => `00340034-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const T = id(1);
@@ -151,6 +154,18 @@ describe('odpowiedź zapisana przez klienta', () => {
     const pytanie = await zapytajOAuto(KOSZT_LISTOPADA);
     expect(await approveProposal(pytanie.id, pytanie.approvalVersion!, { value: 'pojazd_2' })).toEqual({ ok: true });
     expect((await biuro('2026-11')).odpowiedzi).toMatchObject([{ id: pytanie.id, odpowiedz: 'Bus WB 54321', zBiura: true }]);
+    // Osoba odchodzi z biura: jej odpowiedź dalej nie jest odpowiedzią klienta.
+    pracownicy.pop();
+    expect((await biuro('2026-11')).odpowiedzi).toMatchObject([{ id: pytanie.id, zBiura: true }]);
+  });
+
+  it('klient, który potem zaczął pracować w biurze, nie dostaje znaku przy dawnej odpowiedzi (Z-161)', async () => {
+    const pytanie = await zapytajOAuto(KOSZT_LISTOPADA);
+    expect(await approveProposal(pytanie.id, pytanie.approvalVersion!, { value: 'pojazd_2' })).toEqual({ ok: true });
+    pracownicy.push({ id: 'p2', biuro_id: 'biuro-A', user_id: 'klient' });
+    const [odpowiedz] = (await biuro('2026-11')).odpowiedzi;
+    expect(odpowiedz).toMatchObject({ id: pytanie.id, kto: 'Osoba Testowa' });
+    expect(odpowiedz!.zBiura).toBeUndefined();
   });
 
   it('liczy się zgoda, która zamknęła kartę, a nie wcześniejsza zużyta z inną odpowiedzią', async () => {

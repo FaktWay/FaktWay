@@ -133,7 +133,7 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
   }, 60_000);
 
   beforeEach(async () => {
-    m.flagi = [];
+    m.flagi = ['biuroEnabled'];
     await wyczysc();
   });
   afterAll(async () => {
@@ -258,6 +258,16 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
     if (!wynik.ok) throw new Error(wynik.powod);
     const znak = new Map(wynik.dane.odpowiedzi.map((o) => [o.id, [o.kto, o.zBiura]]));
     expect(znak).toEqual(new Map([[klienta.id, ['Osoba wlasciciel', undefined]], [zBiura.id, ['Osoba pracownik', true]], [kolegi.id, ['Osoba kolega', true]]]));
+
+    // Po odejściu kolegi z biura jego odpowiedź dalej ma znak: jest zapisany przy zgodzie.
+    const { error } = await admin.from('biuro_pracownicy').delete().eq('user_id', id.kolega);
+    if (error) throw error;
+    try {
+      const potem = await czytajOdpowiedziKlienta(A1, '2026-11');
+      expect(potem.ok && potem.dane.odpowiedzi.find((o) => o.id === kolegi.id)?.zBiura).toBe(true);
+    } finally {
+      await zapisz('biuro_pracownicy', { biuro_id: BIURO, user_id: id.kolega, rola: 'pracownik' });
+    }
   }, 30_000);
 
   it('pracownik biura bez membership w firmie nie odczyta pytań ani odpowiedzi', async () => {

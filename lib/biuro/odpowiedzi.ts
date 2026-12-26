@@ -1,7 +1,9 @@
 /**
  * Sekcja „Odpowiedzi klienta” w „Miesiącu klienta” (Z-034): które pytania czekają
  * i co klient odpowiedział. Tylko odczyt.
- * Odpowiedź, którą dała osoba z biura, ma znak `zBiura` (Z-161).
+ * Odpowiedź, którą dała osoba z biura, ma znak `zBiura` (Z-161). Rozstrzyga zapis przy zgodzie z chwili odpowiedzi, więc
+ * późniejsze przyjście albo odejście z biura znaku nie zmienia. Odrzucenie („Nie mam tego dokumentu”, „Pytaj za każdym
+ * razem”) nie ma zgody, więc przy nim liczy się obecny skład biura; nie zapisuje ono też nic w kosztach ani w podatkach.
  *
  * Czekają wszystkie otwarte pytania firmy, bez względu na miesiąc na ekranie.
  * Odpowiedzi są wszystkie od pierwszego dnia miesiąca na ekranie (czas polski), więc pytanie nie znika
@@ -142,6 +144,7 @@ async function czytajOdpowiedzi(client: SupabaseClient, biuroId: string, tenantI
       koszt,
       osoba: wykonana ? (zgoda?.user_id ?? karta.approved_by) : (karta.dismissed_by ?? null),
       kiedy: (wykonana ? karta.executed_at : karta.dismissed_at)!,
+      zapisane: wykonana ? zgoda?.zBiura : undefined,
       wybor: wykonana ? slowaZgody(karta, zgoda) : { slowa: slowaOdrzucenia(karta), nieWiem: false },
     };
   });
@@ -149,14 +152,14 @@ async function czytajOdpowiedzi(client: SupabaseClient, biuroId: string, tenantI
   const osoby = wpisy.flatMap(({ osoba }) => osoba ?? []);
   const [nazwy, zBiura] = await Promise.all([czytajNazwy(client, osoby), osobyZBiura(client, biuroId, osoby)]);
   return wpisy
-    .map(({ karta, koszt, osoba, kiedy, wybor }) => ({
+    .map(({ karta, koszt, osoba, kiedy, wybor, zapisane }) => ({
       id: karta.id,
       ...opisPytania(karta, koszt),
       miesiac: miesiacPytania(karta, koszt),
       odpowiedz: wybor.slowa,
       nieWiem: wybor.nieWiem,
       kto: osoba === null ? 'Konto usunięte' : (nazwy.get(osoba) ?? 'Osoba spoza firmy'),
-      ...(osoba !== null && zBiura.has(osoba) && { zBiura: true as const }),
+      ...((typeof zapisane === 'boolean' ? zapisane : osoba !== null && zBiura.has(osoba)) && { zBiura: true as const }),
       kiedy,
     }))
     .sort((a, b) => Number(b.nieWiem) - Number(a.nieWiem) || Date.parse(b.kiedy) - Date.parse(a.kiedy));
