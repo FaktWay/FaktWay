@@ -217,6 +217,22 @@ describe.skipIf(!hasDatabase)('koszt wpisany ręcznie na prawdziwym PostgREST', 
     expect(r.error).toBeNull();
   });
 
+  // Z-156: funkcja nie przyjmuje części VAT, więc `createManualExpense` dopisuje ją klientem z sesji.
+  it('część VAT do odliczenia dopisuje członek firmy, a obca firma nie', async () => {
+    const member = await signedIn('member', ORG);
+    const { data: id, error } = await member.rpc(
+      'expense_create_manual',
+      rpcArgs({ p_document_type: 'invoice', p_document_number: 'FV/2/2026', p_net_amount: 100, p_vat_amount: 23, p_gross_amount: 123, p_vat_deductible_amount: 0 }),
+    );
+    expect(error).toBeNull();
+    const other = await signedIn('other', OTHER_ORG);
+    const obcy = await other.from('expenses').update({ vat_deductible_amount: 5 }).eq('id', id).select('id');
+    expect(obcy.data ?? []).toEqual([]);
+    const swoj = await member.from('expenses').update({ vat_deductible_amount: 10 }).eq('id', id).eq('tenant_id', ORG).select('vat_deductible_amount').maybeSingle();
+    expect(swoj.error).toBeNull();
+    expect(Number(swoj.data?.vat_deductible_amount)).toBe(10);
+  });
+
   it('obca firma nie widzi kosztu', async () => {
     const other = await signedIn('other', OTHER_ORG);
     const r = await other.from('expenses').select('id').eq('tenant_id', ORG);
