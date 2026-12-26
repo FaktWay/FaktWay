@@ -66,8 +66,8 @@ export function hasCategory(row: {
   if (!row.kpir_column || !row.category_label?.trim()) return false;
   return !(
     row.categorization_method === DEFAULT_CATEGORIZATION.method &&
-    row.categorization_confidence !== null &&
-    Number(row.categorization_confidence) === DEFAULT_CATEGORIZATION.confidence &&
+    // Bez pewności nie wiadomo, kto wpisał tę nazwę, więc koszt ogląda człowiek.
+    (row.categorization_confidence === null || Number(row.categorization_confidence) === DEFAULT_CATEGORIZATION.confidence) &&
     row.category_label === DEFAULT_CATEGORIZATION.category_label
   );
 }

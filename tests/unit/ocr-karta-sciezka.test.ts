@@ -898,7 +898,7 @@ describe('ocena odczytu zostaje przy koszcie (Z-162)', () => {
     h.tables.categorization_rules = [{ id: 'r-1', tenant_id: TENANT, match_type: 'keyword', match_value: 'Figma', kpir_column: 'col_13', category_label: 'Artykuły spożywcze' }];
     await runProcessOcr(event, ctx);
     expect(h.tables.expenses![0]).toMatchObject({ category_label: 'Artykuły spożywcze', is_reviewed: false });
-    expect(onlyCard()).toMatchObject({ kind: 'expense.review', status: 'open', topic_key: 'expense.review:exp-1', payload: { issues: ['sensitive_category'] } });
+    expect(onlyCard()).toMatchObject({ kind: 'expense.review', status: 'open', topic_key: 'expense.review:exp-1', expires_at: '2026-11-02T12:00:00.000Z', priority: 40, payload: { issues: ['sensitive_category'] } });
     expect(onlyCard().body).not.toContain('Zaksięgowałem');
   });
 

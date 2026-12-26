@@ -231,7 +231,7 @@ const assessmentFrom = (issues: ExpenseIssue[]): ExpenseAssessment => ({
 /** Ocena kosztu, którego jeszcze nie ma w bazie (Z-162): te same sita co na karcie, bo zapisuje się razem z kosztem. */
 export function assessBeforeSave(facts: OcrFacts, history: SellerHistory): ExpenseIssue[] {
   const inPln = amountCurrencyOf(facts) === HOME_CURRENCY;
-  return assessExpense(facts, historyForCard(history.entries ?? [], undefined, inPln ? facts.grossAmount : null)).issues;
+  return assessExpense(facts, history.entries ? historyForCard(history.entries, undefined, inPln ? facts.grossAmount : null) : history).issues;
 }
 
 /** Ocena zapisana przy koszcie; `null`, gdy jej nie ma albo ta wersja jej nie rozumie: wtedy karta ocenia koszt od nowa. */
