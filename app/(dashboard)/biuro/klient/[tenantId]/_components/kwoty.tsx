@@ -6,12 +6,13 @@ import { LICZY_PROGRAM, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
 import type { BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { adresEwidencji } from '@/lib/biuro/powrot';
-import { NAZWY_SKLADEK, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
+import { BRAK_PO_ZASILKU, NAZWY_SKLADEK, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 
+import { KwotaAlboBrak } from './niezapisane-kwoty';
 import { PoleKwotyBiura } from './pole-kwoty-biura';
 
 const zl = (gr: number) => formatPlnPlain(gr / 100);
@@ -29,6 +30,28 @@ export function Kwoty({ tenantId, nazwa, dane }: { tenantId: string; nazwa: stri
   const { wyslane, wczesniejZaplacone, klientMaKonto } = dane;
   const oKoncie = !klientMaKonto.ok ? klientMaKonto.komunikat : klientMaKonto.dane ? null : BEZ_KONTA;
   const dzis = todayInWarsaw();
+  const tresc = (s: SkladkaMiesiaca) => (
+    <div className="flex flex-col gap-1">
+      <Skladka skladka={s} stan={stanKwotyBiura(s.doZatwierdzenia, dane)} />
+      {s.doZatwierdzenia.stan === 'brak' && s.doZatwierdzenia.miesiacBraku ? (
+        <OtworzFirme
+          organizationId={tenantId}
+          nazwa={nazwa}
+          cel={adresEwidencji(s.doZatwierdzenia.miesiacBraku, dane.miesiac)}
+          tekst="Otwórz Ewidencję"
+          etykieta={`Otwórz Ewidencję: ${nazwa}, ${monthLabel(s.doZatwierdzenia.miesiacBraku)}`}
+        />
+      ) : null}
+      <p data-u-klienta>
+        {wyslane.ok
+          ? [
+              zdanieOKwocieKlienta(wyslane.dane.find((k) => k.rodzaj === s.rodzaj), s.doZatwierdzenia, dane.biuroId, dzis),
+              wczesniejZaplacone.ok ? zdanieOWczesniejszejZaplacie(wczesniejZaplacone.dane.find((z) => z.rodzaj === s.rodzaj)) : wczesniejZaplacone.komunikat,
+            ].filter((zdanie) => zdanie !== null).join(' ')
+          : wyslane.komunikat}
+      </p>
+    </div>
+  );
   return (
     <section aria-labelledby="kwoty" className="flex flex-col gap-2">
       <h2 id="kwoty" className="text-sm font-medium">Kwoty</h2>
@@ -38,26 +61,7 @@ export function Kwoty({ tenantId, nazwa, dane }: { tenantId: string; nazwa: stri
           <li key={s.rodzaj} className="grid gap-x-4 gap-y-1 px-4 py-3 md:grid-cols-[11rem_1fr]">
             <span className="font-medium">{NAZWY_SKLADEK[s.rodzaj]}</span>
             <div className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1">
-                <Skladka skladka={s} stan={stanKwotyBiura(s.doZatwierdzenia, dane)} />
-                {s.doZatwierdzenia.stan === 'brak' && s.doZatwierdzenia.miesiacBraku ? (
-                  <OtworzFirme
-                    organizationId={tenantId}
-                    nazwa={nazwa}
-                    cel={adresEwidencji(s.doZatwierdzenia.miesiacBraku, dane.miesiac)}
-                    tekst="Otwórz Ewidencję"
-                    etykieta={`Otwórz Ewidencję: ${nazwa}, ${monthLabel(s.doZatwierdzenia.miesiacBraku)}`}
-                  />
-                ) : null}
-                <p data-u-klienta>
-                  {wyslane.ok
-                    ? [
-                        zdanieOKwocieKlienta(wyslane.dane.find((k) => k.rodzaj === s.rodzaj), s.doZatwierdzenia, dane.biuroId, dzis),
-                        wczesniejZaplacone.ok ? zdanieOWczesniejszejZaplacie(wczesniejZaplacone.dane.find((z) => z.rodzaj === s.rodzaj)) : wczesniejZaplacone.komunikat,
-                      ].filter((zdanie) => zdanie !== null).join(' ')
-                    : wyslane.komunikat}
-                </p>
-              </div>
+              <KwotaAlboBrak kwota={tresc(s)} brak={tresc(poZasilku(s))} />
               {/* Klucz z kwotą: po zapisie albo wycofaniu pole pokazuje to, co jest w bazie. Bez odczytu pola nie ma: puste udawałoby, że nic nie wpisano. */}
               {dane.kwotyBiura.ok ? (
                 <PoleKwotyBiura
@@ -80,6 +84,12 @@ export function Kwoty({ tenantId, nazwa, dane }: { tenantId: string; nazwa: stri
       </ul>
     </section>
   );
+}
+
+/** Składka po „tak” na pytanie o wakacje składkowe albo zasiłek (Z-150): zmienia się tylko kwota programu, wpisana przez biuro zostaje. */
+function poZasilku(s: SkladkaMiesiaca): SkladkaMiesiaca {
+  if (s.rodzaj !== 'zus_spoleczne' || s.biuro !== null || s.doZatwierdzenia.stan !== 'kwota') return s;
+  return { ...s, doZatwierdzenia: { rodzaj: s.rodzaj, stan: 'brak', powod: BRAK_PO_ZASILKU } };
 }
 
 /**

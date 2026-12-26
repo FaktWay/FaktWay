@@ -125,14 +125,14 @@ a ze zrzutami opisuje je „Aplikacja klienta” niżej.
 1. Aplikacja, worker i Redis działają na bazie testowej (lokalnie `pnpm dev` i `pnpm worker:dev`). Bez workera nie działa
    reset z ekranu, a bez Redisa klient nie zaloguje się w telefonie.
    `pnpm dev` liczy stany 60 firm nawet minutę i przy tym gubi odczyty. Na pokaz używaj buildu produkcyjnego (kilka sekund).
-2. Włącz obie flagi globalne w bazie testowej (ekran `/admin/flags` ich nie ma). Wiersze zakładają migracje 00243 i 00276, więc
-   polecenie ma odpowiedzieć `UPDATE 2`. Panel widzi zmianę do minuty później:
+2. Włącz obie flagi globalne na lokalnej bazie. Skrypt odmówi, gdy brakuje jej migracji z repo albo gdy zatrzymany jest
+   agent, i poda powód. Panel widzi zmianę do minuty później:
 
-   ```sql
-   UPDATE public.global_feature_flags SET enabled = true WHERE flag IN ('biuroEnabled', 'pytaniaKlientaEnabled');
+   ```bash
+   ./scripts/ops/panel-biura.sh wlacz --tak --lokalnie
    ```
 
-   Po pokazie to samo z `enabled = false`.
+   Po pokazie to samo z `wylacz`. Bez `--lokalnie` skrypt pracuje na produkcji ([`panel-biura.md`](panel-biura.md)), a tam na pokaz niczego się nie włącza.
 3. Ustaw hasła kont (sekcja „Zmienne”) i załóż dane razem z plikiem JPK:
 
    ```bash
@@ -161,7 +161,7 @@ a ze zrzutami opisuje je „Aplikacja klienta” niżej.
 ### Gdy krok się nie uda
 
 - **Nie ma linku „Panel biura”:** flaga `biuroEnabled` jest wyłączona (krok 2 przygotowania) albo serwer pamięta jeszcze poprzednią wartość. Odczekaj minutę i odśwież stronę.
-- **Klient nie ma pytań w telefonie:** sprawdź flagę `pytaniaKlientaEnabled`. Gdy jest włączona, ktoś już na nie odpowiedział: zrób reset.
+- **Klient nie ma pytań w telefonie:** sprawdź flagi: `./scripts/ops/panel-biura.sh stan --lokalnie`. Gdy obie są włączone, ktoś już na nie odpowiedział: zrób reset.
 - **Telefon odmawia logowania:** „chwilowo niedostępne” znaczy brak Redisa, „zbyt wiele prób” mija po 15 minutach bez następnej próby.
 - **„Zatwierdź miesiąc” jest nieaktywne:** powody stoją nad przyciskiem: w „Nie można jeszcze zatwierdzić”, a pod tą listą także brak odpowiedzi na pytania i kwota wpisana w polu, której nikt nie zapisał.
 - **Kontrola JPK pokazuje inne liczby:** plik jest z innego uruchomienia skryptu albo z innego miesiąca. Załóż dane i plik jeszcze raz poleceniem z przygotowania.
