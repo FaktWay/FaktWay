@@ -184,6 +184,7 @@ function tresc(w: WierszFaktury): TrescFaktury | null {
   const niejasna = Boolean(daty?.unclear || daty?.period);
   // Zaliczka i korekta nie mają zapisanego dnia z nagłówka, więc ich dni zostają niejasne.
   const dzien = niejasna
+    // `stawki` mają tu po jednym wpisie na każdą pozycję pliku: brak stawki kończy odczyt wyżej.
     ? (daty && rodzaj === 'VAT' ? ostatniZDni(w, daty, stawki.length) : null)
     : w.sale_date ?? (typeof daty?.day === 'string' ? daty.day : null);
   return {

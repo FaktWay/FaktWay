@@ -267,7 +267,8 @@ function powodyNumeru(f: FakturaKsef, wlasne: readonly WierszPliku[]): string[] 
     const zapis = zapisNumeru(numerDokumentu);
     if (!dobre.has(zapis) && !inne.has(zapis)) inne.set(zapis, numerDokumentu);
   }
-  // 14 dni: art. 109 ust. 3e ustawy o VAT.
+  // Art. 109 ust. 3e pkt 1 ustawy o VAT (Dz.U. 2024 poz. 361, tekst z api.sejm.gov.pl): korektę ewidencji przesyła się w 14 dni od dnia
+  // „stwierdzenia przez podatnika, że przesłana ewidencja zawiera błędy”. Termin od doręczenia wezwania urzędu to osobny ust. 3g.
   return [...inne.values()].map((wPliku) =>
     `numer faktury w pliku to „${wPliku}”, a na fakturze „${numer}”: przed wysłaniem pliku popraw go w programie biura, a po wysłaniu popraw samą ewidencję, w 14 dni od stwierdzenia błędu`);
 }

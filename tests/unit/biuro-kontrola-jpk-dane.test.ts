@@ -268,6 +268,7 @@ describe('czytajFakturyFirmy: treść do oceny', () => {
       ['pozycja bez dnia, wystawiona w następnym miesiącu', zDniami(kilka(['2027-01-05', '2027-01-12']), { issue_date: '2027-02-02' }), 'niejasna'],
       ['pozycja bez dnia ma dzień z nagłówka', zDniami(kilka(['2027-01-05', '2027-01-12']), { issue_date: '2027-02-02', sale_date: '2027-01-20' }), { dzien: '2027-01-20' }],
       ['zaliczka: dnia z nagłówka import nie zapisuje', zDniami(kilka(STYCZEN), { file_type: 'ZAL' }), 'niejasna'],
+      ['korekta: dnia z nagłówka import nie zapisuje', zDniami(kilka(STYCZEN), { file_type: 'KOR', invoice_kind: 'correction' }), 'niejasna'],
       ['skrzynka: faktura bez dnia w nagłówku', skrzynka(kilka(STYCZEN, { headerDay: null })), { dzien: '2027-01-26' }],
       ['skrzynka: dzień z nagłówka z innego miesiąca', skrzynka(kilka(STYCZEN, { headerDay: '2027-02-01' })), 'niejasna'],
       ['skrzynka: zapis, w którym nie ma nic o nagłówku', skrzynka(kilka(STYCZEN)), 'niejasna'],
@@ -326,8 +327,10 @@ describe('czytajFakturyFirmy: treść do oceny', () => {
     });
 
     /** Z-158: od pliku faktury zbiorczej do wyniku kontroli. Plik za styczeń 2027 r., faktura z 3.02.2027 r. */
-    it.each([
+    it.each<[(string | undefined)[], string, object]>([
       [['2027-01-05', '2027-01-12', '2027-01-26'], '', { wynik: 'zgodne', powody: [] }],
+      // Pozycja bez P_6A ma dzień wystawienia, czyli tu luty.
+      [['2027-01-05', '2027-01-12', undefined], '', { wynik: 'do_sprawdzenia', powody: ['faktura nie ma jednego dnia dostawy dla wszystkich pozycji'] }],
       [['2027-01-05', '2027-01-28', '2027-02-03'], '', { wynik: 'do_sprawdzenia', powody: ['faktura nie ma jednego dnia dostawy dla wszystkich pozycji'] }],
       [['2027-01-05', '2027-01-12', '2027-01-26'], '<P_6>2027-02-01</P_6>', { wynik: 'do_sprawdzenia', powody: ['faktura nie ma jednego dnia dostawy dla wszystkich pozycji'] }],
     ])('sprzedaż z dostawami %o i nagłówkiem „%s”', async (dni, naglowek, oczekiwany) => {
