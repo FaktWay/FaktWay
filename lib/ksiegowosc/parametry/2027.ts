@@ -154,7 +154,7 @@ export const PARAMETRY_2027: ParametryRoku = {
       }),
       preferencyjnyMiesiecy: liczba(24, 'mies', ZUS_KOMUNIKAT_2026, 'srednia', { uwagi: BEZ_ZAPOWIEDZI_ZMIAN }),
     },
-    // Bez podpisu: na 2027 r. nie ma reguły o składce na Fundusz Pracy, także przy składkach preferencyjnych, więc każda kwota ZUS roku to „brak”.
+    // Bez podpisu: na 2027 r. nie ma reguły o Funduszu Pracy, także przy preferencyjnych, więc kwoty ZUS to „brak”.
     sprawdzila: null,
   },
 };

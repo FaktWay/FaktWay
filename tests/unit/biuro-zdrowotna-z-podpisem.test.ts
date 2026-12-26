@@ -185,7 +185,6 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     ['tuż nad 60 000 zł', 6_000_001, 'ponad próg'],
     ['60 000 zł i pełne składki', 6_000_000 + 1_788_290, 'ponad próg'],
     ['grosz dalej', 6_000_000 + 1_788_291, 83_058],
-    ['150 000 zł', 15_000_000, 83_058],
     ['300 000 zł', 30_000_000, 83_058],
     ['tuż nad 300 000 zł', 30_000_001, 'ponad próg'],
     ['300 000 zł i pełne składki', 30_000_000 + 1_788_290, 'ponad próg'],
@@ -199,11 +198,17 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
   });
 
   // Art. 82 ust. 9b ustawy o świadczeniach, t.j. Dz.U. 2025 poz. 1461: przychody „w wysokości nie wyższej niż 50 % minimalnego wynagrodzenia”.
-  it('zdrowotna przy etacie obok: do połowy płacy minimalnej (2 403,00 zł) może jej nie być (art. 82 ust. 9b), grosz dalej kwota', async () => {
+  it('zdrowotna przy etacie obok: do połowy płacy minimalnej (2 403,00 zł) może jej nie być (ust. 9b), grosz dalej kwota', async () => {
     Object.assign(m, { etap: 'etat_obok', zusOd: null, przychodGr: 240_300 });
     expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('najniższej pensji na etacie') });
     m.przychodGr = 240_301;
     expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'kwota', kwotaGr: 49_835 });
+    // R-0107-v1: ponad połowę dopiero z oznaczoną sprzedażą auta to też „brak”.
+    m.tabele.sprzedaz_majatku = [{ id: 's1', tenant_id: FIRMA, invoice_id: null, ledger_entry_id: 'auto' }];
+    for (const [przychodGr, stan] of [[100_000, 'brak'], [240_300, 'brak'], [240_301, 'kwota']] as const) {
+      Object.assign(m, { przychodGr, majatekGr: 2_000_000 });
+      expect((await odczyt('2026-10', 'pracownik')).naEkranie, String(przychodGr)).toMatchObject({ stan });
+    }
   });
 
   it.each([
@@ -238,6 +243,12 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     const { dane, zus } = await odczyt(miesiac, 'pracownik');
     expect(zus).toMatchObject({ stan: 'brak', stawki: [{ rok: 2027, sekcja: 'zus' }] });
     expect(JSON.stringify(dane)).not.toMatch(/46985|469,85|43347|433,47/);
+  });
+
+  // Z osobą współpracującą odejmuje się 2 × 17 882,90 zł, zostaje 44 234,20 zł, więc należy się 498,35 zł.
+  it.each(['tak', 'nie_wiem', null])('sprzedaż 80 000 zł i odpowiedź o innych osobach w ZUS „%s”: brak zamiast 830,58 zł', async (inneOsoby) => {
+    Object.assign(m, { przychodGr: 8_000_000, etap: 'pelny', zusOd: null, inneOsoby });
+    expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('za osoby współpracujące') });
   });
 
   /**

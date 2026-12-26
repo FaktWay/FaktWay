@@ -32,7 +32,7 @@ it('podpis wskazuje regułę, która stoi w manifeście przy tym pliku, ze skró
   const [, regula, wersja] = /^księgowa AI, dwa klucze, (R-\d{4})-v(\d+)$/.exec(PARAMETRY[2026]!.zus.sprawdzila!.kto) ?? [];
   const wpis = manifest.pliki['lib/ksiegowosc/parametry/2026.ts']?.find((w) => w.regula === regula && w.wersja === Number(wersja));
   expect(wpis, `${regula}-v${wersja}`).toBeDefined();
-  // Że skrót zgadza się z treścią zatwierdzonej reguły, sprawdza na PR kontrola „Wpis księgowej AI” (rejestr jest prywatny).
+  // Zgodność skrótu z treścią reguły sprawdza na PR kontrola „Wpis księgowej AI”.
   expect(wpis!.sha256).toMatch(/^[0-9a-f]{64}$/);
   expect(wpis!.commit).toMatch(/^[0-9a-f]{40}$/);
 });
