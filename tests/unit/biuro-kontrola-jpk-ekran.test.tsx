@@ -318,7 +318,7 @@ describe('pozostałe wyniki', () => {
     m.klienci = [{ tenant_id: T, biuro_id: 'b', rodzaj: 'dzialalnosc' }];
     await strona();
     await wgraj(odpowiedz([faktura(1), faktura(2)], [faktura(1)], 'dzialalnosc'));
-    expect(podsumowanie()).toBe('W pliku z tą samą kwotą: 1 z 2; jedna faktura do sprawdzenia');
+    expect(podsumowanie()).toBe('Bez różnic: 1 z 2; jedna faktura do sprawdzenia');
     expect(host.querySelectorAll('[role="checkbox"]')).toHaveLength(0);
     expect(tekst()).not.toMatch(/błąd|Potwierdz|zgodne/);
     expect(naLiscie('do-sprawdzenia')).toEqual([nr(2)]);

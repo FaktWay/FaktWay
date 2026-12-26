@@ -6,6 +6,7 @@ import { DocumentSection } from '@/components/invoices/finora/invoice-document';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { currencySymbol } from '@/components/invoices/invoice-row-types';
 import { formatPlMoney } from '@/lib/format/pl';
 import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
 import { cn } from '@/lib/utils';
@@ -59,11 +60,12 @@ export function LineItemsSection({
   pricesGross?: boolean;
   /** Wyłącznik cen brutto włączony: jest wybór metody cen. Bez niego sekcja jak dotąd (ceny netto). */
   pricesModeAvailable?: boolean;
-  /** Waluta faktury: w niej jest wpisana cena, więc podaje ją podpis pola (Z-158). */
+  /** Waluta faktury: w niej jest cena, więc podaje ją podpis pola i kwoty pozycji (Z-158). */
   waluta?: string;
   /** Zmiana metody cen; formularz pilnuje pól ukrytej metody (`ustawCenyBrutto`). */
   onPricesGrossChange: (gross: boolean) => void;
 }) {
+  const znak = currencySymbol(waluta);
   const cena = pricesGross ? 'Cena brutto' : 'Cena netto';
   /** Pole ceny pozycji według metody: netto jako liczba (jak dotąd), brutto z pustym polem jako brak. */
   const poleCeny = (index: number) =>
@@ -158,9 +160,9 @@ export function LineItemsSection({
                       <option value="np_ii">np. II (usługa dla firmy z UE)</option>
                     </select>
                     <span className="mt-1.5 text-right text-sm tabular-nums">
-                      <span className="block font-medium">{formatPlMoney(calc.grossAmount)} zł</span>
+                      <span className="block font-medium">{formatPlMoney(calc.grossAmount)} {znak}</span>
                       <span className="text-muted-foreground block text-xs">
-                        netto {formatPlMoney(calc.netAmount)} zł
+                        netto {formatPlMoney(calc.netAmount)} {znak}
                       </span>
                     </span>
                     <Button
@@ -247,7 +249,7 @@ export function LineItemsSection({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <Label htmlFor={`line-${index}-unit-price`} className={labelClass}>{cena} ({waluta === 'PLN' ? 'zł' : waluta})</Label>
+                    <Label htmlFor={`line-${index}-unit-price`} className={labelClass}>{cena} ({znak})</Label>
                     <Input
                       key={cena}
                       id={`line-${index}-unit-price`}
@@ -291,10 +293,10 @@ export function LineItemsSection({
                   <span className="text-muted-foreground text-xs">Brutto</span>
                   <div className="text-right">
                     <p className="text-base font-semibold tabular-nums">
-                      {formatPlMoney(calc.grossAmount)} zł
+                      {formatPlMoney(calc.grossAmount)} {znak}
                     </p>
                     <p className="text-muted-foreground text-xs tabular-nums">
-                      Netto: {formatPlMoney(calc.netAmount)} zł
+                      Netto: {formatPlMoney(calc.netAmount)} {znak}
                     </p>
                   </div>
                 </div>

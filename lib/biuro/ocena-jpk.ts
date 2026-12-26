@@ -609,7 +609,7 @@ function ocenaWiersza(wiersze: readonly WierszPliku[], numerKsef: string | null,
 export function zdanieOceny(l: LiczbyOceny): string {
   const czesci: string[] = [];
   if (l.razem === 0) czesci.push('Nie ma faktur z KSeF do porównania');
-  else czesci.push(l.tejSamejKwoty === undefined ? `${l.zgodne} z ${l.razem} zgodne` : `W pliku z tą samą kwotą: ${l.tejSamejKwoty} z ${l.razem}`);
+  else czesci.push(l.tejSamejKwoty === undefined ? `${l.zgodne} z ${l.razem} zgodne` : `Bez różnic: ${l.tejSamejKwoty} z ${l.razem}`);
   const dodaj = (n: number, jeden: string, formy: PluralForms) => {
     if (n > 0) czesci.push(n === 1 ? `${jeden} ${formy[0]}` : `${n} ${plural(n, formy)}`);
   };

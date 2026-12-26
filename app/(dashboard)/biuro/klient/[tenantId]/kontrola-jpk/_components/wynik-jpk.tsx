@@ -78,7 +78,7 @@ export function WynikJpk({ dopasowanie, zapisz }: {
         ) : null}
         {bezRoznic(ocena) ? (
           <p data-bez-roznic className="text-sm">
-            Bez różnic: każda porównana faktura z KSeF jest w pliku {spolka ? 'za właściwy miesiąc i ' : ''}z tą samą kwotą.
+            Bez różnic: każda porównana faktura z KSeF jest w pliku {spolka ? 'za właściwy miesiąc i ' : ''}z tą samą kwotą i tym samym numerem, o ile program go zna.
           </p>
         ) : null}
         {spolka ? null : <p className="text-muted-foreground text-sm">Dla tej firmy program porównuje tylko numery KSeF, numery faktur i kwoty. Miesiąca faktury nie ocenia.</p>}

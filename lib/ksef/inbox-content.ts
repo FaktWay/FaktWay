@@ -46,9 +46,10 @@ const STORAGE_FAILURES_IN_ROW = 3;
  * Dni dostawy do zapisu przy fakturze ze skrzynki. Okres jest tu niejasny tak samo jak kilka dni: nie ma jednego
  * dnia, od którego zależy miesiąc. Zaliczka i korekta nie mają `day` (P_6 znaczy tam co innego, `fa3ImportContent`).
  */
-function inboxSaleDates(saleDate: string | null, dates: ImportSaleDates | undefined): (ImportSaleDates & { day?: string; headerDay?: string | null }) | undefined {
+function inboxSaleDates(saleDate: string | null, dates: ImportSaleDates | undefined, zaliczkaAlboKorekta: boolean): (ImportSaleDates & { day?: string; headerDay?: string | null }) | undefined {
   // Kolumna `sale_date` zostaje bez zmian, więc bez tego pola nie byłoby widać, że dzień z nagłówka jest z innego miesiąca niż dni pozycji.
-  if (dates?.onlySeveralDays) return { ...dates, headerDay: saleDate };
+  // Przy zaliczce i korekcie `saleDate` jest zawsze puste, więc nie mówi, czy faktura ma dzień w nagłówku.
+  if (dates?.onlySeveralDays && !zaliczkaAlboKorekta) return { ...dates, headerDay: saleDate };
   if (dates?.unclear || dates?.period) return { ...dates, unclear: true };
   return saleDate ? { ...dates, day: saleDate } : dates;
 }
@@ -58,7 +59,7 @@ function inboxContent(inv: ParsedInvoice): Record<string, unknown> {
   const content = fa3ImportContent(inv);
   return {
     inboxContent: {
-      ...contentFa3Fields({ ...content, saleDates: inboxSaleDates(content.saleDate, content.saleDates) }),
+      ...contentFa3Fields({ ...content, saleDates: inboxSaleDates(content.saleDate, content.saleDates, inv.invoiceType === 'advance' || inv.invoiceType === 'correction') }),
       ...(inv.invoiceTypeCode ? { invoiceTypeCode: inv.invoiceTypeCode } : {}),
       // Wartość pozycji netto (P_11) albo brutto (P_11A), tekst z pliku: próg 10 000 zł dotyczy jednej rzeczy (Z-106).
       lines: inv.lines.map(({ position, vatRate, ksef }) => ({ position, vatRate, ...(ksef?.P_11 ? { net: ksef.P_11 } : {}), ...(ksef?.P_11A ? { gross: ksef.P_11A } : {}) })),

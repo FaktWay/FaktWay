@@ -507,7 +507,7 @@ describe('ocenJpk: działalność i firma o nieznanym rodzaju mają samo dopasow
         ['FV/2', 'do_sprawdzenia', 'brak w pliku, do sprawdzenia'], ['Z/3', 'do_sprawdzenia', 'inna kwota, do sprawdzenia'],
       ]);
       expect(o.faktury.every((f) => f.czekaNa.length === 0)).toBe(true);
-      expect(o.podsumowanie).toBe('W pliku z tą samą kwotą: 2 z 4; 2 faktury do sprawdzenia');
+      expect(o.podsumowanie).toBe('Bez różnic: 2 z 4; 2 faktury do sprawdzenia');
     }
   });
 });
