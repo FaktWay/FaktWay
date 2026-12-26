@@ -73,18 +73,23 @@ export const OCR_STUCK_AFTER_MS = 3 * 60_000;
  * których granica między firmowym a prywatnym jest cienka, a konsekwencje
  * pomyłki ponosi wyłącznie klient.
  */
-const ALWAYS_ASK_CATEGORIES = /spozyw|zywnos|jedzeni|odziez|(?<!\p{L})(?:ubran|obuwi|buty)|elektronik|elektroniczn|(?<!\p{L})(?:rtv|agd)(?!\p{L})/u;
-
-/** „Elektroniczne” bywają też usługi i dokumenty: to nie zakup sprzętu. */
-const NOT_ELECTRONICS = /(?<!\p{L})(?:uslug|podpis|faktur|dokument|komunikacj|platnos|publikacj|obieg|poczt)\p{L}*/u;
+const ALWAYS_ASK_CATEGORIES = new RegExp(
+  [
+    'spozyw|zywnos|jedzeni',
+    'odziez|(?<!\\p{L})(?:ubran|obuwi|buty)',
+    'elektronik|laptop|(?:sprzet|akcesori)\\p{L}* komputerow|(?<!\\p{L})(?:rtv|agd)(?!\\p{L})',
+    // „Elektroniczne” bywają też usługi i dokumenty: to nie zakup sprzętu.
+    '(?<!(?:uslug|podpis|faktur|dokument|komunikacj|platnos|publikacj|obieg|poczt)\\p{L}* )elektroniczn',
+  ].join('|'),
+  'u',
+);
 
 /**
  * Kategorię nazywa po polsku model albo reguła firmy („Artykuły spożywcze”, „Odzież robocza”), a stałej listy nazw nie ma,
  * więc szukamy rdzeni słów, bez polskich znaków i wielkości liter.
  */
 function isAlwaysAskCategory(label: string): boolean {
-  const plain = label.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/\p{M}/gu, '');
-  return ALWAYS_ASK_CATEGORIES.test(NOT_ELECTRONICS.test(plain) ? plain.replace(/elektroniczn\p{L}*/gu, '') : plain);
+  return ALWAYS_ASK_CATEGORIES.test(label.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/\p{M}/gu, ''));
 }
 
 // ═══════════════════════════════════════════════════════════════

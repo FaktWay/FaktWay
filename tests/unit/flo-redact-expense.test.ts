@@ -174,6 +174,7 @@ describe('W-01 — ocena odczytu', () => {
     'Odzież', 'Odzież robocza', 'Obuwie', 'Ubrania',
     'Spożywka', 'Zakupy ogólnospożywcze', 'Jedzenie', 'Buty',
     'Elektronika', 'Sprzęt elektroniczny', 'Urządzenia elektroniczne', 'Akcesoria elektroniczne', 'Sprzęt komputerowy i elektroniczny', 'Sprzęt RTV i AGD',
+    'Sprzęt elektroniczny i usługi', 'Usługi i sprzęt elektroniczny', 'Sprzęt komputerowy', 'Laptopy',
   ])('kategoria „%s” daje pytanie, choć odczyt jest bez zarzutu', (categoryLabel) => {
     expect(assessExpense(facts({ categoryLabel }), history).issues).toEqual(['sensitive_category']);
   });
@@ -181,7 +182,7 @@ describe('W-01 — ocena odczytu', () => {
   // Wszystkie nazwy, które zapisują podpowiedzi po słowach (`heuristics.ts`), i kilka od modelu.
   it.each([
     'Paliwo', 'Telekomunikacja', 'Oprogramowanie', 'Media', 'Reprezentacja', 'Podróże służbowe', 'Marketing', 'Materiały biurowe',
-    'Usługi obce', 'Usługi finansowe', 'Wynagrodzenia', 'Pozostałe wydatki', 'Usługi elektroniczne', 'Podpis elektroniczny', 'Komunikacja elektroniczna', 'Ubezpieczenia', null,
+    'Usługi obce', 'Usługi finansowe', 'Wynagrodzenia', 'Pozostałe wydatki', 'Usługi elektroniczne', 'Podpis elektroniczny', 'Komunikacja elektroniczna', 'Obieg dokumentów elektronicznych', 'Usługi komputerowe', 'Ubezpieczenia', null,
   ])('kategoria „%s” uwagi nie daje', (categoryLabel) => {
     expect(assessExpense(facts({ categoryLabel }), history).issues).toEqual([]);
   });

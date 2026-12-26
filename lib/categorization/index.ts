@@ -54,7 +54,8 @@ export const DEFAULT_CATEGORIZATION: Readonly<CategorizationResult> = Object.fre
 
 /**
  * Czy koszt ma kategorię (Z-162). Domyślna, którą klasyfikator wpisuje, gdy niczego nie rozpoznał, i cofnięta (bez kolumny KPiR)
- * to jej brak. „Pozostałe wydatki” wybrane przez człowieka, regułę albo model to kategoria.
+ * to jej brak. „Pozostałe wydatki” od modelu albo reguły to kategoria. Pytaj o koszt nieopisany: człowiek, który zmienia samą
+ * kolumnę, zostawia podpis kategorii domyślnej.
  */
 export function hasCategory(row: {
   kpir_column: string | null;
