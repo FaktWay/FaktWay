@@ -13,7 +13,9 @@ interface UpoInvoice {
  *
  * Dla sprzedaży warunek jest ten sam co `ksef_upo_expected` w bazie (00186): nie przyjdzie tylko do
  * faktury z historii KSeF (`ksef_import`) bez wpisu naszej wysyłki. Funkcję bazy może wołać tylko
- * `service_role`, a strona czyta sesją użytkownika; zgodność sprawdza `tests/rls-historia-ksef.test.ts`.
+ * `service_role`, a strona czyta sesją użytkownika. Każda rola, która widzi fakturę, widzi też wysyłki:
+ * obie tabele mają ten sam warunek `tenant_id = get_current_tenant_id()` (00002), bez roli. Zgodność
+ * z funkcją bazy dla każdej roli sprawdza `tests/rls-historia-ksef.test.ts`.
  * Zakup wysłał sprzedawca, więc jego UPO też nie przyjdzie (baza pyta tylko o sprzedaż).
  */
 export async function readUpoExpected(
@@ -22,11 +24,14 @@ export async function readUpoExpected(
 ): Promise<boolean | null> {
   if (invoice.direction === 'incoming') return false;
   if (invoice.origin !== 'ksef_import') return true;
-  const sent = [`invoice_id.eq.${invoice.id}`];
-  if (invoice.ksef_number) {
-    sent.push(`response_ksef_number.eq."${invoice.ksef_number}"`, `original_ksef_number.eq."${invoice.ksef_number}"`);
-  }
-  const { data, error } = await supabase.from('ksef_submissions').select('id')
-    .eq('tenant_id', invoice.tenant_id).or(sent.join(',')).limit(1);
-  return error || !data ? null : data.length > 0;
+  const sent = (column: string, value: string) =>
+    supabase.from('ksef_submissions').select('id').eq('tenant_id', invoice.tenant_id).eq(column, value).limit(1);
+  const results = await Promise.all([
+    sent('invoice_id', invoice.id),
+    ...(invoice.ksef_number
+      ? [sent('response_ksef_number', invoice.ksef_number), sent('original_ksef_number', invoice.ksef_number)]
+      : []),
+  ]);
+  if (results.some(({ data }) => data && data.length > 0)) return true;
+  return results.some(({ data, error }) => error || !data) ? null : false;
 }

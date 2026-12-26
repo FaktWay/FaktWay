@@ -48,9 +48,11 @@ export function UpoDownload({
   const [expiredKey, setExpiredKey] = useState<string | null>(null);
   useEffect(() => {
     if (freshLeft === 0) return;
-    const timer = setTimeout(() => setExpiredKey(waitKey), freshLeft);
+    // Strona z pamięci przeglądarki („Wstecz”) ma stary czas serwera, więc tu liczy się zegar urządzenia.
+    const left = Math.min(freshLeft, freshMsLeft(acceptedAt, new Date().toISOString()));
+    const timer = setTimeout(() => setExpiredKey(waitKey), left);
     return () => clearTimeout(timer);
-  }, [freshLeft, waitKey]);
+  }, [acceptedAt, freshLeft, waitKey]);
   const fresh = freshLeft > 0 && expiredKey !== waitKey;
 
   const [isPdfLoading, startPdfDownload] = useTransition();

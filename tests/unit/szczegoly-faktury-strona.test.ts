@@ -1014,6 +1014,9 @@ describe('Z-163: czy UPO przyjdzie do FaktWay, liczy serwer', () => {
   it('wysłana z FaktWay: tak, z czasem serwera do liczenia godziny', async () => {
     put({ origin: 'app' });
     expect(await loadInitial(ID)).toMatchObject({ upo_expected: true, upo_status: null, ksef_accepted_at: PRZYJETA, rendered_at: NOW.toISOString() });
+    // Baza w pamięci oddaje tylko wybrane kolumny, więc brak którejś zmieniłby wynik testów niżej.
+    expect(selectedColumns(st.db!.reads.find((r) => r.table === 'invoices')!.columns))
+      .toEqual(expect.arrayContaining(['direction', 'origin', 'ksef_number', 'submitted_to_ksef_at']));
   });
 
   it('z historii KSeF bez naszej wysyłki: nie', async () => {

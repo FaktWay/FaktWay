@@ -127,6 +127,7 @@ describe('Z-163: UPO, które nie przyjdzie, i UPO, które się spóźnia', () =>
 
   it('strona otwarta od pierwszych minut: po godzinie od przyjęcia kółko znika samo', () => {
     vi.useFakeTimers();
+    vi.setSystemTime(new Date(SWIEZA.renderedAt));
     const host = document.createElement('div');
     const root = createRoot(host);
     act(() => root.render(<UpoDownload invoiceId="i-1" upoStatus="pending" ksefNumber={NUMER} {...SWIEZA} />));
@@ -135,6 +136,17 @@ describe('Z-163: UPO, które nie przyjdzie, i UPO, które się spóźnia', () =>
     act(() => { vi.advanceTimersByTime(60_000); });
     expect(odczyt(host).kolko).toBe(false);
     expect(odczyt(host).tekst).toContain('UPO nie udało się jeszcze pobrać');
+    act(() => root.unmount());
+  });
+
+  it('strona z pamięci przeglądarki, otwarta ponownie po godzinie: kółko znika od razu', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-26T14:00:00.000Z'));
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    act(() => root.render(<UpoDownload invoiceId="i-1" upoStatus="pending" ksefNumber={NUMER} {...SWIEZA} />));
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(odczyt(host).kolko).toBe(false);
     act(() => root.unmount());
   });
 });
