@@ -14,9 +14,9 @@ import { blad, dane, ok, SKLADKI, wyliczenie } from './helpers/miesiac-klienta';
 const NA_10_GRUDNIA = new Date('2026-12-10T12:00:00Z');
 const brak = (rodzaj: string) => ({ ok: false, rodzaj, termin: null, brak: 'Powód z modułu.' });
 const wpisane = (...rodzaje: ('zus_spoleczne' | 'zdrowotna')[]) => ok(rodzaje.map((rodzaj) => ({ rodzaj, kwotaGr: 0, kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z' })));
-const ZUS = 'Wpisz kwotę: składki społeczne ZUS';
-const ZDROWOTNA = 'Wpisz kwotę: składka zdrowotna';
-const OBIE = 'Wpisz kwoty: składki społeczne ZUS i składka zdrowotna';
+const ZUS = 'Wpisz kwotę: składki społeczne ZUS.';
+const ZDROWOTNA = 'Wpisz kwotę: składka zdrowotna.';
+const OBIE = 'Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.';
 const osobno = (powod: string) => [`Składki społeczne ZUS: brak kwoty. ${powod}`, `Składka zdrowotna: brak kwoty. ${powod}`];
 
 const LICZY = ok(wyliczenie());

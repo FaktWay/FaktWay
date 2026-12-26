@@ -84,7 +84,7 @@ it('biuro od 4 stycznia 2027, grudzień 2026: „brak” z powodem przy składce
   const powod = expect.stringMatching(/od 1 stycznia 2026, a biuro prowadzi firmę w FaktWay od rozliczenia za grudzień 2026 i nie wiemy, czy jest tu cały wcześniejszy przychód\./);
   expect(zdrowotna(d)).toMatchObject({ rodzaj: 'zdrowotna', stan: 'brak', powod });
   expect(listaKontrolna(d).find((w) => w.id === 'wyliczenie')).toMatchObject({ stan: 'uwaga', zdanie: 'Policzone składki: 1 z 2.' });
-  expect(przeszkody(d, TERAZ)).toContain('Wpisz kwotę: składka zdrowotna');
+  expect(przeszkody(d, TERAZ)).toContain('Wpisz kwotę: składka zdrowotna.');
   expect(pozycja(d, 'zus_spoleczne')).toMatchObject({ stan: 'kwota', kwotaGr: 42_086 });
   expect(wyjatekPrzychodu(d)).toMatchObject({
     link: '/reports/ewidencja?year=2026&month=12', powod: expect.stringContaining('od rozliczenia za grudzień 2026, a próg składki zdrowotnej zależy od przychodu od 1 stycznia 2026. Sprawdź przychód sprzed współpracy,'),
@@ -199,6 +199,6 @@ it.each<[string, Firma]>([
     const d = await czytaj('2026-12', { ...o, przychodGr });
     expect(zdrowotna(d)).toEqual({ rodzaj: 'zdrowotna', stan: 'brak', powod: expect.stringContaining('nie udało się sprawdzić, od kiedy biuro prowadzi firmę') });
     expect(wyjatekPrzychodu(d)).toBeUndefined();
-    expect(przeszkody(d, TERAZ)).toContain('Wpisz kwotę: składka zdrowotna');
+    expect(przeszkody(d, TERAZ)).toContain('Wpisz kwotę: składka zdrowotna.');
   }
 });

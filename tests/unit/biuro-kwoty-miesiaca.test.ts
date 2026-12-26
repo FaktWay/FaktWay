@@ -125,7 +125,7 @@ describe('stawki roku, których FaktWay jeszcze nie sprawdził (Z-114)', () => {
 
   it('powód przy zatwierdzaniu nie przeczy podpowiedzi o kwocie z programu biura (Z-103)', () => {
     const lista = przeszkody(daneKlienta({ wyliczenie: ok(bezKwot(zModulu(2026, 'ryczalt'), zModulu(2026, 'zus'), zModulu(2026, 'zdrowotna'))) }));
-    expect(lista).toContain('Wpisz kwoty: składki społeczne ZUS i składka zdrowotna');
+    expect(lista).toContain('Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.');
     expect(lista.join(' ')).not.toMatch(/nic do zrobienia|księgow/i);
   });
 

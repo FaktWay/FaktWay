@@ -28,6 +28,7 @@ export function AutaForm({ tenantId, auta, spolka }: {
   const [zapisuje, setZapisuje] = useState(false);
   const [poZapisie, setPoZapisie] = useState(false);
   const przycisk = useRef<HTMLButtonElement>(null);
+  const formularz = useRef<HTMLFormElement>(null);
   const pierwsze = useRef<HTMLInputElement>(null);
   /** Pola z tej chwili: ktoś mógł pisać dalej, zanim serwer odpowiedział. */
   const terazWPolach = useRef(pola);
@@ -56,8 +57,9 @@ export function AutaForm({ tenantId, auta, spolka }: {
   };
   const zamknij = () => {
     setOtwarte(false);
-    // Pole albo przycisk z kursorem znika razem z formularzem.
-    przycisk.current?.focus();
+    // Pole albo przycisk z kursorem znika razem z formularzem. Kto w trakcie zapisu przeszedł w inne miejsce strony, zostaje tam.
+    const kursor = document.activeElement;
+    if (kursor === null || kursor === document.body || formularz.current?.contains(kursor)) przycisk.current?.focus();
   };
   // Bez `disabled` w trakcie zapisu: po nim wraca tu kursor.
   const przelacz = () => {
@@ -112,7 +114,7 @@ export function AutaForm({ tenantId, auta, spolka }: {
         <p role="status">{poZapisie ? 'Zapisane.' : null}</p>
       </div>
       {otwarte ? (
-        <form id={`${id}-formularz`} onSubmit={(e) => void zapisz(e)} aria-labelledby="auta-klienta" aria-describedby={`${id}-opis`} className="flex flex-col gap-3 border-t p-4">
+        <form ref={formularz} id={`${id}-formularz`} onSubmit={(e) => void zapisz(e)} aria-labelledby="auta-klienta" aria-describedby={`${id}-opis`} className="flex flex-col gap-3 border-t p-4">
           <p id={`${id}-opis`} className="text-muted-foreground">
             Wpisz nazwy, po których klient pozna swoje auta, np. „Bus dostawczy”. Gdy są co najmniej dwa, a firma ma włączone pytania, program pyta go
             w aplikacji, do którego auta jest koszt z kategorią „Paliwo”{spolka ? '' : ' z miesiąca, który nie jest jeszcze zatwierdzony'}. Przy jednym nie pyta, bo odpowiedź jest znana. Zmiana nazw działa dla następnych pytań.

@@ -510,7 +510,7 @@ describe('uwaga przy kwocie składek ZUS', () => {
     ])('%s: „brak” zdrowotnej dalej blokuje', async (_opis, ustawienia, przychodGr) => {
       const ekran = await zZus(ustawienia, przychodGr);
       expect(kwotyDoZapisu(ekran).map((k) => k.rodzaj)).toEqual(['zus_spoleczne']);
-      expect(przeszkody(ekran, NA_10_GRUDNIA)).toEqual(['Wpisz kwotę: składka zdrowotna']);
+      expect(przeszkody(ekran, NA_10_GRUDNIA)).toEqual(['Wpisz kwotę: składka zdrowotna.']);
     });
 
     it('ryczałt z dala od progu: kwota jest ta sama przy każdych składkach do pełnych, a o wyższe pyta biuro', async () => {

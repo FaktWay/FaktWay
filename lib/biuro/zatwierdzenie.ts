@@ -80,7 +80,7 @@ export function skrotMiesiaca(dane: DaneKlienta): string | null {
 export const SPOLKA = 'Miesiąca spółki nie zatwierdza się w FaktWay, bo składek właściciela dla spółki nie liczymy.';
 /** Jedna pozycja na obie składki (Z-169). Powód braku stoi raz, w „Kwotach”, przy polu tej składki. */
 const wpiszKwoty = (rodzaje: readonly RodzajKwoty[]) =>
-  `${rodzaje.length > 1 ? 'Wpisz kwoty' : 'Wpisz kwotę'}: ${rodzaje.map((r) => `${NAZWY_SKLADEK[r][0]!.toLowerCase()}${NAZWY_SKLADEK[r].slice(1)}`).join(' i ')}`;
+  `${rodzaje.length > 1 ? 'Wpisz kwoty' : 'Wpisz kwotę'}: ${rodzaje.map((r) => `${NAZWY_SKLADEK[r][0]!.toLowerCase()}${NAZWY_SKLADEK[r].slice(1)}`).join(' i ')}.`;
 /** Prawdziwe wszędzie, gdzie stoi ten powód: przycisk „Dokumenty kompletne” jest na stronie klienta i na liście (Z-167). */
 const OZNACZ_KOMPLET = 'Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.';
 
