@@ -217,7 +217,7 @@ function EwidencjaMiesiaca({ ewidencja, od, doDnia, tytul }: { ewidencja: Ewiden
             {zdanie}
           </p>
         ))}
-        {/* Przy brakach nie wiadomo, czy przychodów nie ma (Z-167). */}
+        {/* `wszystkie`: braki razem z zasłoniętymi stawkami najmu, o których mówi zdanie wyżej. Przy żadnych z nich nie wiadomo, czy przychodów nie ma (Z-167). */}
         {wiersze.length === 0 && wszystkie.length > 0 ? null : wiersze.length === 0 ? (
           <p className="text-muted-foreground text-sm">W tym miesiącu ewidencja nie ma przychodów.</p>
         ) : (
