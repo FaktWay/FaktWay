@@ -30,7 +30,7 @@ export interface KwotyGr {
 export interface TrescFaktury {
   /** `RodzajFaktury` z KSeF: VAT, ZAL, ROZ, UPR. Korektę mówi `FakturaKsef.korekta`. */
   rodzaj: string;
-  /** `brak`: na fakturze nie ma dnia dostawy, więc był to dzień wystawienia, co potwierdza biuro; `niejasna`: okres, kilka różnych dni albo data nie do odczytania. */
+  /** `brak`: na fakturze nie ma dnia dostawy, więc był to dzień wystawienia, co potwierdza biuro; `niejasna`: okres, dni z różnych miesięcy albo data nie do odczytania. Kilka dni z jednego miesiąca to ostatni z nich (Z-158). */
   dostawa: { dzien: string } | 'brak' | 'niejasna';
   /** Różne stawki pozycji, tak jak zapisane („23”, „zw”, „0 WDT”). */
   stawki: string[];

@@ -5,11 +5,19 @@
  */
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { SzkieletLiczby } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
 import { useKolory, type Kolory } from '@/wyglad/kolory';
 import { ODSTEP, SKALA_PIONOWA } from '@/wyglad/odstepy';
 
-export type Liczba = { wartosc: string; podpis: string; kolor?: keyof Kolory; onPress?: () => void };
+export type Liczba = {
+  wartosc: string;
+  podpis: string;
+  kolor?: keyof Kolory;
+  onPress?: () => void;
+  /** Pierwsze pytanie jeszcze trwa: szary kształt zamiast wartości. */
+  laduje?: boolean;
+};
 
 export function RzadLiczb({ liczby }: { liczby: Liczba[] }) {
   const kolory = useKolory();
@@ -18,11 +26,16 @@ export function RzadLiczb({ liczby }: { liczby: Liczba[] }) {
   return (
     <View style={pionowo ? styles.kolumna : styles.rzad}>
       {liczby.map((l, i) => {
+        const czytana = l.laduje ? 'wczytujemy' : l.wartosc;
         const tresc = (
           <>
-            <Tekst styl="callout" waga="semibold" cyfry kolor={l.kolor ?? 'etykieta'} numberOfLines={pionowo ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.8}>
-              {l.wartosc}
-            </Tekst>
+            {l.laduje ? (
+              <SzkieletLiczby />
+            ) : (
+              <Tekst styl="callout" waga="semibold" cyfry kolor={l.kolor ?? 'etykieta'} numberOfLines={pionowo ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                {l.wartosc}
+              </Tekst>
+            )}
             <Tekst styl="caption1" kolor="etykietaDrugorzedna" style={pionowo ? null : styles.srodek} numberOfLines={pionowo ? 3 : 2}>
               {l.podpis}
             </Tekst>
@@ -30,11 +43,11 @@ export function RzadLiczb({ liczby }: { liczby: Liczba[] }) {
         );
         const styl = [pionowo ? styles.pozycjaPionowa : styles.pozycja, !pionowo && i > 0 ? [styles.linia, { borderLeftColor: kolory.separator }] : null];
         return l.onPress ? (
-          <Pressable key={l.podpis} onPress={l.onPress} accessibilityRole="button" accessibilityLabel={`${l.podpis}: ${l.wartosc}`} style={styl}>
+          <Pressable key={l.podpis} onPress={l.onPress} accessibilityRole="button" accessibilityLabel={`${l.podpis}: ${czytana}`} style={styl}>
             {tresc}
           </Pressable>
         ) : (
-          <View key={l.podpis} accessible accessibilityLabel={`${l.podpis}: ${l.wartosc}`} style={styl}>
+          <View key={l.podpis} accessible accessibilityLabel={`${l.podpis}: ${czytana}`} style={styl}>
             {tresc}
           </View>
         );

@@ -10,13 +10,17 @@ import { odmiana } from './wiecej';
 
 export const SCIEZKA_PYTAN = 'biuro/pytania';
 
+/** Tyle po zmianie treści nie przyjmujemy następnego dotknięcia: „Zgadza się” drugiego pytania stoi w tym samym miejscu. */
+const PRZERWA_MS = 600;
+
 /**
  * Jedno otwarcie ekranu pytań. Kolejność jest stała, żeby odświeżenie listy w tle nie
  * podmieniło pytania pod palcem; `odpowiedziane` zostają w kolejności i w liczniku.
+ * `zKosztem`: klient zapisał koszt z tego pytania (Z-153). Takie pytanie zamyka i otwiera serwer, także z tym samym id.
  */
-export type Przebieg = { kolejnosc: string[]; odpowiedziane: string[]; biezace: string | null };
+export type Przebieg = { kolejnosc: string[]; odpowiedziane: string[]; zKosztem: string[]; biezace: string | null };
 
-export const POCZATEK: Przebieg = { kolejnosc: [], odpowiedziane: [], biezace: null };
+export const POCZATEK: Przebieg = { kolejnosc: [], odpowiedziane: [], zKosztem: [], biezace: null };
 
 /** Pierwsze pytanie bez odpowiedzi za `po` (w kółko, na końcu samo `po`); `null`, gdy takich nie ma. */
 function kolejne(kolejnosc: string[], odpowiedziane: string[], po: string | null): string | null {
@@ -25,11 +29,15 @@ function kolejne(kolejnosc: string[], odpowiedziane: string[], po: string | null
 }
 
 /**
- * Stan po odświeżeniu listy: nowe pytania na koniec, zamknięte gdzie indziej znikają.
- * Bez zmian oddaje ten sam obiekt (ekran woła to przy rysowaniu).
+ * Stan po odświeżeniu listy: nowe pytania na koniec, zamknięte gdzie indziej znikają, a zamknięte zapisanym
+ * kosztem liczą się jak odpowiedź, dopóki serwer ich znowu nie odda (np. po poprawce daty dokumentu). Bez zmian oddaje ten sam obiekt (ekran woła to przy rysowaniu).
  */
-export function zgraj(s: Przebieg, pytania: readonly PytanieOdBiura[]): Przebieg {
+export function zgraj(przed: Przebieg, pytania: readonly PytanieOdBiura[]): Przebieg {
   const naLiscie = pytania.map((p) => p.id);
+  const zamkniete = przed.zKosztem.filter((id) => !naLiscie.includes(id) && !przed.odpowiedziane.includes(id));
+  const wrocily = przed.zKosztem.filter((id) => naLiscie.includes(id) && przed.odpowiedziane.includes(id));
+  const s =
+    zamkniete.length + wrocily.length === 0 ? przed : zamkniete.reduce(zalatwione, { ...przed, odpowiedziane: przed.odpowiedziane.filter((id) => !wrocily.includes(id)) });
   const zostaje = (id: string) => s.odpowiedziane.includes(id) || naLiscie.includes(id);
   const nowe = naLiscie.filter((id) => !s.kolejnosc.includes(id));
   const kolejnosc = [...s.kolejnosc.filter(zostaje), ...nowe];
@@ -43,8 +51,8 @@ export function zgraj(s: Przebieg, pytania: readonly PytanieOdBiura[]): Przebieg
   return bezZmian ? s : { ...s, kolejnosc, biezace };
 }
 
-/** Odpowiedź jest zapisana: następne pytanie albo koniec (`biezace: null`). */
-export function poOdpowiedzi(s: Przebieg, id: string): Przebieg {
+/** Pytanie jest za nami: następne albo koniec (`biezace: null`). */
+function zalatwione(s: Przebieg, id: string): Przebieg {
   if (s.odpowiedziane.includes(id)) return s;
   const odpowiedziane = [...s.odpowiedziane, id];
   if (!s.kolejnosc.includes(id)) {
@@ -53,6 +61,16 @@ export function poOdpowiedzi(s: Przebieg, id: string): Przebieg {
     return { ...s, odpowiedziane, kolejnosc: [...s.kolejnosc.slice(0, miejsce), id, ...s.kolejnosc.slice(miejsce)] };
   }
   return { ...s, odpowiedziane, biezace: s.biezace === id ? kolejne(s.kolejnosc, odpowiedziane, id) : s.biezace };
+}
+
+/** Odpowiedź jest zapisana. Od teraz lista sprzed odpowiedzi nie oddaje tego pytania, także po wcześniejszym zapisie kosztu. */
+export function poOdpowiedzi(s: Przebieg, id: string): Przebieg {
+  return zalatwione(s.zKosztem.includes(id) ? { ...s, zKosztem: s.zKosztem.filter((x) => x !== id) } : s, id);
+}
+
+/** Koszt z tego pytania jest zapisany (Z-153). Czy to je zamknęło, pokaże następna lista z serwera (`zgraj`). */
+export function poKoszcie(s: Przebieg, id: string): Przebieg {
+  return s.zKosztem.includes(id) || s.odpowiedziane.includes(id) ? s : { ...s, zKosztem: [...s.zKosztem, id] };
 }
 
 /** „Następne”: inne pytanie bez odpowiedzi na to. Potrzebne po dodaniu zdjęcia i osobie, która tylko ogląda. */
@@ -85,7 +103,7 @@ export function wierszPytan(odczyt: Odczyt | null, bezSieci = false): { rodzaj: 
 export type PrzyciskPytania = {
   tytul: string;
   wyglad: 'glowny' | 'drugorzedny' | 'tekst';
-  akcja: { rodzaj: 'odpowiedz'; id: string } | { rodzaj: 'koszt'; id: string } | { rodzaj: 'zdjecie' };
+  akcja: { rodzaj: 'odpowiedz'; id: string } | { rodzaj: 'koszt'; id: string } | { rodzaj: 'zdjecie' } | { rodzaj: 'dalej' };
 };
 
 /** Przyciski w kolejności na ekranie. Wszystkie zostają w aplikacji: odpowiedź, formularz kosztu albo zdjęcie. */
@@ -105,6 +123,67 @@ export function przyciskiPytania(p: PytanieOdBiura, mozeOdpowiadac: boolean): Pr
   if (p.rodzaj === 'expense.missing') return [{ tytul: 'Dodaj zdjęcie', wyglad: 'glowny', akcja: { rodzaj: 'zdjecie' } }, ...odpowiedzi('drugorzedny'), ...nieWiem];
   // Równorzędne odpowiedzi: żadna nie jest podpowiedziana kolorem.
   return [...odpowiedzi('drugorzedny'), ...nieWiem];
+}
+
+/** Przelew, na który klient już odpowiedział, a biuro potrzebuje jeszcze dokumentu (Z-165). */
+export type PoPrzelewie = { p: PytanieOdBiura; maRachunek: boolean };
+
+/** `null`: po tej odpowiedzi ekran przechodzi od razu do następnego pytania. */
+export function poPrzelewie(p: PytanieOdBiura, odpowiedz: string): PoPrzelewie | null {
+  if (p.rodzaj !== 'payment.unknown') return null;
+  if (odpowiedz !== ID_ODPOWIEDZI.mamRachunek && odpowiedz !== ID_ODPOWIEDZI.inne) return null;
+  return { p, maRachunek: odpowiedz === ID_ODPOWIEDZI.mamRachunek };
+}
+
+/** Treść i przyciski po zapisanej odpowiedzi. `s` jest już po niej, więc `biezace` to następne pytanie. */
+export function krokPoPrzelewie({ maRachunek }: PoPrzelewie, s: Przebieg): { tytul: string; opis: string; przyciski: PrzyciskPytania[] } {
+  const zdjecie = (wyglad: PrzyciskPytania['wyglad']): PrzyciskPytania => ({ tytul: 'Dodaj zdjęcie rachunku', wyglad, akcja: { rodzaj: 'zdjecie' } });
+  const dalej = (wyglad: PrzyciskPytania['wyglad']): PrzyciskPytania => ({ tytul: s.biezace === null ? 'Gotowe' : 'Następne pytanie', wyglad, akcja: { rodzaj: 'dalej' } });
+  return {
+    tytul: 'Odpowiedź zapisana',
+    ...(maRachunek
+      ? { opis: 'Biuro potrzebuje jeszcze rachunku do tego przelewu. Jeśli jest już w Wydatkach, nie dodawaj go drugi raz.', przyciski: [zdjecie('glowny'), dalej('drugorzedny')] }
+      : { opis: 'Jeśli masz rachunek albo fakturę do tego przelewu, dodaj zdjęcie. Dokumentu, który jest już w Wydatkach, nie dodawaj drugi raz.', przyciski: [dalej('glowny'), zdjecie('drugorzedny')] }),
+  };
+}
+
+/** Ekran końca. Po „mam rachunek” nie mówi „to wszystko”, bo telefon nie wie, czy klient dodał dokument. */
+export function koniecPytan(zRachunkiem: boolean): { tytul: string; opis: string } {
+  return zRachunkiem
+    ? { tytul: 'Odpowiedzi zapisane', opis: 'Jeśli rachunku do przelewu nie ma jeszcze w Wydatkach, dodaj go w zakładce Koszty.' }
+    : { tytul: 'Dziękujemy, to wszystko', opis: 'Twoje odpowiedzi są zapisane.' };
+}
+
+/** Co ekran robi po dotknięciu przycisku. */
+export type Dotkniecia = { odpowiedz: (id: string) => void; koszt: (id: string) => void; zdjecie: () => void; dalej: () => void };
+
+/**
+ * Dotknięcia przycisków jednego ekranu. Drugie stuknięcie trafia w przycisk, który właśnie wszedł pod palec: odpowiedziałoby na
+ * pytanie, którego klient nie przeczytał, otworzyło aparat albo pominęło prośbę. Dlatego po każdej zmianie treści jest przerwa:
+ * po zapisie (`nowaTresc`) i po „Następne pytanie”, od którego przerwa po zapisie dawno minęła.
+ */
+export function utworzDotykanie(zegar: () => number = Date.now) {
+  let od = -Infinity;
+  const nowaTresc = () => {
+    od = zegar();
+  };
+  return {
+    nowaTresc,
+    dotknij(akcja: PrzyciskPytania['akcja'], co: Dotkniecia): void {
+      if (zegar() - od < PRZERWA_MS) return;
+      switch (akcja.rodzaj) {
+        case 'odpowiedz':
+          return co.odpowiedz(akcja.id);
+        case 'koszt':
+          return co.koszt(akcja.id);
+        case 'zdjecie':
+          return co.zdjecie();
+        case 'dalej':
+          nowaTresc();
+          return co.dalej();
+      }
+    },
+  };
 }
 
 /** Wszyscy sprzedawcy, od których brakuje dokumentu, ze zwykłą kwotą, gdy ją znamy. */
@@ -141,9 +220,6 @@ export function listaFirmy(konto: string | undefined, firma: string | undefined)
     odNowa: () => oznaczNieaktualne(konto, firma, (sciezka) => sciezka === SCIEZKA_PYTAN),
   };
 }
-
-/** Tyle po zapisanej odpowiedzi nie przyjmujemy następnej: „Zgadza się” drugiego pytania stoi w tym samym miejscu. */
-const PRZERWA_MS = 600;
 
 /**
  * Wysyłanie odpowiedzi jednego ekranu. Drugie dotknięcie w trakcie pierwszego nie wysyła nic i

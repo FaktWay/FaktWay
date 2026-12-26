@@ -95,6 +95,7 @@
         "components/ksiegowosc/ustawienia-podatkowe-form.tsx",
         "supabase/migrations/00166_*.sql",
         "supabase/migrations/00272_*.sql",
+        "supabase/migrations/00294_*.sql",
         "supabase/migrations/00255_*.sql",
         "supabase/migrations/00253_*.sql"
       ]
@@ -117,8 +118,10 @@
         "lib/ksiegowosc/{ewidencja,ewidencja-dane,wpisy-reczne}.ts",
         "lib/ksiegowosc/{korekty,korekty-dane}.ts",
         "lib/ksiegowosc/pytanie-korekty.ts",
+        "lib/ksiegowosc/korekty-vat.ts",
         "components/ksiegowosc/pytanie-o-korekte-form.tsx",
         "supabase/migrations/00285_*.sql",
+        "supabase/migrations/00293_piec_przyczyn_korekty.sql",
         "app/actions/ksiegowosc-ewidencja.ts",
         "lib/api/mobile/{ksiegowosc-ksiegi,kontrakt-ksiegi}.ts",
         "lib/ksiegowosc/ewidencja-zapis.ts",
@@ -151,6 +154,7 @@
         "lib/expenses/{srodek-trwaly,srodek-trwaly-dane}.ts",
         "app/actions/srodek-trwaly.ts",
         "supabase/migrations/00268_srodek_trwaly.sql",
+        "supabase/migrations/00289_srodek_trwaly_ochrona_decyzji.sql",
         "supabase/migrations/00269_dubel_kosztu_odpowiedz.sql",
         "components/ksiegowosc/spis-z-natury-form.tsx",
         "supabase/migrations/{00171,00173}_*.sql"
@@ -185,6 +189,8 @@
       "sciezki": [
         "lib/ksiegowosc/{ten-miesiac,ten-miesiac-dane,miesiac-strony,zaplata-reczna,ten-miesiac-zapis,przelew}.ts",
         "lib/biuro/widok-kwot.ts",
+        "lib/biuro/kwoty-klienta.ts",
+        "components/ksiegowosc/skladka-od-biura.tsx",
         "lib/biuro/kwoty-miesiaca.ts",
         "lib/biuro/{miesiac-klienta-dane,lista-kontrolna,wyjatki}.ts",
         "lib/biuro/zatwierdzenie.ts",
@@ -193,6 +199,8 @@
         "lib/biuro/kwota-biura.ts",
         "lib/biuro/przychod-od-stycznia.ts",
         "app/(dashboard)/biuro/klient/[tenantId]/_components/pole-kwoty-biura.tsx",
+        "app/(dashboard)/biuro/klient/[tenantId]/_components/niezapisane-kwoty.tsx",
+        "app/(dashboard)/biuro/klient/[tenantId]/page.tsx",
         "lib/biuro/wysylka.ts",
         "app/actions/biuro-wysylka.ts",
         "app/(dashboard)/biuro/klienci/_components/wyslij-klientom.tsx",
@@ -522,6 +530,7 @@
         "lib/ksef/offline*.ts",
         "lib/ksef/{idempotency,upo-client,upo-storage,upo-pdf-generator}.ts",
         "lib/ksef/upo-limits.ts",
+        "lib/ksef/upo-expected.ts",
         "lib/admin/upo-operator.ts",
         "lib/jobs/runners/{download-upo,upo-retry-stale,upo-identity,process-offline-queue}.ts",
         "supabase/migrations/00284_upo_czas_ostatniej_proby.sql",
@@ -673,6 +682,7 @@
         "lib/exports/co-pilot-formats.ts",
         "app/api/portal/exports/generate/**",
         "lib/api/v1/{invoices,expenses}.ts",
+        "supabase/migrations/00291_api_fakty_podatkowe_kosztow.sql",
         "app/api/v1/invoices/[id]/route.ts",
         "lib/api/mcp/**",
         "lib/webhooks/{deliver,payloads}.ts",
@@ -699,6 +709,7 @@
         "app/actions/expense-acceptance.ts",
         "lib/api/mobile/wydatki.ts",
         "lib/api/mobile/wydatki-akceptacja.ts",
+        "lib/api/mobile/{wydatki-podsumowanie,kontrakt-wydatki-podsumowanie}.ts",
         "app/api/mobile/v1/wydatki/**",
         "supabase/migrations/00202_*.sql",
         "supabase/migrations/00226_*.sql"
@@ -964,6 +975,7 @@
       "opis": "Dane przykładowe (tryb demo): klient nie może wziąć ich za swoje; granicę przykład-prawda pilnuje tests/unit/dane-granica.test.ts.",
       "sciezki": [
         "lib/demo/**",
+        "lib/biuro/dane-demo.ts",
         "lib/jobs/runners/biuro-demo-reset.ts",
         "scripts/demo/**"
       ]
@@ -987,6 +999,8 @@
       "opis": "Telefon: wydatki i faktury kosztowe (od M9 zapis ze zdjęcia): kwoty, VAT i kategoria, które trafiają do KPiR i rozliczenia VAT.",
       "sciezki": [
         "mobile/src/app/(zakladki)/koszty/**",
+        "mobile/src/stan/sumy-wydatkow.tsx",
+        "mobile/src/lib/api/kontrakt-wydatki-podsumowanie.ts",
         "mobile/src/lib/wydatek/**"
       ]
     },
@@ -1010,6 +1024,7 @@
         "mobile/src/app/(zakladki)/(pulpit)/**",
         "mobile/src/app/(zakladki)/ksiegowosc/**",
         "mobile/src/stan/ksiegowosc.tsx",
+        "mobile/src/lib/ten-miesiac.ts",
         "mobile/src/komponenty/zaplaty-spoza-wyliczenia.tsx",
         "mobile/src/komponenty/zapisy-ksiegi.tsx",
         "mobile/src/lib/{plik-jpk,miesiace}.ts",
@@ -1093,6 +1108,7 @@
       "sciezki": [
         "app/admin/**",
         "lib/admin/**",
+        "scripts/ops/panel-biura.{sh,sql}",
         "lib/supabase/admin-queries.ts"
       ]
     },
@@ -1265,7 +1281,13 @@
         "app/(dashboard)/biuro/klienci/_components/braki.ts",
         "app/actions/biuro-miesiac.ts",
         "app/actions/biuro-odpowiedzi.ts",
+        "supabase/migrations/00290_biuro_auta_klienta.sql",
+        "supabase/migrations/00292_biuro_cofnij_wyjatek.sql",
+        "lib/biuro/opisany-koszt.ts",
+        "lib/biuro/auta.ts",
+        "lib/biuro/auta-dane.ts",
         "lib/biuro/odpowiedzi.ts",
+        "lib/biuro/tresc-pytania.ts",
         "lib/biuro/zgody-odpowiedzi.ts",
         "supabase/migrations/00273_biuro_odbiorcy_i_rodzaj.sql",
         "app/(dashboard)/biuro/klienci/_components/oznacz-dokumenty.ts"

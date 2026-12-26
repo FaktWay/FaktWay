@@ -8,7 +8,8 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
 /**
  * Z-111 na prawdziwej bazie (00272): odpowiedzi o podstawę składek wyższą niż najniższa i o najniższą pensję na etacie.
  * Prawa, odmowy i ślad funkcji księgowej z poprzednich pytań sprawdza dalej tests/rls-skladki-zus-ksiegowa.test.ts,
- * który woła ją sześcioma parametrami, czyli tak jak poprzednie wydanie.
+ * który woła ją sześcioma parametrami, czyli tak jak wydanie sprzed 00272.
+ * Na końcu Z-150 (00294): inne tytuły do ubezpieczeń i miesiąc ukończenia 55 albo 60 lat.
  */
 
 const hasDatabase = Boolean(
@@ -190,5 +191,71 @@ describe.skipIf(!hasDatabase)('Z-111: odpowiedzi o podstawie składek i o pensji
 
     expect((await zapisz('ksiegowa', { ...DAWNE, p_etap: 'pelny' })).error).toBeNull();
     expect((await odpowiedzi())[1]).toEqual(['2026-06-01', 'pelny', null, null]);
+  });
+
+  describe('Z-150: inne tytuły i miesiąc wieku', () => {
+    const PELNE = { ...DAWNE, p_etap: 'pelny', p_wyzsza_podstawa: 'nie', p_najnizsza_pensja: null, p_inne_tytuly: 'nie', p_miesiac_wieku: '2026-10' };
+    /** To samo z poprzedniego wydania: osiem parametrów z 00272. */
+    const { p_inne_tytuly: _tytuly, p_miesiac_wieku: _wiek, ...POPRZEDNIE } = PELNE;
+    const noweOdpowiedzi = async () => (await wersje()).map((w) => [w.valid_from, w.zus_etap, w.zus_inne_tytuly, w.zus_miesiac_wieku]);
+    const WIERSZ = { ...RYCZALT, valid_from: '2026-09-01', zus_etap: 'pelny', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'tak', zus_miesiac_wieku: 'nie_wiem' };
+
+    it.each(['wlasciciel', 'administrator'] as const)('%s zapisuje obie odpowiedzi zwykłą drogą, a dawne wiersze zostają bez nich', async (o) => {
+      expect((await klient[o].from('tax_profiles').upsert(WIERSZ, { onConflict: 'tenant_id,valid_from' })).error).toBeNull();
+      expect(await noweOdpowiedzi()).toEqual([
+        ['2026-02-01', 'etat_obok', null, null],
+        ['2026-06-01', 'etat_obok', null, null],
+        ['2026-09-01', 'pelny', 'tak', 'nie_wiem'],
+      ]);
+    });
+
+    it('księgowa zapisuje je funkcją, ze śladem, a drugie kliknięcie nic nie dodaje', async () => {
+      expect((await zapisz('ksiegowa', PELNE)).data).toMatchObject({ status: 'saved', wersja: { ...RYCZALT, zus_inne_tytuly: 'nie', zus_miesiac_wieku: '2026-10' } });
+      expect((await zapisz('ksiegowa', PELNE)).data).toMatchObject({ status: 'exists' });
+      expect((await zapisz('ksiegowa', { ...PELNE, p_inne_tytuly: 'tak' })).data).toMatchObject({ status: 'saved' });
+      expect((await slady()).map(({ metadata: m }) => [m.przed.inneTytuly, m.po.inneTytuly, m.przed.miesiacWieku, m.po.miesiacWieku])).toEqual([
+        [null, 'nie', null, '2026-10'],
+        ['nie', 'tak', '2026-10', '2026-10'],
+      ]);
+    });
+
+    it.each(['czlonek', 'obca', 'obcyWlasciciel'] as const)('%s nie odpowie ani funkcją, ani zwykłym zapisem', async (o) => {
+      const przed = await wersje();
+      expect((await zapisz(o, PELNE)).error).toMatchObject({ code: '42501', message: 'insufficient_role' });
+      expect((await klient[o].from('tax_profiles').update({ zus_inne_tytuly: 'nie', zus_miesiac_wieku: '2026-10' }).eq('tenant_id', FIRMA).select('id')).data ?? []).toEqual([]);
+      expect((await klient[o].from('tax_profiles').insert(WIERSZ)).error?.code).toBe('42501');
+      expect(await wersje()).toEqual(przed);
+    });
+
+    it('odpowiedź pasuje do etapu, a rok urodzenia i zły miesiąc zatrzymują więzy tabeli', async () => {
+      const przed = await wersje();
+      const preferencyjne = { ...PELNE, p_etap: 'preferencyjny', p_etap_od: '2026-01-01', p_wylaczenie_ulg: 'nie' };
+      for (const parametry of [
+        { ...PELNE, p_inne_tytuly: null },
+        { ...PELNE, p_miesiac_wieku: null },
+        preferencyjne,
+        { ...preferencyjne, p_miesiac_wieku: null, p_inne_tytuly: null },
+        { ...PENSJA, p_inne_tytuly: 'nie', p_miesiac_wieku: null },
+        { ...PENSJA, p_inne_tytuly: null, p_miesiac_wieku: '2026-10' },
+      ]) {
+        expect((await zapisz('ksiegowa', parametry)).error, JSON.stringify(parametry)).toMatchObject({ code: '22023', message: 'invalid_value' });
+      }
+      expect((await zapisz('ksiegowa', { ...PELNE, p_inne_tytuly: 'moze' })).error?.code).toBe('23514');
+      for (const p_miesiac_wieku of ['1985-03', '2001-05', '2026-13', '10.2026', '']) expect((await zapisz('ksiegowa', { ...PELNE, p_miesiac_wieku })).error?.code, p_miesiac_wieku).toBe('23514');
+      expect(await wersje()).toEqual(przed);
+      expect((await zapisz('ksiegowa', { ...preferencyjne, p_miesiac_wieku: null })).error).toBeNull();
+    });
+
+    it('wywołanie z poprzedniego wydania działa i niczego nie kasuje w tej samej wersji; nowa wersja jest bez odpowiedzi', async () => {
+      expect((await zapisz('ksiegowa', PELNE)).error).toBeNull();
+      expect((await zapisz('ksiegowa', POPRZEDNIE)).data).toMatchObject({ status: 'exists' });
+      expect((await zapisz('ksiegowa', { ...POPRZEDNIE, p_chorobowe: true })).data).toMatchObject({ status: 'saved' });
+      const { zus_inne_tytuly: _bez, zus_miesiac_wieku: _tez, ...wierszPoprzedniego } = { ...WIERSZ, valid_from: '2026-06-01' };
+      expect((await klient.wlasciciel.from('tax_profiles').upsert(wierszPoprzedniego, { onConflict: 'tenant_id,valid_from' })).error).toBeNull();
+      expect((await noweOdpowiedzi())[1]).toEqual(['2026-06-01', 'pelny', 'nie', '2026-10']);
+
+      expect((await zapisz('ksiegowa', { ...POPRZEDNIE, p_od: '2026-09-01' })).error).toBeNull();
+      expect((await noweOdpowiedzi())[2]).toEqual(['2026-09-01', 'pelny', null, null]);
+    });
   });
 });

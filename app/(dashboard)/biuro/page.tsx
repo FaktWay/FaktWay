@@ -5,7 +5,7 @@ import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { czytajPojazdyBiura } from '@/lib/biuro/pojazdy-z-ue';
 import { miesiacBiura, miesiacTrwa, NIEZNANY, type StanyKlientow } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
-import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
+import { czytajKlientowBezDostepu, czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { czytajStanyKlientow } from '@/lib/biuro/stany-klientow';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { monthLabel } from '@/lib/expenses/month';
@@ -35,6 +35,7 @@ const Lista = ({ miesiac, dzis, inneSprawy, ...p }: Firmy & { miesiac: string; d
   <DzisLista firmy={useFirmyZeStanem(p)} miesiac={miesiac} trwa={p.trwa} dzis={dzis} inneSprawy={inneSprawy} />
 );
 
+const StarszeMiesiace = (p: Firmy) => <DzisStarszePytania firmy={useFirmyZeStanem(p)} />;
 const PrzyTerminie = (p: Firmy) => <KwotyPrzyTerminie firmy={useFirmyZeStanem(p)} />;
 const PoTerminie = ({ miesiac, termin, ...p }: Firmy & { miesiac: string; termin: string }) => (
   <KwotyPoTerminie firmy={useFirmyZeStanem(p)} miesiac={miesiac} termin={termin} />
@@ -54,6 +55,8 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
     czytajPojazdyBiura(supabase as unknown as KlientRpc),
   ]);
   const wiersze = wynik.ok ? wynik.wiersze : [];
+  // Pusta lista to biuro bez klientów albo osoba bez dostępu do żadnego: rozstrzyga ta sama liczba i ten sam `BrakListy` co na „Klientach” (Z-080); `null` to „nie wiadomo”.
+  const bezDostepu = wynik.ok && wiersze.length === 0 ? await czytajKlientowBezDostepu(supabase as unknown as KlientRpc) : 0;
   // Bez `await`: strona pokazuje firmy, zanim policzą się stany. Ta obietnica nigdy się nie odrzuca: cała awaria to `nieznany` przy każdej firmie.
   const firmy: Firmy = { wiersze, stany: czytajStanyKlientow(supabase as unknown as SupabaseClient, wiersze, wybrany, teraz), trwa: miesiacTrwa(wybrany, teraz) };
   const saDzialalnosci = wiersze.some((w) => w.rodzaj === 'dzialalnosc');
@@ -73,15 +76,15 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
         </Suspense>
       ) : null}
       <DzisPojazdy pojazdy={pojazdy} />
-      <BrakListy wynik={wynik} />
+      <BrakListy wynik={wynik} bezDostepu={bezDostepu} />
       {wiersze.length > 0 ? (
         <>
           <div className="flex flex-col gap-1">
             {/* Klucz: inny miesiąc zaczyna od samych firm, a odświeżenie zostawia poprzednie stany do czasu nowych. */}
             <Suspense key={wybrany} fallback={<p role="status">Liczymy stan klientów…</p>}>
               <Podsumowanie {...firmy} />
+              <StarszeMiesiace {...firmy} />
             </Suspense>
-            <DzisStarszePytania wiersze={wiersze} />
           </div>
           {/* Terminy są w kodzie przed listą, a na szerokim ekranie stoją po jej prawej. */}
           <div className="flex flex-col gap-6 xl:flex-row-reverse xl:items-start">

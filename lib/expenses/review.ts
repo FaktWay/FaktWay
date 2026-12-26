@@ -1,18 +1,18 @@
 import 'server-only';
 
-import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { isCalendarDate } from '@/lib/api/v1/pagination';
+import { oznaczOpisanyKoszt } from '@/lib/biuro/opisany-koszt';
 import {
   categorizeExpense,
   DEFAULT_CATEGORIZATION,
   learnFromCorrection,
   type CategorizationResult,
 } from '@/lib/categorization';
-import { deductibleAfterVatChange } from '@/lib/categorization/vat-deduction';
+import { logAuditWithResult } from '@/lib/audit/log';
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import {
   ocrAmountsAwaitingPln,
@@ -21,6 +21,11 @@ import {
   withPlnConfirmation,
   type PlnConfirmationCategoryBefore,
 } from '@/lib/expenses/ocr-currency-review';
+import { odliczeniePoZmianieVat } from '@/lib/expenses/odliczenie-vat';
+import { AKCJA_ODLICZENIA, odmowaOdliczenia } from '@/lib/expenses/odliczenie-vat-dane';
+import { odmowaZmianyKosztu } from '@/lib/expenses/srodek-trwaly-dane';
+import { closeFoundDocsAfterSave } from '@/lib/flo/functions/expense-missing-close';
+import { closeReviewCard } from '@/lib/flo/functions/expense-review-close';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { Constants, type Database, type Json } from '@/types/database';
@@ -57,6 +62,8 @@ export type ExpenseReviewUpdates = {
   net_amount?: number;
   vat_amount?: number;
   gross_amount?: number;
+  /** VAT do odliczenia wpisany albo zaproponowany w formularzu (Z-156); bez pola kwota zostaje w dotychczasowej proporcji. */
+  vat_deductible_amount?: number;
   /** Potwierdzenie porównania walutowej faktury KSeF z XML i kwotami PLN. */
   confirmForeignCurrencyReview?: boolean;
   /**
@@ -113,6 +120,7 @@ const ksefReviewSchema = z.strictObject({
   net_amount: moneySchema.optional(),
   vat_amount: moneySchema.optional(),
   gross_amount: moneySchema.optional(),
+  vat_deductible_amount: moneySchema.optional(),
   confirmForeignCurrencyReview: z.boolean().optional(),
 });
 
@@ -279,32 +287,6 @@ async function categoryInPln(
   return isDbCategorizationMethod(method) ? { ...result, method } : null;
 }
 
-/**
- * Opisany koszt odpowiada na pytanie biura o ten koszt, więc karta `expense.review`
- * gaśnie tak samo jak `closeFailedCard` w `process-ocr.ts` (`stale`). Także `approved`:
- * taka karta po nieudanym wykonaniu czeka na ponowną zgodę, a od Z-117 biuro też liczy
- * ją jako pytanie. Wykonywanej i zamkniętej nie ruszamy.
- *
- * Koszt jest już zapisany, więc błąd idzie do Sentry i nie zmienia wyniku.
- * Kartę zgasi wtedy następny zapis tego kosztu, odpowiedź klienta na nią albo jej termin.
- *
- * Klucz serwisowy: klient z sesji nie ma prawa zapisu do `flo_proposals` (00061).
- */
-async function closeReviewCard(tenantId: string, expenseId: string): Promise<void> {
-  try {
-    const { error } = await createAdminClient()
-      .from('flo_proposals')
-      .update({ status: 'expired', dismissed_reason: 'stale' })
-      .eq('tenant_id', tenantId)
-      // Klucz tematu z `buildExpenseReviewProposal`: jeden koszt, jedna karta.
-      .eq('topic_key', `expense.review:${expenseId}`)
-      .in('status', ['open', 'approved']);
-    if (error) throw new Error(`Nie można zamknąć karty opisanego kosztu: ${error.message}`);
-  } catch (e) {
-    Sentry.captureException(e, { tags: { step: 'close-review-card', tenant_id: tenantId }, extra: { expenseId } });
-  }
-}
-
 const refuse = (reason: ExpenseReviewRefusal, error: string): ExpenseReviewResult => ({ success: false, error, reason });
 
 const MISSING = 'Wydatek nie istnieje';
@@ -317,7 +299,7 @@ export async function reviewExpense(
 ): Promise<ExpenseReviewResult> {
   const { data: existing, error: readError } = await supabase
     .from('expenses')
-    .select('seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, gross_amount, vat_deductible_amount, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
+    .select('is_reviewed, seller_nip, seller_name, document_number, kpir_column, category_label, categorization_method, categorization_confidence, net_amount, vat_amount, gross_amount, vat_deductible_amount, document_type, is_deductible, source, ksef_invoice_id, issue_date, ocr_extracted_data, updated_at')
     .eq('id', expenseId)
     .eq('tenant_id', tenantId)
     .maybeSingle();
@@ -345,6 +327,7 @@ export async function reviewExpense(
   // jest waluta powiązanej faktury, a nie opcjonalny JSON przy wydatku.
   let excludedWithoutCurrencyReview = false;
   let missingKsefFxRate = false;
+  let nieznanaWalutaKsef = false;
   if (existing.source === 'ksef_inbox') {
     const { data: invoice, error: invoiceError } = existing.ksef_invoice_id
       ? await supabase
@@ -362,6 +345,7 @@ export async function reviewExpense(
         return refuse('refused', 'Nie można potwierdzić waluty faktury KSeF');
       }
       excludedWithoutCurrencyReview = true;
+      nieznanaWalutaKsef = true;
     } else if (currency !== 'PLN') {
       missingKsefFxRate = !hasKsefCurrencyRate(
         existing.ocr_extracted_data,
@@ -486,16 +470,48 @@ export async function reviewExpense(
   // Formularz wysyła VAT zawsze: odliczenie liczymy od nowa tylko przy
   // faktycznej zmianie, inaczej JPK_V7M odliczałby odczyt OCR.
   const vatBefore = Number(existing.vat_amount ?? 0);
+  const obcaWaluta = !isKsefExpense && ocrForeignCurrency(existing.ocr_extracted_data) !== null;
   if (updates.vat_amount !== undefined && updates.vat_amount !== vatBefore) {
     // Dokument OCR w walucie obcej: VAT nie idzie do odliczenia automatycznie
     // (`lib/ocr/currency.ts`, `vatDeductible: 0`), także po ręcznej poprawce.
     // Bez tego poprawka z 0 dawała pełne odliczenie (`before.vat === 0`).
-    patch.vat_deductible_amount = !isKsefExpense && ocrForeignCurrency(existing.ocr_extracted_data) !== null
-      ? 0
-      : deductibleAfterVatChange(
-        { vat: vatBefore, deductible: Number(existing.vat_deductible_amount ?? 0) },
-        updates.vat_amount,
-      );
+    patch.vat_deductible_amount = odliczeniePoZmianieVat(
+      { vat: vatBefore, deductible: Number(existing.vat_deductible_amount ?? 0) },
+      updates.vat_amount,
+      obcaWaluta,
+    );
+  }
+
+  // Z-156: kwota od człowieka zastępuje wyliczoną, także przy kosztach w walucie, gdy są już w złotych.
+  const odliczenie = updates.vat_deductible_amount;
+  if (odliczenie !== undefined) {
+    const odmowa = await odmowaOdliczenia(supabase, tenantId, { ...existing, id: expenseId }, {
+      kwota: odliczenie,
+      vat: updates.vat_amount ?? vatBefore,
+      data: updates.issue_date ?? existing.issue_date,
+      brutto: updates.gross_amount ?? existing.gross_amount,
+      // Te same warunki co pole w formularzu: bez kursu albo potwierdzenia kwoty nie są w złotych.
+      kwotyWWalucie: (awaitingPlnCurrency !== null && !plnConfirmed) || missingKsefFxRate || nieznanaWalutaKsef,
+    });
+    if (odmowa) return refuse('refused', odmowa);
+    patch.vat_deductible_amount = odliczenie;
+  }
+
+  // Z-106: kategoria nie może zastąpić decyzji o zakupie powyżej 10 000 zł.
+  const beforeSave = { ...existing, id: expenseId };
+  const refusal = await odmowaZmianyKosztu(supabase, tenantId, beforeSave, { ...beforeSave, ...patch });
+  if (refusal) return refuse('refused', refusal);
+
+  // Ślad decyzji przed zapisem kosztu, tylko gdy kwota różni się od tej, którą program policzyłby sam. Nieudany wpis to odmowa.
+  // Kolejność celowa: wpis o zapisie, który się potem nie udał, niczego nie zmienia, a kwota od człowieka bez wpisu wyglądałaby jak z programu.
+  // `review_ksef_expense` przyjmuje `vat_deductible_amount` od migracji 00127.
+  const bezDecyzji = odliczeniePoZmianieVat({ vat: vatBefore, deductible: Number(existing.vat_deductible_amount ?? 0) }, updates.vat_amount ?? vatBefore, obcaWaluta);
+  if (odliczenie !== undefined && odliczenie !== bezDecyzji) {
+    const zapisany = await logAuditWithResult({
+      action: AKCJA_ODLICZENIA, tenantId, userId, entityType: 'expense', entityId: expenseId,
+      metadata: { vatDeductibleAmount: odliczenie, before: Number(existing.vat_deductible_amount ?? 0) },
+    });
+    if (!zapisany) return refuse('write_failed', 'Nie udało się zapisać kwoty VAT do odliczenia. Spróbuj ponownie za chwilę.');
   }
 
   if (isKsefExpense) {
@@ -525,14 +541,26 @@ export async function reviewExpense(
       .maybeSingle();
 
     // Strona pokazuje treść błędu bazy jak dotąd; telefon dostaje z `reason` własne zdanie.
+    if (error?.hint === 'koszt_powyzej_progu') return refuse('refused', error.message); // 00289, zdanie dla klienta
     if (error) return refuse('write_failed', error.message);
     if (!updated) {
       return refuse('not_found', MISSING);
     }
   }
 
+  // Poprawiony sprzedawca albo data mogą być dokumentem, o który pyta karta (Z-151), także gdy koszt zostaje do opisania.
+  await closeFoundDocsAfterSave(tenantId, expenseId);
+
   // `is_reviewed: false` w zapisie: koszt dalej jest do opisania, więc pytanie zostaje.
-  if (patch.is_reviewed === true) await closeReviewCard(tenantId, expenseId);
+  if (patch.is_reviewed === true) {
+    await closeReviewCard(tenantId, expenseId);
+    // Tylko opis nieopisanego kosztu (Z-147): poprawka opisanego nie zastępuje kliknięcia „Sprawdzone” przy nietypowej kwocie.
+    if (existing.is_reviewed === false) await oznaczOpisanyKoszt({ supabase, userId }, tenantId, {
+      id: expenseId,
+      dataWystawienia: updates.issue_date ?? existing.issue_date,
+      brutto: updates.gross_amount ?? existing.gross_amount,
+    });
+  }
 
   const resolvedKpir = updates.kpir_column ?? existing.kpir_column;
   const resolvedLabel = updates.category_label ?? existing.category_label;

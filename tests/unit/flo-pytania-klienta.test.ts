@@ -34,6 +34,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import { ANSWER_NOT_SAVED_MESSAGE } from '@/lib/flo/execute';
 import {
+  brakOdpowiedzi,
   czyPytanieDoKlienta,
   NIE_WIEM,
   RODZAJE_PYTAN_DO_KLIENTA,
@@ -41,7 +42,7 @@ import {
   type KosztPytania,
   type Pytanie,
 } from '@/lib/flo/functions/pytanie-klienta';
-import { listOpen, toProposalView } from '@/lib/flo/proposals';
+import { listOpen, maWyborOdpowiedzi, RODZAJE_Z_WYBOREM, toProposalView } from '@/lib/flo/proposals';
 import { runFloTick, type FloTickSources } from '@/lib/flo/tick';
 import type { FloApproveInput } from '@/types/flo';
 
@@ -127,6 +128,8 @@ describe('najwyżej 5 otwartych pytań o przelew i auto w firmie (Z-135)', () =>
       'app/actions/bank-statement.ts',
       // Każdy wynik inny niż `created` i `updated` kończy skrypt i reset błędem.
       'lib/demo/biuro/pytania.ts',
+      // Poranna reguła o autach: przy `limit` przestaje pytać i wraca następnego dnia (`flo-pytania-o-auto.test.ts`).
+      'lib/flo/functions/expense-vehicle-producer.ts',
       'lib/flo/functions/pytanie-klienta.ts',
     ]);
   });
@@ -273,7 +276,7 @@ describe('pytanie, którego zapis odpowiedzi przerwano, i karta nie do odpowiedz
     expect(await zapytajKlienta(TENANT, [PRZELEW])).toEqual([{ status: 'in_progress', id: karta.id }]);
     expect(karty()).toHaveLength(1);
 
-    const puste = { listTenantIds: async () => [], powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }) } as unknown as FloTickSources;
+    const puste = { listTenantIds: async () => [], pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }), powiadomOPytaniach: async () => ({ firmy: 0, nieudane: 0 }) } as unknown as FloTickSources;
     await runFloTick(undefined, NOW, db.client, puste);
     expect(karty()[0]).toMatchObject({ status: 'open', approved_at: null, approved_by: null });
     const [wrocila] = await listOpen(TENANT);
@@ -492,7 +495,7 @@ describe('czyPytanieDoKlienta', () => {
   const karta = (kind: string, payload: Record<string, unknown> = {}, pola: Record<string, unknown> = {}) =>
     ({ kind, payload, status: 'open', expires_at: '2026-12-01T00:00:00.000Z', ...pola }) as Parameters<typeof czyPytanieDoKlienta>[0];
   const koszt = (pola: Partial<KosztPytania> = {}): KosztPytania => ({
-    id: 'exp-1', source: 'manual', ksef_invoice_id: null, polaczonaKopia: false, ...pola,
+    id: 'exp-1', source: 'manual', ksef_invoice_id: null, is_reviewed: false, polaczonaKopia: false, ...pola,
   });
   const przeglad = karta('expense.review', { expenseId: 'exp-1' });
 
@@ -509,6 +512,7 @@ describe('czyPytanieDoKlienta', () => {
     ['koszt ze zdjęcia', przeglad, koszt({ source: 'ocr_photo' }), true],
     ['kopia niepołączona', przeglad, koszt({ source: 'import', polaczonaKopia: false }), true],
     ['kopia rozłączona', przeglad, koszt({ source: 'ocr_photo', polaczonaKopia: false }), true],
+    ['koszt opisany, karta jeszcze otwarta', przeglad, koszt({ is_reviewed: true }), true],
     ['expense.rule', karta('expense.rule'), null, true],
     ['expense.missing', karta('expense.missing'), null, true],
     ['payment.unknown', karta('payment.unknown'), null, true],
@@ -519,11 +523,21 @@ describe('czyPytanieDoKlienta', () => {
     expect(czyPytanieDoKlienta(k, e, NOW)).toBe(wynik);
   });
 
-  it.each(RODZAJE_PYTAN_DO_KLIENTA)('%s: zatwierdzona, zamknięta i otwarta po terminie to nie pytanie', (kind) => {
+  it.each(RODZAJE_PYTAN_DO_KLIENTA)('%s: zamknięta i po terminie to nie pytanie, a po nieudanym wykonaniu jest nim dalej', (kind) => {
     const pytanie = (pola: Record<string, unknown>) =>
       czyPytanieDoKlienta(karta(kind, { expenseId: 'exp-1' }, pola), koszt(), NOW);
     expect(pytanie({})).toBe(true);
-    for (const status of ['approved', 'executing', 'done', 'dismissed', 'expired', 'blocked']) {
+    // Zgoda bez skutku wraca do `approved` (Z-124): to pytanie tylko wtedy, gdy klient ma odpowiedź, która ją domknie.
+    const chwila = '2026-11-20T09:00:00.000Z';
+    const przerwana = (value: string | null, pola: Record<string, unknown> = {}, opisany = false) =>
+      czyPytanieDoKlienta(karta(kind, { expenseId: 'exp-1' }, { status: 'approved', approved_at: chwila, ...pola }), koszt({ is_reviewed: opisany }), NOW,
+        value === null ? [] : [{ consumed_at: chwila, snapshot: { input: { value } } }]);
+    const odpowiedz = { 'expense.review': 'zgadza_sie', 'expense.rule': 'zawsze_tak' }[kind as string];
+    expect(przerwana(odpowiedz ?? 'inne')).toBe(odpowiedz !== undefined);
+    expect(przerwana(null)).toBe(false);
+    expect(przerwana(odpowiedz ?? 'inne', { expires_at: NOW.toISOString() })).toBe(false);
+    if (kind === 'expense.review') expect(przerwana('zgadza_sie', {}, true)).toBe(false);
+    for (const status of ['executing', 'done', 'dismissed', 'expired', 'blocked']) {
       expect(pytanie({ status }), status).toBe(false);
     }
     expect(pytanie({ expires_at: '2026-11-20T09:59:59.999Z' })).toBe(false);
@@ -532,9 +546,23 @@ describe('czyPytanieDoKlienta', () => {
     expect(pytanie({ expires_at: 'nie data' })).toBe(false);
   });
 
+  it('każdy rodzaj z wyborem odpowiedzi jest pytaniem do klienta: przelew i auto', () => {
+    expect(RODZAJE_PYTAN_DO_KLIENTA.filter(maWyborOdpowiedzi)).toEqual(['payment.unknown', 'expense.vehicle']);
+    expect([...RODZAJE_Z_WYBOREM].filter((r) => !(RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(r))).toEqual([]);
+  });
+
   it('pięć rodzajów z 00244', () => {
     expect([...RODZAJE_PYTAN_DO_KLIENTA]).toEqual([
       'expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle',
     ]);
   });
+});
+
+it.each([
+  ['questions_off', null, 'wylaczone'],
+  ['questions_off', '2026-11-20T10:00:00Z', 'niezapisana'],
+  ['auto_expired', null, 'termin'],
+  ['stale', null, null],
+] as const)('karta wygasła z powodem „%s” (odpowiadał: %s) to dla biura brak odpowiedzi „%s” (Z-152)', (dismissed_reason, approved_at, brak) => {
+  expect(brakOdpowiedzi({ status: 'expired', expires_at: '2099-01-01T00:00:00Z', dismissed_reason, approved_at }, new Date('2026-12-01T10:00:00Z'))).toBe(brak);
 });

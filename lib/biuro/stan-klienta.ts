@@ -20,7 +20,7 @@ import { miesiacZakonczony, PO_KONCU_MIESIACA } from '@/lib/ksiegowosc/ten-miesi
  * w panelu biura zasada „kwoty widzi biuro” znaczy więc tylko tyle, że sprawdzenie się nie udało.
  */
 function awariaOdczytu(dane: DaneStanu): boolean {
-  const czesci: Odczyt<unknown>[] = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis];
+  const czesci: Odczyt<unknown>[] = [dane.koszty, dane.pytania, dane.nieWiem, dane.bezKosztu, dane.zapis];
   if (dane.rodzaj === 'dzialalnosc') czesci.push(dane.firma, dane.sprzedaz, dane.wyliczenie, dane.kwotyBiura, dane.zatwierdzone);
   if (czesci.some((c) => !c.ok && c.awaria)) return true;
   // Moduł oddaje swoją awarię jako „brak” w udanym odczycie. Przy kwocie wpisanej przez biuro nic nie zmienia.

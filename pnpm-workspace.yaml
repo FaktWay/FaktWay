@@ -77,7 +77,7 @@ overrides:
   # @tailwindcss/typography żąda ^6.0.10, więc 6.1.5 mieści się w jego zakresie.
   'postcss-selector-parser@<6.1.5': '^6.1.6'
   # Poprawka tylko w nowej wersji głównej (glob 14 / minimatch 11); rodzice (Sentry, Serwist, archiver, ESLint) jej jeszcze nie mają.
-  'glob@>=9.0.0 <14.0.2': '14.0.4'
+  'glob@>=9.0.0 <14.0.2': '14.0.9'
   'minimatch@<11.0.1': '11.0.10'
   # GHSA-mc5p-3gj7-h877 (22.12.2026): recharts ciągnie es-toolkit 1.52, poprawka od 1.53.1, ta sama wersja główna.
   'es-toolkit@>=1.26.0 <1.53.1': '^1.54.0'
@@ -87,3 +87,6 @@ overrides:
   # prawdziwych paczkach i wersji Node pilnuje tests/unit/maile-tresc-paczki.test.ts.
   # Usuń, gdy html-to-text przejdzie na htmlparser2 z domutils 4.
   'htmlparser2@<=10.1.0>domutils': '^4.1.2'
+  # GHSA-rfgr-cjwv-66j6: @serwist/next przypina dokładnie semver 7.8.5, poprawka jest w 7.8.6, ta sama wersja główna.
+  # Usuń, gdy @serwist/next podbije semver sam.
+  '@serwist/next>semver': '^7.8.6'

@@ -11,7 +11,7 @@ import { kosztyDoOpisania, PROGI } from '@/lib/biuro/wyjatki';
 import { powodPonowienia, skladkiMiesiaca, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
 import { shiftMonth } from '@/lib/expenses/month';
 import { formatPlnPlain } from '@/lib/flo/money';
-import { formatTimestampDatePl } from '@/lib/format/iso-date';
+import { formatIsoDatePl, formatTimestampDatePl } from '@/lib/format/iso-date';
 import { countLabel, plural, type PluralForms } from '@/lib/i18n/plural';
 
 export type IdWiersza = 'dokumenty' | 'pytania' | 'sprzedaz' | 'koszty' | 'bank' | 'zmiana' | 'kontrola_jpk' | 'wyliczenie' | 'zatwierdzenie';
@@ -33,12 +33,12 @@ const PYTANIA: PluralForms = ['pytanie', 'pytania', 'pytań'];
 const WPLYWY: PluralForms = ['wpływ', 'wpływy', 'wpływów'];
 
 const WIERSZE: readonly [IdWiersza, string, (d: DaneKlienta) => Ocena][] = [
-  ['dokumenty', 'Dokumenty', (d) => zNieprzyjetymi(d, dokumenty(d))],
+  ['dokumenty', 'Dokumenty', (d) => zNieprzyjetymi(nieprzyjete(d), dokumenty(d))],
   ['pytania', 'Pytania do klienta', pytania],
-  ['sprzedaz', 'Sprzedaż', (d) => zNieprzyjetymi(d, sprzedaz(d))],
+  ['sprzedaz', 'Sprzedaż', sprzedaz],
   ['koszty', 'Koszty', koszty],
   ['bank', 'Bank', bank],
-  ['zmiana', 'Co się zmieniło', (d) => zNieprzyjetymi(d, zmiana(d))],
+  ['zmiana', 'Co się zmieniło', (d) => zNieprzyjetymi(nieprzyjete(d), zmiana(d))],
   ['kontrola_jpk', 'Z Twoim programem', kontrolaJpk],
   ['wyliczenie', 'Wyliczenie', wyliczenie],
   ['zatwierdzenie', 'Zatwierdzenie', zatwierdzenie],
@@ -51,10 +51,11 @@ export function listaKontrolna(dane: DaneKlienta): WierszListy[] {
   });
 }
 
+const nieprzyjete = (d: DaneKlienta) => (d.sprzedaz.ok ? d.sprzedaz.dane.miesiac.nieprzyjete : 0);
+
 /** Faktura, która czeka na KSeF albo została odrzucona, nie może zniknąć z wiersza bez śladu. */
-function zNieprzyjetymi(d: DaneKlienta, [stan, zdanie]: Ocena): Ocena {
-  const ile = d.sprzedaz.ok ? d.sprzedaz.dane.miesiac.nieprzyjete : 0;
-  return ile === 0 ? [stan, zdanie] : [stan === 'ok' ? 'uwaga' : stan, `${zdanie} Nie liczymy ${countLabel(ile, ['faktury', 'faktur', 'faktur'])} bez przyjęcia w KSeF.`];
+function zNieprzyjetymi(ile: number, [stan, zdanie]: Ocena): Ocena {
+  return ile <= 0 ? [stan, zdanie] : [stan === 'ok' ? 'uwaga' : stan, `${zdanie} Nie liczymy ${countLabel(ile, ['faktury', 'faktur', 'faktur'])} bez przyjęcia w KSeF.`];
 }
 
 const zl = (gr: number) => formatPlnPlain(gr / 100);
@@ -91,9 +92,19 @@ function pytania(d: DaneKlienta): Ocena {
 
 function sprzedaz(d: DaneKlienta): Ocena {
   if (!d.sprzedaz.ok) return ['brak', d.sprzedaz.komunikat];
-  const { liczba, nettoGr, bezKwoty } = d.sprzedaz.dane.miesiac;
-  if (liczba === 0) return ['uwaga', '0 faktur sprzedaży wystawionych w tym miesiącu.'];
-  return [bezKwoty === 0 ? 'ok' : 'uwaga', `${liczbaZSuma(liczba, FAKTURY, nettoGr, 'netto', bezKwoty)}, po dacie wystawienia.`];
+  const { miesiac, bezPrzyjeciaWRoku } = d.sprzedaz.dane;
+  const { liczba, nettoGr, bezKwoty } = miesiac;
+  const ocena: Ocena =
+    liczba === 0
+      ? ['uwaga', '0 faktur sprzedaży wystawionych w tym miesiącu.']
+      : [bezKwoty === 0 ? 'ok' : 'uwaga', `${liczbaZSuma(liczba, FAKTURY, nettoGr, 'netto', bezKwoty)}, po dacie wystawienia.`];
+  // Lista roku idzie po dniu sprzedaży. Fakturę wystawioną teraz za sprzedaż z zeszłego roku, a u spółki każdą, dalej podajemy liczbą.
+  const wymienione = bezPrzyjeciaWRoku.filter((f) => f.szkic === null && f.dataWystawienia.slice(0, 7) === d.miesiac).length;
+  const [stan, zdanie] = zNieprzyjetymi(miesiac.nieprzyjete - wymienione, ocena);
+  if (bezPrzyjeciaWRoku.length === 0) return [stan, zdanie];
+  // Z-136: przy zdrowotnej z programu biura nie ma ich w „Do obejrzenia”, a w jego programie też może ich brakować. Dlatego wszystkie, bez skracania.
+  const numery = bezPrzyjeciaWRoku.map((f) => `${f.numer} z ${formatIsoDatePl(f.dataWystawienia)}`).join(', ');
+  return [stan === 'ok' ? 'uwaga' : stan, `${zdanie} Bez przyjęcia w KSeF od początku roku, więc poza sumą: ${numery}.`];
 }
 
 function sumaKosztow(lista: readonly KosztKlienta[]): { bruttoGr: number; bezKwoty: number } {
@@ -166,7 +177,7 @@ function kontrolaJpk(d: DaneKlienta): Ocena {
   if (d.kontrolaJpk.dane === null) return ['brak', 'Pliku JPK_V7M za ten miesiąc nikt jeszcze nie sprawdzał.'];
   const { wynik: w, doszlo } = d.kontrolaJpk.dane;
   const kiedy = `sprawdzono ${dzienSlownie(w.kiedy)}`;
-  const zgodne = w.tryb === 'ocena' ? `${w.zgodnych} z ${w.faktur} zgodne` : `W pliku z tą samą kwotą: ${w.zgodnych} z ${w.faktur}`;
+  const zgodne = w.tryb === 'ocena' ? `${w.zgodnych} z ${w.faktur} zgodne` : `Bez różnic: ${w.zgodnych} z ${w.faktur}`;
   const zdania = [`${w.faktur === 0 ? 'Nie było faktur z KSeF do porównania' : zgodne}, ${kiedy}.`];
   const szczegoly = ([['błędy', w.bledow], ['niezgodne kwoty', w.niezgodnych_kwot], ['do sprawdzenia', w.do_sprawdzenia], ['wiersze pliku do sprawdzenia', w.wierszy_do_sprawdzenia], ['informacje', w.informacji]] as const)
     .flatMap(([co, ile]) => (ile > 0 ? [`${co}: ${ile}`] : []))

@@ -1,11 +1,13 @@
 'use client';
 
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 
 import { wpiszKwoteBiuraAction, wycofajKwoteBiuraAction, type WynikSprawdzenia } from '@/app/actions/biuro-miesiac';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
+
+import { stanPola, useZglosNiezapisana } from './niezapisane-kwoty';
 
 const TEKSTY: Readonly<Record<RodzajKwoty, { czego: string; opis: string }>> = {
   zus_spoleczne: { czego: 'składek społecznych', opis: 'Cała część przelewu do ZUS poza składką zdrowotną: za wszystkie osoby i razem z funduszami.' },
@@ -17,24 +19,33 @@ export function PoleKwotyBiura({ tenantId, miesiac, rodzaj, wpisana }: {
   tenantId: string;
   miesiac: string;
   rodzaj: RodzajKwoty;
-  /** Obowiązująca kwota, np. „830,58”. */
+  /** Obowiązująca kwota z serwera, np. „830,58”. Tylko ona jest zapisana: po udanym zapisie akcja odświeża stronę. */
   wpisana: string | null;
 }) {
   const [kwota, setKwota] = useState(wpisana ?? '');
-  /** Tekst ostatnio zapisany: ta sama kwota wpisana inaczej („858.94”) też jest zapisana. */
-  const [zapisana, setZapisana] = useState(wpisana ?? '');
+  const pole = useRef<HTMLInputElement>(null);
   const [blad, setBlad] = useState<string | null>(null);
   const [zapisuje, setZapisuje] = useState(false);
   const id = useId();
   const { czego, opis } = TEKSTY[rodzaj];
+  // Kwotę wpisaną, zanim załadował się skrypt strony, React zostawia w polu, ale o niej nie mówi.
+  useEffect(() => {
+    if (pole.current) setKwota(pole.current.value);
+  }, []);
+  const stan = stanPola(kwota, wpisana ?? '');
+  useZglosNiezapisana(
+    rodzaj,
+    stan === 'inna' ? `Zapisz wpisaną kwotę ${czego}.`
+    : stan === 'puste' ? `Pole ${czego} jest puste, ale kwota jest dalej zapisana. Kliknij „Wycofaj” albo wpisz kwotę.`
+    : null,
+  );
 
-  const wykonaj = async (akcja: () => Promise<WynikSprawdzenia>, poZapisie: string) => {
+  const wykonaj = async (akcja: () => Promise<WynikSprawdzenia>) => {
     setZapisuje(true);
     setBlad(null);
     try {
       const wynik = await akcja();
-      if (wynik.success) setZapisana(poZapisie);
-      else setBlad(wynik.error);
+      if (!wynik.success) setBlad(wynik.error);
     } catch {
       // Akcja nie doszła do serwera albo odpowiedź nie wróciła; ponowienie nic nie psuje.
       setBlad('Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.');
@@ -44,7 +55,7 @@ export function PoleKwotyBiura({ tenantId, miesiac, rodzaj, wpisana }: {
   };
   const zapisz = (e: FormEvent) => {
     e.preventDefault();
-    void wykonaj(() => wpiszKwoteBiuraAction({ tenantId, miesiac, rodzaj, kwota }), kwota);
+    void wykonaj(() => wpiszKwoteBiuraAction({ tenantId, miesiac, rodzaj, kwota }));
   };
 
   return (
@@ -52,6 +63,7 @@ export function PoleKwotyBiura({ tenantId, miesiac, rodzaj, wpisana }: {
       <label htmlFor={`${id}-kwota`}>Kwota z programu biura, w złotych</label>
       <div className="flex flex-wrap items-center gap-2">
         <Input
+          ref={pole}
           id={`${id}-kwota`}
           className="w-36 tabular-nums"
           inputMode="decimal"
@@ -69,13 +81,16 @@ export function PoleKwotyBiura({ tenantId, miesiac, rodzaj, wpisana }: {
             variant="ghost"
             disabled={zapisuje}
             aria-label={`Wycofaj kwotę ${czego}`}
-            onClick={() => void wykonaj(() => wycofajKwoteBiuraAction({ tenantId, miesiac, rodzaj }), '')}
+            onClick={() => void wykonaj(() => wycofajKwoteBiuraAction({ tenantId, miesiac, rodzaj }))}
           >
             Wycofaj
           </Button>
         ) : null}
       </div>
-      <p role="status">{kwota !== zapisana ? 'Ta kwota nie jest zapisana. Zatwierdzenie jej nie obejmie.' : null}</p>
+      <p role="status">
+        {stan === 'inna' ? `Ta kwota nie jest zapisana. Zapisz ją albo ${wpisana === null ? 'wyczyść pole' : `przywróć ${wpisana}`}.` : null}
+        {stan === 'puste' ? 'Poprzednia kwota jest dalej zapisana. Kliknij „Wycofaj”, żeby ją usunąć.' : null}
+      </p>
       {blad ? <p id={`${id}-blad`} role="alert" className="text-destructive">{blad}</p> : null}
       <p id={`${id}-opis`} className="text-muted-foreground">{opis}</p>
     </form>

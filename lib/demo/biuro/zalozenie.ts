@@ -87,8 +87,9 @@ export async function przywrocFirmy(admin: SupabaseClient): Promise<void> {
   await uzupelnij(
     admin,
     'tax_profiles',
+    // Bez odpowiedzi o wieku: zaraz potem `dokumenty.ts` daje każdej firmie składki preferencyjne, a one tego pytania nie mają.
     FIRMY_DEMO.filter((f) => f.forma).map((f) => ({
-      tenant_id: f.id, valid_from: PROFIL_OD, forma: f.forma, stawka_domyslna: f.stawka, zus_etap: 'pelny', zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie',
+      tenant_id: f.id, valid_from: PROFIL_OD, forma: f.forma, stawka_domyslna: f.stawka, zus_etap: 'pelny', zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie',
     })),
     'tenant_id,valid_from',
   );

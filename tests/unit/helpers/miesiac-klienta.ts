@@ -22,7 +22,7 @@ export const BEZ_ZALICZEK: ZaliczkiBezDnia = { stan: 'odczytane', niesprawdzone:
 /** Wynik modułu bez czekających zaliczek (Z-125) i z przychodem od stycznia (Z-121), domyślnie znanym: w tych testach biuro prowadzi firmę cały rok. */
 export const zeStanemPrzychodu = (dane: DaneMiesiaca, przychodOdStycznia: PrzychodOdStycznia = { stan: 'znany' }): WyliczenieKlienta => (dane.ok ? { ...dane, przychodOdStycznia, zaliczkiBezDnia: BEZ_ZALICZEK } : dane);
 /** Wiersz `biuro_klienci` firmy, którą biuro prowadzi od dawna. */
-export const powiazanie = (biuro_id: string, tenant_id = id(1), created_at = '2025-06-01T10:00:00Z') => ({ id: `powiazanie-${tenant_id}`, biuro_id, tenant_id, rodzaj: 'dzialalnosc', created_at });
+export const powiazanie = (biuro_id: string, tenant_id = id(1), created_at = '2025-06-01T10:00:00Z') => ({ id: `powiazanie-${tenant_id}`, biuro_id, tenant_id, rodzaj: 'dzialalnosc', created_at, auta: [] });
 
 /** Zapisana kontrola JPK bez różnic: 3 z 3 zgodne. */
 export const kontrola = (o: Partial<BiuroKontrolaJpkRow> = {}): BiuroKontrolaJpkRow => ({
@@ -54,6 +54,7 @@ export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
   sprzedaz: ok({ miesiac: { liczba: 3, nettoGr: 300_000, bezKwoty: 0, nieprzyjete: 0 }, poprzedni: { liczba: 2, nettoGr: 250_000, bezKwoty: 0, nieprzyjete: 0 }, faktury: [], korektyBezPrzyczyny: [], bezPrzyjeciaWRoku: [] }),
   pytania: ok([]),
   nieWiem: ok([]),
+  bezKosztu: ok([]),
   bank: ok({ czekaja: 0, rozliczone: 4, czekajaKomplet: true, rozliczoneKomplet: true }),
   wyliczenie: ok(wyliczenie()),
   kwotyBiura: ok([]),
@@ -61,5 +62,7 @@ export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
   zatwierdzone: ok(null),
   kontrolaJpk: ok({ wynik: kontrola(), doszlo: 0 }),
   wyslane: ok([]),
+  wczesniejZaplacone: ok([]),
+  klientMaKonto: ok(true),
   ...o,
 });

@@ -98,17 +98,17 @@ export function Odpowiedzi({ tenantId, miesiac, poczatkowe }: {
               <ul aria-labelledby="odpowiedzi-klienta" className="divide-y">
                 {dane.odpowiedzi.map((o) => (
                   <li key={o.id} data-odpowiedz={o.id} className="grid gap-x-4 gap-y-1 px-4 py-3 md:grid-cols-[1fr_1fr]">
-                    <Pytanie tekst={o.pytanie} miesiac={o.miesiac} />
+                    <Pytanie {...o} />
                     <div className="min-w-0">
-                      <p className="font-medium [overflow-wrap:anywhere]">{o.odpowiedz ?? 'Klient odpowiedział, ale treści odpowiedzi nie ma w zapisie.'}</p>
-                      <p className="text-muted-foreground [overflow-wrap:anywhere]">{o.kto}, {formatWarsawDateTime(o.kiedy)}</p>
+                      <p className="font-medium [overflow-wrap:anywhere]">{o.odpowiedz ?? (o.zBiura ? 'Odpowiedź jest zapisana, ale bez treści.' : 'Klient odpowiedział, ale treści odpowiedzi nie ma w zapisie.')}</p>
+                      <p className="text-muted-foreground [overflow-wrap:anywhere]">{o.kto}, {formatWarsawDateTime(o.kiedy)}{o.zBiura ? ', odpowiedziała osoba z biura' : null}</p>
                     </div>
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="text-muted-foreground px-4 py-3">
-                Od {dzienSlownie(`${miesiac}-01T12:00:00Z`)} nie ma odpowiedzi na pytania z tego miesiąca i wcześniejszych.
+                Od {dzienSlownie(`${miesiac}-01T12:00:00Z`)} nie ma żadnej odpowiedzi klienta.
               </p>
             )}
           </div>
@@ -120,8 +120,15 @@ export function Odpowiedzi({ tenantId, miesiac, poczatkowe }: {
               <ul aria-labelledby="pytania-czekaja" className="divide-y">
                 {dane.czekaja.map((p) => (
                   <li key={p.id} data-czeka={p.id} className="grid gap-x-4 gap-y-1 px-4 py-3 md:grid-cols-[1fr_1fr]">
-                    <Pytanie tekst={p.pytanie} miesiac={p.miesiac} />
-                    <p>Czeka od {dzienSlownie(p.od)}</p>
+                    <Pytanie {...p} />
+                    <div className="min-w-0">
+                      <p>Czeka od {dzienSlownie(p.od)}</p>
+                      {p.zamykaKomplet ? (
+                        <p className="text-muted-foreground">
+                          Klient nie odpowiada? Na liście klientów wybierz {monthLabel(p.miesiac)} i kliknij „Dokumenty kompletne”. To zamknie pytanie.
+                        </p>
+                      ) : null}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -135,10 +142,11 @@ export function Odpowiedzi({ tenantId, miesiac, poczatkowe }: {
   );
 }
 
-function Pytanie({ tekst, miesiac }: { tekst: string; miesiac: string }) {
+function Pytanie({ pytanie, szczegoly, miesiac }: { pytanie: string; szczegoly: string | null; miesiac: string }) {
   return (
     <div className="min-w-0">
-      <p className="[overflow-wrap:anywhere]">{tekst}</p>
+      <p className="[overflow-wrap:anywhere]">{pytanie}</p>
+      {szczegoly ? <p className="[overflow-wrap:anywhere]">{szczegoly}</p> : null}
       <p className="text-muted-foreground">{monthLabel(miesiac)}</p>
     </div>
   );

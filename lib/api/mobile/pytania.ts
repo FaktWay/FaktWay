@@ -3,35 +3,28 @@ import 'server-only';
 import type { NextResponse } from 'next/server';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
-import {
-  ID_ODPOWIEDZI,
-  type OdpowiedzDoWyboru,
-  type PytaniaOdpowiedz,
-  type PytanieOdBiura,
-  type SprzedawcaBezDokumentu,
-} from '@/lib/api/mobile/kontrakt-pytania';
+import type { PytaniaOdpowiedz, PytanieOdBiura } from '@/lib/api/mobile/kontrakt-pytania';
 import { MobileUpstreamError, mobileJson } from '@/lib/api/mobile/responses';
 import { czytajBiuroKlienta } from '@/lib/biuro/biuro-klienta';
-import { czytajPolaczoneKopie, miesiacPytania } from '@/lib/biuro/miesiac-klienta-dane';
-import { monthLabel } from '@/lib/expenses/month';
+import { czytajPolaczoneKopie, zKosztami, type KosztKarty } from '@/lib/biuro/miesiac-klienta-dane';
+import { trescPytania } from '@/lib/biuro/tresc-pytania';
+import { czyOdpowiadaNaPytania } from '@/lib/biuro/widok-kwot';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloProposalRow } from '@/lib/flo/db-types';
-import { czyPytanieDoKlienta, RODZAJE_PYTAN_DO_KLIENTA, type KosztPytania } from '@/lib/flo/functions/pytanie-klienta';
-import { readOdpowiedzi } from '@/lib/flo/proposals';
-import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
-import { readAllByIdInList } from '@/lib/pagination/in-list';
+import {
+  czyPytanieDoKlienta, czytajZgodyPrzerwanych, domykaZgode, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, type ZgodaKarty,
+} from '@/lib/flo/functions/pytanie-klienta';
 import { readAllById } from '@/lib/pagination/keyset';
-import { isUuid } from '@/lib/supabase/active-org';
-import { toGrosze } from '@/lib/xml/invoice-calculator';
 
 /**
- * Pytania od biura w aplikacji klienta (Z-007): otwarte karty, które są pytaniem do
- * klienta według `czyPytanieDoKlienta`, czyli te same, które biuro widzi jako
- * czekające (`biuro_stan_miesiaca`, 00254). Tylko odczyt; odpowiedź to Z-052.
+ * Pytania od biura w aplikacji klienta (Z-007): karty, które czekają na klienta według
+ * `czyPytanieDoKlienta`. Tylko odczyt; odpowiedź to Z-052.
  *
- * Zdania układa ten plik. Tytuł i treść karty pisze agent w pierwszej osobie,
- * dlatego nie wychodzą do klienta (D13).
+ * Zgoda, której wykonanie się nie udało (`approved`), wraca na listę z odpowiedzią, którą telefon może
+ * domknąć (`domykaZgode`). Tak samo liczy ją powiadomienie i ekrany biura.
+ *
+ * Zdania i napisy odpowiedzi układa `lib/biuro/tresc-pytania.ts`, ten sam, z którego czyta je biuro (Z-136).
  *
  * Klient bazy z tokenem telefonu (RLS). Awaria odczytu to 503, nigdy krótsza lista:
  * brak pytania wyglądałby jak „biuro niczego nie potrzebuje”.
@@ -39,165 +32,49 @@ import { toGrosze } from '@/lib/xml/invoice-calculator';
 
 type Karta = FloProposalRow;
 
-interface Koszt extends Omit<KosztPytania, 'polaczonaKopia'> {
-  issue_date: string;
-  seller_name: string | null;
-  gross_amount: number | string | null;
-  currency: string | null;
-  fx: unknown;
-  pln_confirmation: unknown;
-}
-
-/** Pola pytania, które zależą od rodzaju karty. */
-type Tresc = Pick<PytanieOdBiura, 'pytanie' | 'odpowiedzi'> & Partial<PytanieOdBiura>;
-
-const PUSTE = { kwotaGr: null, waluta: null, kontrahent: null, data: null, kosztId: null, sprzedawcy: [] };
-
-const tekst = (wartosc: unknown): string | null => (typeof wartosc === 'string' && wartosc.trim() ? wartosc.trim() : null);
-
-/** Kwota zawsze z walutą: jedno bez drugiego to brak kwoty. */
-function kwota(kwotaGr: unknown, waluta: unknown): { kwotaGr: number; waluta: string } | null {
-  return typeof kwotaGr === 'number' && Number.isSafeInteger(kwotaGr) && typeof waluta === 'string' && /^[A-Z]{3}$/.test(waluta)
-    ? { kwotaGr, waluta }
-    : null;
-}
-
-/** Złote, gdy je znamy, a bez kursu kwota i waluta z dokumentu. Nieznana kwota to `null`, nie zero. */
-function kwotaKosztu(koszt: Koszt) {
-  // `Number(null)` i `Number('')` to 0, a „0 zł” klient mógłby potwierdzić.
-  if (koszt.gross_amount === null || koszt.gross_amount === '' || !Number.isFinite(Number(koszt.gross_amount))) return null;
-  const zlote = storedGrossPln({ ...koszt });
-  return zlote === null
-    ? kwota(toGrosze(Number(koszt.gross_amount)), documentCurrency(koszt))
-    : kwota(toGrosze(zlote), HOME_CURRENCY);
-}
-
-function pytanieOKoszt({ payload }: Karta, koszt: Koszt): Tresc {
-  // Bez złotych „Zgadza się” potwierdziłoby kwotę, której nikt nie zna. Rozstrzyga też obecny
-  // koszt, nie sama karta: po jej utworzeniu ktoś mógł zmienić walutę albo kwotę.
-  const kwotaTeraz = kwotaKosztu(koszt);
-  const bezZlotych = payload?.primaryIntent === 'open' || kwotaTeraz?.waluta !== HOME_CURRENCY;
-  return {
-    pytanie: bezZlotych
-      ? 'Ile ten wydatek kosztował w złotych?'
-      : 'Czy to wydatek Twojej firmy, a sprzedawca, kwota i data się zgadzają?',
-    ...kwotaTeraz,
-    kontrahent: tekst(koszt.seller_name),
-    data: koszt.issue_date,
-    kosztId: koszt.id,
-    odpowiedzi: bezZlotych ? [] : [{ id: ID_ODPOWIEDZI.zgadzaSie, etykieta: 'Zgadza się' }],
-  };
-}
-
-function pytanieORegule({ payload }: Karta): Tresc | null {
-  const kontrahent = tekst(payload?.sellerName);
-  const kategoria = tekst(payload?.categoryLabel);
-  if (!kontrahent || !kategoria) return null;
-  return {
-    // Koszt bez nazwy kategorii ma w jej miejscu kod kolumny KPiR, a tego klient nie zna.
-    pytanie: kategoria === payload?.kpirColumn
-      ? 'Czy wydatki od tego sprzedawcy zawsze opisywać tak samo?'
-      : `Czy wydatki od tego sprzedawcy zawsze zaliczać do kategorii „${kategoria}”?`,
-    kontrahent,
-    odpowiedzi: [
-      { id: ID_ODPOWIEDZI.zawszeTak, etykieta: 'Zawsze tak' },
-      { id: ID_ODPOWIEDZI.pytajZaKazdymRazem, etykieta: 'Pytaj za każdym razem' },
-    ],
-  };
-}
-
-function brakujacy(payload: Karta['payload']): SprzedawcaBezDokumentu[] {
-  if (!Array.isArray(payload?.missing)) return [];
-  return (payload.missing as unknown[]).flatMap((wpis) => {
-    const { sellerName, zwykle } = (wpis ?? {}) as { sellerName?: unknown; zwykle?: { kwotaGr?: unknown; waluta?: unknown } | null };
-    const nazwa = tekst(sellerName);
-    // Karty sprzed Z-007 mają same nazwy.
-    return nazwa ? [{ nazwa, zwykle: kwota(zwykle?.kwotaGr, zwykle?.waluta) }] : [];
-  });
-}
-
-function pytanieOBraki(karta: Karta): Tresc | null {
-  const sprzedawcy = brakujacy(karta.payload);
-  if (sprzedawcy.length === 0) return null;
-  const miesiac = monthLabel(miesiacPytania(karta, null));
-  const jeden = sprzedawcy.length === 1;
-  return {
-    pytanie: jeden
-      ? `Czy masz dokument za ${miesiac} od tego sprzedawcy?`
-      : `Czy masz dokumenty za ${miesiac} od tych sprzedawców?`,
-    kontrahent: jeden ? sprzedawcy[0]!.nazwa : null,
-    sprzedawcy,
-    odpowiedzi: [{ id: ID_ODPOWIEDZI.nieMamDokumentow, etykieta: jeden ? 'Nie mam tego dokumentu' : 'Nie mam tych dokumentów' }],
-  };
-}
-
-/** `payment.unknown` i `expense.vehicle` mają kwotę, kontrahenta, datę i odpowiedzi w ładunku (Z-020). */
-function pytanieZWyborem({ payload }: Karta, pytanie: string, koszt: Koszt | null): Tresc | null {
-  const odpowiedzi = readOdpowiedzi(payload ?? {})?.map(({ id, label }): OdpowiedzDoWyboru => ({ id, etykieta: label }));
-  if (!odpowiedzi) return null;
-  return {
-    pytanie,
-    ...kwota(payload?.kwotaGr, payload?.waluta),
-    kontrahent: tekst(payload?.kontrahent),
-    data: tekst(payload?.data),
-    kosztId: koszt?.id ?? null,
-    odpowiedzi,
-  };
-}
-
-function tresc(karta: Karta, koszt: Koszt | null): Tresc | null {
-  switch (karta.kind) {
-    case 'expense.review': return koszt && pytanieOKoszt(karta, koszt);
-    case 'expense.rule': return pytanieORegule(karta);
-    case 'expense.missing': return pytanieOBraki(karta);
-    case 'payment.unknown': return pytanieZWyborem(karta, 'Za co był ten przelew?', null);
-    case 'expense.vehicle': return pytanieZWyborem(karta, 'Którego auta dotyczy ten wydatek?', koszt);
-    default: return null;
-  }
-}
-
 /**
  * Pytanie dla aplikacji albo `null`, gdy ładunku karty nie da się pokazać. Takiej
  * karty żaden budowniczy nie tworzy, a klient nie miałby na nią jak odpowiedzieć.
  */
-function doPytania(karta: Karta, koszt: Koszt | null): PytanieOdBiura | null {
-  const pola = tresc(karta, koszt);
-  if (!pola) {
+function doPytania(karta: Karta, koszt: KosztKarty | null): PytanieOdBiura | null {
+  const tresc = trescPytania(karta, koszt);
+  if (!tresc?.odpowiedzi) {
     console.error('[api.mobile.pytania] karta bez czytelnego ładunku pominięta:', { id: karta.id, kind: karta.kind });
     return null;
   }
-  return { ...PUSTE, id: karta.id, wersja: proposalApprovalVersion(karta), rodzaj: karta.kind as PytanieOdBiura['rodzaj'], ...pola };
+  return { ...tresc, odpowiedzi: tresc.odpowiedzi, id: karta.id, wersja: proposalApprovalVersion(karta), rodzaj: karta.kind as PytanieOdBiura['rodzaj'] };
 }
 
-const idKosztu = (karta: Karta): string | null => (isUuid(karta.payload?.expenseId) ? karta.payload.expenseId : null);
+/** Pytanie z przerwaną zgodą i tylko tymi odpowiedziami, które ją domkną; `null`, gdy żadna. Koszt bez kwoty w złotych klient uzupełnia w szczegółach, a zapis opisu gasi kartę (`closeReviewCard`). */
+function zPrzerwanaZgoda(pytanie: PytanieOdBiura, karta: Karta, zgody: readonly ZgodaKarty[]): PytanieOdBiura | null {
+  if (pytanie.odpowiedzi.length === 0) return pytanie;
+  const odpowiedzi = pytanie.odpowiedzi.filter((o) => domykaZgode(karta, zgody, o.id));
+  return odpowiedzi.length > 0 ? { ...pytanie, odpowiedzi } : null;
+}
 
-/** Pytania firmy, które czekają na odpowiedź. `id` zawęża do jednego (odpowiedź, Z-052). */
+/** Pytania firmy, które czekają na odpowiedź. `id` zawęża do jednego, jeszcze otwartego (odpowiedź, Z-052). */
 export async function czytajPytania({ db }: MobileCaller, tenantId: string, teraz: Date, id?: string): Promise<PytanieOdBiura[]> {
   const karty = await readAllById<Karta>('pytania od biura', (afterId, limit) => {
     // Cały wiersz: z niego liczy się wersja, którą odpowiedź porówna z kartą.
-    let q = db.from('flo_proposals').select('*').eq('tenant_id', tenantId).eq('status', 'open').in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
+    let q = db.from('flo_proposals').select('*').eq('tenant_id', tenantId).in('status', id ? ['open'] : [...STANY_CZEKAJACE]).in('kind', [...RODZAJE_PYTAN_DO_KLIENTA]);
     if (id) q = q.eq('id', id);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
-  const koszty = await readAllByIdInList<Koszt>('koszty z pytań', karty.flatMap((k) => idKosztu(k) ?? []), (ids, afterId, limit) => {
-    let q = db
-      .from('expenses')
-      .select(`id, source, ksef_invoice_id, issue_date, seller_name, ${STORED_GROSS_COLUMNS}` as const)
-      .eq('tenant_id', tenantId)
-      .in('id', ids);
-    if (afterId) q = q.gt('id', afterId);
-    return q.order('id', { ascending: true }).limit(limit).returns<Koszt[]>();
-  });
-  const poId = new Map(koszty.map((k) => [k.id, k]));
+  const zKosztem = await zKosztami(db, tenantId, karty);
   // Połączona kopia rozstrzyga tylko przy `expense.review`.
   const kopie = karty.some((k) => k.kind === 'expense.review') ? await czytajPolaczoneKopie(db, tenantId) : new Map<string, string>();
 
-  return karty
-    .map((karta) => ({ karta, koszt: poId.get(idKosztu(karta) ?? '') ?? null }))
-    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz))
+  const zgody = await czytajZgodyPrzerwanych(db, tenantId, karty);
+
+  return zKosztem
+    .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id)))
     .sort((a, b) => Date.parse(a.karta.created_at) - Date.parse(b.karta.created_at))
-    .flatMap(({ karta, koszt }) => doPytania(karta, koszt) ?? []);
+    .flatMap(({ karta, koszt }) => {
+      const pytanie = doPytania(karta, koszt);
+      if (!pytanie || karta.status === 'open') return pytanie ?? [];
+      return zPrzerwanaZgoda(pytanie, karta, zgody.get(karta.id) ?? []) ?? [];
+    });
 }
 
 /**
@@ -223,10 +100,21 @@ export async function czyPytaniaWlaczone({ db }: MobileCaller, tenantId: string)
   }
 }
 
+/** Czy ta osoba odpowiada na pytania w wybranej firmie, a nie tylko je widzi (Z-161). Nieudany odczyt to 503, nigdy zgoda. */
+export async function mozeOdpowiadac({ org, user }: MobileCaller): Promise<boolean> {
+  if (!org) throw new Error('Prawo do odpowiedzi bez firmy (org: required)');
+  try {
+    return await czyOdpowiadaNaPytania(org.tenantId, user.id, org.role);
+  } catch (error) {
+    console.error('[api.mobile.pytania] kto odpowiada:', error instanceof Error ? error.message : 'nieznany błąd');
+    throw new MobileUpstreamError('biuro.pytania.osoby');
+  }
+}
+
 /** `GET /api/mobile/v1/biuro/pytania`. */
 export async function officeQuestionsForMobile(caller: MobileCaller): Promise<NextResponse> {
   if (!caller.org) throw new Error('Trasa pytań od biura bez firmy (org: required)');
-  const { tenantId, role } = caller.org;
+  const { tenantId } = caller.org;
   const odpowiedz = (body: PytaniaOdpowiedz) => mobileJson(body, 200, caller.headers);
   if (!(await czyPytaniaWlaczone(caller, tenantId))) return odpowiedz({ wlaczone: false, mozeOdpowiadac: false, pytania: [] });
 
@@ -237,5 +125,5 @@ export async function officeQuestionsForMobile(caller: MobileCaller): Promise<Ne
     console.error('[api.mobile.pytania] odczyt:', error instanceof Error ? error.message : 'nieznany błąd');
     throw new MobileUpstreamError('biuro.pytania');
   }
-  return odpowiedz({ wlaczone: true, mozeOdpowiadac: role === 'owner' || role === 'admin', pytania });
+  return odpowiedz({ wlaczone: true, mozeOdpowiadac: await mozeOdpowiadac(caller), pytania });
 }

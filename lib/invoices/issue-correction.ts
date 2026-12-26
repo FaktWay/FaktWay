@@ -1048,6 +1048,10 @@ async function normalizePayload(
   // K4 — łańcuch korekt: po anulowaniu nic, po korekcie kwotowej tylko kwotowa.
   const notAllowed = correctionNotAllowedMessage(parentNumber, baseline, parsed.data.correctionType);
   if (notAllowed) return { error: notAllowed };
+  // Z-076: cofnąć można tylko korektę, która jest. O dokładnych kwotach rozstrzyga reguła ksiąg (`cofaPoprzednia`).
+  if (parsed.data.correctionCause === 'cofniecie_korekty' && !baseline.latest) {
+    return { error: `Faktura ${parentNumber} nie ma wcześniejszej korekty przyjętej w KSeF, więc nie ma czego cofnąć. W polu „Czego dotyczy korekta” wybierz inną przyczynę.` };
+  }
 
   let linesBefore = parsed.data.linesBefore;
   if (parsed.data.correctionType === 'cancellation' ||

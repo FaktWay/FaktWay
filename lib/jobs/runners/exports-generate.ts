@@ -42,7 +42,10 @@ import { exportScopeFor, UnknownExportFormatError, type ExportScope } from '@/li
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
 import { jestOdmowaDubla, ZdublowanyKosztError } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { ODMOWA_POJAZDU_Z_UE, PojazdZUeError } from '@/lib/expenses/pojazd-z-ue';
+import { ODMOWA_SRODKA_TRWALEGO } from '@/lib/expenses/srodek-trwaly';
+import { SrodekTrwalyError } from '@/lib/expenses/srodek-trwaly-dane';
 import { ODMOWA_ZAKUPU_Z_ZAGRANICY, ZakupZZagranicyError } from '@/lib/expenses/zakup-z-zagranicy';
+import { SpornaKorektaVatError } from '@/lib/exports/okres-vat';
 import { KosztBezPotwierdzonychZlotychError, ODMOWA_KOSZTU_W_WALUCIE } from '@/lib/expenses/ocr-currency-review';
 import { MissingIssuerAddressError, readIssuerRegisteredAddress } from '@/lib/exports/issuer-address';
 import {
@@ -286,6 +289,8 @@ export async function onExportsGenerateExhausted(
     jestOdmowaDubla(failure.message) ||
     // Z-093: samochód z innego kraju UE czeka na rozliczenie, w treści jest numer dokumentu.
     failure.message.startsWith(ODMOWA_POJAZDU_Z_UE) ||
+    // Z-106: zakup powyżej 10 000 zł czeka na decyzję, w treści jest numer dokumentu.
+    failure.message.startsWith(ODMOWA_SRODKA_TRWALEGO) ||
     // Z-101: zakup od firmy z zagranicy, w treści jest numer dokumentu.
     failure.message.startsWith(ODMOWA_ZAKUPU_Z_ZAGRANICY) ||
     Object.values(SUSPENDED_EXPORT_FORMATS).includes(failure.message);
@@ -385,9 +390,10 @@ export async function runExportsGenerate(eventData: Parameters<typeof exportsGen
         }
         // FZ-022: ten sam dokument kosztu dwa razy czeka na decyzję klienta w Kosztach.
         // Z-077: podejrzenie dubla (`PodejrzanyDubelError`) dziedziczy po `ZdublowanyKosztError`.
-        // Z-093: samochód z innego kraju UE czeka na biuro albo właściciela.
+        // Z-093 i Z-106: samochód z innego kraju UE i zakup powyżej 10 000 zł czekają na biuro albo właściciela.
         // Z-101: VAT od zakupu z zagranicy rozlicza księgowa; ponowienie niczego nie zmieni.
-        if (error instanceof ZdublowanyKosztError || error instanceof PojazdZUeError || error instanceof ZakupZZagranicyError) {
+        // Z-076: spór o przyczynę korekty czeka na wyjaśnienie w Pomocy.
+        if (error instanceof ZdublowanyKosztError || error instanceof PojazdZUeError || error instanceof SrodekTrwalyError || error instanceof ZakupZZagranicyError || error instanceof SpornaKorektaVatError) {
           throw new NonRetriableError(error.message);
         }
         throw error;

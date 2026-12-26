@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import { UPO_IDENTITY_MISMATCH, UPO_RETRYABLE_RECEIPT } from '@/lib/jobs/runners/upo-identity';
 import { asHistoryClient, claimLease } from '@/lib/ksef/history-sync/db';
+import { readUpoExpected } from '@/lib/ksef/upo-expected';
 import { UPO_PERMANENT_ERROR, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -40,6 +41,7 @@ const admin: SupabaseClient = environment
 const ORG_A = '00155155-0000-4000-8000-00000000000a';
 const ORG_B = '00155155-0000-4000-8000-00000000000b';
 const EMAIL_A = 'rls-historia-a@ksef-saas.test';
+const EMAIL_ROLE = 'rls-historia-rola@ksef-saas.test';
 const PASS = 'RlsHistoria2026Aa!';
 const NIP_A = '9480000014';
 const NIP_B = '9480000021';
@@ -303,6 +305,29 @@ describe.skipIf(!hasDatabase)('00155: historia KSeF na prawdziwej bazie', () => 
       expect(await wracaDoCrona(`${UPO_RETRY_EXHAUSTED}: KSeF zwrócił HTTP 503 kody:-`)).toBe(true);
       expect(await wracaDoCrona('UPO nie zostało jeszcze wygenerowane przez KSeF')).toBe(true);
       expect(await wracaDoCrona(null)).toBe(true);
+    });
+
+    it.each(['owner', 'admin', 'member', 'accountant'])('Z-163: strona faktury w roli %s dochodzi do tego samego co predykat bazy', async (role) => {
+      const ids = [INV_APP, INV_IMPORT, INV_IMPORT_LINKED];
+      const inBase = await admin.from('invoices').select('id').in('id', ids).filter('ksef_upo_expected', 'eq', 'true');
+      expect(inBase.error).toBeNull();
+      const user = await userId(EMAIL_ROLE);
+      await admin.from('users').upsert([{ id: user, name: 'Rola' }], { onConflict: 'id' });
+      const added = await admin.from('memberships').insert({ organization_id: ORG_A, user_id: user, role, status: 'active' });
+      expect(added.error).toBeNull();
+      try {
+        const client = anonClient(ORG_A);
+        expect((await client.auth.signInWithPassword({ email: EMAIL_ROLE, password: PASS })).error).toBeNull();
+        const { data, error } = await client.from('invoices').select('id, tenant_id, direction, origin, ksef_number').in('id', ids);
+        expect(error).toBeNull();
+        expect(data).toHaveLength(ids.length);
+        const onPage: string[] = [];
+        for (const row of data ?? []) if (await readUpoExpected(client, row)) onPage.push(row.id);
+        expect(onPage.sort()).toEqual((inBase.data ?? []).map((r) => r.id).sort());
+        expect(onPage).toEqual([INV_APP, INV_IMPORT_LINKED].sort());
+      } finally {
+        await admin.from('memberships').delete().eq('organization_id', ORG_A).eq('user_id', user);
+      }
     });
 
     it('klient nie woła predykatu (EXECUTE tylko service_role)', async () => {

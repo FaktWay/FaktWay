@@ -12,10 +12,11 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { MAX_AUT } from '@/lib/biuro/auta';
 import { powiadomOPytaniach } from '@/lib/biuro/powiadomienia';
 import { renderCopy } from '@/lib/flo/copy';
 import { FLO_DAILY_NEW_CARDS_CAP } from '@/lib/flo/daily-cap';
-import { floDb, type FloProposalRow } from '@/lib/flo/db-types';
+import { floDb, type FloApprovalRow, type FloDismissedReason, type FloProposalRow } from '@/lib/flo/db-types';
 import { factsFromPayload, fingerprintOf, vehicleFacts } from '@/lib/flo/fingerprint';
 import { registerFloHandler, type FloHandler } from '@/lib/flo/handlers';
 import { formatMoneyPlain } from '@/lib/flo/money';
@@ -29,8 +30,10 @@ import {
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { nazwaBezAdresu } from '@/lib/import/bank/tekst';
 import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
+import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { toGrosze } from '@/lib/xml/invoice-calculator';
+import { ID_ODPOWIEDZI } from '@/lib/api/mobile/kontrakt-pytania';
 import type { Database } from '@/types/database';
 import type { FloAnswer, FloApproveInput, FloProposalKind } from '@/types/flo';
 
@@ -43,27 +46,89 @@ export const RODZAJE_PYTAN_DO_KLIENTA = [
   'expense.vehicle',
 ] as const satisfies readonly FloProposalKind[];
 
+/**
+ * Stany karty, która czeka na klienta. `approved` to zgoda, której wykonanie się nie udało: `executeProposal`
+ * i `flo.tick` oddają kartę do ponownej zgody klienta i sami jej nie wykonują, więc to dalej pytanie bez odpowiedzi (Z-124).
+ */
+export const STANY_CZEKAJACE = ['open', 'approved'] as const;
+
+const czeka = (karta: Pick<FloProposalRow, 'status' | 'expires_at'>, teraz: Date): boolean =>
+  // Nieczytelna data daje NaN, a porównanie z NaN to „nie”.
+  (STANY_CZEKAJACE as readonly string[]).includes(karta.status) && Date.parse(karta.expires_at) > teraz.getTime();
+
 export interface KosztPytania {
   id: string;
   source: string;
   ksef_invoice_id: string | null;
+  /** Koszt jest już opisany. */
+  is_reviewed: boolean;
   /** `expense_ksef_copies.status = 'linked'`: dokumentem jest koszt z KSeF, nie ta kopia. */
   polaczonaKopia: boolean;
+}
+
+export type ZgodaKarty = Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>;
+
+/** Zgoda zużyta dokładnie w tej chwili: wykonawca wpisuje ją do zgody i do karty, więc zgoda z innej próby nie pasuje. */
+export const zgodaZChwili = (zgody: readonly ZgodaKarty[], chwila: string | null): ZgodaKarty | undefined =>
+  zgody.find((z) => z.consumed_at !== null && Date.parse(z.consumed_at) === Date.parse(chwila ?? ''));
+
+/** Chwila kliknięcia z migawki (`approveFloProposal`): zegar aplikacji, ten sam co `approved_at`. `created_at` nadaje baza i może się różnić o milisekundy. */
+const klikniecie = (zgoda: ZgodaKarty): number => Date.parse(String(zgoda.snapshot.clickedAt));
+
+/** Co klient wpisał w zgodzie. `{}`: zwykłe „tak” bez danych. */
+export const daneZgody = (zgoda: ZgodaKarty): FloApproveInput => (zgoda.snapshot.input as FloApproveInput | null | undefined) ?? {};
+
+/**
+ * Czy tę odpowiedź z telefonu wolno przyjąć na karcie `approved`. Samo „tak” niczego nie zamyka: odpowiedź idzie potem
+ * przez `approveFloProposal` jak nowa zgoda i wykonawca robi swoje (koszt zostaje opisany).
+ * Koszt tylko po zgodzie na to samo: z telefonu albo zwykłym „tak” ze strony.
+ * Reguła tylko po „Zawsze tak” z telefonu: zgoda ze strony miała utworzyć regułę, a domknięcie
+ * z telefonu zamknęłoby kartę bez niej. Strona nie zbiera już zgód na pytania, więc to tylko dawne karty.
+ *
+ * Zgoda powstaje, zanim wykonawca przejmie kartę, a zużywa się po przejęciu. Przerwane pomiędzy ponowienie zostawia więc
+ * na karcie chwilę bez pary, a obok niezużytą zgodę (Z-124). Kartę tłumaczy ostatnia zużyta, a bez niej niezużyta sprzed
+ * przejęcia; młodsza jest z innego żądania. Zgoda wycofana przez `createApproval` też ma `consumed_at`,
+ * dlatego najpierw szukamy tej z chwilą karty. Pasować musi ona i każda niezużyta. Karty bez takiej zgody telefon nie rusza.
+ */
+export function domykaZgode(karta: Pick<FloProposalRow, 'kind' | 'approved_at'>, zgody: readonly ZgodaKarty[], odpowiedz: string): boolean {
+  const koszt = karta.kind === 'expense.review' && odpowiedz === ID_ODPOWIEDZI.zgadzaSie;
+  const regula = karta.kind === 'expense.rule' && odpowiedz === ID_ODPOWIEDZI.zawszeTak;
+  if (!koszt && !regula) return false;
+  const [ostatnia] = zgody.filter((z) => z.consumed_at !== null).sort((a, b) => Date.parse(b.consumed_at!) - Date.parse(a.consumed_at!));
+  const niezuzyte = zgody.filter((z) => z.consumed_at === null);
+  const powod = zgodaZChwili(zgody, karta.approved_at) ?? ostatnia ?? niezuzyte.find((z) => klikniecie(z) <= Date.parse(karta.approved_at ?? ''));
+  return powod !== undefined && [powod, ...niezuzyte].every((zgoda) => {
+    const { value, ...inne } = daneZgody(zgoda);
+    return Object.keys(inne).length === 0 && (value === odpowiedz || (koszt && value === undefined));
+  });
+}
+
+/** Zgody kart `approved`, po id karty, wszystkich osób z firmy (RLS w 00061 pokazuje je każdemu jej członkowi); bez takich kart nie pyta bazy. */
+export async function czytajZgodyPrzerwanych(client: SupabaseClient, tenantId: string, karty: readonly Pick<FloProposalRow, 'id' | 'status'>[]): Promise<Map<string, ZgodaKarty[]>> {
+  const przerwane = karty.flatMap((k) => (k.status === 'approved' ? [k.id] : []));
+  const zgody = await readAllByIdInList<ZgodaKarty & Pick<FloApprovalRow, 'id' | 'proposal_id'>>('zgody przerwanych pytań', przerwane, (ids, afterId, limit) => {
+    let q = client.from('flo_approvals').select('id, proposal_id, consumed_at, snapshot').eq('tenant_id', tenantId).in('proposal_id', ids);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  return new Map(przerwane.map((id) => [id, zgody.filter((z) => z.proposal_id === id)]));
 }
 
 /**
  * Czy karta czeka na odpowiedź klienta. Status i termin są tutaj, bo `listOpen`
  * oddaje też karty zatwierdzone i po terminie. `koszt` to koszt o id z ładunku
- * albo `null`; liczy się tylko przy `expense.review`.
+ * albo `null`; liczy się tylko przy `expense.review`. `zgody` (`czytajZgodyPrzerwanych`) liczą się tylko przy `approved`:
+ * karta czeka na klienta, gdy ma on odpowiedź, która ją domknie. Bez takiej koszt jest do opisania przez biuro.
  */
 export function czyPytanieDoKlienta(
-  karta: Pick<FloProposalRow, 'kind' | 'status' | 'expires_at' | 'payload'>,
+  karta: Pick<FloProposalRow, 'kind' | 'status' | 'expires_at' | 'payload' | 'approved_at'>,
   koszt: KosztPytania | null,
   teraz: Date,
+  zgody: readonly ZgodaKarty[] = [],
 ): boolean {
-  if (karta.status !== 'open') return false;
-  // Nieczytelna data daje NaN, a porównanie z NaN to „nie”.
-  if (!(Date.parse(karta.expires_at) > teraz.getTime())) return false;
+  if (!czeka(karta, teraz)) return false;
+  // Tylko koszt i stały opis bywają `approved`: przelew i auto wracają po awarii do `open` (`losOdpowiedzi`, `flo.tick`), a brakujący dokument nie ma zgody.
+  if (karta.status === 'approved' && ![ID_ODPOWIEDZI.zgadzaSie, ID_ODPOWIEDZI.zawszeTak].some((o) => domykaZgode(karta, zgody, o))) return false;
   if (!(RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(karta.kind)) return false;
   if (karta.kind !== 'expense.review') return true;
 
@@ -74,8 +139,36 @@ export function czyPytanieDoKlienta(
     koszt.id === expenseId &&
     koszt.source !== 'ksef_inbox' &&
     koszt.ksef_invoice_id === null &&
-    !koszt.polaczonaKopia
+    !koszt.polaczonaKopia &&
+    // Zgoda się wykonała, a nie zamknęła się tylko karta: `flo.tick` oddaje ją jako `approved`, ale pytać nie ma już o co.
+    !(karta.status === 'approved' && koszt.is_reviewed)
   );
+}
+
+/** Dlaczego biuro nie ma odpowiedzi: minął termin, klient odłożył pytanie („Nie teraz”), odpowiedział, a zapis przepadł, albo operator wyłączył pytania (Z-152). */
+export type BrakOdpowiedzi = 'termin' | 'odlozone' | 'niezapisana' | 'wylaczone';
+
+/** Powody, które zapisuje odpowiedź klienta (`FloCardDecision` bez zgody). Inne odrzucenie nie znaczy, że klient odłożył pytanie. */
+const ODLOZONE_PRZEZ_KLIENTA: readonly (FloDismissedReason | null)[] = ['not_now', 'never', 'never_subject', 'silence_subject'];
+
+/**
+ * Pytanie z wyborem, na które biuro nie ma odpowiedzi (Z-124); `null`: czeka, ma odpowiedź, właśnie ją zapisuje
+ * albo zgasło, bo sprawa sama zniknęła (`stale`). Karta po terminie liczy się od razu, zanim `flo.tick` zmieni jej stan.
+ * `approved_at` ma karta, na którą klient już odpowiadał. Po awarii takie pytanie wraca do `open` bez tej chwili (`losOdpowiedzi`,
+ * `flo.tick`), więc `niezapisana` to ostatnie zabezpieczenie: biuro nie czyta wtedy, że klient nie odpowiedział.
+ * Czy tej samej sprawy nie prowadzi już nowsza karta, sprawdza wołający.
+ */
+export function brakOdpowiedzi(
+  karta: Pick<FloProposalRow, 'status' | 'expires_at' | 'dismissed_reason' | 'approved_at'>,
+  teraz: Date,
+): BrakOdpowiedzi | null {
+  if (karta.dismissed_reason === 'stale') return null;
+  if (karta.status === 'dismissed') return ODLOZONE_PRZEZ_KLIENTA.includes(karta.dismissed_reason) ? 'odlozone' : null;
+  if (karta.status === 'approved') return 'niezapisana';
+  const poTerminie = karta.status === 'expired' || (karta.status === 'open' && !czeka(karta, teraz));
+  if (!poTerminie) return null;
+  if (karta.approved_at) return 'niezapisana';
+  return karta.dismissed_reason === 'questions_off' ? 'wylaczone' : 'termin';
 }
 
 /** Zawsze ostatnia: klient ma wyjście, gdy nie zna odpowiedzi. */
@@ -85,9 +178,9 @@ export const NIE_WIEM: FloAnswer = { id: 'nie_wiem', label: 'Nie wiem, zapytaj b
 export const ODPOWIEDZ_PRYWATNE = 'prywatne';
 
 const ODPOWIEDZI_PRZELEWU: readonly FloAnswer[] = [
-  { id: 'podwykonawca', label: 'Podwykonawca, mam rachunek' },
+  { id: ID_ODPOWIEDZI.mamRachunek, label: 'Podwykonawca, mam rachunek' },
   { id: ODPOWIEDZ_PRYWATNE, label: 'Prywatne' },
-  { id: 'inne', label: 'Inne' },
+  { id: ID_ODPOWIEDZI.inne, label: 'Inne' },
   NIE_WIEM,
 ];
 
@@ -103,8 +196,8 @@ export const STANY_ZAJMUJACE_MIEJSCE = ['open', 'approved', 'executing'] as cons
 /** Temat karty przelewu: po kluczu operacji poznaje się, że pytanie już było. */
 export const tematPrzelewu = (operacjaId: string): string => `payment.unknown:${operacjaId}`;
 
-/** Z „Nie wiem” daje najwyżej sześć odpowiedzi. */
-const MAX_POJAZDOW = 5;
+/** Temat karty o auto: jeden na koszt, więc po nim poznaje się, że o ten koszt już pytano. */
+export const tematAuta = (expenseId: string): string => `expense.vehicle:${expenseId}`;
 
 /** Odpowiedź z listy na karcie albo `null`, gdy wartości nie ma lub jest spoza listy. */
 export function wybranaOdpowiedz(
@@ -152,8 +245,8 @@ export type WynikPytania =
   | { status: 'no_expense' }
   /**
    * Na odpowiedź czeka już `MAX_OTWARTYCH_Z_WYBOREM` innych pytań; tego nie zadaliśmy i nikt nie zada go sam.
-   * Wołający musi o tym powiedzieć i zapytać jeszcze raz po odpowiedzi. Zadania w tle tych pytań nie stawiają
-   * (`flo.tick` tylko otwiera przerwane): woła to skrypt biura demo, który przy `limit` kończy się błędem.
+   * Wołający musi o tym powiedzieć i zapytać jeszcze raz po odpowiedzi. Poranna reguła o autach
+   * (`expense-vehicle-producer.ts`) próbuje następnego dnia, a skrypt biura demo kończy się błędem.
    */
   | { status: 'limit' };
 
@@ -226,15 +319,18 @@ export async function otwartePytania(tenantId: string, teraz: Date): Promise<Flo
       .from('flo_proposals')
       .select('*')
       .eq('tenant_id', tenantId)
-      .eq('status', 'open')
+      .in('status', STANY_CZEKAJACE)
       .in('kind', RODZAJE_PYTAN_DO_KLIENTA);
     if (ostatnie !== null) zapytanie = zapytanie.gt('id', ostatnie);
     const { data, error } = await zapytanie.order('id', { ascending: true }).limit(STRONA_PYTAN);
     if (error) throw new Error(error.message);
     const strona = data ?? [];
-    const koszty = await kosztyPytan(tenantId, strona);
+    const [koszty, zgody] = await Promise.all([
+      kosztyPytan(tenantId, strona),
+      czytajZgodyPrzerwanych(createAdminClient() as unknown as SupabaseClient, tenantId, strona),
+    ]);
     otwarte.push(
-      ...strona.filter((k) => czyPytanieDoKlienta(k, koszty.get(String(k.payload?.expenseId)) ?? null, teraz)),
+      ...strona.filter((k) => czyPytanieDoKlienta(k, koszty.get(String(k.payload?.expenseId)) ?? null, teraz, zgody.get(k.id))),
     );
     if (strona.length < STRONA_PYTAN) return otwarte;
     ostatnie = strona[strona.length - 1]!.id;
@@ -259,7 +355,7 @@ async function kosztyPytan(tenantId: string, karty: readonly FloProposalRow[]): 
   // `types/database.ts` nie zna jeszcze `expense_ksef_copies`.
   const client = createAdminClient() as unknown as SupabaseClient;
   const [koszty, kopie] = await Promise.all([
-    client.from('expenses').select('id, source, ksef_invoice_id').eq('tenant_id', tenantId).in('id', ids),
+    client.from('expenses').select('id, source, ksef_invoice_id, is_reviewed').eq('tenant_id', tenantId).in('id', ids),
     client
       .from('expense_ksef_copies')
       .select('copy_expense_id')
@@ -273,7 +369,7 @@ async function kosztyPytan(tenantId: string, karty: readonly FloProposalRow[]): 
   return new Map(
     (koszty.data ?? []).map((k) => [
       k.id as string,
-      { id: k.id, source: k.source, ksef_invoice_id: k.ksef_invoice_id, polaczonaKopia: polaczone.has(k.id) },
+      { id: k.id, source: k.source, ksef_invoice_id: k.ksef_invoice_id, is_reviewed: k.is_reviewed, polaczonaKopia: polaczone.has(k.id) },
     ]),
   );
 }
@@ -398,7 +494,7 @@ async function kartaPojazdu(
   return {
     tenantId,
     kind: 'expense.vehicle',
-    topicKey: `expense.vehicle:${pytanie.expenseId}`,
+    topicKey: tematAuta(pytanie.expenseId),
     ...renderCopy('expense.vehicle', {
       sprzedawca: koszt.seller_name.trim() || 'Koszt bez nazwy sprzedawcy',
       kwota: formatMoneyPlain(kwota, waluta),
@@ -448,8 +544,8 @@ function sprawdzPytanie(pytanie: Pytanie): void {
     return;
   }
   const nazwy = pytanie.pojazdy.map((nazwa) => nazwa.trim());
-  if (nazwy.length < 1 || nazwy.length > MAX_POJAZDOW || nazwy.includes('') || new Set(nazwy).size !== nazwy.length) {
-    throw new Error(`Pytanie o pojazd wymaga od 1 do ${MAX_POJAZDOW} różnych nazw`);
+  if (nazwy.length < 1 || nazwy.length > MAX_AUT || nazwy.includes('') || new Set(nazwy).size !== nazwy.length) {
+    throw new Error(`Pytanie o pojazd wymaga od 1 do ${MAX_AUT} różnych nazw`);
   }
 }
 

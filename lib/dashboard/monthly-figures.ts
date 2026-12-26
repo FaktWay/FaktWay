@@ -90,7 +90,7 @@ export interface MonthlyFigures {
 export interface MonthlyFiguresWithVat extends MonthlyFigures {
   /** Netto, VAT należny i brutto tych samych faktur, z miesiącem VAT w bieżącym miesiącu; `null`: bez żadnej z trzech kwot. */
   vatMonth: { net: number; vat: number; gross: number } | null;
-  /** Tylko bez kwoty: numery faktur, przez które jej nie ma. */
+  /** Tylko bez kwoty: faktury, przez które jej nie ma. */
   vatBezMiesiaca?: VatBezMiesiaca;
 }
 
@@ -413,9 +413,9 @@ export interface SalesSeries {
    * groszy per miesiąc. Karta zabiera jeszcze kwoty miesiącom z zakupem z zagranicy (`bezVatOdZakupow`, Z-122).
    */
   vatSeries: (number | null)[];
-  /** Tylko gdy któryś miesiąc `vatSeries` nie ma kwoty: numery faktur, których miesiąca VAT program nie ustala. */
+  /** Tylko gdy któryś miesiąc `vatSeries` nie ma kwoty: faktury, które ją zabierają. */
   vatBezMiesiaca?: VatBezMiesiaca;
-  /** Tylko z `vatBezMiesiaca`: seria firmy zwolnionej podmiotowo, faktury bez ustalonego miesiąca w miesiącu wystawienia. */
+  /** Tylko gdy różni się od `vatSeries`: seria firmy zwolnionej podmiotowo, z fakturami bez ustalonego miesiąca i do paragonu w miesiącu wystawienia. */
   vatSeriesZwolnionej?: number[];
 }
 
@@ -576,12 +576,12 @@ export function buildSalesSeries(
     currentMonthKey: today.slice(0, 7),
     netSeries: months.map((m) => cents(netByMonth, m.key)),
     vatSeries: months.map((m) => (vatBezMiesiaca?.[m.key] ? null : cents(vatByMonth, m.key))),
-    ...(vatBezMiesiaca
+    ...(vatBezMiesiaca ? { vatBezMiesiaca } : {}),
+    ...(vatBezMiesiaca || [...vat.values()].some((month) => month.vatPozaKwota !== 0)
       ? {
-          vatBezMiesiaca,
           vatSeriesZwolnionej: months.map(({ key }) => {
             const month = vat.get(key)!;
-            return roundToCents(month.vat + month.nieustalonyVat) || 0;
+            return roundToCents(month.vat + month.vatPozaKwota) || 0;
           }),
         }
       : {}),

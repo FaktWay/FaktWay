@@ -117,7 +117,7 @@ describe('odświeżanie', () => {
     expect(INDEX).toContain('useSwiezyPoPowrocie(() => void odswiez(), dane.bezSieci);');
     expect(INDEX).toContain('Promise.all([ten.odswiez(), odswiezBiuro()])');
     // Po nieudanym odczycie modułu pociągnięcie przywraca „Ewidencję i księgę”.
-    expect(KOMPONENT).toContain('Promise.all([odswiez(), modul.odswiez()])');
+    expect(KOMPONENT).toContain('Promise.all([odswiez(), modul.odswiez(), biuro.odswiez()])');
   });
 
   it('arkusz z linku przy zimnym starcie zapamiętuje firmę, gdy ją pozna', () => {

@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { ChevronLeft } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
-import { szczegolyBiura } from '@/lib/admin/biura';
+import { stanFlagBiura, szczegolyBiura, type StanFlagBiura } from '@/lib/admin/biura';
 import { firmyBiura, type FirmaBiura } from '@/lib/admin/biuro-firmy';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
@@ -20,7 +20,7 @@ export default async function AdminBiuroPage(props: { params: Promise<{ id: stri
   const { id } = await props.params;
   const biuro = await szczegolyBiura(id);
   if (!biuro) notFound();
-  const firmy = await firmyBiura(biuro.id);
+  const [firmy, flagi] = await Promise.all([firmyBiura(biuro.id), stanFlagBiura()]);
 
   return (
     <div className="space-y-6">
@@ -77,10 +77,11 @@ export default async function AdminBiuroPage(props: { params: Promise<{ id: stri
       <section className="space-y-4">
         <h2 className="font-display text-xl font-semibold tracking-tighter-display">Firmy klientów</h2>
         {biuro.demo ? null : <PodepnijFirme biuroId={biuro.id} odMiesiaca={monthLabel(domyslnyMiesiacBiura())} />}
+        <p className="text-sm text-muted-foreground">{ZDANIE_O_FLAGACH[flagi]}</p>
         {firmy.length === 0 ? (
           <p className="text-sm text-muted-foreground">To biuro nie ma jeszcze firm.</p>
         ) : (
-          <ListaFirm biuroId={biuro.id} demo={biuro.demo} firmy={firmy} />
+          <ListaFirm biuroId={biuro.id} demo={biuro.demo} firmy={firmy} flagi={flagi} />
         )}
       </section>
     </div>
@@ -102,7 +103,27 @@ const OPIS_PYTAN: Record<FirmaBiura['pytania'], string> = {
   bez_wpisow: 'nieustawione: decyduje wdrażanie funkcji agenta, więc pytania mogą nie powstać',
 };
 
-function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; firmy: FirmaBiura[] }) {
+/** Flagi są wspólne dla wszystkich biur, a zmienia je tylko skrypt operatora (docs/runbooks/panel-biura.md). */
+const ZDANIE_O_FLAGACH: Record<StanFlagBiura, string> = {
+  wlaczone: 'Panel biura i pytania do klienta są włączone we wszystkich biurach.',
+  wylaczone: 'Panel biura i pytania do klienta są wyłączone we wszystkich biurach: ani biuro, ani klient jeszcze ich nie widzi.',
+  tylko_panel: 'Włączone niepełnie: biura widzą swój panel, ale żaden klient nie dostaje pytań.',
+  tylko_pytania: 'Włączone niepełnie: biura nie widzą swojego panelu, a klienci nie dostają pytań.',
+  nieznane: 'Nie udało się sprawdzić, czy panel biura i pytania do klienta są włączone. Odśwież stronę.',
+};
+
+/** Klient dostaje pytania dopiero przy obu flagach (`czyPytaniaWlaczone`, lib/api/mobile/pytania.ts). */
+function opisPytan({ pytania, czekajacePytania: ile }: FirmaBiura, flagi: StanFlagBiura): string {
+  // Przerwane wyłączenie albo odpowiedź, której zapis się nie udał: karta wróciła do klienta (Z-152).
+  if (pytania === 'wylaczone' && ile) return `wyłączone, ale nie są zamknięte zadane wcześniej pytania: ${ile}`;
+  if (pytania === 'wylaczone' && ile === null) return 'wyłączone, ale nie udało się sprawdzić, czy zadane wcześniej pytania są zamknięte';
+  if (pytania !== 'wlaczone' || flagi === 'wlaczone') return OPIS_PYTAN[pytania];
+  return flagi === 'nieznane'
+    ? 'włączone, ale nie udało się sprawdzić, czy klient je dostaje'
+    : 'włączone, ale klient ich jeszcze nie dostaje';
+}
+
+function ListaFirm({ biuroId, demo, firmy, flagi }: { biuroId: string; demo: boolean; firmy: FirmaBiura[]; flagi: StanFlagBiura }) {
   return (
     <>
       <div className="overflow-x-auto rounded-2xl border border-glass-border bg-foreground/3 backdrop-blur-glass">
@@ -135,7 +156,7 @@ function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; f
                   {demo || f.usunieta || f.rodzaj === 'spolka' ? null : <PrzelacznikModulu biuroId={biuroId} firma={f} />}
                 </td>
                 <td className="px-4 py-3">
-                  {OPIS_PYTAN[f.pytania]}
+                  {opisPytan(f, flagi)}
                   {demo || f.usunieta ? null : <PrzelacznikPytan biuroId={biuroId} firma={f} />}
                 </td>
                 {demo ? null : (
@@ -162,8 +183,8 @@ function ListaFirm({ biuroId, demo, firmy }: { biuroId: string; demo: boolean; f
         </p>
         {demo ? null : (
           <p>
-            Pytania do klienta też zostają po odpięciu. Wyłącz je wcześniej, bo przełącznik jest tylko przy podpiętej firmie.
-            Żadna firma nie zobaczy ich w aplikacji, dopóki wyłączona jest globalna flaga pytaniaKlientaEnabled, a przy
+            Odpięcie wyłącza włączone pytania do klienta i zamyka te, które czekają. Po ponownym podpięciu włącz je jeszcze raz;
+            zamknięte nie wracają. Żadna firma nie zobaczy ich w aplikacji, dopóki wyłączona jest globalna flaga pytaniaKlientaEnabled, a przy
             włączonej fladze killFloAgent nowe pytania nie powstają.
           </p>
         )}

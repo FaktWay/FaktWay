@@ -81,7 +81,8 @@ export async function podepnijFirmeAction(biuroId: string, tenantId: string, rod
 export async function odepnijFirmeAction(biuroId: string, tenantId: string): Promise<WynikAkcji> {
   const operator = await requireAdmin();
   const wynik = await odepnijFirme(createAdminClient(), biuroId, tenantId);
-  return zakoncz(operator, 'admin.biuro.client_detached', wynik, 'Firma odpięta od biura');
+  // Gdy odpięcie się przerwało, dziennik firmy mówi tylko o jej pytaniach, bo firma jest dalej podpięta.
+  return zakoncz(operator, wynik.ok ? 'admin.biuro.client_detached' : 'admin.biuro.questions_changed', wynik, 'Firma odpięta od biura');
 }
 
 /**
@@ -126,7 +127,7 @@ export async function przelaczModulAction(
   return blad(powodBledu);
 }
 
-/** Przełącznik „Pytania do klienta” (Z-127): pięć rodzajów pytań razem, jednej firmie, z powodem. */
+/** Przełącznik „Pytania do klienta” (Z-127): pięć rodzajów pytań razem, jednej firmie, z powodem. Wyłączenie zamyka też pytania, które już czekają (Z-152). */
 export async function przelaczPytaniaAction(biuroId: string, tenantId: string, wlacz: boolean, powod: string): Promise<WynikAkcji> {
   const operator = await requireAdmin();
   const klient = createAdminClient();

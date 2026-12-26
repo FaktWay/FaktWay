@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacDoWysylki, czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
-import { sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
+import { sprawdzoneWyjatki, sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
 import { przeszkody, skladkiMiesiaca } from '@/lib/biuro/zatwierdzenie';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
@@ -61,7 +61,7 @@ function baza({ faktury = [sprzedaz(), zaliczka()], tabele = {}, forma = 'ryczal
   const pamiec = memoryClient(
     {
       invoices: faktury,
-      tax_profiles: [{ id: 'p1', tenant_id: FIRMA, valid_from: '2025-01-01', forma, stawka_domyslna: forma === 'ryczalt' ? 1200 : null, zus_etap: 'preferencyjny', zus_od: '2025-01-01', chorobowe: true, nrs_zus: null, najem: false, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie' }],
+      tax_profiles: [{ id: 'p1', tenant_id: FIRMA, valid_from: '2025-01-01', forma, stawka_domyslna: forma === 'ryczalt' ? 1200 : null, zus_etap: 'preferencyjny', zus_od: '2025-01-01', chorobowe: true, nrs_zus: null, najem: false, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie' }],
       tenants: [{ id: FIRMA, nip: '1234567890', business_started_on: '2019-05-01' }],
       global_feature_flags: [{ flag: 'biuroEnabled', enabled: true }],
       biuro_klienci: [powiazanie(biuro, FIRMA, powiazano)],
@@ -154,6 +154,15 @@ describe('zaliczka 40 000 zł z maja na całą cenę, przy 50 000 zł sprzedaży
     const listopad = await czytaj('2026-11', { tabele });
     expect(zdrowotna(listopad)?.stan).toBe('brak');
     expect(wyjatkiZaliczek(listopad)).toHaveLength(1);
+  });
+
+  it('sprawdzona stoi w „Sprawdzone” tylko w swoim miesiącu, z kluczem do cofnięcia (Z-147)', async () => {
+    const [wyjatek] = wyjatkiZaliczek(await czytaj('2026-10'));
+    const tabele = sprawdzone('2026-10', [wyjatek!.klucz]);
+    const d = await czytaj('2026-10', { tabele });
+    expect(sprawdzoneWyjatki(d)).toEqual([{ ...wyjatek, zapisane: [wyjatek!.klucz] }]);
+    expect(wyjatkiZaliczek(d)).toEqual([]);
+    expect(sprawdzoneWyjatki(await czytaj('2026-11', { tabele }))).toEqual([]);
   });
 
   it('„Sprawdzone” poprzedniego biura nic nie daje nowemu, także w wierszu, który nowe przejęło', async () => {

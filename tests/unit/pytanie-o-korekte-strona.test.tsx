@@ -9,7 +9,7 @@ import { memoryDb, type Row } from './helpers/ponowienie-specjalne-baza';
 
 /**
  * Z-076: pytanie o korektę na jej stronie. Prawdziwe są strona, formularz, akcja i `zapiszOdpowiedz`; atrapy: baza, rola,
- * wyłącznik i odczyt pytań, bo księgi o korekty jeszcze nie pytają (test niżej). Kiedy program pyta: `korekta-przyczyna-miesiac`, zapis w bazie: `rls-odpowiedzi-ksiegowe`.
+ * wyłącznik i odczyt pytań (prawdziwy: `korekta-przyczyna-miesiac`). Kiedy program pyta: `korekta-przyczyna-miesiac`, zapis w bazie: `rls-odpowiedzi-ksiegowe`.
  */
 
 const FIRMA = '11111111-1111-4111-8111-111111111111';
@@ -91,13 +91,6 @@ describe('pytanie o korektę na jej stronie', () => {
       p_firma: FIRMA, p_rodzaj: 'korekta', p_dotyczy: 'faktura', p_dotyczy_id: KOREKTA, p_odpowiedz: { przyczyna: 'cofniecie_korekty', omylka: 'tak', okolicznosci: 'nie' },
     });
     for (const sciezka of [`/invoices/${KOREKTA}`, '/reports/ewidencja', '/reports/ten-miesiac']) expect(m.odswiez).toHaveBeenCalledWith(sciezka);
-  });
-
-  it('dopóki księgi o korekty nie pytają, prawdziwy odczyt nie dotyka bazy i nie daje ani pytania, ani komunikatu', async () => {
-    const { czytajPytanieOKorekte } = await vi.importActual<typeof import('@/lib/ksiegowosc/pytanie-korekty')>('@/lib/ksiegowosc/pytanie-korekty');
-    const from = vi.fn(() => { throw new Error('odczyt roku'); });
-    expect(await czytajPytanieOKorekte({ from } as never, FIRMA, { id: KOREKTA, dataWystawienia: '2027-02-10' })).toBeNull();
-    expect(from).not.toHaveBeenCalled();
   });
 
   it('akcja strony zapisuje tylko odpowiedź o korektę: innego rodzaju pytania ani obcego pola nie przyjmie', async () => {

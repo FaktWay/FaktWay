@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
-import { DECYZJE, SRODKI_TRWALE_WLACZONE } from '@/lib/expenses/srodek-trwaly';
+import { DECYZJE } from '@/lib/expenses/srodek-trwaly';
 import { ActionAuthError, requireOrgRole } from '@/lib/supabase/auth-context';
 
 const wejscieSchema = z.object({
@@ -26,7 +26,7 @@ const BLAD_ZAPISU = 'Nie udało się zapisać. Spróbuj ponownie za chwilę.';
  */
 export async function zapiszSrodekTrwalyAction(wejscie: z.input<typeof wejscieSchema>): Promise<WynikDecyzji> {
   const dane = wejscieSchema.safeParse(wejscie);
-  if (!SRODKI_TRWALE_WLACZONE || !dane.success) return { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' };
+  if (!dane.success) return { success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' };
   const { tenantId, expenseId, decyzja, brutto } = dane.data;
   try {
     const { supabase } = await requireOrgRole(['owner', 'admin', 'accountant'], { expectedTenantId: tenantId });

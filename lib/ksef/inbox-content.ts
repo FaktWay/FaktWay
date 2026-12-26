@@ -2,9 +2,10 @@
  * Treść z oryginału KSeF przy fakturze ze skrzynki i lista poprawianych faktur przy korekcie z importu (Z-090).
  *
  * Skrzynka zapisuje same metadane. Tu ten sam parser co w imporcie (`parseFa3Xml`, `fa3ImportContent`) czyta
- * zapisany plik i dopisuje pod jednym, osobnym kluczem `fa3_data.inboxContent`: rodzaj z pliku, stawki pozycji, kraj
+ * zapisany plik i dopisuje pod jednym, osobnym kluczem `fa3_data.inboxContent`: rodzaj z pliku, stawki i kwoty pozycji, kraj
  * obu stron, poprawiane faktury oraz adnotacje, dni dostawy i oznaczenia w kształcie importu (`contentFa3Fields`).
- * Klucz czyta tylko porównanie z JPK_V7M (`lib/biuro/kontrola-jpk-dane.ts`). Nie jest to `fa3_data.parsed` z importu:
+ * Klucz czytają porównanie z JPK_V7M (`lib/biuro/kontrola-jpk-dane.ts`), ocena odliczenia i próg środka trwałego
+ * (`lib/expenses/srodek-trwaly-dane.ts`). Nie jest to `fa3_data.parsed` z importu:
  * tam leży cały wynik parsera, z kwotami i stronami, i tak ma to rozumieć reszta programu.
  *
  * Kwoty, koszt, kategoria, daty w kolumnach, `invoice_type`, `parent_invoice_id` i status się nie zmieniają.
@@ -45,7 +46,10 @@ const STORAGE_FAILURES_IN_ROW = 3;
  * Dni dostawy do zapisu przy fakturze ze skrzynki. Okres jest tu niejasny tak samo jak kilka dni: nie ma jednego
  * dnia, od którego zależy miesiąc. Zaliczka i korekta nie mają `day` (P_6 znaczy tam co innego, `fa3ImportContent`).
  */
-function inboxSaleDates(saleDate: string | null, dates: ImportSaleDates | undefined): (ImportSaleDates & { day?: string }) | undefined {
+function inboxSaleDates(saleDate: string | null, dates: ImportSaleDates | undefined, zaliczkaAlboKorekta: boolean): (ImportSaleDates & { day?: string; headerDay?: string | null }) | undefined {
+  // Kolumna `sale_date` zostaje bez zmian, więc bez tego pola nie byłoby widać, że dzień z nagłówka jest z innego miesiąca niż dni pozycji.
+  // Przy zaliczce i korekcie `saleDate` jest zawsze puste, więc nie mówi, czy faktura ma dzień w nagłówku.
+  if (dates?.onlySeveralDays && !zaliczkaAlboKorekta) return { ...dates, headerDay: saleDate };
   if (dates?.unclear || dates?.period) return { ...dates, unclear: true };
   return saleDate ? { ...dates, day: saleDate } : dates;
 }
@@ -55,9 +59,10 @@ function inboxContent(inv: ParsedInvoice): Record<string, unknown> {
   const content = fa3ImportContent(inv);
   return {
     inboxContent: {
-      ...contentFa3Fields({ ...content, saleDates: inboxSaleDates(content.saleDate, content.saleDates) }),
+      ...contentFa3Fields({ ...content, saleDates: inboxSaleDates(content.saleDate, content.saleDates, inv.invoiceType === 'advance' || inv.invoiceType === 'correction') }),
       ...(inv.invoiceTypeCode ? { invoiceTypeCode: inv.invoiceTypeCode } : {}),
-      lines: inv.lines.map(({ position, vatRate }) => ({ position, vatRate })),
+      // Wartość pozycji netto (P_11) albo brutto (P_11A), tekst z pliku: próg 10 000 zł dotyczy jednej rzeczy (Z-106).
+      lines: inv.lines.map(({ position, vatRate, ksef }) => ({ position, vatRate, ...(ksef?.P_11 ? { net: ksef.P_11 } : {}), ...(ksef?.P_11A ? { gross: ksef.P_11A } : {}) })),
       seller: { countryCode: inv.seller.countryCode },
       buyer: { countryCode: inv.buyer.countryCode },
       ...correctionFacts(inv),

@@ -1118,19 +1118,28 @@ co dalej:
 - `UPO_RETRY_EXHAUSTED: …`: co najmniej 10 nieudanych prób. Automat próbuje dalej,
   ale najwyżej raz na dobę (`last_attempt_at`, od migracji 00284) i tylko w miejscach,
   które zostały po reszcie. Sprawdź przyczynę z dalszej części tekstu.
+- `UPO_RETRY_EXHAUSTED NO_CREDENTIALS: …` (firma nie ma certyfikatu w FaktWay albo nie jest zweryfikowana w tym środowisku) albo
+  `UPO_RETRY_EXHAUSTED CREDENTIALS_REJECTED: …` (KSeF odrzucił certyfikat lub token: cofnięty,
+  zablokowany, bez uprawnień): tylko klient może wgrać nowy certyfikat. Alarmu nie ma, wpis zostaje
+  w raporcie i w `/admin/ksef` ze zdaniem o certyfikacie. Po wgraniu UPO pobierze się samo najpóźniej
+  po dobie, a od razu przyciskiem „Pobierz UPO ponownie”. Drugi kod dają statusy logowania 415, 425, 460
+  i 480, a 450 i 470 tylko ze szczegółem o tokenie klienta albo osobie zmarłej. Wszystko inne (np. 450
+  „Nieprawidłowe wyzwanie autoryzacyjne”, status 400, awaria KSeF, błąd HTTP, nasz błąd odczytu
+  poświadczeń) nie ma kodu i alarmuje, bo winne może być nasze żądanie.
 - `UPO_PERMANENT_ERROR KSEF_NUMBER_INVALID: …`: KSeF odrzucił dane, a numer KSeF faktury
   jest spoza urzędowego wzorca. Automat już nie próbuje, a do Sentry idzie alert „UPO
   zamknięte błędem trwałym”. Sprawdź numer faktury; UPO pobierz ręcznie z Aplikacji Podatnika KSeF.
 - `UPO_IDENTITY_MISMATCH`: wpis nie zgadza się z fakturą. Automat go nie bierze, najpierw trzeba uzgodnić dane.
 - inny tekst: błąd przejściowy, automat wróci do wpisu sam.
 
-Wpis po limicie (dwa pierwsze przypadki) to naruszenie **I3X**: jest w raporcie dziennym
+Wpis po limicie albo z błędem trwałym to naruszenie **I3X**: jest w raporcie dziennym
 i w `/admin/ksef`, a monitor alarmuje. Bez alarmu są tylko wpisy, którym ponowienie nic nie da:
-bez sesji KSeF i z innego środowiska niż bieżące. Gdy przyczyna zniknęła, otwórz kartę faktury
+bez sesji KSeF, z innego środowiska niż bieżące i czekające na certyfikat klienta. Gdy przyczyna zniknęła, otwórz kartę faktury
 `/admin/ksef/<id>`, sekcja „UPO”, i kliknij „Pobierz UPO ponownie”. Przycisk zeruje licznik
 i `last_error` tylko tej faktury i od razu zleca pobranie; ślad w audycie:
 `invoice.operator_retry_upo`. Przy wpisie `UPO_IDENTITY_MISMATCH` przycisku nie ma.
 Brak wpisu UPO to **I3W** przez pierwsze 24 h po przyjęciu (ostrzeżenie bez alarmu), a potem **I3**.
+`upo-retry-stale` zakłada brakujący wpis od 22 h po przyjęciu, więc I3 z `upo: false` znaczy, że automat go nie założył.
 
 ### Infrastruktura KSeF (21900-21999)
 

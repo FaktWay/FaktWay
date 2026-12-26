@@ -21,14 +21,17 @@ export type RodzajPytania =
   | 'expense.vehicle';
 
 /**
- * Stałe id odpowiedzi. `payment.unknown` i `expense.vehicle` mają własne listy,
- * inne dla każdego pytania; stałe jest w nich tylko `nieWiem`, zawsze ostatnie.
+ * Stałe id odpowiedzi. `payment.unknown` i `expense.vehicle` mają własne listy
+ * w ładunku karty, z `nieWiem` zawsze na końcu. `mamRachunek` i `inne` są przy przelewie:
+ * po nich czekamy jeszcze na dokument (Z-165).
  */
 export const ID_ODPOWIEDZI = {
   zgadzaSie: 'zgadza_sie',
   zawszeTak: 'zawsze_tak',
   pytajZaKazdymRazem: 'pytaj_za_kazdym_razem',
   nieMamDokumentow: 'nie_mam_dokumentow',
+  mamRachunek: 'podwykonawca',
+  inne: 'inne',
   nieWiem: 'nie_wiem',
 } as const;
 
@@ -78,7 +81,7 @@ export interface PytanieOdBiura {
 export interface PytaniaOdpowiedz {
   /** `false`: funkcja wyłączona albo firma bez biura. Lista jest wtedy pusta, a aplikacja nie pokazuje nic. */
   wlaczone: boolean;
-  /** Odpowiada właściciel albo administrator firmy; pozostali tylko widzą pytania. */
+  /** Odpowiada właściciel albo administrator firmy spoza jej biura (Z-161); pozostali tylko widzą pytania. */
   mozeOdpowiadac: boolean;
   /** Tylko pytania, które czekają na odpowiedź, od najstarszego. */
   pytania: PytanieOdBiura[];

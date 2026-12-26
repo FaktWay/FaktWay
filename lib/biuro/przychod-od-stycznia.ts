@@ -18,7 +18,7 @@ export interface PrzychodNiepewny {
 
 export type PrzychodOdStycznia =
   /** Biuro prowadzi firmę od stycznia, firma nie działała wcześniej, biuro potwierdziło przychód albo forma inna niż ryczałt. */
-  | { stan: 'znany' }
+  | { stan: 'znany'; /** Co potwierdziło biuro; bez pola potwierdzenia nie było trzeba. Potrzebne tylko do „Cofnij” (Z-147), którego nie ma, gdy w tym roku jest już zatwierdzony miesiąc. */ potwierdzony?: PrzychodNiepewny; rokZatwierdzony?: boolean }
   | { stan: 'nieodczytany' }
   | PrzychodNiepewny;
 

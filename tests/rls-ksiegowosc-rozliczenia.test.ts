@@ -168,6 +168,19 @@ describe.skipIf(!hasDatabase)('00168: rozliczenia miesiąca na prawdziwym PostgR
     expect((await owner.from('tax_settlements').insert({ ...WIERSZ, wersja: 2, kwota_gr: 160000, wejscia_hash: 'b'.repeat(64) })).error).toBeNull();
   });
 
+  it('Z-141: kolejna wersja VAT z tym samym skrótem i kwotą przechodzi, a zapłata poprzedniej zostaje', async () => {
+    const owner = await signedIn(OWNER_EMAIL, ORG);
+    const vat = { ...WIERSZ, rodzaj: 'vat', kwota_gr: 110000, termin: '2026-11-25' };
+    const pierwsza = await owner.from('tax_settlements').insert(vat).select('id').single();
+    expect(pierwsza.error).toBeNull();
+    expect((await owner.from('tax_settlements').update({ status: 'zaplacone', zaplacone_o: '2026-11-20' }).eq('id', pierwsza.data!.id)).error).toBeNull();
+    expect((await owner.from('tax_settlements').insert({ ...vat, wersja: 2 })).error).toBeNull();
+    const wersje = (await odczyt(owner)).filter((r) => r.rodzaj === 'vat').sort((a, b) => a.wersja - b.wersja);
+    expect(wersje.map((r) => [r.wersja, r.kwotaGr, r.status, r.zaplaconeO])).toEqual([[1, 110000, 'zaplacone', '2026-11-20'], [2, 110000, 'zatwierdzone', null]]);
+    // Następne testy tego pliku liczą wiersze bez VAT.
+    expect((await admin.from('tax_settlements').delete().eq('tenant_id', ORG).eq('rodzaj', 'vat')).error).toBeNull();
+  });
+
   // Nazwa ograniczenia w komunikacie: każdy przypadek dowodzi swojego CHECK-a.
   it('CHECK: okres nie od pierwszego dnia, zły rodzaj, ujemna kwota, zły skrót; najem przy skali', async () => {
     const owner = await signedIn(OWNER_EMAIL, ORG);

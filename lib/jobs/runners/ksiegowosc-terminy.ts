@@ -20,7 +20,8 @@
  *
  * W miesiącu, który prowadzi biuro, o składkach rozstrzygają kwoty wysłane
  * przez biuro i zapłata oznaczona w aplikacji (Z-112), także wtedy, gdy biuro
- * już odeszło (Z-132).
+ * już odeszło (Z-132). Gdy biuro zmieniło kwotę, którą klient już zapłacił,
+ * przypomnienie mówi o zmianie, a nie o braku zapłaty (Z-161).
  *
  * Do firm z modułem dochodzą działalności, które prowadzi biuro (Z-138). Gdy
  * moduł nic u nich nie liczy (wyłączony albo bez ustawień podatkowych),
@@ -35,7 +36,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { publishAppNotification } from '@/lib/app-notifications/publish';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { sprawdzPrzypomnienie } from '@/lib/bezpieczniki/przypomnienia';
-import { czytajWyslaneKwoty } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneWersje } from '@/lib/biuro/kwoty-zapis';
 import { dzialalnosciZBiurem, dzialalnoscZBiurem, miesiacProwadziBiuro } from '@/lib/biuro/widok-kwot';
 import { taxDeadlineNotification } from '@/lib/app-notifications/texts';
 import { sendTerminRozliczeniaEmail } from '@/lib/email/send';
@@ -51,7 +52,7 @@ import { BLAD_ODCZYTU_VAT } from '@/lib/ksiegowosc/vat-dane';
 import { srodowiskoMf } from '@/lib/ksiegowosc/wysylka-jpk/certyfikaty';
 import { czytajWysylki, nadwyzkaPrzyjetej } from '@/lib/ksiegowosc/wysylka-jpk/zapis';
 import { czyKsiegowoscWlaczona, statusObszaru } from '@/lib/ksiegowosc/wylacznik';
-import { ODBIORCY_KSIEGOWOSCI, tagKsiegowosci, tytulZFirma } from '@/lib/push/odbiorcy';
+import { adresWFirmie, ODBIORCY_KSIEGOWOSCI, tagKsiegowosci, tytulZFirma } from '@/lib/push/odbiorcy';
 import { sendPushToTenant } from '@/lib/push/sender';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -87,16 +88,17 @@ async function kwotyOdBiura(
   ostatniaProba: boolean,
 ): Promise<KwotyOdBiura | 'nieznane' | undefined> {
   let prowadziBiuro: Awaited<ReturnType<typeof miesiacProwadziBiuro>> = false;
-  const wynikKwot = (wyslane: KwotyOdBiura['wyslane']): KwotyOdBiura => (prowadziBiuro === 'dawne-biuro' ? { wyslane, dawne: true } : { wyslane });
+  const wynikKwot = (wyslane: KwotyOdBiura['wyslane'], wczesniejsze: KwotyOdBiura['wczesniejsze'] = []): KwotyOdBiura =>
+    prowadziBiuro === 'dawne-biuro' ? { wyslane, wczesniejsze, dawne: true } : { wyslane, wczesniejsze };
   try {
     prowadziBiuro = await miesiacProwadziBiuro(tenantId, t.miesiac);
     if (!prowadziBiuro) return undefined;
     // Biuro wysyła same składki, więc w dniu samego VAT nie ma czego czytać. Klient serwisowy omija RLS, ale odczyt filtruje firmę,
     // miesiąc i `wyslano_o`, więc to ta sama ostatnia wysłana wersja, którą klient ma w aplikacji, także po zmianie biura (00245).
     if (!grupy.includes('zus')) return wynikKwot([]);
-    const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
+    const wynik = await czytajWyslaneWersje(admin, tenantId, t.miesiac);
     if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);
-    return wynikKwot(wynik.kwoty);
+    return wynikKwot(wynik.kwoty, wynik.wczesniejsze);
   } catch (e) {
     if (!ostatniaProba) throw e;
     Sentry.captureException(e, {
@@ -129,10 +131,10 @@ async function przypomnijOKwotachBiura(
   try {
     zBiurem = await dzialalnoscZBiurem(tenantId);
     if (!zBiurem) return 'pominiete';
-    const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
+    const wynik = await czytajWyslaneWersje(admin, tenantId, t.miesiac);
     if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);
     const doZaplaty = (rozliczenia: readonly Rozliczenie[]) =>
-      niezaplacone({ grupy: ['zus'], rozliczenia, pozycje: null, profil: null, biuro: { wyslane: wynik.kwoty } });
+      niezaplacone({ grupy: ['zus'], rozliczenia, pozycje: null, profil: null, biuro: { wyslane: wynik.kwoty, wczesniejsze: wynik.wczesniejsze } });
     pozycje = doZaplaty([]);
     // Zapłata wpisana ręcznie w „Ten miesiąc” liczy się jak w Z-112; przy wyłączonym module jego danych się nie czyta (NZ-WYL-01).
     if (modul && pozycje.length > 0) {
@@ -146,9 +148,10 @@ async function przypomnijOKwotachBiura(
       extra: { tenantId, miesiac: t.miesiac, etap: t.etap, krok: 'kwoty-biura-ostatnia-proba' },
     });
     if (!zBiurem) return 'pominiete';
-    pozycje = pozycje.map((p) => ({ ...p, zdanie: 'biuro' }));
+    // Bez `zmiana`: zdanie o zmianie po zapłacie też mówi o zapłacie.
+    pozycje = pozycje.map(({ rodzaj }) => ({ rodzaj, kwotaGr: null, zdanie: 'biuro' }));
   }
-  return wyslijPrzypomnienie(admin, tenantId, t, { pozycje, prowadziBiuro: true });
+  return wyslijPrzypomnienie(admin, tenantId, t, { pozycje, prowadziBiuro: true, ostatniaProba });
 }
 
 /** Ponowienia zadania (rejestracja w `lib/jobs/handlers/package-b.ts`); ostatnia próba ma `attempt` równe tej liczbie. */
@@ -236,6 +239,7 @@ export async function przypomnijOTerminie(
     forma: dane.ok ? dane.wynik.profil.forma : profil.forma,
     // Po odejściu biura zapłaty nie oznacza się już na telefonie (Z-119), więc mail i push prowadzą do „Ten miesiąc” (Z-132).
     prowadziBiuro: biuro === undefined ? false : biuro === 'nieznane' ? biuro : biuro.dawne ? 'dawne-biuro' : true,
+    ostatniaProba: opcje.ostatniaProba === true,
   });
 }
 
@@ -244,7 +248,7 @@ async function wyslijPrzypomnienie(
   admin: SupabaseClient,
   tenantId: string,
   t: TerminNaDzis,
-  w: { pozycje: PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma']; prowadziBiuro: boolean | 'dawne-biuro' | 'nieznane' },
+  w: { pozycje: PozycjaPrzypomnienia[]; forma?: WersjaProfilu['forma']; prowadziBiuro: boolean | 'dawne-biuro' | 'nieznane'; ostatniaProba: boolean },
 ): Promise<WynikFirmy> {
   if (w.pozycje.length === 0) return 'pominiete';
 
@@ -262,11 +266,11 @@ async function wyslijPrzypomnienie(
   try {
     // Mail przed pushem: ma klucz idempotencji Resend, więc ponowienie po błędzie
     // pusha go nie zdubluje, a push wychodzi dopiero, gdy reszta się udała.
-    const odbiorca = await wlasciciel(admin, tenantId);
+    const odbiorca = await wlasciciel(admin, tenantId, { ostatniaProba: w.ostatniaProba });
     const mail = odbiorca
       ? await sendTerminRozliczeniaEmail(
           odbiorca.email,
-          { tytul: tytulZFirma(tresc.tytul, odbiorca.firma), tresc: tresc.tresc, adres: tresc.adres, ...trescMaila },
+          { tytul: tytulZFirma(tresc.tytul, odbiorca.firma), tresc: tresc.tresc, adres: adresWFirmie(tresc.adres, tenantId, odbiorca.wieleFirm), ...trescMaila },
           { userId: odbiorca.userId, idempotencyKey: `ksiegowosc/${tenantId}/${t.miesiac}/${t.etap}` },
         )
       : null;

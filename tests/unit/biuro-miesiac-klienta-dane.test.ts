@@ -2,12 +2,13 @@ import { AuthRetryableFetchError } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
-import { czytajMiesiacKlienta, miesiacPytania, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { miesiacPytania } from '@/lib/biuro/tresc-pytania';
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
-import { wyjatki } from '@/lib/biuro/wyjatki';
+import { sprawdzoneWyjatki, wyjatki } from '@/lib/biuro/wyjatki';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, powiazanie, wyliczenie } from './helpers/miesiac-klienta';
+import { id, powiazanie, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-029: odczyt miesiąca jednej firmy na bazie w pamięci. Zapytania i RLS
@@ -43,12 +44,12 @@ const karta = (n: number, kind: string, payload: Row = {}, o: Row = {}): Row => 
 });
 /** Chwila odpowiedzi: `executeProposal` zużywa zgodę i zamyka kartę z tym samym czasem. */
 const ODPOWIEDZ = '2026-12-06T10:00:00Z';
-const ODPOWIEDZI = ['inne', 'prywatne', 'nie_wiem'].map((o) => ({ id: o, label: o }));
+const ODPOWIEDZI = ['podwykonawca', 'inne', 'prywatne', 'nie_wiem'].map((o) => ({ id: o, label: o }));
 const zgoda = (n: number, kartaNr: number, value: string, consumed_at: string | null): Row => ({
   id: id(n), tenant_id: T, proposal_id: id(kartaNr), user_id: KTO, consumed_at, snapshot: { input: { value }, payload: { odpowiedzi: ODPOWIEDZI } },
 });
 
-function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
+function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; /** Pada zapytanie z `in` po tej kolumnie. */ padaKolumna?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
   const pamiec = memoryClient({ biuro_klienci: [powiazanie(id(3))], ...tabele }, { maxRows: 1000 });
   const uzyte: string[] = [];
   const padnij = () => {
@@ -69,8 +70,10 @@ function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRp
       if (tabela === o.padaTabela) return padnij();
       const q = pamiec.from(tabela);
       const { select } = q;
+      const w = q.in;
       return Object.assign(q, {
         returns: () => q,
+        in: (kolumna: string, wartosci: unknown[]) => (kolumna === o.padaKolumna ? padnij() : w(kolumna, wartosci)),
         // Kolumny tabeli firm: są w niej też dane dostępowe do KSeF.
         select: (kolumny?: string) => { if (tabela === 'tenants') uzyte.push(`tenants:${kolumny}`); return select(kolumny); },
       });
@@ -210,7 +213,7 @@ describe('koszty i pytania', () => {
       flo_proposals: [karta(20, 'payment.unknown', { month: '2026-11', data: 'wczoraj' }, { status: 'done', executed_at: ODPOWIEDZ })],
       flo_approvals: [zgoda(40, 20, 'nie_wiem', ODPOWIEDZ)],
     });
-    expect(d.nieWiem.ok && d.nieWiem.dane[0]!.data).toBeNull();
+    expect(d.nieWiem.ok && d.nieWiem.dane[0]).toMatchObject({ pytanie: 'Za co był ten przelew?', szczegoly: 'wyciąg nie podał odbiorcy' });
   });
 
   it('„nie wiem” o usuniętym koszcie nie jest wyjątkiem', async () => {
@@ -230,6 +233,28 @@ describe('koszty i pytania', () => {
     });
     expect(d.koszty.ok && [d.koszty.dane.miesiac.map((k) => k.waluta), d.koszty.dane.historia.map((k) => k.id)]).toEqual([['PLN', 'EUR'], [id(11)]]);
     expect(tytuly(d)).toEqual([]);
+  });
+
+  it('Z-106: zakup powyżej 10 000 zł czeka na decyzję, ale nie samochód z UE (ma swoją sprawę) ani koszt poza KPiR', async () => {
+    const drogi = (n: number, o: Row = {}) => koszt(n, { issue_date: '2027-01-12', is_reviewed: true, is_deductible: true, net_amount: '12000.00', vat_amount: '2760.00', gross_amount: '14760.00', vat_deductible_amount: '2760.00', document_type: 'invoice', kpir_column: 'col_13', category_label: null, ...o });
+    const tabele: MemoryTables = {
+      tenants: [{ id: T, vat_exemption_basis: null }],
+      tax_profiles: [{ id: id(30), tenant_id: T, valid_from: '2026-01-01', forma: 'liniowy' }],
+      expenses: [drogi(10), drogi(11), drogi(12, { is_deductible: false }), drogi(13)],
+      pojazdy_z_ue: [
+        { id: id(31), tenant_id: T, expense_id: id(11), stan: 'czeka', srodek_trwaly: null },
+        { id: id(32), tenant_id: T, expense_id: id(13), stan: 'zwykly', srodek_trwaly: 'srodek_trwaly', srodek_trwaly_brutto: '14760.00' },
+      ],
+    };
+    baza(tabele);
+    const w = await czytajMiesiacKlienta(T, '2027-01', new Date('2027-02-10T12:00:00Z'));
+    expect(w.ok && w.dane.koszty.ok && w.dane.koszty.dane.miesiac.map((k) => k.srodekTrwaly)).toEqual([{ stan: 'czeka', korekta: false }, undefined, undefined, { stan: 'srodek_trwaly', korekta: false }]);
+    expect(w.ok && wyjatki(w.dane).otwarte.map((x) => [x.tytul, x.link])).toEqual([['Czeka na decyzję: Hurtownia', `/expenses/${id(10)}`]]);
+
+    // Korekta z lutego do środka trwałego ze stycznia: zakup jest poza okresem, a luty i tak ma wyjątek.
+    tabele.expenses!.push(drogi(14, { issue_date: '2027-02-05', net_amount: '-1000.00', vat_amount: '-230.00', gross_amount: '-1230.00', vat_deductible_amount: '-230.00' }));
+    const luty = await czytajMiesiacKlienta(T, '2027-02', new Date('2027-03-10T12:00:00Z'));
+    expect(luty.ok && luty.dane.koszty.ok && luty.dane.koszty.dane.miesiac.map((k) => k.srodekTrwaly)).toEqual([{ stan: 'czeka', korekta: true }]);
   });
 
   it('miesiąc pytania: koszt, potem month z ładunku, potem utworzenie w Polsce', () => {
@@ -254,6 +279,126 @@ describe('koszty i pytania', () => {
       ],
     });
     expect(d.nieWiem.ok && d.nieWiem.dane.map((n) => n.kartaId)).toEqual([id(20)]);
+  });
+});
+
+describe('przelew, do którego klient ma dokument (Z-165)', () => {
+  /** Karta i zgoda jak po odpowiedzi z telefonu: przelew 1 850,00 zł z 14 listopada, chyba że test mówi inaczej. */
+  const przelew = (n: number, value: string, o: Row = {}) => {
+    const payload = { month: '2026-11', data: '2026-11-14', kwotaGr: 185_000, waluta: 'PLN', kontrahent: 'Jan Testowy', ...o };
+    return { flo_proposals: karta(n, 'payment.unknown', payload, { status: 'done', executed_at: ODPOWIEDZ }), flo_approvals: zgoda(n + 100, n, value, ODPOWIEDZ) };
+  };
+  const zPrzelewami = (przelewy: ReturnType<typeof przelew>[], expenses: Row[] = [], reszta: MemoryTables = {}): MemoryTables => ({
+    flo_proposals: przelewy.map((p) => p.flo_proposals), flo_approvals: przelewy.map((p) => p.flo_approvals), expenses, ...reszta,
+  });
+  // Baza oddaje `gross_amount` jako liczbę.
+  const rachunek = (n: number, issue_date: string, gross_amount = 1850, o: Row = {}) => koszt(n, { issue_date, gross_amount, is_reviewed: true, ...o });
+  const klucze = (d: DaneKlienta) => wyjatki(d).otwarte.map((w) => w.klucz);
+  const pozycja = (n: number) => `pytanie:${id(n)}:dokument`;
+
+  it('„mam rachunek” i „Inne” bez kosztu: po jednej pozycji z kwotą, dniem i odbiorcą, „Prywatne” żadnej, a „Nie wiem” ma dzisiejszą', async () => {
+    const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca'), przelew(21, 'inne', { kwotaGr: 230_000, kontrahent: null }), przelew(22, 'prywatne', { kwotaGr: 1 }), przelew(23, 'nie_wiem', { kwotaGr: 2 })]));
+    const [nieWiem, rachunekKlienta, inne, ...reszta] = wyjatki(d).otwarte;
+    expect(reszta).toEqual([]);
+    expect(nieWiem).toMatchObject({ klucz: `pytanie:${id(23)}`, tytul: 'Klient nie zna odpowiedzi' });
+    expect(rachunekKlienta).toEqual({
+      klucz: pozycja(20), link: null, tytul: 'Klient ma rachunek na 1 850,00 zł, jeszcze go nie dodał',
+      powod: expect.stringMatching(/^Przelew z 14\.11\.2026, odbiorca: Jan Testowy\. .*od 15\.09\.2026 do 15\.12\.2026/),
+    });
+    expect(inne).toMatchObject({ klucz: pozycja(21), tytul: 'Przelew 2 300,00 zł bez dokumentu, klient odpowiedział „Inne”', powod: expect.stringMatching(/^Przelew z 14\.11\.2026, wyciąg nie podał odbiorcy\./) });
+  });
+
+  it.each<[string, string, Row, boolean]>([
+    ['60 dni przed przelewem', '2026-09-15', {}, true],
+    ['dzień wcześniej', '2026-09-14', {}, false],
+    ['w dniu przelewu', '2026-11-14', {}, true],
+    ['15. dnia następnego miesiąca', '2026-12-15', {}, true],
+    ['16. dnia następnego miesiąca', '2026-12-16', {}, false],
+    ['o grosz więcej', '2026-11-14', { gross_amount: 1850.01 }, false],
+    ['w euro bez kursu', '2026-11-14', { source: 'ksef_inbox', ksef_invoice_id: id(510), faktura: { currency: 'EUR' } }, false],
+    ['ze skrzynki KSeF w złotych', '2026-11-14', { source: 'ksef_inbox', ksef_invoice_id: id(510), faktura: { currency: 'PLN' } }, true],
+  ])('koszt %s (%s): czy zamyka pozycję', async (_opis, dzien, o, zamyka) => {
+    for (const odpowiedz of ['podwykonawca', 'inne']) {
+      const d = await czytaj(zPrzelewami([przelew(20, odpowiedz)], [rachunek(10, dzien, 1850, o)]));
+      expect(klucze(d).filter((k) => k.startsWith('pytanie:'))).toEqual(zamyka ? [] : [pozycja(20)]);
+    }
+  });
+
+  it('jeden koszt zamyka jedną pozycję, a połączona kopia nie jest drugim kosztem; po usunięciu kosztu wraca druga', async () => {
+    const dwa = [przelew(20, 'podwykonawca'), przelew(21, 'inne', { data: '2026-11-20' })];
+    const zKopia = { expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status: 'linked' }] };
+    // Także w grudniu, którego strona listopada nie ma w swoich kosztach.
+    for (const dzien of ['2026-11-14', '2026-12-03']) {
+      expect(klucze(await czytaj(zPrzelewami(dwa, [rachunek(10, dzien), rachunek(11, dzien)], zKopia))), dzien).toEqual([pozycja(21)]);
+    }
+    expect(klucze(await czytaj(zPrzelewami(dwa, [rachunek(10, '2026-11-14'), rachunek(11, '2026-11-14')])))).toEqual([]);
+    expect(klucze(await czytaj(zPrzelewami(dwa)))).toEqual([pozycja(20), pozycja(21)]);
+  });
+
+  it('paragon połączony z fakturą do paragonu to jeden zakup, więc zamyka jedną pozycję', async () => {
+    const dwa = [przelew(20, 'podwykonawca'), przelew(21, 'inne', { data: '2026-11-20' })];
+    const para = (status: string) => ({ expense_receipt_matches: [{ id: id(31), tenant_id: T, invoice_expense_id: id(10), receipt_expense_id: id(11), status }] });
+    const oba = [rachunek(10, '2026-11-18'), rachunek(11, '2026-11-14')];
+    expect(klucze(await czytaj(zPrzelewami(dwa, oba, para('linked'))))).toEqual([pozycja(21)]);
+    expect(klucze(await czytaj(zPrzelewami(dwa, oba, para('candidate'))))).toEqual([]);
+    // Faktura do paragonu bywa wystawiona dużo później: dokumentem przelewu jest wtedy sam paragon.
+    expect(klucze(await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [rachunek(10, '2027-01-20'), rachunek(11, '2026-11-14')], para('linked'))))).toEqual([]);
+  });
+
+  it('zdjęcie rachunku w euro bez kursu nie zamyka przelewu w złotych', async () => {
+    const zdjecie = rachunek(10, '2026-11-14', 1850, { source: 'ocr_photo', ocr_extracted_data: { currency: 'EUR' } });
+    expect(klucze(await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [zdjecie])))).toEqual([pozycja(20)]);
+  });
+
+  it('koszty rozdziela się tak, żeby zamknąć jak najwięcej pozycji', async () => {
+    // Koszt z 16 września pasuje tylko do pierwszego przelewu, a z 14 grudnia do obu.
+    const dwa = [przelew(20, 'podwykonawca', { data: '2026-11-15' }), przelew(21, 'podwykonawca', { data: '2026-11-28' })];
+    expect(klucze(await czytaj(zPrzelewami(dwa, [rachunek(10, '2026-12-14'), rachunek(11, '2026-09-16')])))).toEqual([]);
+  });
+
+  it('koszt, który zamknął przelew z października, nie zamyka drugi raz przelewu z listopada', async () => {
+    const pazdziernik = { month: '2026-10', data: '2026-10-20' };
+    const koszty = [rachunek(10, '2026-11-05')];
+    expect(klucze(await czytaj(zPrzelewami([przelew(20, 'podwykonawca'), przelew(21, 'inne', pazdziernik)], koszty)))).toEqual([pozycja(20)]);
+    // „Prywatne” i inna kwota z października kosztu nie zajmują.
+    for (const inny of [przelew(21, 'prywatne', pazdziernik), przelew(21, 'inne', { ...pazdziernik, kwotaGr: 185_001 })]) {
+      expect(klucze(await czytaj(zPrzelewami([przelew(20, 'podwykonawca'), inny], koszty)))).toEqual([]);
+    }
+  });
+
+  it('przelew w euro albo z nieczytelnym ładunkiem zostaje na liście, dopóki biuro go nie sprawdzi', async () => {
+    const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca', { waluta: 'EUR' }), przelew(21, 'inne', { kwotaGr: null, data: 'wczoraj' })], [rachunek(10, '2026-11-14')]));
+    expect(wyjatki(d).otwarte.map((w) => [w.tytul, w.powod])).toEqual([
+      ['Klient ma rachunek na 1 850,00 EUR, jeszcze go nie dodał', 'Przelew z 14.11.2026, odbiorca: Jan Testowy. Wyjaśnij to z klientem i oznacz jako sprawdzone.'],
+      ['Przelew bez dokumentu, klient odpowiedział „Inne”', 'Nie znamy dnia przelewu, nie znamy jego kwoty, odbiorca: Jan Testowy. Wyjaśnij to z klientem i oznacz jako sprawdzone.'],
+    ]);
+  });
+
+  it('„Sprawdzone” zamyka pozycję na stałe', async () => {
+    const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [], { biuro_miesiace: [{ ...zapis(), tenant_id: T, sprawdzone_wyjatki: [pozycja(20)] }] }));
+    expect(klucze(d)).toEqual([]);
+    expect(sprawdzoneWyjatki(d).map((w) => w.zapisane)).toEqual([[pozycja(20)]]);
+  });
+
+  it('dawne „Sprawdzone” przy „nie wiem” nie zamyka rachunku, o którym klient powiedział później na tej samej karcie', async () => {
+    const wczesniej = '2026-12-05T10:00:00Z';
+    const tabele = zPrzelewami([przelew(20, 'podwykonawca')], [], { biuro_miesiace: [{ ...zapis(), tenant_id: T, sprawdzone_wyjatki: [`pytanie:${id(20)}`] }] });
+    tabele.flo_approvals!.push(zgoda(140, 20, 'nie_wiem', wczesniej));
+    expect(klucze(await czytaj(tabele))).toEqual([pozycja(20)]);
+  });
+
+  it('sama połączona kopia w okresie zamyka pozycję, gdy jej faktury z KSeF tam nie ma', async () => {
+    const kopia = { expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status: 'linked' }] };
+    expect(klucze(await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [rachunek(10, '2027-01-20'), rachunek(11, '2026-12-03')], kopia)))).toEqual([]);
+  });
+
+  it('nieudany odczyt kosztów do przelewu: komunikat zamiast pustej listy, a awaria odpowiedzi ma jeden komunikat', async () => {
+    const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [rachunek(10, '2026-12-03')]), { padaKolumna: 'gross_amount' });
+    expect(d.koszty.ok).toBe(true);
+    expect(d.bezKosztu).toEqual({ ok: false, awaria: true, komunikat: 'Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.' });
+    expect(wyjatki(d)).toEqual({ otwarte: [], bledy: ['Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.'] });
+    const bezZgod = await czytaj(zPrzelewami([przelew(20, 'podwykonawca')]), { padaTabela: 'flo_approvals' });
+    expect(wyjatki(bezZgod).bledy).toEqual(['Nie udało się odczytać odpowiedzi klienta.']);
   });
 });
 

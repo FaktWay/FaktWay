@@ -1,6 +1,6 @@
 // Cron job: re-trigger UPO download dla faktur akceptowanych w KSeF, dla których
 // UPO nie pojawiło się w ciągu 24h (Faza 23 sekcja 3). Obejmuje także
-// zaakceptowane faktury wychodzące bez rekordu UPO po utracie zdarzenia.
+// zaakceptowane faktury wychodzące bez rekordu UPO po utracie zdarzenia (te od 22 h, Z-163).
 //
 // Typowy scenariusz: KSeF zaakceptował fakturę (`ksef_status='accepted'`),
 // emitowaliśmy `invoice/upo.requested`, ale `downloadUpoJob` padł 5× z 5xx
@@ -32,6 +32,11 @@ import { assertJobIdentity } from './tenant-boundary';
 import { assertUpoIdentity, assertUpoReceipt, matchesUpoInvoice, requireAcceptedUpoInvoice, UpoIdentityMismatchError, UPO_IDENTITY_MISMATCH, UPO_RETRYABLE_RECEIPT } from './upo-identity';
 
 const STALE_HOURS = 24;
+/**
+ * Faktura bez wpisu UPO (Z-163): 2 h przed progiem I3 (24 h, `ksef_lifecycle_violations`). Cron działa
+ * co godzinę, więc przed alarmem jest co najmniej jeden pełny przebieg i godzina na założenie wpisu.
+ */
+const MISSING_HOURS = 22;
 const MAX_RETRIES_PER_RUN = 100;
 // A full page of pending/failed receipts must not hide invoices without a
 // receipt. At least 50 event slots remain for the two missing-receipt scans.
@@ -132,6 +137,7 @@ async function readEligibleMissingInvoice(
 export async function runUpoRetryStale({ step, logger }: JobContext) {
   const environment = requireConfiguredKsefEnvironment();
   const cutoffIso = new Date(Date.now() - STALE_HOURS * 60 * 60 * 1000).toISOString();
+  const missingCutoffIso = new Date(Date.now() - MISSING_HOURS * 60 * 60 * 1000).toISOString();
   // Najpierw wpisy z najmniejszą liczbą prób: nieudany schodzi na koniec.
   const staleReceipts = () => createAdminClient().from('upo_receipts')
     .select(STALE_SCAN_COLUMNS).in('status', ['pending', 'failed'])
@@ -258,9 +264,9 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
       .filter(UPO_EXPECTED, 'eq', 'true')
       .is('upo_receipts', null);
     const filtered = legacy
-      ? query.is('ksef_accepted_at', null).lt('created_at', cutoffIso)
-        .or(`submitted_to_ksef_at.lt.${cutoffIso},and(submitted_to_ksef_at.is.null,or(updated_at.lt.${cutoffIso},updated_at.is.null))`)
-      : query.lt('ksef_accepted_at', cutoffIso);
+      ? query.is('ksef_accepted_at', null).lt('created_at', missingCutoffIso)
+        .or(`submitted_to_ksef_at.lt.${missingCutoffIso},and(submitted_to_ksef_at.is.null,or(updated_at.lt.${missingCutoffIso},updated_at.is.null))`)
+      : query.lt('ksef_accepted_at', missingCutoffIso);
     if (cursor) filtered.gt('id', cursor);
     const { data, error } = await filtered.order('id', { ascending: true }).limit(MISSING_PAGE_SIZE);
     if (error) throw new Error('Nie można znaleźć zaakceptowanych faktur bez UPO');
@@ -283,7 +289,7 @@ export async function runUpoRetryStale({ step, logger }: JobContext) {
         Sentry.captureMessage('UPO retry skipped — malformed missing-receipt identity', { level: 'warning' });
         continue;
       }
-      const invoice = await readEligibleMissingInvoice(identity, environment, cutoffIso);
+      const invoice = await readEligibleMissingInvoice(identity, environment, missingCutoffIso);
       if (!invoice) continue;
       // UNIQUE(invoice_id) means *any* receipt for this invoice must stop this
       // path, even one carrying a different tenant, number or environment.

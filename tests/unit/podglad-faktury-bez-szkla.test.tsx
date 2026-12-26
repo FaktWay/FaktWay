@@ -45,7 +45,7 @@ describe('podgląd faktury — karty bez szkła', () => {
 
   it('UPO gotowe: dwa przyciski pobierania w wariantach Finory', () => {
     const html = renderToStaticMarkup(
-      <UpoDownload invoiceId="i-1" upoStatus="downloaded" ksefNumber="1234567890-20261017-ABC" />,
+      <UpoDownload invoiceId="i-1" upoStatus="downloaded" ksefNumber="1234567890-20261017-ABC" upoExpected acceptedAt="2026-12-26T10:00:00Z" renderedAt="2026-12-26T10:05:00Z" />,
     );
     expect(html).toContain('UPO dostępne');
     expect(html).toContain('Pobierz UPO (PDF)');
@@ -57,7 +57,7 @@ describe('podgląd faktury — karty bez szkła', () => {
 
   it('UPO w drodze: komunikat bez klas szkła', () => {
     const html = renderToStaticMarkup(
-      <UpoDownload invoiceId="i-1" upoStatus="pending" ksefNumber="1234567890-20261017-ABC" />,
+      <UpoDownload invoiceId="i-1" upoStatus="pending" ksefNumber="1234567890-20261017-ABC" upoExpected acceptedAt="2026-12-26T10:00:00Z" renderedAt="2026-12-26T10:05:00Z" />,
     );
     expect(html).toContain('UPO w trakcie generowania');
     expect(html).not.toMatch(SZKLO);

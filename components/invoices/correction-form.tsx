@@ -42,7 +42,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { NAZWY_PRZYCZYN, OPIS_OMYLKI } from '@/lib/ksiegowosc/korekty';
 import {
+  CORRECTION_CAUSES,
   correctionInvoiceSchema,
   correctionNpIiBuyerError,
   type CorrectionInvoiceSchemaIn,
@@ -210,11 +212,14 @@ export interface CorrectionInvoiceFormProps {
 }
 
 // D35: przyczyna korekty ustala okres w VAT, PIT i ryczałcie.
-const PRZYCZYNA_KOREKTY_ITEMS = [
-  { value: 'blad_rachunkowy', label: 'Błąd rachunkowy albo oczywista omyłka' },
-  { value: 'blad_w_dniu_sprzedazy', label: 'Inny błąd, który istniał w dniu sprzedaży' },
-  { value: 'nowa_okolicznosc', label: 'Nowa okoliczność po sprzedaży (rabat, zwrot, zmiana ceny)' },
-]
+const BEZ_PLIKU_VAT = 'Miesiąca VAT takiej korekty FaktWay jeszcze nie ustala, więc w ogóle nie przygotuje pliku JPK_V7M za miesiąc sprzedaży, za miesiąc wystawienia korekty'
+const POZA_FAKTWAY = 'Te pliki trzeba zrobić poza FaktWay, np. z księgową.'
+const OPIS_NOWEJ_PRZYCZYNY = {
+  bledny_nip: ` Przy błędnym NIP korekta zeruje całą fakturę, więc jej typ to „${CORRECTION_TYPE_LABELS.cancellation}”, a na poprawny NIP wystawia się nową, na te same kwoty i z tym samym dniem sprzedaży. ${BEZ_PLIKU_VAT} ani za miesiąc, do którego należy sama faktura. ${POZA_FAKTWAY}`,
+  cofniecie_korekty: ` Cofnąć można tylko korektę, którą KSeF już przyjął. ${BEZ_PLIKU_VAT} ani za żaden miesiąc między nimi. ${POZA_FAKTWAY}`,
+} as const
+
+const PRZYCZYNA_KOREKTY_ITEMS = CORRECTION_CAUSES.map((value) => ({ value, label: NAZWY_PRZYCZYN[value] }))
 
 // Daty w czasie polskim, nie UTC (F-013).
 const TYPOLOGY_KOREKTY_ITEMS = (
@@ -938,7 +943,8 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
             </SelectContent>
           </Select>
           <p id="kor-przyczyna-rodzaj-opis" className="mt-1 text-xs text-muted-foreground">
-            Od wyboru zależy okres, w którym korekta wchodzi do rozliczenia podatku. Gdy nie jesteś pewien, zapytaj księgowego.
+            Od wyboru zależy okres, w którym korekta wchodzi do rozliczenia podatku. {OPIS_OMYLKI} Gdy nie jesteś pewien, zapytaj księgowego.
+            {correctionCause === 'bledny_nip' || correctionCause === 'cofniecie_korekty' ? OPIS_NOWEJ_PRZYCZYNY[correctionCause] : null}
           </p>
           {form.formState.errors.correctionCause ? (
             <p role="alert" className="mt-1 text-xs text-red-600">

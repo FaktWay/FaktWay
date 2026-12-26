@@ -38,6 +38,9 @@ export const brakDlaKlienta = (sekcja: NazwaSekcji, zBiurem = false) =>
 /** Pozycja VAT u klienta w firmie z biurem. */
 export const VAT_POLICZY_BIURO = 'VAT policzy biuro, więc kwoty VAT tutaj nie pokazujemy.';
 
+/** Podatek dochodowy u klienta w miesiącu, który prowadzi biuro (Z-166): biuro liczy go w swoim programie i nie wysyła przez FaktWay. */
+export const PODATEK_POLICZY_BIURO = 'Podatek dochodowy policzy biuro, więc kwoty tutaj nie pokazujemy.';
+
 /** Pozycja VAT u klienta w miesiącu, który rozliczyło biuro, a firma nie ma już biura (Z-132). */
 export const VAT_POLICZYLO_BIURO = 'VAT za ten miesiąc policzyło biuro, które prowadziło wtedy firmę, więc kwoty VAT tutaj nie pokazujemy.';
 
@@ -52,7 +55,7 @@ export const VAT_Z_FAKTUR_PO_BIURZE = 'VAT za ten miesiąc policzyło biuro, kt�
 
 /** Czy brak wynika z zasady „kwoty widzi biuro”, a nie z danych: nagłówek nie pisze wtedy „nie liczymy”. */
 export const brakZasadyBiura = (brak: string) =>
-  vatOdBiura(brak) || brak === VAT_BEZ_DOSTEPU ||
+  vatOdBiura(brak) || brak === VAT_BEZ_DOSTEPU || brak === PODATEK_POLICZY_BIURO ||
   (Object.keys(NAZWY_SEKCJI) as NazwaSekcji[]).some((s) => brak === brakDlaKlienta(s) || brak === brakDlaKlienta(s, true));
 
 /**
@@ -197,6 +200,41 @@ export async function pracownicyBiuraFirmy(tenantId: string, osoby: readonly str
   const { data, error } = await admin.from('biuro_pracownicy').select('user_id').eq('biuro_id', biuroId).in('user_id', [...osoby]);
   if (error) throw new Error(`Nie udało się odczytać pracowników biura firmy: ${error.message}`);
   return new Set((data ?? []).map((w) => (w as { user_id: string }).user_id));
+}
+
+/**
+ * Czy odpowiedź na pytanie daje osoba z biura tej firmy, do zapisania przy zgodzie w chwili odpowiedzi (Z-161): skład biura
+ * się zmienia, a odpowiedź ma zostać tym, czym była. `null`: firma nie ma biura albo nie udało się sprawdzić. Nie rzuca, bo
+ * to opis odpowiedzi, a nie prawo do niej (o prawie rozstrzyga `czyOdpowiadaNaPytania`); błąd idzie do Sentry.
+ */
+export async function odpowiedzZBiura(tenantId: string, userId: string): Promise<boolean | null> {
+  try {
+    if ((await biuroFirmy(tenantId)) === null) return null;
+    return (await pracownicyBiuraFirmy(tenantId, [userId])).has(userId);
+  } catch (e) {
+    Sentry.captureException(e, { tags: { area: 'biuro.widok-kwot' }, extra: { tenantId, krok: 'odpowiedz-z-biura' } });
+    return null;
+  }
+}
+
+/**
+ * Czy ta osoba odpowiada w aplikacji na pytania od biura (Z-161): właściciel albo administrator, który nie pracuje w biurze
+ * tej firmy, jak przy oznaczaniu zapłaty (`czyMozeOznaczycZaplate`). Inaczej biuro czytałoby jako odpowiedź klienta to, co samo wpisało.
+ * Wyjątek: gdy firma nie ma poza biurem żadnego aktywnego właściciela ani administratora (np. księgowa prowadzi w biurze własną
+ * firmę), odpowiada osoba z biura, bo pytanie bez odpowiedzi wstrzymałoby miesiąc. Błąd odczytu rzuca: „nie wiem” to nie zgoda.
+ * Pytanie pada tuż przed zapisem, a nie w jego transakcji, jak przy roli: zmiana osób w tej sekundzie działa od następnej odpowiedzi.
+ */
+export async function czyOdpowiadaNaPytania(tenantId: string, userId: string, rola: string): Promise<boolean> {
+  if (rola !== 'owner' && rola !== 'admin') return false;
+  if (!(await pracownicyBiuraFirmy(tenantId, [userId])).has(userId)) return true;
+  const admin = createAdminClient();
+  const osoby = await readAllById<{ id: string; user_id: string }>('właściciele i administratorzy firmy', (afterId, limit) => {
+    let q = admin.from('memberships').select('id, user_id').eq('organization_id', tenantId).in('role', ['owner', 'admin']).eq('status', 'active');
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  const zBiura = await pracownicyBiuraFirmy(tenantId, osoby.map((o) => o.user_id));
+  return osoby.every((o) => zBiura.has(o.user_id));
 }
 
 /**

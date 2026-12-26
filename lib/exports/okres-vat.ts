@@ -71,6 +71,19 @@ export function okresVatSprzedazy(inv: OkresVatWejscie): OkresVatSprzedazy {
   return { okres: sprzedaz };
 }
 
+/**
+ * Faktura do paragonu w miesiącu wystawienia (RP-FP-02, art. 109 ust. 3d ustawy o VAT); `null`: inna faktura. Sprzedaż z kasy
+ * weszła raportem z kasy za miesiąc paragonu, więc faktura nie zwiększa sprzedaży ani podatku. FaktWay raportów z kasy nie
+ * liczy, więc paragon z miesiąca faktury (także bez daty sprzedaży) znaczy, że kwota miesiąca byłaby bez tej sprzedaży.
+ * Jeden warunek dla JPK_V7M, strony VAT i Pulpitu (Z-142).
+ */
+export function fakturaDoParagonu(inv: OkresVatWejscie): { bezPodatku: boolean; sprzedaz: string } | null {
+  if (!isPlainReceiptInvoice(inv)) return null;
+  const data = inv.saleDate?.trim() ?? '';
+  const sprzedaz = ISO_DAY.test(data) ? data : inv.issueDate;
+  return { bezPodatku: sprzedaz.slice(0, 7) < inv.issueDate.slice(0, 7), sprzedaz };
+}
+
 /** Dni sprzedaży z pliku KSeF faktury z niejasną datą: pozycje (P_6A) i okres (OkresFa). */
 export type ZakresSprzedazy = { od: string; doDnia: string };
 
@@ -132,6 +145,36 @@ export class JpkV7mOkresVatError extends JpkDocumentNotSupportedError {
     };
     this.message = `${JPK_DOCUMENT_REFUSAL_PREFIX} ${opis[powod]} Plik nie powstał, żeby faktura nie trafiła do złego okresu. ${WYJSCIE} (KPiR i CSV z FaktWay działają).`;
     this.name = 'JpkV7mOkresVatError';
+  }
+}
+
+/**
+ * Dlaczego VAT nie liczy korekty, której odpowiedź jest inna niż ona sama (Z-076): `ukryta`: Księgowość jest wyłączona, więc odpowiedzi nie widać;
+ * `brak`: ewidencja i KPiR odpowiedzi nie przyjęły (np. „tak” przy szczególnej okoliczności albo przyczyna niezgodna z kwotami);
+ * `okres`: przy tej przyczynie, z odpowiedzi albo z samej korekty, FaktWay jeszcze nie rozstrzyga miesiąca VAT (Z-091).
+ */
+export type PowodSpornejKorekty = { rodzaj: 'ukryta' } | { rodzaj: 'brak' } | { rodzaj: 'okres'; przyczyna: string; zOdpowiedzi: boolean };
+
+/** Rzuca ją odczyt, zanim cokolwiek się policzy, za każdy miesiąc, do którego korekta może należeć (`miesiaceSporu`). */
+export class SpornaKorektaVatError extends JpkDocumentNotSupportedError {
+  constructor(k: { numer: string; numerKsef: string | null; dataWystawienia: string }, powod: PowodSpornejKorekty) {
+    super(k.numer, k.numerKsef ?? undefined, 'to korekta, a od jej przyczyny zależy miesiąc VAT.');
+    const pozaFaktWay = 'JPK_V7M za ten miesiąc można przygotować poza FaktWay, np. z księgową.';
+    const zOdpowiedzi = powod.rodzaj !== 'okres' || powod.zOdpowiedzi;
+    const opis: Record<PowodSpornejKorekty['rodzaj'], string> = {
+      ukryta:
+        'a przyczyna zapisana dla niej w Księgowości nie zgadza się z samą korektą (jest tam inna albo nie ma żadnej). Od przyczyny zależy, czy korekta należy do tego miesiąca VAT, ' +
+        'więc plik nie powstał. Księgowość jest teraz dla tej firmy wyłączona, więc zapisanej przyczyny nie widać. Po zgłoszeniu w Pomocy ustalimy, która przyczyna obowiązuje; ' +
+        `do tego czasu ${pozaFaktWay}`,
+      brak:
+        'a w Księgowości ma brak: z zapisanej odpowiedzi nie wynika jeszcze, do którego miesiąca należy. Dlatego plik nie powstał. Powód i dalsza droga są przy tym braku w Księgowości. ' +
+        `Do tego czasu ${pozaFaktWay}`,
+      okres:
+        `a jej przyczyna${zOdpowiedzi ? ' według odpowiedzi w Księgowości' : ''} to: ${powod.rodzaj === 'okres' ? powod.przyczyna : ''}. Taka korekta może należeć do tego miesiąca VAT albo do innego, np. do miesiąca sprzedaży, ` +
+        `a FaktWay jeszcze tego nie rozstrzyga, więc plik nie powstał. ${pozaFaktWay} ${zOdpowiedzi ? 'Odpowiedź można zmienić na stronie tej korekty, a gdy pytania już tam nie ma, pomożemy po zgłoszeniu w Pomocy.' : 'Jeśli przyczyna na korekcie jest błędna, pomożemy po zgłoszeniu w Pomocy.'}`,
+    };
+    this.message = `${JPK_DOCUMENT_REFUSAL_PREFIX} faktura ${k.numer}${k.numerKsef ? ` (KSeF ${k.numerKsef})` : ''} jest korektą z ${formatIsoDatePl(k.dataWystawienia)}, ${opis[powod.rodzaj]}`;
+    this.name = 'SpornaKorektaVatError';
   }
 }
 

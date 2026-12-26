@@ -4,12 +4,12 @@
  * powstają po cichu. Woła to `runFloTick` po wszystkich regułach.
  */
 
+import { firmyZBiurem } from '@/lib/biuro/firmy-z-biurem';
 import { powiadomOPytaniach } from '@/lib/biuro/powiadomienia';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { floDb } from '@/lib/flo/db-types';
-import { otwartePytania, RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
+import { otwartePytania, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
-import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export interface WynikPytanRano {
@@ -49,17 +49,11 @@ export async function powiadomRanoOPytaniach(tenantIds: readonly string[], teraz
   return wynik;
 }
 
-/** Firmy z biurem, które mają otwartą kartę z rodzajów pytań. Dwa wspólne odczyty zamiast pytania o każdą firmę. */
+/** Firmy z biurem, które mają czekającą kartę z rodzajów pytań. Dwa wspólne odczyty zamiast pytania o każdą firmę. */
 async function firmyZKartami(aktywne: ReadonlySet<string>): Promise<Set<string>> {
-  const db = createAdminClient();
-  const klienci = await readAllById<{ id: string; tenant_id: string }>('firmy z biurem', (afterId, limit) => {
-    let q = db.from('biuro_klienci').select('id, tenant_id');
-    if (afterId) q = q.gt('id', afterId);
-    return q.order('id', { ascending: true }).limit(limit);
-  });
-  const firmy = klienci.map((k) => k.tenant_id).filter((firma) => aktywne.has(firma));
+  const firmy = await firmyZBiurem(aktywne);
   const karty = await readAllByIdInList<{ id: string; tenant_id: string }>('otwarte pytania firm z biurem', firmy, (paczka, afterId, limit) => {
-    let q = floDb().from('flo_proposals').select('id, tenant_id').eq('status', 'open').in('kind', RODZAJE_PYTAN_DO_KLIENTA).in('tenant_id', paczka);
+    let q = floDb().from('flo_proposals').select('id, tenant_id').in('status', STANY_CZEKAJACE).in('kind', RODZAJE_PYTAN_DO_KLIENTA).in('tenant_id', paczka);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });

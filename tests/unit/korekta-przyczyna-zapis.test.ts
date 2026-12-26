@@ -71,11 +71,33 @@ beforeEach(() => {
 const zapisana = () => db.tables.invoices!.find((r) => r.invoice_kind === 'correction')!;
 
 describe('przyczyna korekty zapisana w kolumnie', () => {
-  it.each(['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc'])('zapisuje %s', async (przyczyna) => {
+  it.each(['blad_rachunkowy', 'blad_w_dniu_sprzedazy', 'nowa_okolicznosc', 'bledny_nip'])('zapisuje %s', async (przyczyna) => {
     faktura();
     const r = await saveCorrectionDraftAction(payload({ correctionType: 'cancellation', correctionCause: przyczyna }), TENANT);
     if (!r.success) throw new Error(r.error);
     expect(zapisana().correction_cause).toBe(przyczyna);
+  });
+
+  const kwotowa = (netto: number, o: Record<string, unknown>) =>
+    payload({ correctionType: 'amount_change', amountChange: { netDelta: netto, vatDelta: netto * 0.23, grossDelta: netto * 1.23, description: 'Rabat' }, ...o });
+
+  it('błędny NIP bez wyzerowania faktury: odmowa z powodem, zanim dokument powstanie', async () => {
+    faktura();
+    const r = await saveCorrectionDraftAction(kwotowa(-10, { correctionCause: 'bledny_nip' }), TENANT);
+    expect(r).toMatchObject({ success: false, error: expect.stringContaining('zeruje całą fakturę') });
+    expect(db.tables.invoices).toHaveLength(1);
+  });
+
+  it('cofnięcie: bez wcześniejszej korekty odmowa, a po przyjętej w KSeF zapis', async () => {
+    faktura();
+    const bez = await saveCorrectionDraftAction(kwotowa(-10, { correctionCause: 'cofniecie_korekty' }), TENANT);
+    expect(bez).toMatchObject({ success: false, error: expect.stringContaining('nie ma czego cofnąć') });
+    const pierwsza = await saveCorrectionDraftAction(kwotowa(-10, { correctionCause: 'nowa_okolicznosc' }), TENANT);
+    if (!pierwsza.success) throw new Error(pierwsza.error);
+    Object.assign(zapisana(), { ksef_status: 'accepted', ksef_environment: 'test', ksef_number: '1234567890-20261116-0100001AF601-B2' });
+    const cofniecie = await saveCorrectionDraftAction(kwotowa(10, { correctionCause: 'cofniecie_korekty', internalNumber: 'FK/2/11/2026' }), TENANT);
+    if (!cofniecie.success) throw new Error(cofniecie.error);
+    expect(db.tables.invoices!.filter((r) => r.invoice_kind === 'correction').map((r) => r.correction_cause)).toEqual(['nowa_okolicznosc', 'cofniecie_korekty']);
   });
 
   it('brak wyboru zapisuje null, a nieznana wartość jest odrzucona', async () => {

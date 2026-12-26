@@ -28,6 +28,7 @@ import {
   runMissingDocsSweep,
   type ExpenseMissingSources,
 } from '@/lib/flo/functions/expense-missing-producer';
+import { runExpenseVehicleSweep } from '@/lib/flo/functions/expense-vehicle-producer';
 import {
   productionInvoiceMissingSources,
   runMissingInvoiceSweep,
@@ -43,7 +44,7 @@ import {
   runPaymentConfirmSweep,
   type PaymentConfirmSources,
 } from '@/lib/flo/functions/payment-confirm-producer';
-import { expireStale, isUniqueViolation, RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
+import { expireStale, isUniqueViolation, RODZAJE_Z_WYBOREM, STUCK_AFTER_MS } from '@/lib/flo/proposals';
 import { emptySweep, type FloSweepResult } from '@/lib/flo/sweep';
 import type { JobLogger } from '@/lib/jobs/logger';
 import type { JobContext } from '@/lib/jobs/registry';
@@ -51,17 +52,6 @@ import { inListChunks, readAllByIdInList } from '@/lib/pagination/in-list';
 import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { FloProposalKind } from '@/types/flo';
-
-/**
- * Po tylu minutach propozycja w stanie „wykonuję” jest uznana za porzuconą.
- *
- * Wykonawca zwalnia ją sam, gdy coś pójdzie nie tak — ale jeśli worker
- * zginie w połowie (restart kontenera, OOM), nie ma kto tego zrobić.
- * Bez tego strażnika karta zostałaby zablokowana na zawsze, a klient
- * patrzyłby na „wykonuję” do końca świata. Cisza jest stanem zabronionym,
- * więc i wieczne „w toku” też.
- */
-const STUCK_AFTER_MS = 15 * 60_000;
 
 /**
  * Co JEDNA reguła zrobiła w jednym przebiegu.
@@ -135,6 +125,13 @@ export interface FloTickSources {
   expenseMissing: ExpenseMissingSources;
   invoiceMissing: InvoiceMissingSources;
   onboarding: OnboardingSources;
+  /** „Do którego auta?” o koszty paliwa w firmach z biurem (Z-137). */
+  pytajOAuta: (
+    tenantIds: readonly string[],
+    now: Date,
+    cap: DailyCap,
+    logger?: JobLogger,
+  ) => Promise<FloSweepResult>;
   /** Wpis w dzwonku o pytaniach od biura, po wszystkich regułach (Z-134). */
   powiadomOPytaniach: (tenantIds: readonly string[], now: Date) => Promise<WynikPytanRano>;
   /**
@@ -195,7 +192,8 @@ const RULES: readonly FloRule[] = [
   },
   {
     // W-04 (K1.9): „co miesiąc masz tu koszt, a w tym miesiącu nie widzę
-    // dokumentu". Sama reguła milczy przed dziesiątym dniem miesiąca.
+    // dokumentu". Przed dziesiątym dniem miesiąca tylko zamyka pytania,
+    // na które dokument już jest (Z-151).
     kind: 'expense.missing',
     sweep: ({ tenantIds, now, db, sources, cap, logger }) =>
       runMissingDocsSweep(tenantIds, now, db, sources.expenseMissing, logger, cap),
@@ -214,6 +212,13 @@ const RULES: readonly FloRule[] = [
     kind: 'onboarding.step',
     sweep: ({ tenantIds, now, db, sources, cap, logger }) =>
       runOnboardingSweep(tenantIds, now, db, sources.onboarding, logger, cap),
+  },
+  {
+    // W-05 (Z-137): „do którego auta?” o paliwo klienta biura. Limit pięciu otwartych
+    // pytań o przelew i auto pilnuje `zapytajKlienta` (Z-135).
+    kind: 'expense.vehicle',
+    sweep: ({ tenantIds, now, sources, cap, logger }) =>
+      sources.pytajOAuta(tenantIds, now, cap, logger),
   },
 ];
 
@@ -357,6 +362,7 @@ export function productionTickSources(): FloTickSources {
     expenseMissing: productionExpenseMissingSources(),
     invoiceMissing: productionInvoiceMissingSources(),
     onboarding: productionOnboardingSources(),
+    pytajOAuta: runExpenseVehicleSweep,
     powiadomOPytaniach: powiadomRanoOPytaniach,
   };
 }

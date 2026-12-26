@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, oznaczKwoteZaplacona, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
@@ -124,7 +124,7 @@ const ODPOWIEDZ = '2026-12-02T10:00:00.000Z';
 const zgoda = (proposal_id: string, value: string, consumed_at: string) =>
   zapisz('flo_approvals', {
     tenant_id: A1, proposal_id, user_id: id.wlasciciel, consumed_at,
-    snapshot: { input: { value }, payload: { odpowiedzi: ['inne', 'nie_wiem'].map((o) => ({ id: o, label: o })) } },
+    snapshot: { input: { value }, payload: { odpowiedzi: ['podwykonawca', 'prywatne', 'nie_wiem'].map((o) => ({ id: o, label: o })) } },
   });
 
 const wplyw = (tenant: string) =>
@@ -180,7 +180,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
 
   it('każda część czyta się z bazy bez błędu, także w firmie bez danych', async () => {
     const d = await czytaj();
-    const czesci = [d.firma, d.koszty, d.sprzedaz, d.pytania, d.nieWiem, d.bank, d.wyliczenie, d.zapis, d.zatwierdzone];
+    const czesci = [d.firma, d.koszty, d.sprzedaz, d.pytania, d.nieWiem, d.bezKosztu, d.bank, d.wyliczenie, d.zapis, d.zatwierdzone];
     expect(czesci.map((c) => c.ok)).toEqual(czesci.map(() => true));
     expect(wyjatki(d)).toEqual({ otwarte: [], bledy: [] });
     // Dawne potwierdzenie bez zapisanego certyfikatu to nie połączenie.
@@ -264,39 +264,80 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
   it('odpowiedź „nie wiem” jest wyjątkiem bez wpisu w dzienniku, późniejsza inna go zdejmuje, a baza przyjmuje oba klucze i sprawdzone znikają', async () => {
     const expense = await koszt({ is_reviewed: true });
     const oKoszcie = await karta('expense.vehicle', { expenseId: expense }, { status: 'done', executed_at: ODPOWIEDZ });
-    const przelew = () => karta('payment.unknown', { month: '2026-11', data: '2026-11-03' }, { status: 'done', executed_at: ODPOWIEDZ });
+    const przelew = () => karta('payment.unknown', { month: '2026-11', data: '2026-11-03', kwotaGr: 230_000, waluta: 'PLN', kontrahent: 'Jan Testowy' }, { status: 'done', executed_at: ODPOWIEDZ });
     const [oPrzelewie, poprawiona] = [await przelew(), await przelew()];
     for (const proposal_id of [oKoszcie, oPrzelewie]) await zgoda(proposal_id, 'nie_wiem', ODPOWIEDZ);
     await zgoda(poprawiona, 'nie_wiem', '2026-12-01T09:00:00.000Z');
-    await zgoda(poprawiona, 'inne', ODPOWIEDZ);
+    // „Inne” bez kosztu daje od Z-165 własną pozycję, więc wyjątek zdejmuje tu „Prywatne”.
+    await zgoda(poprawiona, 'prywatne', ODPOWIEDZ);
     const dziennik = await admin.from('audit_logs').select('id').in('entity_id', [oKoszcie, oPrzelewie, poprawiona]);
     expect([dziennik.error, dziennik.data]).toEqual([null, []]);
-    const klucze = wyjatki(await czytaj()).otwarte.map((w) => w.klucz);
+    const otwarty = await czytaj();
+    const klucze = wyjatki(otwarty).otwarte.map((w) => w.klucz);
     expect(klucze).toEqual([expect.stringMatching(`^koszt:${expense}:12300:[0-9a-f]{8}$`), `pytanie:${oPrzelewie}`]);
     const sesja = (await m.klient(A1)) as SupabaseClient;
     for (const p_klucz of klucze) {
       expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz })).error).toBeNull();
     }
+    expect(wyjatki(otwarty).otwarte.map((w) => w.powod).join(' ')).toContain('odbiorca: Jan Testowy, 03.11.2026');
+    // Z-136: odbiorca jest na ekranie, a do dziennika idzie sam klucz.
+    const wpisy = await admin.from('audit_logs').select('metadata').eq('tenant_id', A1).eq('action', 'biuro.exception_checked').in('metadata->>klucz', klucze);
+    expect(wpisy.data?.map((w) => w.metadata)).toEqual(expect.arrayContaining(klucze.map((klucz) => ({ miesiac: '2026-11-01', klucz }))));
+    expect(wpisy.data).toHaveLength(klucze.length);
     expect(wyjatki(await czytaj())).toEqual({ otwarte: [], bledy: [] });
   });
 
-  it('korekta bez przyczyny z bazy jest wyjątkiem, a baza przyjmuje jego klucz (Z-035)', async () => {
+  it('„mam rachunek” bez kosztu: pozycję zamyka koszt w złotych na tę kwotę z okresu przelewu, jeden na przelew (Z-165)', async () => {
+    const przelew = async () => {
+      const nowa = await karta('payment.unknown', { month: '2026-11', data: '2026-11-14', kwotaGr: 185_001, waluta: 'PLN', kontrahent: 'Jan Testowy' }, { status: 'done', executed_at: ODPOWIEDZ });
+      await zgoda(nowa, 'podwykonawca', ODPOWIEDZ);
+      return `pytanie:${nowa}:dokument`;
+    };
+    const klucze = [await przelew(), await przelew()].sort();
+    const otwarte = async () => wyjatki(await czytaj()).otwarte.map((w) => w.klucz).filter((k) => k.startsWith('pytanie:')).sort();
+    const rachunek = (issue_date: string, pola: Record<string, unknown> = {}) => koszt({ issue_date, gross_amount: 1850.01, is_reviewed: true, ...pola });
+    const wEuro = await faktura({ direction: 'incoming', origin: 'ksef_inbox', currency: 'EUR' });
+    await rachunek('2026-09-14');
+    await rachunek('2026-12-16');
+    await rachunek('2026-11-14', { gross_amount: 1850 });
+    await rachunek('2026-11-14', { source: 'ksef_inbox', ksef_invoice_id: wEuro });
+    expect(await otwarte()).toEqual(klucze);
+    await rachunek('2026-09-15');
+    expect(await otwarte()).toHaveLength(1);
+    const paragon = await rachunek('2026-12-15');
+    expect(await otwarte()).toEqual([]);
+    // Paragon i faktura do niego to jeden zakup.
+    const fakturaDoParagonu = await rachunek('2026-12-15');
+    await admin.from('expenses').delete().eq('tenant_id', A1).eq('issue_date', '2026-09-15');
+    expect(await otwarte()).toEqual([]);
+    await zapisz('expense_receipt_matches', { tenant_id: A1, invoice_expense_id: fakturaDoParagonu, receipt_expense_id: paragon, status: 'linked', receipt_was_deductible: true });
+    expect(await otwarte()).toHaveLength(1);
+    // Baza przyjmuje klucz tej pozycji, a sprawdzona znika.
+    const [klucz] = await otwarte();
+    const sesja = (await m.klient(A1)) as SupabaseClient;
+    expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz: klucz })).error).toBeNull();
+    expect(await otwarte()).toEqual([]);
+  });
+
+  it('korekta bez przyczyny z bazy nie jest wyjątkiem (Z-076), a odrzucona faktura jest i baza przyjmuje jej klucz (Z-035)', async () => {
+    // Ryczałt z kwotą zdrowotnej z programu: tylko wtedy sprzedaż jest do obejrzenia (Z-136).
+    m.wyliczenie = wyliczenie();
     // Korekta pobrana z KSeF: bez faktury pierwotnej, więc `invoice_kind` zostaje `regular` (00118), a o korekcie mówi `invoice_type`.
     const korekta = { origin: 'ksef_import', invoice_kind: 'regular', invoice_type: 'KOR', net_total: -50.05, vat_total: -11.51, gross_total: -61.56 };
-    const bezPrzyczyny = await faktura({ ...korekta, internal_number: 'KOR/0035/1' });
+    await faktura({ ...korekta, internal_number: 'KOR/0035/1' });
     await faktura({ ...korekta, correction_cause: 'nowa_okolicznosc' });
     await faktura({ ...korekta, ksef_environment: 'production' });
     const odrzucona = await faktura({ ksef_status: 'rejected', ksef_environment: null, ksef_number: null, issue_date: '2026-12-03', sale_date: '2026-11-30' });
-    const { otwarte: wszystkie } = wyjatki(await czytaj());
-    expect(wszystkie.map((w) => w.klucz)).toContain(`nieprzyjeta:${odrzucona}:10000`);
-    const otwarte = wszystkie.filter((w) => w.klucz.startsWith('korekta:'));
-    expect(otwarte.map((w) => [w.klucz, w.tytul])).toEqual([[`korekta:${bezPrzyczyny}:-5005`, 'Korekta bez przyczyny: KOR/0035/1']]);
+    const { otwarte } = wyjatki(await czytaj());
+    expect(otwarte.map((w) => w.klucz)).toEqual([`nieprzyjeta:${odrzucona}:10000`]);
     const sesja = (await m.klient(A1)) as SupabaseClient;
     expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz: otwarte[0]!.klucz })).error).toBeNull();
-    expect(wyjatki(await czytaj()).otwarte.map((w) => w.klucz)).toEqual([`nieprzyjeta:${odrzucona}:10000`]);
+    expect(wyjatki(await czytaj())).toEqual({ otwarte: [], bledy: [] });
   });
 
   it('faktura odrzucona i cofnięta do szkicu zostaje na liście, dopóki nikt jej nie usunie albo KSeF jej nie przyjmie (Z-121)', async () => {
+    // Ryczałt z kwotą zdrowotnej z programu: tylko wtedy sprzedaż jest do obejrzenia (Z-136).
+    m.wyliczenie = wyliczenie();
     const naLiscie = async (miesiac: string) => wyjatki(await czytaj(miesiac)).otwarte.map((w) => w.klucz);
     const pola = { issue_date: '2026-10-12', net_total: 15_000, vat_total: 3_450, gross_total: 18_450, ksef_number: null, ksef_environment: null };
     const nigdyNiewyslany = await faktura({ ...pola, ksef_status: 'draft' });
@@ -580,6 +621,42 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       expect(await stronaBiura()).toEqual(wyslane);
       await wyslij();
       expect(await klientWidzi()).toEqual([wyslane[0], ['zdrowotna', 90_000, '2026-12-21']]);
+    });
+
+    it('zapłata sprzed poprawki: biuro czyta tę samą kwotę i dzień co klient, a po cofnięciu zapłaty żadnej (Z-144)', async () => {
+      const zdrowotnaMa = async (osoba: string) => {
+        m.osoba = osoba;
+        const wynik = await czytajWyslaneKwoty((await m.klient(A1)) as SupabaseClient, A1, '2026-11');
+        m.osoba = 'pracownik';
+        if (!wynik.ok) throw new Error(wynik.powod);
+        return wynik.kwoty.find((k) => k.rodzaj === 'zdrowotna')!;
+      };
+      const oznacz = async (zaplacone: boolean) => {
+        const { id: kwota } = await zdrowotnaMa('wlasciciel');
+        m.osoba = 'wlasciciel';
+        const wynik = await oznaczKwoteZaplacona((await m.klient(A1)) as SupabaseClient, kwota, zaplacone);
+        m.osoba = 'pracownik';
+        expect(wynik).toEqual({ ok: true });
+      };
+      /** Zatwierdza i wysyła miesiąc ze zdrowotną w podanej kwocie. */
+      const wyslijZdrowotna = async (kwotaGr: number) => {
+        m.wyliczenie = wyliczenie([SKLADKI[0], { ...SKLADKI[1], kwotaGr }]);
+        expect(await zatwierdz(skrotMiesiaca(await czytaj())!)).toEqual({ success: true });
+        await wyslijKwotyKlientom((await m.klient(A1)) as SupabaseClient, [A1], '2026-11');
+      };
+      const wczesniej = async () => (await czytaj()).wczesniejZaplacone;
+
+      await wyslijZdrowotna(177_396);
+      expect(await wczesniej()).toEqual({ ok: true, dane: [] });
+      await oznacz(true);
+      const { zaplacono_o } = await zdrowotnaMa('pracownik');
+      await wyslijZdrowotna(192_676);
+      expect(await wczesniej()).toEqual({ ok: true, dane: [{ rodzaj: 'zdrowotna', kwota_gr: 177_396, zaplacono_o }] });
+      // Ta sama kwota wraca do klienta z oznaczeniem, klient je cofa, a potem dostaje znów inną.
+      await wyslijZdrowotna(177_396);
+      await oznacz(false);
+      await wyslijZdrowotna(192_676);
+      expect(await wczesniej()).toEqual({ ok: true, dane: [] });
     });
 
     it('wyłączony moduł: obie kwoty z programu biura przechodzą od pola do klienta, a włączenie i wyłączenie modułu ich nie rusza (Z-133)', async () => {

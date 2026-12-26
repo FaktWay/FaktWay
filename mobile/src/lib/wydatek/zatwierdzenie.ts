@@ -90,6 +90,16 @@ export function zmianyWydatku(f: FormularzWydatku, waluta: string | null): Zmian
   };
 }
 
+/** `POST /wydatki/{id}/zatwierdzenie` w firmie ekranu; tak samo dla wydatku z listy i doczytanego po id (Z-153). */
+export function zadanieZatwierdzenia(id: string, f: FormularzWydatku, waluta: string | null, firma: string) {
+  return { sciezka: `wydatki/${encodeURIComponent(id)}/zatwierdzenie`, opcje: { metoda: 'POST' as const, firma, cialo: { zmiany: zmianyWydatku(f, waluta) } } };
+}
+
+/** Zapisany koszt od razu na liście 200 najnowszych; bez niego na niej lista zostaje ta sama. */
+export function listaPoZatwierdzeniu(lista: Koszt[], id: string, w: { opisany: boolean; wKpir: boolean }): Koszt[] {
+  return lista.some((k) => k.id === id) ? lista.map((k) => (k.id === id ? { ...k, doOpisania: !w.opisany, wKpir: w.wKpir } : k)) : lista;
+}
+
 /**
  * Uwaga po udanym zapisie kosztu (`zatwierdzKoszt`); ekran pokazuje ją pod
  * tytułem „Wydatek zapisany poza KPiR”. `null` = bez uwagi.

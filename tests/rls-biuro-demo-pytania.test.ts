@@ -34,8 +34,8 @@ import { parseJpkV7mXml } from '@/lib/import/jpk-v7m-parser';
 import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/lib/demo/biuro/dane';
-import { dokumentyFirmy } from '@/lib/demo/biuro/dokumenty';
-import { PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
+import { dokumentyBiezace, dokumentyFirmy } from '@/lib/demo/biuro/dokumenty';
+import { autaFirmy, PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
@@ -54,6 +54,8 @@ const admin: SupabaseClient = environment
 m.admin = admin;
 
 const MIESIAC = '2026-11';
+const TERAZ = new Date('2026-12-23T12:00:00Z');
+const ZA_LISTOPAD = ['--miesiac', MIESIAC];
 const HASLA = { [KONTO_EMAIL]: 'RlsDemoBiuro2026Aa!', [KLIENT_EMAIL]: 'RlsDemoKlient2026Bb!' };
 const FIRMY = FIRMY_DEMO.map((f) => f.id);
 const KLIENT = FIRMY_DEMO[NR_KLIENTA]!.id;
@@ -74,9 +76,9 @@ async function wiersze<T = Record<string, unknown>>(tabela: string, kolumny: str
   return data as T[];
 }
 
-type Karta = { id: string; tenant_id: string; kind: string; status: string; title: string; expires_at: string; payload: Record<string, unknown> };
+type Karta = { id: string; tenant_id: string; kind: string; status: string; title: string; expires_at: string; approved_at: string | null; payload: Record<string, unknown> };
 const otwarte = async (firmy?: string[]) =>
-  (await wiersze<Karta>('flo_proposals', 'id, tenant_id, kind, status, title, expires_at, payload', firmy)).filter((k) => k.status === 'open');
+  (await wiersze<Karta>('flo_proposals', 'id, tenant_id, kind, status, title, expires_at, approved_at, payload', firmy)).filter((k) => k.status === 'open');
 const tytuly = async () => (await otwarte([KLIENT])).map((k) => k.title).sort();
 const PYTANIA_KLIENTA = ['Przelew 2 300,00 zł. Co to było?', 'Stacja Paliw Kanisterek, 284,60 zł. Do którego auta?'];
 
@@ -118,7 +120,7 @@ async function stany(): Promise<Record<string, number>> {
   // Jedno logowanie na 60 firm.
   m.klient = await klientFirmyZSesji(konto, environment!);
   try {
-    return policzStany(await stanyBiura(konto, MIESIAC, new Date('2026-12-23T12:00:00Z')));
+    return policzStany(await stanyBiura(konto, MIESIAC, TERAZ));
   } finally {
     m.klient = biuro;
   }
@@ -172,7 +174,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     const haslo = process.env[zmienna]!;
     vi.stubEnv(zmienna, '');
     try {
-      await expect(uruchom(['--plik-jpk', plikSpolki])).rejects.toThrow(`Brakuje zmiennej ${zmienna} `);
+      await expect(uruchom([...ZA_LISTOPAD, '--plik-jpk', plikSpolki])).rejects.toThrow(`Brakuje zmiennej ${zmienna} `);
     } finally {
       vi.stubEnv(zmienna, haslo);
     }
@@ -182,13 +184,24 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
   });
 
   it('po uruchomieniu: dwa pytania u klienta, jedna karta „Zawsze tak?”, stany firm bez zmian, a na wyjściu nie ma haseł', async () => {
-    wypisane.push(await uruchom(['--plik-jpk', plikSpolki, '--plik-jpk-klient', plikKlienta]));
+    wypisane.push(await uruchom([...ZA_LISTOPAD, '--plik-jpk', plikSpolki, '--plik-jpk-klient', plikKlienta], TERAZ));
     expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
     expect((await otwarte()).filter((k) => k.kind === 'expense.rule')).toHaveLength(1);
     expect(await stany()).toEqual(STANY);
     const wyjscie = JSON.stringify(wypisane);
     expect(wyjscie).toContain(KLIENT_EMAIL);
     for (const haslo of Object.values(HASLA)) expect(wyjscie).not.toContain(haslo);
+  });
+
+  it('cztery firmy mają wpisane auta (Z-137), a zmienione na pokazie wracają po ponownym uruchomieniu', async () => {
+    const auta = async () => new Map((await wiersze<{ tenant_id: string; auta: string[] }>('biuro_klienci', 'tenant_id, auta')).map((w) => [w.tenant_id, w.auta]));
+    const wpisane = new Map(FIRMY.map((f, nr) => [f, autaFirmy(nr)]));
+    expect([...wpisane.values()].filter((a) => a.length > 1)).toHaveLength(4);
+    expect(await auta()).toEqual(wpisane);
+    for (const tenant_id of [KLIENT, SPOLKA]) expect((await admin.from('biuro_klienci').update({ auta: ['Inne'] }).eq('tenant_id', tenant_id)).error).toBeNull();
+    await uruchom(ZA_LISTOPAD, TERAZ);
+    expect(await auta()).toEqual(wpisane);
+    expect(await stany()).toEqual(STANY);
   });
 
   it('konto klienta jest właścicielem tylko tej jednej firmy', async () => {
@@ -206,7 +219,8 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     const zapisane = await wiersze<{ id: string; paid_amount: number; paid_at: string | null }>('invoices', 'id, paid_amount, paid_at', [KLIENT]);
     const oczekiwane = dokumentyFirmy(NR_KLIENTA, MIESIAC, 'test').faktury;
     const stan = (lista: typeof zapisane) => lista.map((f) => [f.id, Number(f.paid_amount), f.paid_at && Date.parse(f.paid_at)]).sort();
-    expect(stan(zapisane)).toEqual(stan(oczekiwane));
+    // Sprzedaż z bieżącego miesiąca jest zapłacona bez wpłaty z wyciągu (Z-172).
+    expect(stan(zapisane)).toEqual(stan([...oczekiwane, ...dokumentyBiezace(MIESIAC, 'test', TERAZ).faktury]));
     expect(oczekiwane.filter((f) => f.paid_amount > 0)).toHaveLength((await wiersze('payments', 'id', [KLIENT])).length);
   });
 
@@ -222,7 +236,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     expect(klient.liczby).toMatchObject({ tejSamejKwoty: klient.liczby.razem, doSprawdzenia: 0, wierszeDoSprawdzenia: 0 });
   });
 
-  it('po dwóch odpowiedziach zostają dwa wyjątki, a po ich sprawdzeniu miesiąc da się zatwierdzić, wysłać i klient widzi kwoty', async () => {
+  it('po dwóch odpowiedziach zostają dwa wyjątki i rachunek, którego klient nie dodał (Z-165), a po ich sprawdzeniu miesiąc da się zatwierdzić, wysłać i klient widzi kwoty', async () => {
     const parametry = PARAMETRY[2026]!;
     const podpisy = [parametry.zus.sprawdzila, parametry.zdrowotna.sprawdzila];
     parametry.zus.sprawdzila = parametry.zdrowotna.sprawdzila = { kto: 'test', data: '2026-12-01' };
@@ -237,7 +251,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
 
       const { otwarte: doObejrzenia, bledy } = wyjatki(dane);
       expect(bledy).toEqual([]);
-      expect(doObejrzenia.map((w) => w.tytul.split(':')[0])).toEqual(['Nowy dostawca', 'Nietypowa kwota']);
+      expect(doObejrzenia.map((w) => w.tytul.split(':')[0])).toEqual(['Nowy dostawca', 'Nietypowa kwota', 'Klient ma rachunek na 2 300,00 zł, jeszcze go nie dodał']);
       const pracownik = await biuro(KLIENT);
       for (const w of doObejrzenia) {
         const { error } = await pracownik.rpc('biuro_sprawdz_wyjatek', { p_tenant: KLIENT, p_miesiac: `${MIESIAC}-01`, p_klucz: w.klucz });
@@ -264,10 +278,10 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
   });
 
   it('każde otwarte pytanie jest pytaniem do klienta, jest ważne prawie rok i da się na nie odpowiedzieć', async () => {
-    await uruchom([]);
+    await uruchom(ZA_LISTOPAD, TERAZ);
     const karty = await otwarte();
     expect(karty).toHaveLength(Object.values(PYTANIA_FIRM).flat().length);
-    const koszty = new Map((await wiersze<Omit<KosztPytania, 'polaczonaKopia'>>('expenses', 'id, source, ksef_invoice_id', karty.map((k) => k.tenant_id))).map((k) => [k.id, k]));
+    const koszty = new Map((await wiersze<Omit<KosztPytania, 'polaczonaKopia'>>('expenses', 'id, source, ksef_invoice_id, is_reviewed', karty.map((k) => k.tenant_id))).map((k) => [k.id, k]));
     for (const k of karty) {
       const koszt = koszty.get(String(k.payload.expenseId));
       const zaTrzystaDni = new Date(Date.now() + 300 * 86_400_000);
@@ -288,7 +302,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     // Właściciel firmy może na pokazie odebrać dostęp księgowej: wiersz zostaje ze statusem `revoked`.
     const odebrany = await admin.from('memberships').update({ status: 'revoked' }).eq('organization_id', KLIENT).eq('user_id', KONTO_ID);
     expect(odebrany.error).toBeNull();
-    await uruchom([]);
+    await uruchom(ZA_LISTOPAD, TERAZ);
     expect(await stany()).toEqual(STANY);
     expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
     expect(await wiersze('categorization_rules', 'id')).toEqual([]);
@@ -296,7 +310,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     expect(await klientOdpowiada()).toBe(2);
     expect(await uruchom(['--reset'])).toContain('firmy (60)');
     for (const id of [KONTO_ID, KLIENT_ID]) expect((await admin.auth.admin.getUserById(id)).data.user).toBeNull();
-    await uruchom([]);
+    await uruchom(ZA_LISTOPAD, TERAZ);
     expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
     expect(await stany()).toEqual(STANY);
   });

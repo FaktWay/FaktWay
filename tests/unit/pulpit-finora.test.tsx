@@ -99,7 +99,8 @@ const NOW = new Date('2026-10-23T08:00:00Z');
  * Z-122 świadomie +7: zakupy z zagranicy po 3 odczyty (koszty, odpowiedzi, samochody) w Finansach i w VAT oraz zwolnienie z VAT
  * w Finansach. Bez `cache()` drugie 3 i zwolnienie to powtórki; w jednym żądaniu wychodzi +2, czego pilnuje `pulpit-jeden-odczyt`.
  */
-const READS_PULPITU = 33;
+// Z-142 świadomie +1: każdy odczyt kosztów z VAT do odliczenia pyta też o odpowiedź „VAT innego kraju” (naraz z samochodami).
+const READS_PULPITU = 34;
 const ZWERYFIKOWANA: Proof = { verifiedAt: '2026-10-12T08:00:00Z', verifiedEnvironment: 'test' };
 
 async function html(node: ReactNode): Promise<string> {

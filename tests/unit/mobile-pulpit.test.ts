@@ -281,9 +281,25 @@ describe('stanTerminow: pozycje bez kwot, każda z własnym powodem', () => {
   it('o biuro ekran pyta także przy samych pozycjach bez kwot; nieudane pytanie to błąd', () => {
     const ten = gotowe([ryczalt, zus]);
     expect(brakTerminow(ten.dane)).toBe(ryczalt.brak);
-    expect(plik('komponenty/pulpit-konta.tsx')).toContain("useOdczyt<BiuroOdpowiedz>(brakTerminow(ten?.dane) === null ? null : 'biuro')");
+    expect(plik('komponenty/pulpit-konta.tsx')).toMatch(/const biuro = useBiuro\(\);[\s\S]*stanTerminow\(ten, biuro\.odczyt\)/);
     expect(stanTerminow(ten, null)).toEqual({ terminy: [] });
     expect(stanTerminow(ten, { blad: 'Brak internetu.' })).toEqual({ terminy: [], blad: 'Brak internetu.' });
+  });
+
+  it('przy terminach z kwotami odczyt biura niczego nie zmienia (Z-047: Pulpit pyta o biuro zawsze)', () => {
+    const zKwota = gotowe([vat({ kwotaGr: 230_000 })]);
+    const zReszta = gotowe([ryczalt, zus, vat({ kwotaGr: 230_000 })]);
+    const zBledem = { ...zKwota, blad: 'Kwoty z poprzedniego odczytu.' };
+    for (const ten of [zKwota, zReszta, zBledem]) {
+      expect(brakTerminow(ten.dane)).toBeNull();
+      // `null`: Pulpit sprzed Z-047, który w tym przypadku o biuro nie pytał.
+      const dotad = stanTerminow(ten, null);
+      expect(dotad.terminy.flatMap((t) => t.pozycje.map((p) => p.kwotaGr))).toEqual([230_000]);
+      const wTrakcie = {};
+      const nieudany = { blad: 'Brak internetu.' };
+      const nieodswiezony = { ...Z_BIUREM, blad: 'Brak internetu.' };
+      for (const biuro of [wTrakcie, nieudany, Z_BIUREM, nieodswiezony, BEZ_BIURA]) expect(stanTerminow(ten, biuro)).toEqual(dotad);
+    }
   });
 
   it('sam VAT z kwotą: termin VAT i zdanie o pozostałych', () => {

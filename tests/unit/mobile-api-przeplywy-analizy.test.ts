@@ -65,6 +65,8 @@ vi.mock('@/lib/ksiegowosc/odlozyc', async (importOriginal) => ({ ...(await impor
 import { GET as analizyRoute } from '@/app/api/mobile/v1/analizy/route';
 import { GET as przeplywyRoute } from '@/app/api/mobile/v1/przeplywy/route';
 
+import { memoryClient } from './helpers/baza-w-pamieci';
+
 const b64url = (value: string) => Buffer.from(value).toString('base64url');
 function accessToken(sub: string, n: number): string {
   const now = Math.floor(NOW.getTime() / 1000);
@@ -229,6 +231,21 @@ describe('GET /api/mobile/v1/analizy', () => {
     expect(body.miesiac).toBe(body.miesiace[0].klucz);
     expect(body.podzial.dane[0]).toMatchObject({ etykieta: 'Materiały', procent: 100 });
     expect(body.vat.dane).toEqual({ vat: 92, doOdliczenia: 92, doOpisania: 0 });
+  });
+
+  it('Z-142: koszt z odpowiedzią „obcy VAT” nie daje VAT do odliczenia; koszty z prawdziwego odczytu', async () => {
+    const { getCostsWithKsefPurchases } = await vi.importActual<typeof import('@/lib/dashboard/costs')>('@/lib/dashboard/costs');
+    const hotel = {
+      id: 'hotel', tenant_id: ORG_A, source: 'ocr_photo', ksef_invoice_id: null, issue_date: '2026-11-05', seller_nip: null, seller_name: 'Hotel', document_number: 'H/1',
+      category_label: 'Podróże', net_amount: 500, vat_amount: 115, gross_amount: 615, vat_deductible_amount: 115, document_type: 'invoice', is_deductible: true, is_reviewed: true, ocr_extracted_data: null,
+    };
+    const vat = async (zakupy_z_zagranicy: Record<string, unknown>[]) => {
+      const baza = memoryClient({ expenses: [hotel], zakupy_z_zagranicy });
+      fake.costs.mockImplementation((_klient: unknown, tenantId: string, okres: { from: string; toExclusive: string }) => getCostsWithKsefPurchases(baza as never, tenantId, okres));
+      return (await (await analizyRoute(req('analizy?widok=koszty'))).json()).vat.dane;
+    };
+    expect(await vat([])).toMatchObject({ vat: 115, doOdliczenia: 115 });
+    expect(await vat([{ id: 'z1', tenant_id: ORG_A, expense_id: 'hotel', odpowiedz: 'obcy_vat', dzien_uslugi: null }])).toMatchObject({ vat: 115, doOdliczenia: 0 });
   });
 
   it('dane przykładowe przed potwierdzeniem KSeF: tryb `przyklad`, należności nie udają prawdziwych', async () => {

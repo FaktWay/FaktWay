@@ -25,15 +25,18 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { normalizeSellerName } from '@/lib/categorization/name-rule';
 import { renderCopy } from '@/lib/flo/copy';
-import type { FloDbClient } from '@/lib/flo/db-types';
+import type { FloApprovalRow, FloDbClient, FloProposalRow } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
 import { factsFromPayload, fingerprintOf, readState, ruleKeyOf, sellerRules } from '@/lib/flo/fingerprint';
+import { daneZgody, zgodaZChwili } from '@/lib/flo/functions/pytanie-klienta';
 import { registerFloHandler } from '@/lib/flo/handlers';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { createProposal, type CreateProposalInput } from '@/lib/flo/proposals';
 import { STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
+import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { roundToDecimals, toGrosze } from '@/lib/xml/invoice-calculator';
 import type { Database } from '@/types/database';
@@ -204,14 +207,16 @@ export function buildRuleProposal(
  * na decyzji człowieka, a nie na zgadywaniu odczytu — i pada w chwili, gdy
  * klient ma tę sprawę w głowie, a nie tydzień później.
  *
- * CZTERY POWODY, DLA KTÓRYCH AGENT MILCZY MIMO DRUGIEGO WYSTĄPIENIA:
+ * PIĘĆ POWODÓW, DLA KTÓRYCH AGENT MILCZY MIMO DRUGIEGO WYSTĄPIENIA:
  *
  * 1. Koszt bez kategorii (`kpir_column` puste) — nie ma czego utrwalać.
  * 2. Historia niespójna: ten sam sprzedawca był już księgowany inaczej.
  *    Reguła z takiej historii byłaby zgadywaniem, które z dwóch księgowań
  *    jest tym właściwym — a pomyłka szłaby dalej cicho, miesiącami.
  * 3. Reguła dla tego sprzedawcy już istnieje.
- * 4. Bramki agenta (wyłącznik, kanarek, wyciszenie) — sprawdzane PRZED
+ * 4. Klient odpowiedział już „Zawsze tak” o tego sprzedawcę i tę kategorię.
+ *    Reguły z tej odpowiedzi nie ma (Z-052), ale pytać drugi raz nie ma o co.
+ * 5. Bramki agenta (wyłącznik, kanarek, wyciszenie) — sprawdzane PRZED
  *    odczytem kosztów, żeby wyłączona funkcja nie kosztowała zapytań.
  */
 
@@ -261,7 +266,9 @@ export type RuleLearningOutcome =
   | 'too_few'
   /** Ten sprzedawca bywał księgowany różnie — reguła byłaby zgadywaniem. */
   | 'mixed_history'
-  | 'rule_exists';
+  | 'rule_exists'
+  /** „Zawsze tak” z telefonu o tego sprzedawcę i tę samą kategorię (Z-151). */
+  | 'answered';
 
 /**
  * Kwoty sprzedawcy i wyrok o spójności — funkcja czysta.
@@ -284,6 +291,41 @@ export function collectSellerAmounts(
   );
 
   return { amounts, mixed };
+}
+
+/**
+ * Czy klient odpowiedział już „Zawsze tak” o tego sprzedawcę i tę samą kategorię. Sprzedawcę poznajemy jak `sellerRules`:
+ * po NIP-ie albo po nazwie, bo NIP bywa odczytany dopiero przy następnym koszcie.
+ * Zgoda dana na stronie się tu nie liczy: tworzy regułę, więc o niej mówi `hasRuleFor`.
+ */
+async function answeredAlways(tenantId: string, expense: ReviewedExpense, db: FloDbClient): Promise<boolean> {
+  type Card = Pick<FloProposalRow, 'id' | 'payload' | 'executed_at'>;
+  const cards = await readAllById<Card>('odpowiedzi o stałym opisie', (afterId, limit) => {
+    let query = db.from('flo_proposals').select('id, payload, executed_at').eq('tenant_id', tenantId).eq('kind', KIND).eq('status', 'done');
+    if (afterId) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit);
+  });
+  const nip = ruleKeyOf(expense);
+  const name = normalizeSellerName(expense.sellerName);
+  const same = cards.filter(({ payload }) => {
+    if (payload?.kpirColumn !== expense.kpirColumn || payload.categoryLabel !== expense.categoryLabel) return false;
+    const key = ruleKeyOf(payload);
+    return (
+      (nip.match_type === 'nip' && key.match_type === 'nip' && key.match_value === nip.match_value) ||
+      normalizeSellerName(String(payload.sellerName ?? '')) === name
+    );
+  });
+  for (const card of same) {
+    const { data, error } = await db
+      .from('flo_approvals')
+      .select('consumed_at, snapshot')
+      .eq('tenant_id', tenantId)
+      .eq('proposal_id', card.id);
+    if (error) throw new Error(error.message);
+    const approval = zgodaZChwili((data ?? []) as Pick<FloApprovalRow, 'consumed_at' | 'snapshot'>[], card.executed_at);
+    if (approval && daneZgody(approval).value === ZAWSZE_TAK.id) return true;
+  }
+  return false;
 }
 
 export async function proposeRuleAfterReview(
@@ -313,6 +355,7 @@ export async function proposeRuleAfterReview(
 
   if (mixed) return 'mixed_history';
   if (amounts.length < LEARN_AFTER_OCCURRENCES) return 'too_few';
+  if (await answeredAlways(tenantId, expense, db)) return 'answered';
 
   const proposal = buildRuleProposal({
     tenantId,

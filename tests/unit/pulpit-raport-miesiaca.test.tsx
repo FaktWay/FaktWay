@@ -98,6 +98,7 @@ function database(): PageContext['supabase'] {
         lt(c: string, v: string) { predicates.push((r) => String(r[c]) < v); return query; },
         or(filters: string) { predicates.push(warunekOr(filters)); return query; },
         order(key: string) { sortKey = key; return query; },
+        limit(n: number) { window = [0, n - 1]; return query; },
         range(from: number, to: number) { window = [from, to]; return query; },
         then(resolve: (v: unknown) => unknown) {
           const matching = (tables[table] ?? []).filter((r) => predicates.every((p) => p(r)));

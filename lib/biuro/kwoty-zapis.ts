@@ -101,6 +101,7 @@ export function wyjatek(gdzie: string, e: unknown): Odmowa {
  * Zmienione kwoty to kolejna wersja, która czeka na wysłanie. Te same kwoty
  * (drugie kliknięcie, ponowienie) oddają numer dotychczasowej i nie cofają wysłania.
  * Dokumenty z ekranu zapisują się w tej samej transakcji (00287).
+ * `sprawdzone`: klucze z odczytu, na których opiera się zatwierdzenie. Gdy któryś cofnięto przed zapisem, baza odmawia jak przy zmienionej kwocie (00292).
  */
 export async function zatwierdzMiesiacKlienta(
   client: SupabaseClient,
@@ -108,13 +109,15 @@ export async function zatwierdzMiesiacKlienta(
   miesiac: string,
   kwoty: readonly KwotaDoZatwierdzenia[],
   dokumenty: DokumentyDoZapisu,
+  sprawdzone: readonly string[] = [],
 ): Promise<{ ok: true; wersja: number } | Odmowa | KwotyZmienione> {
   try {
-    const { data, error } = await client.rpc('biuro_zatwierdz_miesiac_z_dokumentami', {
+    const { data, error } = await client.rpc('biuro_zatwierdz_miesiac_sprawdzony', {
       p_tenant: tenantId,
       p_miesiac: `${miesiac}-01`,
       p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin, zrodlo }) => ({ rodzaj, kwota_gr, termin, ...(zrodlo && { zrodlo }) })),
       p_dokumenty: dokumenty,
+      p_sprawdzone: sprawdzone,
     });
     if (error?.message === 'amounts_changed') return { ok: false, powod: 'zmienione' };
     if (error) return odmowa('zatwierdzenie miesiąca', error);
@@ -192,11 +195,13 @@ async function najnowszaWersja(
   tenantId: string,
   miesiac: string | undefined,
   tylkoWyslane: boolean,
+  przedWersja?: number,
 ): Promise<WynikKwot> {
   try {
     let zapytanie = client.from('biuro_kwoty').select('*').eq('tenant_id', tenantId);
     if (miesiac !== undefined) zapytanie = zapytanie.eq('miesiac', `${miesiac}-01`);
     if (tylkoWyslane) zapytanie = zapytanie.not('wyslano_o', 'is', null);
+    if (przedWersja !== undefined) zapytanie = zapytanie.lt('wersja', przedWersja);
     // Wersja ma najwyżej jeden wiersz na rodzaj, więc pierwsze wiersze to cała najnowsza.
     const { data, error } = await zapytanie
       .order('miesiac', { ascending: false })
@@ -218,6 +223,54 @@ async function najnowszaWersja(
  */
 export function czytajWyslaneKwoty(client: SupabaseClient, tenantId: string, miesiac?: string): Promise<WynikKwot> {
   return najnowszaWersja(client, tenantId, miesiac, true);
+}
+
+/**
+ * Wszystkie wysłane wersje miesiąca `RRRR-MM`, dla przypomnienia o terminie (Z-161): `kwoty` z ostatniej, czyli to samo co
+ * `czytajWyslaneKwoty`, i `wczesniejsze`, od najnowszej. Zadanie w tle nie ma zalogowanego, więc nie zapyta
+ * `moje_poprzednio_zaplacone` (00250) ani `moje_wczesniej_wyslane` (00288). Jedno zapytanie, więc wersje do siebie pasują.
+ */
+export async function czytajWyslaneWersje(
+  client: SupabaseClient,
+  tenantId: string,
+  miesiac: string,
+): Promise<{ ok: true; kwoty: BiuroKwotaRow[]; wczesniejsze: BiuroKwotaRow[] } | Odmowa> {
+  try {
+    const { data, error } = await client
+      .from('biuro_kwoty')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .eq('miesiac', `${miesiac}-01`)
+      .not('wyslano_o', 'is', null)
+      .order('wersja', { ascending: false })
+      .order('rodzaj', { ascending: false })
+      .limit(POSTGREST_MAX_ROWS);
+    if (error) return odmowa('wysłane wersje kwot', error);
+    if (!Array.isArray(data) || !data.every(poprawnaKwota)) throw new Error('wiersz poza kształtem z 00245');
+    // Miesiąc ma kilka wersji; pełna odpowiedź mogłaby być ucięta.
+    if (data.length >= POSTGREST_MAX_ROWS) throw new Error('za dużo wersji kwot na jedno zapytanie');
+    const ostatnia = data[0]?.wersja;
+    return { ok: true, kwoty: data.filter((k) => k.wersja === ostatnia), wczesniejsze: data.filter((k) => k.wersja !== ostatnia) };
+  } catch (e) {
+    return wyjatek('wysłane wersje kwot', e);
+  }
+}
+
+/** Kwoty i terminy bez źródła i biura: po tym poznajemy, czy dla klienta coś się zmienia. */
+export const kluczKwot = (kwoty: readonly KwotaDoZatwierdzenia[]): string => kwoty.map((k) => `${k.rodzaj}:${k.kwota_gr}:${k.termin}`).sort().join();
+
+/**
+ * Czy ta wersja poprawia kwoty, które klient już dostał (Z-145): przed nią wysłano inną kwotę albo termin. Sam numer tego
+ * nie mówi: wersja 2 bywa pierwszą wysłaną, a nowe biuro wysyła czasem te same kwoty co poprzednie.
+ * Biuro widzi w RLS wszystkie wersje swojego klienta, także wysłane przez poprzednie biuro (00245). `null`: nie wiadomo.
+ */
+export async function czyPoprawka(client: SupabaseClient, kwoty: readonly BiuroKwotaRow[]): Promise<boolean | null> {
+  const [ta] = kwoty;
+  if (!ta) return null;
+  if (ta.wersja === 1) return false;
+  const wczesniej = await najnowszaWersja(client, ta.tenant_id, ta.miesiac.slice(0, 7), true, ta.wersja);
+  if (!wczesniej.ok) return null;
+  return wczesniej.kwoty.length > 0 && kluczKwot(wczesniej.kwoty) !== kluczKwot(kwoty);
 }
 
 /**

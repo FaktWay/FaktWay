@@ -1,6 +1,7 @@
 // lib/exports/data-fetcher.ts
 // Pobieranie danych z DB do eksportów (uniform interface)
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { numerDokumentu, numerZOryginalu } from '@/lib/import/numer-z-importu';
 import { fetchAdvanceSettlementRows } from '@/lib/invoices/advance-settlement';
 import {
@@ -11,6 +12,10 @@ import { isReceiptInvoiceFa3 } from '@/lib/invoices/receipt-invoice';
 import { GTU_CODES, isGtuCode } from '@/lib/invoices/line-codes';
 import { fetchSettledAdvancesNet } from '@/lib/invoices/settled-advances';
 import { parseVatUe } from '@/lib/invoices/vat-ue';
+import { miesiaceSporu, NAZWY_PRZYCZYN, przyczynaKorekty, sporPrzyczyn, type PrzyczynaKorekty } from '@/lib/ksiegowosc/korekty';
+import { czytajOdpowiedziKorekt } from '@/lib/ksiegowosc/korekty-dane';
+import { korektyZBrakiem } from '@/lib/ksiegowosc/korekty-vat';
+import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { assertAcceptedInvoiceEnvironmentComplete } from '@/lib/ksef/accounting-provenance';
@@ -18,13 +23,14 @@ import { filterExpensesForKsefEnvironment } from '@/lib/expenses/ksef-environmen
 import { sprawdzDubleKosztow, type ParaKosztow } from '@/lib/expenses/jeden-koszt-dokumentu';
 import { assertOcrExpensesReadyForPln } from '@/lib/expenses/ocr-currency-review';
 import { bezPojazdowZUe } from '@/lib/expenses/pojazd-z-ue';
+import { kosztyBezSrodkow, SrodekTrwalyError, type KosztDoProgu } from '@/lib/expenses/srodek-trwaly-dane';
 import { odmowPrzyZakupieZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
 import { costDocumentType } from '@/lib/expenses/vat-deduction-document';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import type { KsefEnvironment } from '@/types/ksef';
 import type { Database, Json } from '@/types/database';
 
-import { filtryOkresuVat, nalezyDoOkresuVat, okresVatSprzedazy, type OkresVatSprzedazy, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
+import { fakturaDoParagonu, filtryOkresuVat, nalezyDoOkresuVat, okresVatSprzedazy, SpornaKorektaVatError, type PowodSpornejKorekty, type OkresVatSprzedazy, type OkresVatWejscie, type ZakresSprzedazy } from './okres-vat';
 import type { JpkFaInputData, JpkInvoice, JpkInvoiceLine } from './jpk-fa-generator';
 import { jpkAnnotationsFromJson, type Fa3Markers } from '@/lib/xml/fa3-annotations';
 import type { KsefLineFields } from '@/lib/import/fa3-line-amounts';
@@ -162,6 +168,9 @@ export async function fetchInvoicesForExport(
     throw new Error('Tenant not found');
   }
 
+  // Przed jakimkolwiek liczeniem: odmowa, gdy korekta może należeć do tego miesiąca, a miesiąca VAT przy jej przyczynie nie rozstrzygamy.
+  const answeredCauses = params.okresVat === true && needIssued ? await answeredCorrectionCauses(supabase, params, environment, issuedRows) : null;
+
   const issuer: JpkFaInputData['issuer'] = {
     nip: tenantResult.data.nip ?? '',
     name: tenantResult.data.name ?? '',
@@ -171,7 +180,7 @@ export async function fetchInvoicesForExport(
   // Mapowanie rows → JpkInvoice też idzie równolegle dla obu kierunków
   // (każde robi swoje SELECT-y na liniach + parentach).
   const [issuedInvoices, receivedInvoices, { koszty: expenses, pary }, settledAdvances, advanceRows] = await Promise.all([
-    mapRowsToJpkInvoices(supabase, issuedRows, params.tenantId, environment),
+    mapRowsToJpkInvoices(supabase, issuedRows, params.tenantId, environment, answeredCauses),
     mapRowsToJpkInvoices(supabase, receivedRows, params.tenantId, environment),
     needExpenses
       ? fetchExpensesForExport(supabase, params, environment)
@@ -206,7 +215,7 @@ async function fetchExpensesForExport(
   const rows = await readCompletePagesByKey('expenses', ({ afterId, limit, count, head }) => {
     let query = supabase
       .from('expenses')
-      .select('id, source, ksef_invoice_id, issue_date, document_number, document_type, seller_name, seller_nip, seller_address, net_amount, vat_amount, gross_amount, vat_deductible_amount, kpir_column, category_label, is_reviewed, ocr_extracted_data', count ? { count: 'exact', head } : undefined)
+      .select('id, source, ksef_invoice_id, issue_date, document_number, document_type, seller_name, seller_nip, seller_address, net_amount, vat_amount, gross_amount, vat_deductible_amount, kpir_column, category_label, categorization_method, is_reviewed, ocr_extracted_data', count ? { count: 'exact', head } : undefined)
       .eq('tenant_id', params.tenantId)
       .eq('is_deductible', true)
       .gte('issue_date', params.periodStart)
@@ -223,7 +232,10 @@ async function fetchExpensesForExport(
   const obcyVat = params.okresVat === true ? await odmowPrzyZakupieZZagranicy(supabase, params.tenantId, params.periodStart, params.periodEnd) : null;
   // Dokument z VAT innego kraju (odpowiedź przy koszcie) nie należy do ewidencji zakupu JPK_V7M: bez wiersza, netta i odliczenia.
   const doRaportu = obcyVat ? bezPojazdow.filter((k) => !obcyVat.has(String(k.id))) : bezPojazdow;
-  const eligible = await filterExpensesForKsefEnvironment(supabase, params.tenantId, environment, doRaportu);
+  const wSrodowisku = await filterExpensesForKsefEnvironment(supabase, params.tenantId, environment, doRaportu);
+  // Z-106: środka trwałego nie ma w KPiR, a zakup powyżej 10 000 zł bez decyzji zatrzymuje okres. VAT od niego się odlicza, więc JPK_V7M go ma.
+  // Koszty mają tylko te dwa pliki (export-scope.ts, pilnuje tego test). Bez flagi odmawiamy: pominięta nie może wpisać ceny w koszty.
+  const eligible = params.okresVat === true ? wSrodowisku : await bezSrodkowTrwalych(supabase, params.tenantId, wSrodowisku);
   eligible.sort((a, b) =>
     a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
   // FZ-042: koszt ze zdjęcia w walucie bez potwierdzonych złotych zatrzymuje
@@ -238,7 +250,8 @@ async function fetchExpensesForExport(
   // FZ-022: ta sama faktura ze zdjęcia (albo ręczna) i ze Skrzynki KSeF to dwa
   // koszty; KPiR i JPK_V7M wpisałyby koszt i VAT do odliczenia podwójnie.
   // Z-077: podejrzenie bez odpowiedzi klienta też zatrzymuje eksport.
-  const pary = await sprawdzDubleKosztow(supabase, params.tenantId, eligible.map((row) => ({
+  // Szukane także wśród środków trwałych (Z-106): ich kopia nie może wejść w koszty po cichu.
+  const pary = await sprawdzDubleKosztow(supabase, params.tenantId, wSrodowisku.map((row) => ({
     id: String(row.id),
     seller_nip: typeof row.seller_nip === 'string' ? row.seller_nip : null,
     document_number: typeof row.document_number === 'string' ? row.document_number : null,
@@ -300,6 +313,12 @@ async function fetchExpensesForExport(
   });
   await attachKsefNumbers(supabase, params.tenantId, out, linked);
   return { koszty: out, pary };
+}
+
+async function bezSrodkowTrwalych<T extends object>(supabase: ReturnType<typeof createAdminClient>, tenantId: string, koszty: T[]): Promise<T[]> {
+  const { koszty: zostaja, braki } = await kosztyBezSrodkow(supabase, tenantId, koszty as (T & KosztDoProgu & { document_number: string | null })[]);
+  if (braki[0]) throw new SrodekTrwalyError(braki[0].komunikat);
+  return zostaja;
 }
 
 const KSEF_LOOKUP_CHUNK = 200;
@@ -393,6 +412,18 @@ export function wierszWOkresieVat(row: WierszOkresuVat, periodStart: string, per
   return nalezyDoOkresuVat(okresVatWejscieZWiersza(row), periodStart, periodEnd, zakresySprzedazyZFa3(row.fa3_data));
 }
 
+/**
+ * Dokument do paragonu na Pulpicie (Z-142): `bez_podatku` albo `bez_kwoty`, gdy miesiąc nie ma kwoty; `null`: bez oznaczenia FP.
+ * Brak kwoty dają też niejasne dni sprzedaży z importu oraz korekta, zaliczka i rozliczenie z oznaczeniem FP: strona VAT odmawia ich
+ * w `amountsOf`, a sama korekta bez kwoty faktury do paragonu dałaby na Pulpicie VAT ujemny. FaktWay sam takiej korekty nie wystawia:
+ * odmawia jej przed zapisem (`receiptCorrectionRefusal` w `lib/invoices/issue-correction.ts`), więc przychodzi tylko z importu.
+ */
+export function fakturaDoParagonuWiersza(row: WierszOkresuVat): 'bez_podatku' | 'bez_kwoty' | null {
+  const wejscie = okresVatWejscieZWiersza(row);
+  if (wejscie.ksefMarkers?.fp !== true) return null;
+  return fakturaDoParagonu(wejscie)?.bezPodatku === true && wejscie.importedSaleDateUnclear !== true ? 'bez_podatku' : 'bez_kwoty';
+}
+
 /** Dni sprzedaży z `fa3_data.saleDates` (import KSeF, `lib/import/fa3-content.ts`): pozycje i okres. */
 function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
   const daty = isRecordJson(fa3) && isRecordJson(fa3.saleDates) ? fa3.saleDates : {};
@@ -408,7 +439,7 @@ function zakresySprzedazyZFa3(fa3: Json | null): ZakresSprzedazy[] {
  * Z-131: dni sprzedaży pozycji przy niejasnej dacie. `undefined`, gdy plik ma okres albo import nie potwierdził
  * (`saleDates.onlySeveralDays`), że odczytał wszystkie daty, a faktura jest w złotych.
  */
-function dniPozycji(daty: Record<string, unknown>): string[] | undefined {
+export function dniPozycji(daty: Record<string, unknown>): string[] | undefined {
   if (daty.unclear !== true || daty.onlySeveralDays !== true || daty.period || !Array.isArray(daty.lines)) return undefined;
   const dni = daty.lines.map((l: unknown) => (isRecordJson(l) && typeof l.date === 'string' ? l.date : ''));
   return dni.length > 0 && dni.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) ? dni : undefined;
@@ -438,6 +469,7 @@ async function mapRowsToJpkInvoices(
   rows: InvoiceRow[],
   tenantId: string,
   environment: KsefEnvironment,
+  answeredCauses: ReadonlyMap<string, PrzyczynaKorekty> | null = null,
 ): Promise<JpkInvoice[]> {
   if (rows.length === 0) return [];
 
@@ -449,9 +481,136 @@ async function mapRowsToJpkInvoices(
     resolveLinesForInvoices(supabase, rows),
   ]);
 
-  return rows.map((row) =>
-    mapInvoiceRow(row, linesByInvoiceId.get(row.id) ?? [], parentById),
-  );
+  return rows.map((row) => {
+    const invoice = mapInvoiceRow(row, linesByInvoiceId.get(row.id) ?? [], parentById);
+    const answered = answeredCauses?.get(row.id);
+    return answered ? { ...invoice, correctionCause: answered } : invoice;
+  });
+}
+
+/**
+ * Z-076: odpowiedź o przyczynie korekty ma pierwszeństwo przed przyczyną zapisaną przy wystawieniu, tak samo jak w ewidencji i KPiR: to
+ * jeden fakt, z którego wynika miesiąc w VAT i w podatku dochodowym (D35). Zwraca przyczyny do podmiany w fakturach okresu.
+ * Odpowiedź liczy się w VAT tylko wtedy, gdy przyjęły ją księgi (`korektyZBrakiem`): brak w ewidencji i KPiR to także odmowa VAT. Odmawia też, gdy
+ * miesiąca VAT przy nowej przyczynie nie rozstrzygamy (`okresVatNierozstrzygniety`) i po wyłączeniu modułu, bo odpowiedzi wtedy w programie
+ * nie widać (NZ-WYL-01). Odmowa jest za miesiąc wystawienia korekty i za każdy inny, do którego może należeć (`miesiaceSporu`), także gdy
+ * korektę wystawiono później. Tak samo, gdy przyczyną bez ustalonego miesiąca VAT (`BEZ_MIESIACA_VAT`) jest ta zapisana na samej korekcie: wtedy
+ * odpowiedź ani wyłącznik niczego nie zmieniają. Tylko przy sprzedaży do VAT (`okresVat`): inne pliki od przyczyny nie zależą. Odmowę łapią oba miejsca
+ * z `okresVat`: `vat-dane.ts` i `exports-generate.ts`. Błąd odczytu odpowiedzi, a przy innej przyczynie także wyłącznika, zatrzymuje VAT.
+ */
+async function answeredCorrectionCauses(
+  supabase: ReturnType<typeof createAdminClient>,
+  { tenantId, periodStart, periodEnd }: Pick<FetchInvoicesParams, 'tenantId' | 'periodStart' | 'periodEnd'>,
+  environment: KsefEnvironment,
+  issuedRows: readonly InvoiceRow[],
+): Promise<Map<string, PrzyczynaKorekty>> {
+  const answers = await czytajOdpowiedziKorekt(supabase, tenantId);
+  const known = new Set(issuedRows.map((row) => row.id));
+  const others = [
+    ...(await fetchSalesByIds(supabase, tenantId, environment, [...answers.keys()].filter((id) => !known.has(id)))),
+    ...(await fetchCorrectionsWithoutVatMonth(supabase, tenantId, environment)),
+  ];
+  const causeOf = (row: InvoiceRow) => answers.get(row.id)?.przyczyna ?? przyczynaKorekty(row.correction_cause);
+  const isDispute = (row: InvoiceRow) => sporPrzyczyn(row.correction_cause, answers.get(row.id));
+  const changed = [...new Map([...issuedRows, ...others].map((row) => [row.id, row])).values()]
+    .filter(isCorrectionRow)
+    .flatMap((row) => {
+      const przyczyna = causeOf(row);
+      return przyczyna && (isDispute(row) || BEZ_MIESIACA_VAT.includes(przyczyna)) ? [{ row, przyczyna }] : [];
+    });
+  if (changed.length === 0) return new Map();
+  const parents = new Map((await fetchSalesByIds(supabase, tenantId, environment, changed.flatMap(({ row }) => row.parent_invoice_id ?? []))).map((row) => [row.id, row]));
+  const [from, to] = [periodStart.slice(0, 7), periodEnd.slice(0, 7)];
+  const possible = changed
+    .filter(({ row, przyczyna }) => {
+      // `issuedRows` to już wybór okresu (`wierszWOkresieVat`), więc taka korekta jest w pliku.
+      if (known.has(row.id)) return true;
+      // Poprawiana faktura jest nieznana albo sama jest korektą: dnia sprzedaży nie znamy.
+      const parent = row.parent_invoice_id ? parents.get(row.parent_invoice_id) : undefined;
+      const sprzedaz = parent && !isCorrectionRow(parent) ? (parent.sale_date ?? parent.issue_date) : null;
+      // Miesiąc VAT poprawianej faktury nie zawsze jest miesiącem sprzedaży (np. zaliczka, faktura przed dostawą): rozstrzyga ta sama
+      // funkcja, która przydziela faktury do pliku.
+      if (parent && wierszWOkresieVat(parent, periodStart, periodEnd)) return true;
+      return miesiaceSporu({ dataWystawienia: row.issue_date, sprzedaz }, przyczyna, from).some((m) => m >= from && m <= to);
+    })
+    .sort(({ row: a }, { row: b }) => a.issue_date.localeCompare(b.issue_date) || a.id.localeCompare(b.id));
+  if (possible.length === 0) return new Map();
+  const disputes = possible.flatMap(({ row }) => (isDispute(row) ? [row] : []));
+  const { wlaczony } = disputes.length > 0 ? await czyKsiegowoscWlaczona(supabase, tenantId, 'ewidencja') : { wlaczony: false };
+  const withoutLedger = wlaczony ? await korektyZBrakiem(supabase as unknown as SupabaseClient, tenantId, disputes) : new Set<string>();
+  for (const { row, przyczyna } of possible) {
+    const okres: PowodSpornejKorekty = { rodzaj: 'okres', przyczyna: NAZWY_PRZYCZYN[przyczyna], zOdpowiedzi: isDispute(row) };
+    const powod: PowodSpornejKorekty | null = !okres.zOdpowiedzi
+      ? okres
+      : !wlaczony
+        ? { rodzaj: 'ukryta' }
+        : withoutLedger.has(row.id)
+          ? { rodzaj: 'brak' }
+          : okresVatNierozstrzygniety(przyczyna, row)
+            ? okres
+            : null;
+    if (!powod) continue;
+    const numer = numerDokumentu({ internal_number: row.internal_number, origin: row.origin, numer_z_oryginalu: numerZOryginalu(row.fa3_data) }) ?? row.ksef_number ?? '';
+    throw new SpornaKorektaVatError({ numer, numerKsef: row.ksef_number, dataWystawienia: row.issue_date }, powod);
+  }
+  return new Map(possible.filter(({ row }) => known.has(row.id)).map(({ row, przyczyna }) => [row.id, przyczyna]));
+}
+
+/** Przyczyny, przy których miesiąca VAT nie ustalamy ani w górę, ani w dół (do Z-091). */
+const BEZ_MIESIACA_VAT: readonly PrzyczynaKorekty[] = ['bledny_nip', 'cofniecie_korekty'];
+
+/**
+ * Wszystkie korekty firmy z taką przyczyną zapisaną na nich samych, bez granicy dat: korekta należy do okresu także wtedy, gdy wystawiono ją po nim
+ * (miesiąc sprzedaży) albo przed nim (faktura sprzed dostawy). Okres wybiera wołający, tak samo jak przy odpowiedziach.
+ */
+async function fetchCorrectionsWithoutVatMonth(supabase: ReturnType<typeof createAdminClient>, tenantId: string, environment: KsefEnvironment): Promise<InvoiceRow[]> {
+  return readCompletePagesByKey('invoices', ({ afterId, limit, count, head }) => {
+    let query = supabase
+      .from('invoices')
+      .select('*', count ? { count: 'exact', head } : undefined)
+      .eq('tenant_id', tenantId)
+      .eq('direction', 'outgoing')
+      .eq('ksef_status', 'accepted')
+      .eq('ksef_environment', environment)
+      .in('correction_cause', [...BEZ_MIESIACA_VAT]);
+    if (afterId !== null) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit);
+  });
+}
+
+/**
+ * Korekta, której miesiąca VAT FaktWay nie rozstrzyga. Kierunek jak w `addRowAmounts` (`JpkV7mCorrectionPeriodError`): suma netto albo suma VAT
+ * ze wszystkich stawek powyżej zera, a sumy korekty to różnice z nagłówka. Zmiana samej stawki w górę ma VAT w górę, więc też tu wpada: błąd z dnia sprzedaży, który zwiększa
+ * podatek albo sprzedaż (art. 29a ust. 17 ustawy o VAT), błędny NIP i cofnięcie korekty. Zmniejszenie i nowa okoliczność: miesiąc wystawienia.
+ */
+function okresVatNierozstrzygniety(przyczyna: PrzyczynaKorekty, row: InvoiceRow): boolean {
+  if (BEZ_MIESIACA_VAT.includes(przyczyna)) return true;
+  return przyczyna !== 'nowa_okolicznosc' && (Number(row.net_total ?? 0) > 0 || Number(row.vat_total ?? 0) > 0);
+}
+
+/** Korekta z FaktWay albo z importu. */
+const isCorrectionRow = (row: InvoiceRow) => mapInvoiceKind(row.invoice_kind) === 'correction' || importedDocumentType(row) === 'KOR';
+
+/** Przyjęta sprzedaż firmy o tych `id`, z tego środowiska KSeF. */
+async function fetchSalesByIds(supabase: ReturnType<typeof createAdminClient>, tenantId: string, environment: KsefEnvironment, ids: readonly string[]): Promise<InvoiceRow[]> {
+  const unique = [...new Set(ids)];
+  const rows: InvoiceRow[] = [];
+  for (let from = 0; from < unique.length; from += 100) {
+    const batch = unique.slice(from, from + 100);
+    rows.push(...(await readCompletePagesByKey('invoices', ({ afterId, limit, count, head }) => {
+      let query = supabase
+        .from('invoices')
+        .select('*', count ? { count: 'exact', head } : undefined)
+        .eq('tenant_id', tenantId)
+        .eq('direction', 'outgoing')
+        .eq('ksef_status', 'accepted')
+        .eq('ksef_environment', environment)
+        .in('id', batch);
+      if (afterId !== null) query = query.gt('id', afterId);
+      return query.order('id', { ascending: true }).limit(limit);
+    })));
+  }
+  return rows;
 }
 
 /** Faktura korygowana: numer i oznaczenia GTU jej pozycji (krok 2.6, część 2b-2). */
@@ -711,10 +870,8 @@ function correctionStatesFields(row: InvoiceRow): Pick<JpkInvoice, 'correctionSt
   return states ? { correctionStates: states } : { correctionStatesMissing: true };
 }
 
-/** D35: przyczyna korekty z kolumny (00222); wartość spoza listy to „nieznana”. */
-function correctionCauseOf(value: string | null | undefined): JpkInvoice['correctionCause'] {
-  return value === 'blad_rachunkowy' || value === 'blad_w_dniu_sprzedazy' || value === 'nowa_okolicznosc' ? value : null;
-}
+/** D35: przyczyna korekty z kolumny (00222, 00293); wartość spoza listy to „nieznana”. */
+const correctionCauseOf = (value: string | null | undefined): JpkInvoice['correctionCause'] => przyczynaKorekty(value);
 
 /** Koperta korekty FaktWay (`special_data.correctionData`, A4b) albo `undefined`. */
 function correctionEnvelope(row: InvoiceRow): Record<string, unknown> | undefined {

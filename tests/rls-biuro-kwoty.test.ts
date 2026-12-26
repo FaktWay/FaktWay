@@ -5,12 +5,14 @@ import { PgBoss } from 'pg-boss';
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import type { KwotyBiuraWyslane } from '@/lib/api/mobile/kontrakt-kwoty-biura';
 import { officeAmountPaymentFromMobile, officeAmountsForMobile } from '@/lib/api/mobile/kwoty-biura';
+import { kwotyOdBiura } from '@/lib/biuro/kwoty-klienta';
 import {
   czyMozeOznaczycZaplate,
   czytajPoprzednioZaplacone,
   czytajWczesniejWyslane,
   czytajWyslaneKlientow,
   czytajWyslaneKwoty,
+  czytajWyslaneWersje,
   czytajWyslaneMiesiace,
   czytajZatwierdzoneKwoty,
   oznaczKwoteZaplacona,
@@ -400,6 +402,46 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect([await wBazie(), await miesiacWBazie(), await ileWpisow('biuro.amounts_sent')]).toEqual([przed, miesiac, wpisy]);
   });
 
+  describe('sprawdzona pozycja cofnięta przed zapisem zatwierdzenia (00292)', () => {
+    const PRZYCHOD = `przychod-od-stycznia:2026:2026-10:${BIURO_A}`;
+    const BEZ = { koszty: [], sprzedaz: [] };
+    const sprawdzony = async (c: SupabaseClient, klucz: string, miesiac: string) =>
+      expect((await c.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: `${miesiac}-01`, p_klucz: klucz })).error).toBeNull();
+    const cofnij = async (c: SupabaseClient, klucz: string, miesiac: string) =>
+      (await c.rpc('biuro_cofnij_wyjatek', { p_tenant: A1, p_miesiac: `${miesiac}-01`, p_klucze: [klucz] })).error?.message ?? null;
+    const stanMiesiecy = async () => {
+      const { data } = await admin.from('biuro_miesiace').select('miesiac, sprawdzone_wyjatki, zatwierdzono_o').eq('tenant_id', A1).order('miesiac');
+      return data!.map((w) => [w.miesiac, w.sprawdzone_wyjatki, w.zatwierdzono_o !== null]);
+    };
+
+    it('zatwierdzenie z odczytu sprzed cofnięcia odmawia i niczego nie zapisuje, a z aktualną listą przechodzi', async () => {
+      const c = await jako('pracownik-a');
+      await sprawdzony(c, PRZYCHOD, '2026-10');
+      for (const k of ['koszt:1', 'koszt:2']) await sprawdzony(c, k, MIESIAC);
+      expect(await cofnij(c, 'koszt:1', MIESIAC)).toBeNull();
+      // Klucz zapisany w innym miesiącu liczy się tylko przy przychodzie od stycznia.
+      await sprawdzony(c, 'koszt:1', '2026-10');
+      expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), BEZ, ['koszt:2', PRZYCHOD, 'koszt:1'])).toEqual({ ok: false, powod: 'zmienione' });
+      expect(await wBazie()).toEqual([]);
+      expect(await stanMiesiecy()).toEqual([['2026-10-01', [PRZYCHOD, 'koszt:1'], false], ['2026-11-01', ['koszt:2'], false]]);
+      expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), BEZ, ['koszt:2', PRZYCHOD])).toEqual({ ok: true, wersja: 1 });
+      expect(await cofnij(c, PRZYCHOD, '2026-10')).toBe('month_approved');
+    });
+
+    it.each([['przychód od stycznia potwierdzony w innym miesiącu', PRZYCHOD, '2026-10'], ['koszt tego samego miesiąca', 'koszt:1', MIESIAC]])(
+      'zatwierdzenie i „Cofnij” naraz: udaje się dokładnie jedno: %s', async (_opis, klucz, gdzie) => {
+        const c = await jako('pracownik-a');
+        for (let raz = 0; raz < 6; raz++) {
+          await wyczysc();
+          await sprawdzony(c, klucz, gdzie);
+          const [zatwierdzenie, cofniecie] = await Promise.all([zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), BEZ, [klucz]), cofnij(c, klucz, gdzie)]);
+          const zapisany = (await stanMiesiecy()).find(([m]) => m === `${gdzie}-01`)![1];
+          if (zatwierdzenie.ok) expect([cofniecie, zapisany]).toEqual(['month_approved', [klucz]]);
+          else expect([zatwierdzenie.powod, cofniecie, zapisany, await wBazie()]).toEqual(['zmienione', null, [], []]);
+        }
+      });
+  });
+
   it('te same kwoty jeszcze raz: ta sama wersja, wysłanie zostaje; także przy dwóch kliknięciach naraz', async () => {
     const c = await jako('pracownik-a');
     const naraz = await Promise.all([1, 2, 3].map(() => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), { koszty: [], sprzedaz: [] })));
@@ -566,6 +608,39 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     }
   });
 
+  it('strona „Ten miesiąc” ma te same kwoty co aplikacja, a niewysłanej nie pokazuje klientowi ani pracownikowi biura (Z-166)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', environment!.url);
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', environment!.serviceRoleKey);
+    try {
+      const strona = async (osoba: Osoba, org = A1) => kwotyOdBiura(await jako(osoba, org), org, MIESIAC);
+      const aplikacja = async (osoba: Osoba) => {
+        const caller = { db: await jako(osoba, A1), headers: {}, requestId: 'r', org: { tenantId: A1, role: 'owner' } } as unknown as MobileCaller;
+        return (await officeAmountsForMobile(caller, new Request(`https://app.example.test/api/mobile/v1/biuro/kwoty?miesiac=${MIESIAC}`))).json();
+      };
+      // Miesiąc prowadzi biuro, które przyszło w grudniu: samo zatwierdzenie to jeszcze nie wysłanie.
+      expect((await admin.from('biuro_klienci').update({ created_at: '2026-12-02T10:00:00Z' }).eq('tenant_id', A1)).error).toBeNull();
+      await zatwierdz(kwoty(100, 50));
+      expect((await widzi('pracownik-a', A1)).length).toBeGreaterThan(0);
+      for (const osoba of ['klient-a1', 'pracownik-a'] as const) expect(await strona(osoba), osoba).toEqual({ stan: 'czeka' });
+
+      await wyslij();
+      expect(await zaplac('klient-a1', A1, (await wBazie())[0].id)).toEqual({ ok: true });
+      await zatwierdz(kwoty(130, 50));
+      await wyslij();
+      await zatwierdz(kwoty(777, 888));
+      for (const osoba of ['klient-a1', 'pracownik-a'] as const) {
+        const naStronie = await strona(osoba);
+        const zAplikacji = (await aplikacja(osoba)).pozycje.filter((p: { stan: string }) => p.stan === 'kwota').map(({ stan: _s, przelew: _p, ...skladka }: Record<string, unknown>) => skladka);
+        expect(naStronie, osoba).toMatchObject({ stan: 'wyslane', dawne: false, kto: 'Biuro testowe A', skladki: [{ kwotaGr: 130, zaplaconoO: null, poprzednia: { kwotaGr: 100 } }, { kwotaGr: 50 }] });
+        expect(naStronie, osoba).toMatchObject({ skladki: zAplikacji });
+      }
+      // Firma w nagłówku, do której ta osoba nie należy.
+      expect(JSON.stringify(await strona('klient-b1'))).not.toContain('kwotaGr');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   // ─── Aplikacja klienta (Z-046, 00250) ───────────────────────────
 
   /** Zapłata pierwszej kwoty (społeczne) z ostatniej wersji; oddaje datę zapisaną w bazie. */
@@ -607,6 +682,24 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     await zatwierdz(kwoty(nowa + 1));
     await wyslij();
     expect(await poprzednie(3)).toEqual(oczekiwane);
+  });
+
+  it('zadanie w tle czyta kluczem serwisowym te same wersje co klient i te wcześniejsze, bez niewysłanej i bez innych firm (Z-161)', async () => {
+    expect(await czytajWyslaneWersje(admin, A1, MIESIAC)).toEqual({ ok: true, kwoty: [], wczesniejsze: [] });
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    const zaplacono_o = await zaplacSpoleczne();
+    await zatwierdz(kwoty(300, 50));
+    await wyslij();
+    await zatwierdz(kwoty(400, 50));
+    const wersje = await czytajWyslaneWersje(admin, A1, MIESIAC);
+    expect(wersje).toMatchObject({
+      ok: true,
+      kwoty: [{ wersja: 2, rodzaj: 'zus_spoleczne', kwota_gr: 300, zaplacono_o: null }, { wersja: 2, rodzaj: 'zdrowotna' }],
+      wczesniejsze: [{ wersja: 1, rodzaj: 'zus_spoleczne', kwota_gr: 100, zaplacono_o }, { wersja: 1, rodzaj: 'zdrowotna' }],
+    });
+    expect(await czytajWyslaneKwoty(await jako('klient-a1', A1), A1, MIESIAC)).toEqual({ ok: true, kwoty: wersje.ok && wersje.kwoty });
+    expect(await czytajWyslaneWersje(admin, A1, '2020-01')).toEqual({ ok: true, kwoty: [], wczesniejsze: [] });
   });
 
   it('poprzedniej kwoty nie ma, gdy się nie zmieniła albo klient jej nie zapłacił', async () => {

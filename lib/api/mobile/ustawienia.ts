@@ -5,8 +5,11 @@ import type { NextResponse } from 'next/server';
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import type { UstawieniaOdpowiedz } from '@/lib/api/mobile/kontrakt';
 import { MobileUpstreamError, mobileJson } from '@/lib/api/mobile/responses';
+import { BIURO_DEMO_ID } from '@/lib/biuro/dane-demo';
+import type { BiuroKlientaRow } from '@/lib/biuro/db-types';
+import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { isSubjectiveVatExemption } from '@/lib/invoices/vat-exemption';
-import { hasConfiguredKsefProof } from '@/lib/ksef/claim-environment';
+import { configuredKsefEnvironment, hasConfiguredKsefProof } from '@/lib/ksef/claim-environment';
 import { reminderSettingsFromRow, type ReminderSettingsRow } from '@/lib/reminders/settings-model';
 
 /**
@@ -14,7 +17,8 @@ import { reminderSettingsFromRow, type ReminderSettingsRow } from '@/lib/reminde
  * KSeF i Przypomnienia strony do odczytu, tymi samymi regułami co strona:
  *  - KSeF „połączono” tylko z dowodem w środowisku aplikacji
  *    (`hasConfiguredKsefProof`, jak `settings/ksef/page.tsx` i `wizard-model.ts`);
- *    telefon tego środowiska nie zna, dlatego stan liczy serwer;
+ *    telefon tego środowiska nie zna, dlatego stan liczy serwer; wyjątkiem
+ *    jest firma pokazowa (`firmaPokazowa`);
  *  - przypomnienia tylko dla właściciela (`getPageContextWithRole('owner')`
  *    na stronie), wartości przez `reminderSettingsFromRow` jak formularz;
  *  - bez zaszyfrowanego certyfikatu (`ksef_credentials_encrypted`), sama flaga.
@@ -62,7 +66,22 @@ function firmaTelefonu(w: WierszFirmy): UstawieniaOdpowiedz['firma'] {
   };
 }
 
-function ksefTelefonu(w: WierszFirmy): UstawieniaOdpowiedz['ksef'] {
+/**
+ * Firma pokazowa (Z-172): bez certyfikatu, z potwierdzeniem w środowisku aplikacji, prowadzona przez biuro demo. Panel uznaje ją
+ * za połączoną (`biuro_stan_miesiaca`, 00254), więc telefon też. Znacznika `biura.demo` klient biura nie odczyta (RLS, 00243),
+ * dlatego biuro poznajemy po stałym identyfikatorze, który ma tylko biuro ze skryptu demo.
+ * Przy środowisku `production` odpowiedź to zawsze „nie”, bez pytania bazy. To sam napis: wysyłka czyta certyfikat i bez niego odmawia.
+ */
+async function firmaPokazowa(caller: MobileCaller, tenantId: string, w: WierszFirmy): Promise<boolean> {
+  if (w.has_ksef_credentials || configuredKsefEnvironment() === 'production') return false;
+  if (!hasConfiguredKsefProof(w.ksef_verified_at, w.ksef_verified_environment)) return false;
+  const { data, error } = await (caller.db as unknown as KlientRpc).rpc('biuro_klienta', { p_tenant: tenantId });
+  if (error || !Array.isArray(data)) throw new MobileUpstreamError('biuro_klienta');
+  return (data as BiuroKlientaRow[]).some((b) => b.biuro_id === BIURO_DEMO_ID);
+}
+
+function ksefTelefonu(w: WierszFirmy, pokazowa: boolean): UstawieniaOdpowiedz['ksef'] {
+  if (pokazowa) return { stan: 'polaczono', certyfikatDo: null };
   const certyfikat = Boolean(w.has_ksef_credentials);
   const potwierdzony = hasConfiguredKsefProof(w.ksef_verified_at, w.ksef_verified_environment);
   return {
@@ -108,7 +127,7 @@ export async function settingsForMobile(caller: MobileCaller): Promise<NextRespo
   const wiersz = firma.data as unknown as WierszFirmy;
   const odpowiedz: UstawieniaOdpowiedz = {
     firma: firmaTelefonu(wiersz),
-    ksef: ksefTelefonu(wiersz),
+    ksef: ksefTelefonu(wiersz, await firmaPokazowa(caller, tenantId, wiersz)),
     przypomnienia: przypomnienia ? przypomnieniaTelefonu((przypomnienia.data ?? null) as ReminderSettingsRow, tekst(wiersz.name)) : null,
   };
   return mobileJson(odpowiedz, 200, caller.headers);

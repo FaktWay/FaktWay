@@ -169,6 +169,7 @@ function przebieg(kiedy: Date, zmiany: Partial<FloTickSources> = {}): Promise<Fl
     expenseMissing: braki,
     invoiceMissing: { readIssuedInvoices: async () => [], readGlobalKill: async () => false },
     onboarding: { readAccount: async () => null, readGlobalKill: async () => false },
+    pytajOAuta: async () => ({ asked: 0, closed: 0, failed: 0 }),
     powiadomOPytaniach: productionTickSources().powiadomOPytaniach,
     ...zmiany,
   });
@@ -239,6 +240,25 @@ describe('poranny wpis o pytaniach, które powstały po cichu', () => {
     db.tables.flo_proposals.length = 0;
     await przebieg(RANO);
     expect(wpisy()).toEqual([[FIRMA, '2026-11-20', tytul(1)]]);
+  });
+
+  it('zgoda, której wykonanie się nie udało, liczy się jak otwarte pytanie, także gdy jest jedyną kartą (Z-124)', async () => {
+    await sprawdzenieKosztu();
+    await sprawdzenieKosztu(DRUGA);
+    await stalyOpis();
+    // Proces padł w trakcie wykonania. Kartę do ponownej zgody oddaje prawdziwy `flo.tick`, a sam jej nie wykonuje.
+    const chwila = WIECZOR.toISOString();
+    const przerwane = db.tables.flo_proposals.filter((k) => k.kind === 'expense.review');
+    for (const k of przerwane) {
+      Object.assign(k, { status: 'executing', approved_at: chwila });
+      db.tables.flo_approvals.push({
+        id: uuid(++licznik), tenant_id: k.tenant_id, proposal_id: k.id, user_id: 'klient', created_at: chwila, consumed_at: chwila, expires_at: chwila, snapshot: { input: { value: 'zgadza_sie' } },
+      });
+    }
+    await przebieg(RANO);
+    expect(przerwane.map((k) => [k.status, k.executed_at ?? null])).toEqual([['approved', null], ['approved', null]]);
+    expect(db.tables.expenses.some((k) => k.is_reviewed === true)).toBe(false);
+    expect(wpisy()).toEqual([[FIRMA, '2026-11-20', tytul(2)], [DRUGA, '2026-11-20', tytul(1)]]);
   });
 
   it('dwa przebiegi naraz dają jeden wpis', async () => {

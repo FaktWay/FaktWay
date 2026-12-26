@@ -27,12 +27,18 @@ const st = vi.hoisted(() => ({
   /** Odpowiedź RPC `invoice_payments` (00176, historia wpłat). */
   paymentsHistory: { data: [] as unknown, error: null as { message: string } | null },
   rpcCalls: [] as Array<{ fn: string; args: unknown }>,
+  /** Tabele, których odczyt ma się nie udać (Z-163). */
+  failing: new Set<string>(),
 }));
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: (table: string) => {
       const q = st.db!.from(table);
+      if (st.failing.has(table)) {
+        const failed = { data: null, error: { message: 'baza nie odpowiada' } };
+        Object.assign(q, { maybeSingle: async () => failed, then: (ok: (v: unknown) => unknown) => Promise.resolve(failed).then(ok) });
+      }
       // `.not` tylko notuje wywołanie (filtr bez skutku): stary odczyt znacznika
       // 440 strony (do PR B) przechodzi na danych tych testów, a test sprawdza,
       // że strona przeszła na loader faktów bez `.not`.
@@ -212,6 +218,7 @@ async function loadInitial(id: string): Promise<InvoiceDetailInitial> {
 beforeEach(() => {
   seed();
   st.notCalls.length = 0;
+  st.failing.clear();
   st.rpcCalls.length = 0;
   st.manualPayment = { data: null, error: null };
   st.paymentsHistory = { data: [], error: null };
@@ -990,5 +997,56 @@ describe('ceny brutto (c): cena brutto pozycji w szczegółach faktury', () => {
     }));
     const initial = await loadInitial(NET_ID);
     expect(initial.lines[0]).not.toHaveProperty('unit_price_gross');
+  });
+});
+
+describe('Z-163: czy UPO przyjdzie do FaktWay, liczy serwer', () => {
+  const ID = '33333333-3333-4333-8333-333333333381';
+  const NUMER = '1234567890-20261002-0100A0B0C0D0-1A';
+  const PRZYJETA = '2026-10-02T09:00:00Z';
+  const put = (patch: Row) => {
+    st.db!.tables.invoices!.push(invoiceRow(ID, { ksef_status: 'accepted', ksef_number: NUMER, ksef_accepted_at: PRZYJETA, last_error: null, last_error_code: null, ...patch }));
+  };
+  const wysylka = (patch: Row) => {
+    st.db!.tables.ksef_submissions!.push({ id: 'w-1', tenant_id: TENANT, invoice_id: 'inna', response_ksef_number: null, original_ksef_number: null, ...patch });
+  };
+
+  it('wysłana z FaktWay: tak, z czasem serwera do liczenia godziny', async () => {
+    put({ origin: 'app' });
+    expect(await loadInitial(ID)).toMatchObject({ upo_expected: true, upo_status: null, ksef_accepted_at: PRZYJETA, rendered_at: NOW.toISOString() });
+    // Baza w pamięci oddaje tylko wybrane kolumny, więc brak którejś zmieniłby wynik testów niżej.
+    expect(selectedColumns(st.db!.reads.find((r) => r.table === 'invoices')!.columns))
+      .toEqual(expect.arrayContaining(['direction', 'origin', 'ksef_number', 'submitted_to_ksef_at']));
+  });
+
+  it('z historii KSeF bez naszej wysyłki: nie', async () => {
+    put({ origin: 'ksef_import' });
+    wysylka({ response_ksef_number: 'inny-numer' });
+    wysylka({ tenant_id: 'inna-firma', invoice_id: ID, original_ksef_number: NUMER });
+    expect((await loadInitial(ID)).upo_expected).toBe(false);
+  });
+
+  it.each([
+    ['wpis tej faktury', { invoice_id: ID }],
+    ['numer z odpowiedzi KSeF', { response_ksef_number: NUMER }],
+    ['numer oryginału przy duplikacie', { original_ksef_number: NUMER }],
+  ])('z historii KSeF z naszą wysyłką (%s): tak', async (_nazwa, patch) => {
+    put({ origin: 'ksef_import' });
+    wysylka(patch);
+    expect((await loadInitial(ID)).upo_expected).toBe(true);
+  });
+
+  it('zakup z KSeF: nie, bo wysłał go sprzedawca', async () => {
+    put({ direction: 'incoming', origin: 'ksef_inbox' });
+    expect((await loadInitial(ID)).upo_expected).toBe(false);
+  });
+
+  it.each([
+    ['wpisu UPO', 'upo_receipts', 'app'],
+    ['wysyłek', 'ksef_submissions', 'ksef_import'],
+  ])('nieudany odczyt %s: nie wiadomo', async (_nazwa, tabela, origin) => {
+    put({ origin });
+    st.failing.add(tabela);
+    expect((await loadInitial(ID)).upo_expected).toBeNull();
   });
 });

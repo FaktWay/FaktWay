@@ -1,6 +1,6 @@
-import { useNavigation, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useState } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 
 import { Dotyk } from '@/komponenty/dotyk';
@@ -12,26 +12,33 @@ import { StanBledu } from '@/komponenty/stan-danych';
 import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletKwoty } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
+import { ZnakBiura } from '@/komponenty/znak-biura';
 import type { PytanieOdBiura } from '@/lib/api/kontrakt-pytania';
 import { dataPelna, kwota } from '@/lib/format';
 import {
   ileBezOdpowiedzi,
+  koniecPytan,
+  krokPoPrzelewie,
   licznik,
   nastepne,
   poOdpowiedzi,
-  POCZATEK,
+  poPrzelewie,
   ponowienie,
   przyciskiPytania,
   pytaniaDoPokazania,
+  utworzDotykanie,
   utworzWysylanie,
   wierszeSprzedawcow,
   zdanieKlopotu,
-  zgraj,
   type Klopot,
+  type PoPrzelewie,
   type PrzyciskPytania,
   type SkutekOdpowiedzi,
 } from '@/lib/pytania';
+import { trasaKosztu, trasaZdjecia } from '@/lib/wydatek/skad';
+import { useBiuro } from '@/stan/biuro';
 import { useStanFaktur } from '@/stan/faktury';
+import { usePrzebieg } from '@/stan/przebieg-pytan';
 import { usePytania, type Pytania } from '@/stan/pytania';
 import { useSwiezyPoPowrocie } from '@/stan/swiezy';
 import { CEL_DOTYKU, MARGINES, ODSTEP } from '@/wyglad/odstepy';
@@ -47,23 +54,31 @@ export default function EkranPytan() {
 
 function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const router = useRouter();
-  const nawigacja = useNavigation();
-  const { dane: konto, koszty, odswiezWydatki } = useStanFaktur();
+  const { dane: konto, odswiezWydatki } = useStanFaktur();
+  const biuro = useBiuro();
   const [wyslij] = useState(() => utworzWysylanie());
-  const [zapamietany, setPrzebieg] = useState(POCZATEK);
+  const [dotykanie] = useState(() => utworzDotykanie());
   const [wysylana, setWysylana] = useState<{ p: PytanieOdBiura; odpowiedz: string }>();
-  const [otwierany, setOtwierany] = useState(false);
   const [klopot, setKlopot] = useState<Klopot>();
-  const [szukany, setSzukany] = useState<string>();
+  /** Odpowiedź o przelewie jest zapisana, a biuro potrzebuje jeszcze dokumentu: stoi w miejscu następnego pytania. */
+  const [krok, setKrok] = useState<PoPrzelewie | null>(null);
+  /** Pytania o przelew z odpowiedzią „mam rachunek”, po której klient nie dodał jeszcze kosztu. */
+  const [bezRachunku, setBezRachunku] = useState<string[]>([]);
 
   // Powrót z formularza kosztu albo z aparatu: pytanie mogło się w tym czasie zamknąć.
   useSwiezyPoPowrocie(() => void pytania.odswiez(), konto.bezSieci, 0);
+  useSwiezyPoPowrocie(() => void biuro.odswiez(), konto.bezSieci);
 
   const lista = pytaniaDoPokazania(pytania.dane);
-  // Bez odpowiedzi serwera nie ma czego zgrywać. W trakcie wysyłania też nie: serwer zdejmuje wtedy pytanie z
-  // listy, a po nieudanym zapisie oddaje je z powrotem, więc ekran czeka z nim na wynik. Zmiana stanu przy rysowaniu jak w `koszty/[id].tsx`.
-  const przebieg = pytania.dane && !wysylana ? zgraj(zapamietany, lista) : zapamietany;
-  if (przebieg !== zapamietany) setPrzebieg(przebieg);
+  const { przebieg, setPrzebieg, sprawdzane } = usePrzebieg(pytania, {
+    wstrzymaj: wysylana !== undefined,
+    // Dodany rachunek kończy prośbę o niego; „Wstecz” i anulowanie ją zostawiają.
+    poZapisie: (id) => {
+      setKrok((k) => (k?.p.id === id ? null : k));
+      setBezRachunku((x) => x.filter((y) => y !== id));
+    },
+    poSprawdzeniu: dotykanie.nowaTresc,
+  });
 
   const odpowiedz = async (p: PytanieOdBiura, id: string) => {
     const start = () => {
@@ -72,6 +87,10 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     };
     const usun = (pytanieId: string) => {
       setPrzebieg((s) => poOdpowiedzi(s, pytanieId));
+      const nowyKrok = poPrzelewie(p, id);
+      setKrok(nowyKrok);
+      if (nowyKrok?.maRachunek) setBezRachunku((x) => [...x, pytanieId]);
+      dotykanie.nowaTresc();
       pytania.usun(pytanieId);
       // Serwer oznaczył koszt jako opisany: bez tego Pulpit dalej prosiłby o jego opis.
       if (p.rodzaj === 'expense.review') void odswiezWydatki();
@@ -94,30 +113,13 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(zdanieKlopotu(nowy, p).tytul);
   };
 
-  const naLiscie = (id: string | undefined) => koszty.some((k) => k.id === id);
-  const otworzKoszt = async (akcja: { id: string }) => {
-    setSzukany(undefined);
-    if (naLiscie(akcja.id)) return router.push({ pathname: '/koszty/[id]', params: { id: akcja.id } });
-    // Formularz czyta koszt z listy w pamięci, a ten mógł dojść po jej wczytaniu (np. zdjęcie od wspólnika).
-    setOtwierany(true);
-    await odswiezWydatki();
-    setOtwierany(false);
-    setSzukany(akcja.id);
-  };
-  // Otwarcie dopiero po rysowaniu z nową listą; gdy kosztu dalej nie ma, ekran mówi, co zrobić.
-  const znaleziony = szukany !== undefined && naLiscie(szukany);
-  const otworzZnaleziony = useEffectEvent(() => {
-    if (szukany && nawigacja.isFocused()) router.push({ pathname: '/koszty/[id]', params: { id: szukany } });
-  });
-  useEffect(() => {
-    if (znaleziony) otworzZnaleziony();
-  }, [znaleziony]);
-
-  const dotkniecie = (p: PytanieOdBiura, { akcja }: PrzyciskPytania) => {
-    if (akcja.rodzaj === 'odpowiedz') void odpowiedz(p, akcja.id);
-    else if (akcja.rodzaj === 'koszt') void otworzKoszt(akcja);
-    else router.push('/koszty/dodaj');
-  };
+  const dotkniecie = (p: PytanieOdBiura, { akcja }: PrzyciskPytania) =>
+    dotykanie.dotknij(akcja, {
+      odpowiedz: (id) => void odpowiedz(p, id),
+      koszt: (id) => router.push(trasaKosztu({ ekran: 'pytania', pytanie: p.id }, id)),
+      zdjecie: () => router.push(trasaZdjecia({ ekran: 'pytania', pytanie: p.id })),
+      dalej: () => setKrok(null),
+    });
 
   if (!pytania.dane && konto.zrodlo === 'baza' && !pytania.firma && konto.stan !== 'ladowanie') {
     return (
@@ -145,8 +147,34 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const p = wysylana?.p.id === przebieg.biezace ? wysylana?.p : lista.find((x) => x.id === przebieg.biezace);
   return (
     // Klucz pytania: następne zaczyna się od góry, także po przewinięciu długiej listy sprzedawców.
-    <EkranOdczytu key={przebieg.biezace ?? ''} odczyt={pytania} tytulBledu="Nie udało się wczytać pytań" szkielet="Wczytujemy pytania od biura">
+    <EkranOdczytu
+      key={krok ? `po-${krok.p.id}` : (przebieg.biezace ?? '')}
+      odczyt={{ ...pytania, odswiez: async () => void (await Promise.all([pytania.odswiez(), biuro.odswiez()])) }}
+      tytulBledu="Nie udało się wczytać pytań"
+      szkielet="Wczytujemy pytania od biura"
+      nadTrescia={
+        biuro.znak ? (
+          <View style={styles.biuro}>
+            <ZnakBiura znak={biuro.znak} />
+          </View>
+        ) : null
+      }>
       {({ mozeOdpowiadac }) => {
+        if (krok) {
+          const { tytul, opis, przyciski } = krokPoPrzelewie(krok, przebieg);
+          return (
+            <>
+              <Sekcja swobodna>
+                <Tresc p={krok.p} tytul={tytul} opis={opis} />
+              </Sekcja>
+              <View style={styles.przyciski}>
+                {przyciski.map((x) => (
+                  <Przycisk key={x.tytul} p={x} trwa={false} onPress={() => dotkniecie(krok.p, x)} />
+                ))}
+              </View>
+            </>
+          );
+        }
         const zdanie = klopot ? zdanieKlopotu(klopot, p ?? null) : undefined;
         if (!p && zdanie && klopot?.rodzaj === 'nieudana') {
           return (
@@ -159,20 +187,20 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
           );
         }
         if (!p) {
-          const koniec = przebieg.odpowiedziane.length > 0;
+          const koniec = przebieg.odpowiedziane.length > 0 ? koniecPytan(bezRachunku.length > 0) : null;
           return (
             <>
               {zdanie ? <Sekcja stopka={`${zdanie.tytul}. ${zdanie.opis}`} /> : null}
               <StanPusty
                 ikona={koniec ? 'checkbox-circle-line' : 'question-line'}
-                tytul={koniec ? 'Dziękujemy, to wszystko' : 'Nie ma pytań od biura'}
-                opis={koniec ? 'Twoje odpowiedzi są zapisane.' : 'Gdy biuro o coś zapyta, zobaczysz to tutaj i na Pulpicie.'}
+                tytul={koniec?.tytul ?? 'Nie ma pytań od biura'}
+                opis={koniec?.opis ?? 'Gdy biuro o coś zapyta, zobaczysz to tutaj i na Pulpicie.'}
                 akcja={{ tytul: 'Wróć na Pulpit', onPress: () => router.back() }}
               />
             </>
           );
         }
-        const trwa = wysylana !== undefined || otwierany;
+        const trwa = wysylana !== undefined;
         const ponow = ponowienie(klopot, p);
         const oPoprzednim = klopot !== undefined && klopot.p.id !== p.id;
         const sprzedawcy = wierszeSprzedawcow(p);
@@ -204,25 +232,21 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
                 </Sekcja>
               </View>
             ) : null}
-            {szukany !== undefined && szukany === p.kosztId && !znaleziony ? (
-              <View accessibilityLiveRegion="polite">
-                <Sekcja>
-                  <Wiersz
-                    tytul="Nie możemy otworzyć tego wydatku"
-                    podtytul="Sprawdź internet i spróbuj jeszcze raz. Telefon ma 200 najnowszych wydatków, starszy poprawisz na komputerze."
-                    ikona="error-warning-line"
-                    ikonaKolor="ostrzezenie"
-                  />
-                </Sekcja>
-              </View>
+            {pytania.blad && sprawdzane !== p.id && przebieg.zKosztem.includes(p.id) ? (
+              <Sekcja stopka="Wydatek z tego pytania jest już dodany, nie dodawaj go drugi raz. Pytanie może zniknąć, gdy lista się odświeży." />
             ) : null}
-            {mozeOdpowiadac ? (
+            {sprawdzane === p.id ? (
+              // Koszt jest na serwerze, a pytanie może za chwilę zniknąć: bez przycisków klient nie odpowie na następne.
+              <View accessibilityLiveRegion="polite">
+                <Sekcja stopka="Wydatek jest dodany. Sprawdzamy, czy biuro pyta o coś jeszcze…" />
+              </View>
+            ) : mozeOdpowiadac ? (
               <View style={styles.przyciski}>
                 {przyciskiPytania(p, mozeOdpowiadac).map((x) => (
                   <Przycisk
                     key={x.tytul}
                     p={x}
-                    trwa={x.akcja.rodzaj === 'odpowiedz' ? wysylana?.p.id === p.id && wysylana.odpowiedz === x.akcja.id : x.akcja.rodzaj === 'koszt' && otwierany}
+                    trwa={x.akcja.rodzaj === 'odpowiedz' && wysylana?.p.id === p.id && wysylana.odpowiedz === x.akcja.id}
                     onPress={() => (trwa ? undefined : dotkniecie(p, x))}
                   />
                 ))}
@@ -238,12 +262,17 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
 }
 
 /** Pytanie i to, czego dotyczy: kwota, sprzedawca albo odbiorca, dzień. Sprzedawcy bez dokumentu mają osobną kartę. */
-function Tresc({ p }: { p: PytanieOdBiura }) {
+function Tresc({ p, tytul = p.pytanie, opis }: { p: PytanieOdBiura; tytul?: string; opis?: string }) {
   const suma = p.kwotaGr !== null && p.waluta !== null ? kwota(p.kwotaGr, p.waluta) : null;
   const kontrahent = p.sprzedawcy.length === 0 ? p.kontrahent : null;
   return (
     <View style={styles.tresc}>
-      <Tekst styl="title3">{p.pytanie}</Tekst>
+      <Tekst styl="title3">{tytul}</Tekst>
+      {opis ? (
+        <Tekst styl="subheadline" kolor="etykietaDrugorzedna">
+          {opis}
+        </Tekst>
+      ) : null}
       {suma || kontrahent || p.data ? (
         <View style={styles.czego} accessible accessibilityLabel={[kontrahent, suma, p.data ? dataPelna(p.data) : null].filter(Boolean).join(', ')}>
           {kontrahent ? <Tekst styl="headline">{kontrahent}</Tekst> : null}
@@ -271,6 +300,7 @@ function Przycisk({ p, trwa, onPress }: { p: PrzyciskPytania; trwa: boolean; onP
 }
 
 const styles = StyleSheet.create({
+  biuro: { marginHorizontal: MARGINES, marginTop: ODSTEP.s },
   tresc: { gap: ODSTEP.m },
   czego: { gap: ODSTEP.xxs },
   przyciski: { marginHorizontal: MARGINES, marginTop: ODSTEP.l, gap: ODSTEP.s },

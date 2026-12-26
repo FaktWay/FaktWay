@@ -2,8 +2,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { monthLabel, shiftMonth } from '../../lib/expenses/month';
 import { omijajTurnstile } from '../helpers/auth';
-import { biuroDemoE2E, type BiuroDemoE2E, type DaneBiuraDemo } from '../helpers/biuro-demo';
+import { biuroDemoE2E, zbierajBledy, type BiuroDemoE2E, type DaneBiuraDemo } from '../helpers/biuro-demo';
 import { czekajNaReact } from '../helpers/hydratacja';
+import { sprawdzListeZWaskimPrzyciskiem } from '../helpers/lista-wyboru';
 
 /**
  * Panel biura w zestawie dymnym (Z-097): droga pracownika biura na jednej karcie.
@@ -41,17 +42,11 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
   test.beforeAll(async ({ browser, baseURL }, testInfo) => {
     test.skip(testInfo.project.name !== 'chromium', 'zestaw dymny biegnie tylko w Chromium');
     // Zwykle kilka sekund; zapas na czekanie, aż inny przebieg odda biuro demo.
-    testInfo.setTimeout(300_000);
+    testInfo.setTimeout(600_000);
     demo = biuroDemoE2E();
     dane = await demo.gotowe;
     page = await browser.newPage({ baseURL });
-    page.on('pageerror', (e) => bledy.push(`wyjątek: ${e.message}`));
-    const origin = new URL(baseURL ?? 'http://localhost:3100').origin;
-    page.on('console', (m) => {
-      const { url } = m.location();
-      // Bez błędów obcych stron (nocny zestaw rysuje na /login widżet Cloudflare).
-      if (m.type() === 'error' && (!url || url.startsWith(origin))) bledy.push(`konsola: ${m.text()} (${url})`);
-    });
+    zbierajBledy(page, baseURL, bledy);
     // Podpowiedź biometrii na /login pyta serwer, a build produkcyjny pod http odpowiada 503
     // i Chromium pisze błąd w konsoli. Biometrię sprawdza `09-biometria.spec.ts`.
     await page.addInitScript(() => {
@@ -132,6 +127,7 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Klienci' })).toBeVisible();
     await expect(tresc().getByText('Liczba klientów: 60', { exact: true })).toBeVisible();
 
+    await sprawdzListeZWaskimPrzyciskiem(page, page.getByRole('combobox', { name: 'Stan', exact: true }));
     await wybierz('Stan', 'Czeka na klienta');
     await expect(tresc().getByText('Pokazano 9 z 60 klientów', { exact: true })).toBeVisible();
     await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: do zrobienia');

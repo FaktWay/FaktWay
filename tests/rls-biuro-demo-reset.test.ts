@@ -5,13 +5,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 /**
  * Z-041 na prawdziwej bazie i prawdziwym pg-boss: zlecenie, przebieg zadania tak jak w workerze
  * (`wrapHandler`), stan dla ekranu i to, co po resecie jest w bazie.
- * Atrapy: sesja serwera (logowanie hasłem zamiast ciasteczka) i flagi globalne, wspólne w bazie testowej.
+ * Atrapy: sesja serwera (logowanie hasłem zamiast ciasteczka), flagi globalne, wspólne w bazie testowej, i magazyn plików logo.
  */
-const m = vi.hoisted(() => ({ admin: null as unknown, klient: null as unknown as (org: string) => Promise<unknown> }));
+const m = vi.hoisted(() => ({ admin: null as unknown, klient: null as unknown as (org: string) => Promise<unknown>, magazyn: null as unknown as Magazyn }));
 // Runner bierze klienta z `admin`, a ten tylko przekazuje go z `server`. Atrapa w obu, żeby błąd wstawiony niżej na pewno trafił do zadania.
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.admin }));
 vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: (org: string) => m.klient(org), createAdminClient: () => m.admin }));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('@/lib/storage/r2-client', () => ({ getR2Client: () => klientMagazynu(m.magazyn), getR2Config: () => KONFIGURACJA_MAGAZYNU }));
 vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({
   ...(await oryginal<object>()),
   getGlobalFlag: async () => false,
@@ -24,6 +25,7 @@ import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, N
 import { zalozBiuroDemo } from '@/lib/demo/biuro/zalozenie';
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import { listOpen } from '@/lib/flo/proposals';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { stanResetuDemo, zlecResetDemo } from '@/lib/jobs/biuro-demo-reset';
 import { ensureQueue, startBoss, stopBoss } from '@/lib/jobs/boss';
 import { withJobsTransaction } from '@/lib/jobs/enqueue';
@@ -34,6 +36,7 @@ import { runBiuroDemoReset } from '@/lib/jobs/runners/biuro-demo-reset';
 import { kluczLogo, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+import { KONFIGURACJA_MAGAZYNU, bladMagazynu, klientMagazynu, nowyMagazyn, type Magazyn } from './helpers/magazyn-atrapa';
 import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
 
 const hasDatabase = Boolean(
@@ -46,6 +49,7 @@ const environment = hasDatabase ? getRlsTestEnvironment() : null;
 const bezSesji = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
 const admin: SupabaseClient = environment ? createClient(environment.url, environment.serviceRoleKey, bezSesji) : (null as unknown as SupabaseClient);
 m.admin = admin;
+m.magazyn = nowyMagazyn();
 
 const KOLEJKA = 'biuro.demo-reset.requested';
 /** Własny schemat: zadanie z `pgboss` na wspólnej lokalnej bazie mógłby wziąć cudzy worker. */
@@ -175,10 +179,15 @@ describe.skipIf(!hasDatabase)('reset danych biura demo w tle', { timeout: 60_000
 
   it('na biurze bez dokumentów daje pełny zestaw: dwa pytania klienta i stany 31, 9 i 5', async () => {
     expect(await stanResetuDemo()).toEqual({ stan: 'brak' });
+    const przedResetem = todayInWarsaw();
     await reset();
     expect(await stanResetuDemo()).toMatchObject({ stan: 'gotowe' });
     expect(await pytaniaKlienta()).toEqual(PYTANIA_KLIENTA);
     expect(await stany()).toEqual(STANY);
+    // Klient demo ma też dokumenty z bieżącego miesiąca (Z-172), żaden z przyszłości. `zestaw` niżej pilnuje, że po każdym resecie są te same.
+    const biezace = (await wiersze<{ tenant_id: string; issue_date: string }>('invoices', 'id, tenant_id, issue_date')).filter((f) => f.issue_date >= przedResetem.slice(0, 7));
+    expect(biezace.map((f) => f.tenant_id)).toEqual(Array(5).fill(KLIENT));
+    expect(biezace.every((f) => f.issue_date <= todayInWarsaw())).toBe(true);
     pelny = await zestaw();
     expect(pelny.invoices.length).toBeGreaterThan(1000);
   });
@@ -216,6 +225,26 @@ describe.skipIf(!hasDatabase)('reset danych biura demo w tle', { timeout: 60_000
     expect(await konta()).toEqual(przed);
     expect((await sesjaBiura.auth.getUser()).data.user?.id).toBe(KONTO_ID);
     expect(await stany()).toEqual(STANY);
+  });
+
+  it('z magazynu znika dawne logo biura demo, a bieżące i cudze zostaje; awaria magazynu nie psuje resetu (Z-055)', async () => {
+    const plik = '5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f.png';
+    const biezace = kluczLogo({ data: Buffer.from('bieżące'), format: 'png' });
+    const dawne = `biura/${BIURO_ID}/logo/${plik}`;
+    const cudze = [`biura/${KLIENT}/logo/${plik}`, `tenants/${KLIENT}/logo/${plik}`];
+    for (const klucz of [biezace, dawne, ...cudze]) m.magazyn.obiekty.set(klucz, { body: Buffer.from('plik'), lastModified: new Date() });
+    expect((await admin.from('biura').update({ logo_storage_key: biezace }).eq('id', BIURO_ID)).error).toBeNull();
+
+    m.magazyn.awarie.set('LIST', bladMagazynu());
+    await reset();
+    expect(await stanResetuDemo()).toMatchObject({ stan: 'gotowe' });
+    expect(await zestaw()).toEqual(pelny);
+    expect(m.magazyn.obiekty.size).toBe(4);
+
+    m.magazyn.awarie.clear();
+    await reset();
+    expect([...m.magazyn.obiekty.keys()].sort()).toEqual([biezace, ...cudze].sort());
+    expect(await zestaw()).toEqual(pelny);
   });
 
   it('drugi reset nie startuje: ani zlecony dwa razy naraz, ani w trakcie pierwszego', async () => {

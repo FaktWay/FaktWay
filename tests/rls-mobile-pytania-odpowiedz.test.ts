@@ -60,6 +60,7 @@ const FIRMY = [FIRMA, CUDZA];
 const BIURO = '05200520-0000-4000-8000-0000000000b1';
 const MIESIAC = '2026-11';
 const EMAIL = 'rls-mobile-odpowiedz@ksef-saas.test';
+const EMAIL_ADMINA = 'rls-mobile-odpowiedz-admin@ksef-saas.test';
 const PASS = 'RlsMobileOdpowiedz2026Aa!';
 let klient = '';
 let telefon: SupabaseClient;
@@ -74,7 +75,7 @@ async function usunKonto() {
   for (let page = 1; page < 50; page++) {
     const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
     if (error) throw error;
-    for (const u of data.users) if (u.email === EMAIL) await admin.auth.admin.deleteUser(u.id);
+    for (const u of data.users) if (u.email === EMAIL || u.email === EMAIL_ADMINA) await admin.auth.admin.deleteUser(u.id);
     if (data.users.length < 1000) return;
   }
 }
@@ -239,6 +240,23 @@ describe.skipIf(!hasDatabase)('Z-052: odpowiedź z aplikacji na prawdziwym Postg
     expect(await wiersze('expenses')).toMatchObject([{ id: expenseId, is_reviewed: true }]);
   });
 
+  it('niezużyta zgoda innej osoby z firmy (00061: zgody widzi cała firma) blokuje domknięcie przerwanej karty', async () => {
+    const pytanie = await karta(regula());
+    const chwila = new Date(Date.now() - 3_600_000).toISOString();
+    const zgoda = (user_id: string, input: object | null, consumed_at: string | null) => ({
+      proposal_id: pytanie.id, tenant_id: FIRMA, user_id, consumed_at, expires_at: chwila, snapshot: { input, clickedAt: chwila },
+    });
+    await ok(admin.from('flo_proposals').update({ status: 'approved', approved_at: chwila }).eq('id', pytanie.id));
+    const ktosInny = crypto.randomUUID();
+    await ok(admin.from('flo_approvals').insert([zgoda(klient, { value: 'zawsze_tak' }, chwila), zgoda(ktosInny, null, null)]));
+    expect(await odpowiedz(pytanie, 'zawsze_tak')).toBe(409);
+    expect((await wiersz(pytanie.id)).status).toBe('approved');
+
+    await ok(admin.from('flo_approvals').delete().eq('user_id', ktosInny));
+    expect(await odpowiedz(pytanie, 'zawsze_tak')).toBe(200);
+    expect((await wiersz(pytanie.id)).status).toBe('done');
+  });
+
   it('firma bez biura (Z-134): odmowa, a karta zostaje bez zmian; po powrocie biura ta sama odpowiedź przechodzi', async () => {
     const pytanie = await karta(regula());
     await ok(admin.from('biuro_klienci').delete().eq('tenant_id', FIRMA));
@@ -257,4 +275,25 @@ describe.skipIf(!hasDatabase)('Z-052: odpowiedź z aplikacji na prawdziwym Postg
     expect(await odpowiedz(cudze, 'zawsze_tak')).toBe(404);
     expect((await wiersz(cudze.id)).status).toBe('open');
   });
+
+  it('właściciel, który pracuje w biurze firmy, dostaje odmowę, gdy klient ma konto; bez niego odpowiada on (Z-161)', async () => {
+    const pytanie = await karta(regula());
+    const osoba = await admin.auth.admin.createUser({ email: EMAIL_ADMINA, password: PASS, email_confirm: true });
+    if (osoba.error || !osoba.data.user) throw osoba.error ?? new Error('createUser');
+    try {
+      await ok(admin.from('users').upsert({ id: osoba.data.user.id, name: 'administrator' }, { onConflict: 'id' }));
+      await ok(admin.from('memberships').insert({ organization_id: FIRMA, user_id: osoba.data.user.id, role: 'admin', status: 'active' }));
+      await ok(admin.from('biuro_pracownicy').insert({ biuro_id: BIURO, user_id: klient, rola: 'pracownik' }));
+      expect(await odpowiedz(pytanie, 'zawsze_tak')).toBe(403);
+      expect(await wiersz(pytanie.id)).toEqual(pytanie);
+      expect(await decyzje()).toEqual([]);
+
+      await ok(admin.from('memberships').delete().eq('organization_id', FIRMA).eq('user_id', osoba.data.user.id));
+      expect(await odpowiedz(pytanie, 'zawsze_tak')).toBe(200);
+      expect((await wiersz(pytanie.id)).status).toBe('done');
+    } finally {
+      await admin.from('biuro_pracownicy').delete().eq('user_id', klient);
+      await admin.auth.admin.deleteUser(osoba.data.user.id);
+    }
+  }, 30_000);
 });

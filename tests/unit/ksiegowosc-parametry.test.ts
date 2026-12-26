@@ -196,6 +196,37 @@ describe('fail-closed', () => {
   });
 });
 
+/**
+ * Stopa Funduszu Pracy w podpisanej sekcji zus idzie prosto na ekran biura (Z-150), więc podpis musi mieć numer jej reguły.
+ * Reguła jest roczna: na 2027 r. jeszcze jej nie ma, więc tam stopa z wartością nie przechodzi z żadnym podpisem.
+ */
+const REGULA_FUNDUSZU_PRACY: Readonly<Record<number, string>> = { 2026: 'R-0096-v2' };
+function stopaBezReguly({ rok, zus }: ParametryRoku): string | null {
+  if (zus.sprawdzila === null || zus.liczby.stopaFunduszPracy.wartosc === null) return null;
+  const regula = REGULA_FUNDUSZU_PRACY[rok];
+  if (!regula) return `${rok}: stopa Funduszu Pracy bez reguły na ten rok`;
+  return zus.sprawdzila.kto.match(/R-\d{4}-v\d+/g)?.includes(regula) ? null : `${rok}: stopa Funduszu Pracy bez ${regula} w podpisie`;
+}
+
+describe('stopa Funduszu Pracy ma w podpisie swoją regułę', () => {
+  it('w parametrach programu', () => {
+    expect(LATA.map(stopaBezReguly).filter((b) => b !== null)).toEqual([]);
+  });
+
+  const AI = 'księgowa AI, dwa klucze, ';
+  it.each<[string, number, string | null, number | null, string | null]>([
+    ['podpis bez tej reguły', 2026, `${AI}R-0001-v1`, STOPA_FUNDUSZU_PRACY_PB, '2026: stopa Funduszu Pracy bez R-0096-v2 w podpisie'],
+    ['poprzednia wersja reguły', 2026, `${AI}R-0096-v1`, STOPA_FUNDUSZU_PRACY_PB, '2026: stopa Funduszu Pracy bez R-0096-v2 w podpisie'],
+    ['reguła w podpisie', 2026, `${AI}R-0001-v1 i R-0096-v2`, STOPA_FUNDUSZU_PRACY_PB, null],
+    ['stopa pusta', 2026, `${AI}R-0001-v1`, null, null],
+    ['sekcja bez podpisu', 2026, null, STOPA_FUNDUSZU_PRACY_PB, null],
+    ['rok bez reguły', 2027, `${AI}R-0096-v2`, STOPA_FUNDUSZU_PRACY_PB, '2027: stopa Funduszu Pracy bez reguły na ten rok'],
+  ])('%s (%i)', (_opis, rok, kto, stopaPb, blad) => {
+    const p = zeStopaFunduszuPracy(PARAMETRY[rok]!, stopaPb);
+    expect(stopaBezReguly({ ...p, zus: { ...p.zus, sprawdzila: kto === null ? null : { kto, data: '2026-12-27' } } })).toBe(blad);
+  });
+});
+
 describe('rok składkowy zdrowotnej (luty do stycznia)', () => {
   it('styczeń należy do roku poprzedniego', () => {
     expect(rokSkladkowyZdrowotnej('2027-01')).toBe(2026);

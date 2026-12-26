@@ -20,6 +20,7 @@ import { DZIS, FAKTURY, KOSZTY, skrzynkaPrzykladowa, type Faktura, type FakturaK
 import { CYKLICZNE, type FakturaCykliczna } from '@/dane-przykladowe/kontrahenci';
 import type { FakturaTelefonu, WyliczenieZadanie } from '@/lib/api/kontrakt';
 import { kwota } from '@/lib/format';
+import type { Doczytany } from '@/lib/wydatek/doczytanie';
 import type { FormularzWydatku, StanOdczytuTelefonu } from '@/lib/wydatek/zatwierdzenie';
 
 /**
@@ -113,6 +114,8 @@ export type Stan = {
   stanOdczytu: (odczytId: string, firma?: string | null) => Promise<StanOdczytuTelefonu>;
   /** Lista wydatków od nowa (po odczycie, żeby szczegół widział nowy wydatek). */
   odswiezWydatki: () => Promise<void>;
+  /** Wydatek spoza listy, po id w firmie ekranu (Z-153); ekran używa go przez `useKoszt` (`stan/koszt.ts`). */
+  doczytajKoszt: (id: string, firma: string) => Promise<Doczytany>;
   /**
    * Opis i akceptacja wydatku z formularza (na koncie `POST /wydatki/{id}/zatwierdzenie`, M9).
    * `waluta`: `czekaNaZlote` z chwili otwarcia ekranu, jak pola formularza.
@@ -268,6 +271,7 @@ export function StanFaktur({ children }: { children: ReactNode }) {
         return { stan: 'gotowy', wydatekId };
       },
       odswiezWydatki: () => Promise.resolve(),
+      doczytajKoszt: () => Promise.resolve({ rodzaj: 'brak' }),
       zatwierdzKoszt: async (k, f) => {
         setKoszty((lista) =>
           lista.map((x) =>

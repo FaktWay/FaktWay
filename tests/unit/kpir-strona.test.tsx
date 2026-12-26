@@ -247,6 +247,15 @@ describe('KpirBlocked — wyjście z blokady', () => {
     expect(html).toContain('href="/expenses?miesiac=2027-01"');
   });
 
+  it('zakup powyżej 10 000 zł (Z-106) w miesiącu z fakturą do paragonu: koszty miesiąca obok faktur', async () => {
+    const { powodSrodkaTrwalego } = await import('@/lib/expenses/srodek-trwaly');
+    const html = renderToStaticMarkup(
+      <KpirBlocked message={powodSrodkaTrwalego({ data: '2027-01-12', dokument: 'FV/12' }, true)} period="2027-01" blockingInvoices={[{ id: 'fp-1', number: 'FP/1/01/2027' }]} />,
+    );
+    expect(html).toContain('FV/12 z 12.01.2027');
+    expect(html).toContain('href="/expenses?miesiac=2027-01"');
+  });
+
   it('ten sam dokument kosztu dwa razy (FZ-022) w miesiącu z fakturą do paragonu: koszty miesiąca obok faktur', async () => {
     const { ZdublowanyKosztError } = await import('@/lib/expenses/jeden-koszt-dokumentu');
     const html = renderToStaticMarkup(

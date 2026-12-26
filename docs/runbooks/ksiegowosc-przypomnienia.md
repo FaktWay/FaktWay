@@ -2,7 +2,7 @@
 
 Zadanie `cron.ksiegowosc-terminy` (`lib/jobs/runners/ksiegowosc-terminy.ts`)
 codziennie o 08:00 wysyła przypomnienia 5 i 1 dzień przed terminem: push do
-właściciela i administratora, mail do właściciela i wpis w dzwonku. Termin
+właściciela i administratora, mail do jednej z tych osób i wpis w dzwonku. Termin
 z kalendarza (`lib/ksiegowosc/kalendarz.ts`) przy dniu wolnym przesuwa się na
 następny dzień roboczy, więc przypomnienia o VAT (termin 25.) wychodzą zwykle
 20. i 24., a np. przy terminie 27.04 dnia 22. i 26. Każdy etap ma swój dzień:
@@ -13,6 +13,14 @@ zadanie kończy się błędem. Wpis w `tax_notifications` (etap `termin-N:RRRR-M
 chroni przed drugim przypomnieniem przy ponowieniu.
 
 ## Kto dostaje przypomnienie
+
+- **Push:** każdy aktywny właściciel i administrator, bez pracowników biura, które prowadzi firmę (Z-129).
+- **Mail:** jedna osoba. Najwcześniej dołączony właściciel spoza biura, a gdy takiego nie ma, najwcześniejszy
+  administrator spoza biura (Z-154, `wlasciciel` w `lib/ksiegowosc/powiadomienia.ts`). Gdy po stronie klienta nikt
+  nie ma konta, maila nie ma, a zadanie kończy się dobrze (`"mail": false` w `tax_notifications.wynik`). Nieudany
+  odczyt osób z biura ponawia zadanie; w ostatniej próbie mail idzie do najwcześniejszego właściciela.
+- **Adres:** osoba z więcej niż jedną aktywną firmą dostaje `/otworz-firme?firma=…&cel=…`. Strona przełącza firmę
+  i przechodzi do celu. Osoba z jedną firmą dostaje sam cel. Dzwonek pokazuje tylko wybraną firmę, więc ma sam cel.
 
 | Firma | O czym | Dokąd prowadzi |
 |---|---|---|
@@ -63,6 +71,21 @@ O miesiąc biura zadanie pyta przy każdej firmie w pilotażu, więc awaria tych
 tabel ponawia także przypomnienia firm bez biura. To celowe: bez odpowiedzi nie
 wiadomo, czy zdanie o zapłacie byłoby prawdą. W ostatniej próbie taka firma
 dostaje sam termin („Rozliczenia z tym terminem: …”).
+
+Gdy biuro zmieniło kwotę składki, którą klient już dostał, treść mówi o zmianie, żeby
+nikt nie zapłacił całości drugi raz (Z-161). Dotyczy to tylko wysłanych wersji i każdej
+składki osobno:
+
+| Poprzednia kwota | Co pisze przypomnienie |
+|---|---|
+| oznaczona jako zapłacona, w aplikacji albo ręcznie w „Ten miesiąc”, a nowa nie | „Biuro zmieniło kwotę po zapłacie: … O dopłatę albo zwrot można zapytać biuro.” Zdania „Bez oznaczonej zapłaty” o tej składce nie ma |
+| nieoznaczona, nowa też nie | „Bez oznaczonej zapłaty: …”, a dalej „Biuro zmieniło kwotę: … Jeśli z banku wyszedł już przelew za poprzednią kwotę, o dopłatę albo zwrot można zapytać biuro.” |
+| ta sama co nowa albo nigdy niewysłana | bez zdania o zmianie |
+
+Kwot ani różnicy treść nie podaje. Po odejściu biura zostaje samo zdanie o zmianie, bo
+nie ma kogo zapytać. Poprawka na 0,00 zł nie daje przypomnienia. Wcześniejsze wersje
+czyta to samo zapytanie co ostatnią, więc błąd odczytu działa jak w tabeli wyżej:
+w ostatniej próbie treść nie mówi ani o zapłacie, ani o zmianie.
 
 Błąd odczytu VAT w inny dzień (np. 15. przed terminem ryczałtu i ZUS) niczego
 nie zatrzymuje, bo przypomnienie VAT nie dotyczy.

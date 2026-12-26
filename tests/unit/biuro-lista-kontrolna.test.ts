@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { BRAK_ZDROWOTNEJ_OD_DOCHODU } from '@/lib/biuro/kwoty-miesiaca';
 import { listaKontrolna, type IdWiersza, type StanWiersza } from '@/lib/biuro/lista-kontrolna';
-import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import type { DaneKlienta, FakturaBezPrzyjecia } from '@/lib/biuro/miesiac-klienta-dane';
 
 import { blad, dane, id, kontrola, koszt, ok, SKLADKI, wyliczenie, WYNIK_RYCZALTU, zapis } from './helpers/miesiac-klienta';
 
@@ -14,6 +14,8 @@ const wiersz = (szukany: IdWiersza, d: DaneKlienta) => {
 const pytanie = (n: number, kosztId: string | null = null, utworzono = '2026-12-03T10:00:00Z') => ({ id: id(n), kosztId, utworzono });
 const suma = (nettoGr: number, liczba = 1, bezKwoty = 0, nieprzyjete = 0) => ({ liczba, nettoGr, bezKwoty, nieprzyjete });
 const sprzedaz = (miesiac: ReturnType<typeof suma>, poprzedni = suma(250_000, 2)) => ok({ miesiac, poprzedni, faktury: [], korektyBezPrzyczyny: [], bezPrzyjeciaWRoku: [] });
+const marcowa: FakturaBezPrzyjecia = { id: id(81), numer: 'FV/7', dataWystawienia: '2026-03-10', nettoGr: 10_000, waluta: 'PLN', szkic: null };
+const zNieprzyjetymi = (miesiac: ReturnType<typeof suma>, ...bezPrzyjeciaWRoku: FakturaBezPrzyjecia[]) => ok({ ...sprzedaz(miesiac).dane, bezPrzyjeciaWRoku });
 const bank = (czekaja: number, rozliczone: number, czekajaKomplet = true, rozliczoneKomplet = true) => ok({ czekaja, rozliczone, czekajaKomplet, rozliczoneKomplet });
 const koszty = (miesiac: ReturnType<typeof koszt>[], historia: ReturnType<typeof koszt>[] = []) => ok({ miesiac, historia });
 const pusto = { koszty: koszty([]), sprzedaz: sprzedaz(suma(0, 0)) };
@@ -26,6 +28,17 @@ const jpk = (o: Parameters<typeof kontrola>[0] = {}, doszlo: number | null = 0) 
 });
 const JPK_86 = { faktur: 87, zgodnych: 86 };
 const eur = koszt(9, { waluta: 'EUR', bruttoGr: 10_000 });
+
+/** Zatwierdzone kwoty: domyślnie te same, które program liczy teraz. */
+const zatwierdzone = ({ zdrowotnaGr = 49_835, biuro = id(901) }: { zdrowotnaGr?: number; biuro?: string } = {}): Partial<DaneKlienta> => ({
+  zatwierdzone: ok({
+    kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z', dokumenty: null,
+    kwoty: (['zus_spoleczne', 'zdrowotna'] as const).map((rodzaj, i) => ({
+      id: id(70 + i), biuro_id: biuro, tenant_id: id(1), miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr: [42_086, zdrowotnaGr][i]!, termin: '2026-12-21',
+      zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: null, zaplacono_o: null, zaplacil: null, zrodlo: 'program' as const,
+    })),
+  }),
+});
 
 const BEZ_ZMIAN = 'Koszty brutto: 246,00 zł, tyle samo co miesiąc wcześniej.';
 
@@ -50,6 +63,12 @@ const PRZYPADKI: Przypadek[] = [
   ['sprzedaz', 'żadna kwota nie jest znana', { sprzedaz: sprzedaz(suma(0, 2, 2)) }, 'uwaga', '2 faktury bez kwoty w złotych, po dacie wystawienia.'],
   ['sprzedaz', 'faktura czeka na KSeF', { sprzedaz: sprzedaz(suma(100, 1, 0, 1)) }, 'uwaga', '1 faktura na 1,00 zł netto, po dacie wystawienia. Nie liczymy 1 faktury bez przyjęcia w KSeF.'],
   ['dokumenty', 'faktury czekają na KSeF', { sprzedaz: sprzedaz(suma(100, 1, 0, 2)) }, 'uwaga', '3 dokumenty, firma jest połączona z KSeF. Nie liczymy 2 faktur bez przyjęcia w KSeF.'],
+  // Z-136: numery od początku roku; faktura wystawiona teraz, a ze sprzedażą z zeszłego roku, dalej ma samą liczbę.
+  ['sprzedaz', 'faktura z marca bez przyjęcia w KSeF', { sprzedaz: zNieprzyjetymi(suma(100), marcowa) }, 'uwaga', '1 faktura na 1,00 zł netto, po dacie wystawienia. Bez przyjęcia w KSeF od początku roku, więc poza sumą: FV/7 z 10.03.2026.'],
+  [
+    'sprzedaz', 'faktury bez przyjęcia z tego miesiąca i z marca, szkic i jedna spoza roku', { sprzedaz: zNieprzyjetymi(suma(0, 0, 0, 2), marcowa, { ...marcowa, numer: 'FV/90', dataWystawienia: '2026-11-05' }, { ...marcowa, numer: 'FV/91', dataWystawienia: '2026-11-06', szkic: 'cofniety' }) },
+    'uwaga', '0 faktur sprzedaży wystawionych w tym miesiącu. Nie liczymy 1 faktury bez przyjęcia w KSeF. Bez przyjęcia w KSeF od początku roku, więc poza sumą: FV/7 z 10.03.2026, FV/90 z 05.11.2026, FV/91 z 06.11.2026.',
+  ],
   ['sprzedaz', 'bez faktur', pusto, 'uwaga', '0 faktur sprzedaży wystawionych w tym miesiącu.'],
   ['sprzedaz', 'błąd', { sprzedaz: blad('Błąd sprzedaży.') }, 'brak', 'Błąd sprzedaży.'],
 
@@ -108,22 +127,22 @@ const PRZYPADKI: Przypadek[] = [
     'uwaga', '10 z 20 zgodne, sprawdzono 2 grudnia 2026. Błędy: 1, niezgodne kwoty: 2, do sprawdzenia: 3, informacje: 4.',
   ],
   ['kontrola_jpk', 'faktura spoza wszystkich liczb', jpk(JPK_86), 'uwaga', '86 z 87 zgodne, sprawdzono 2 grudnia 2026.'],
-  ['kontrola_jpk', 'działalność z samą informacją', jpk({ tryb: 'dopasowanie', zgodnych: 2, informacji: 1 }), 'uwaga', 'W pliku z tą samą kwotą: 2 z 3, sprawdzono 2 grudnia 2026. Informacje: 1.'],
+  ['kontrola_jpk', 'działalność z samą informacją', jpk({ tryb: 'dopasowanie', zgodnych: 2, informacji: 1 }), 'uwaga', 'Bez różnic: 2 z 3, sprawdzono 2 grudnia 2026. Informacje: 1.'],
   ['kontrola_jpk', 'po kontroli doszła 1 faktura', jpk({}, 1), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli doszła 1 faktura, wgraj plik jeszcze raz.'],
   ['kontrola_jpk', 'po kontroli doszły 2 faktury', jpk({}, 2), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli doszły 2 faktury, wgraj plik jeszcze raz.'],
   ['kontrola_jpk', 'po kontroli doszło 5 faktur', jpk({}, 5), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli doszło 5 faktur, wgraj plik jeszcze raz.'],
   ['kontrola_jpk', 'faktura wypadła z miesiąca', jpk({}, -1), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Po kontroli zmieniła się lista faktur tego miesiąca, wgraj plik jeszcze raz.'],
   ['kontrola_jpk', 'nie wiadomo, czy coś doszło', jpk({}, null), 'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Nie udało się sprawdzić, czy po kontroli doszły faktury.'],
   ['kontrola_jpk', 'bez faktur do porównania', jpk({ faktur: 0, zgodnych: 0 }), 'uwaga', 'Nie było faktur z KSeF do porównania, sprawdzono 2 grudnia 2026.'],
-  ['kontrola_jpk', 'działalność bez różnic', jpk({ tryb: 'dopasowanie' }), 'ok', 'W pliku z tą samą kwotą: 3 z 3, sprawdzono 2 grudnia 2026.'],
-  ['kontrola_jpk', 'działalność z różnicą', jpk({ tryb: 'dopasowanie', zgodnych: 2, do_sprawdzenia: 1 }), 'uwaga', 'W pliku z tą samą kwotą: 2 z 3, sprawdzono 2 grudnia 2026. Do sprawdzenia: 1.'],
+  ['kontrola_jpk', 'działalność bez różnic', jpk({ tryb: 'dopasowanie' }), 'ok', 'Bez różnic: 3 z 3, sprawdzono 2 grudnia 2026.'],
+  ['kontrola_jpk', 'działalność z różnicą', jpk({ tryb: 'dopasowanie', zgodnych: 2, do_sprawdzenia: 1 }), 'uwaga', 'Bez różnic: 2 z 3, sprawdzono 2 grudnia 2026. Do sprawdzenia: 1.'],
   [
     'kontrola_jpk', 'działalność z kontrolą z czasu, gdy była spółką', { ...jpk({}, 1), rodzaj: 'dzialalnosc' },
     'uwaga', '3 z 3 zgodne, sprawdzono 2 grudnia 2026. Od tej kontroli zmienił się rodzaj klienta, wgraj plik jeszcze raz.',
   ],
   [
     'kontrola_jpk', 'spółka z kontrolą z czasu, gdy była działalnością', { ...jpk({ tryb: 'dopasowanie' }), rodzaj: 'spolka' },
-    'uwaga', 'W pliku z tą samą kwotą: 3 z 3, sprawdzono 2 grudnia 2026. Od tej kontroli zmienił się rodzaj klienta, wgraj plik jeszcze raz.',
+    'uwaga', 'Bez różnic: 3 z 3, sprawdzono 2 grudnia 2026. Od tej kontroli zmienił się rodzaj klienta, wgraj plik jeszcze raz.',
   ],
   ['kontrola_jpk', 'bez kontroli', { kontrolaJpk: ok(null) }, 'brak', 'Pliku JPK_V7M za ten miesiąc nikt jeszcze nie sprawdzał.'],
   ['kontrola_jpk', 'błąd', { kontrolaJpk: blad('Błąd kontroli.') }, 'brak', 'Błąd kontroli.'],
@@ -151,6 +170,11 @@ const PRZYPADKI: Przypadek[] = [
   ['wyliczenie', 'błąd', { wyliczenie: blad('Błąd wyliczenia.') }, 'brak', 'Błąd wyliczenia.'],
 
   ['zatwierdzenie', 'zatwierdzony', {}, 'ok', 'Miesiąc zatwierdzony 05.12.2026.'],
+  // Z-144: miesiąc do ponownego zatwierdzenia nie jest „w porządku”, a powód jest ten sam co przy przycisku (`powodPonowienia`).
+  ['zatwierdzenie', 'zmieniona kwota', zatwierdzone({ zdrowotnaGr: 40_000 }), 'uwaga', 'Miesiąc zatwierdzony 05.12.2026. Dane się zmieniły i kwoty są teraz inne niż zatwierdzone. Sprawdź je i zatwierdź ponownie.'],
+  ['zatwierdzenie', 'kwoty poprzedniego biura', zatwierdzone({ biuro: id(999) }), 'uwaga', 'Miesiąc zatwierdzony 05.12.2026. Te kwoty zatwierdziło poprzednie biuro. Sprawdź je i zatwierdź ponownie.'],
+  ['zatwierdzenie', 'brak kwoty po zatwierdzeniu', { ...zatwierdzone(), wyliczenie: ok(wyliczenie([SKLADKI[0], brakZdrowotnej])) }, 'uwaga', 'Miesiąc zatwierdzony 05.12.2026. Teraz nie mamy obu kwot, więc nie wiemy, czy zatwierdzone są nadal aktualne.'],
+  ['zatwierdzenie', 'zatwierdzone kwoty bez zmian', zatwierdzone(), 'ok', 'Miesiąc zatwierdzony 05.12.2026.'],
   ['zatwierdzenie', 'bez zapisu', { zapis: ok(null) }, 'uwaga', 'Miesiąc nie jest jeszcze zatwierdzony.'],
   ['zatwierdzenie', 'nieodczytane kwoty', { zatwierdzone: blad('Błąd kwot.') }, 'brak', 'Błąd kwot.'],
   ['zatwierdzenie', 'błąd', { zapis: blad('Błąd zapisu.') }, 'brak', 'Błąd zapisu.'],

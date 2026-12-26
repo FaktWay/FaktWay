@@ -15,8 +15,10 @@
  * migawką tego: jego korekta zmienia P_39, więc ten miesiąc dostaje nową
  * wersję. Gdy poprzedni miesiąc rozliczyło biuro, które potem odeszło (Z-132),
  * jego deklaracja mogła mieć inne P_62 niż dawna wersja klienta, więc ta wersja
- * się nie liczy. Bez żadnej z nich kwot nie ma (fail-closed): zgadnięte 0 zł
- * zawyżyłoby VAT do wpłaty.
+ * się nie liczy. Zatwierdzona nadwyżka liczy się też tylko wtedy, gdy ta strona
+ * dalej podaje kwotę za poprzedni miesiąc (Z-141): po zatwierdzeniu mógł dojść
+ * dokument, przez który kwoty już nie ma. Bez żadnej z nich kwot nie ma
+ * (fail-closed): zgadnięte 0 zł zawyżyłoby VAT do wpłaty.
  */
 
 import * as Sentry from '@sentry/nextjs';
@@ -24,6 +26,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { brakVatOdBiura, VAT_POLICZYLO_BIURO } from '@/lib/biuro/widok-kwot';
 import { fetchInvoicesForExport, type FetchedInvoiceData } from '@/lib/exports/data-fetcher';
+import { SpornaKorektaVatError } from '@/lib/exports/okres-vat';
 import { exportScopeFor } from '@/lib/exports/export-scope';
 import { odmowaPlikuJpkV7m } from '@/lib/exports/jpk-v7m-generator';
 import { KsefExpenseCurrencyNotSupportedError } from '@/lib/expenses/ksef-currency-review';
@@ -43,6 +46,12 @@ import { czytajWysylki, nadwyzkaPrzyjetej, type Wysylka } from './wysylka-jpk/za
 
 export type ZrodloNadwyzki = 'mf' | 'klient' | 'zatwierdzone' | 'ten_miesiac';
 
+/** Miesiąc bez kwoty VAT i zdanie strony VAT, które to mówi (z numerem dokumentu, gdy jest). */
+export interface PowodNadwyzki {
+  miesiac: string;
+  tresc: string;
+}
+
 export type DaneVat =
   | {
       ok: true;
@@ -50,6 +59,8 @@ export type DaneVat =
       dane: FetchedInvoiceData;
       /** P_39 w pełnych złotych i skąd jest; null: nieznana, kwot nie ma. */
       nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } | null;
+      /** Z-141: nadwyżka jest nieznana, bo miesiąc, z którego by pochodziła, nie ma już kwoty; do `brakNadwyzki`. */
+      powodNadwyzki?: PowodNadwyzki;
       wynik: VatMiesiaca | null;
       /** Kwota jest, ale pliku JPK_V7M nie będzie (Z-131): powód z numerem faktury, zamiast formularza pliku i wysyłki. */
       odmowaPliku?: string;
@@ -87,7 +98,7 @@ export async function czytajVat(
   // FIR-01: zakres jak eksport JPK_V7M (cała sprzedaż z korektami i koszty).
   const scope = exportScopeFor('jpk_v7m');
   let zwolnienie: string | null;
-  let odczyt: FetchedInvoiceData | PojazdZUeError | ZakupZZagranicyError | PodejrzanyDubelError;
+  let odczyt: FetchedInvoiceData | PojazdZUeError | ZakupZZagranicyError | PodejrzanyDubelError | SpornaKorektaVatError;
   let zdanieZwolnionej: string | null;
   let wysylki: Wysylka[];
   let zatwierdzone: NadwyzkiZatwierdzone;
@@ -108,8 +119,8 @@ export async function czytajVat(
         client as unknown as ReturnType<typeof createAdminClient>,
       ).catch((e: unknown) => {
         // Z-093 i Z-101: samochód z innego kraju UE albo zakup z zagranicy; najpierw jednak zwolnienie z VAT, które rozstrzyga niżej.
-        // Z-077: tak samo podejrzenie dubla, bo zwolnionej firmy o VAT nie pytamy.
-        if (e instanceof PojazdZUeError || e instanceof ZakupZZagranicyError || e instanceof PodejrzanyDubelError) return e;
+        // Z-077 i Z-076: tak samo podejrzenie dubla i korekta, której miesiąca VAT nie znamy, bo zwolnionej firmy o VAT nie pytamy.
+        if (e instanceof PojazdZUeError || e instanceof ZakupZZagranicyError || e instanceof PodejrzanyDubelError || e instanceof SpornaKorektaVatError) return e;
         throw e;
       }),
       czytajWysylki(client, tenantId, [`${miesiac}-01`, `${poprzedni}-01`]),
@@ -131,7 +142,7 @@ export async function czytajVat(
     const komunikat = 'Firma korzysta ze zwolnienia z VAT (art. 113), więc nie składa JPK_V7M.';
     return { ok: false, komunikat: zdanieZwolnionej ? `${komunikat} ${zdanieZwolnionej}` : komunikat, zwolniona: true };
   }
-  if (odczyt instanceof PojazdZUeError || odczyt instanceof ZakupZZagranicyError) return { ok: false, komunikat: odczyt.message };
+  if (odczyt instanceof PojazdZUeError || odczyt instanceof ZakupZZagranicyError || odczyt instanceof SpornaKorektaVatError) return { ok: false, komunikat: odczyt.message };
   if (odczyt instanceof PodejrzanyDubelError) return { ok: false, komunikat: odczyt.message, paryKosztow: odczyt.pary };
   const dane = odczyt;
   // F11-A1: sprzedaż z wpisów ręcznych (raport z kasy, inny dowód) nie ma
@@ -150,12 +161,24 @@ export async function czytajVat(
       return { ok: false, komunikat: BLAD_ODCZYTU_VAT };
     }
   }
-  const nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } | null =
-    zMf !== null
-      ? { zl: zMf, zrodlo: 'mf' }
-      : nadwyzkaKlienta !== null
-        ? { zl: nadwyzkaKlienta, zrodlo: 'klient' }
-        : zZatwierdzonych(zatwierdzone);
+  let nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } | null;
+  let powodNadwyzki: PowodNadwyzki | null = null;
+  if (zMf !== null) nadwyzka = { zl: zMf, zrodlo: 'mf' };
+  else if (nadwyzkaKlienta !== null) nadwyzka = { zl: nadwyzkaKlienta, zrodlo: 'klient' };
+  else {
+    nadwyzka = zZatwierdzonych(zatwierdzone);
+    const odKlienta = nadwyzka?.zrodlo === 'ten_miesiac' && zatwierdzone.tenMiesiacOdKlienta;
+    if (zatwierdzone.poprzedni !== null && !odKlienta) {
+      // Z-141: rozstrzyga ten sam odczyt, który odmawia kwoty na stronie VAT tamtego miesiąca. Cofa się tylko
+      // przez kolejne zatwierdzone miesiące; kwota z MF albo od klienta kończy łańcuch.
+      const tamten = await czytajVat(client, tenantId, poprzedni, null);
+      if (!tamten.ok && tamten.komunikat === BLAD_ODCZYTU_VAT) return { ok: false, komunikat: BLAD_ODCZYTU_VAT };
+      powodNadwyzki = powodBezKwoty(poprzedni, tamten);
+      if (powodNadwyzki) {
+        nadwyzka = zZatwierdzonych({ ...zatwierdzone, poprzedni: null, tenMiesiac: zatwierdzone.tenMiesiacOdKlienta ? zatwierdzone.tenMiesiac : null });
+      }
+    }
+  }
 
   const wynik = nadwyzka ? vatMiesiaca({ sprzedaz: dane.issuedInvoices, koszty: dane.expenses }, nadwyzka.zl) : null;
   const odmowaPliku = wynik?.ok ? odmowaPlikuJpkV7m({ issuedInvoices: dane.issuedInvoices, expenses: dane.expenses }) : null;
@@ -164,10 +187,18 @@ export async function czytajVat(
     miesiac,
     dane,
     nadwyzka,
+    ...(powodNadwyzki && !nadwyzka ? { powodNadwyzki } : {}),
     wynik,
     ...(odmowaPliku ? { odmowaPliku } : {}),
     wysylki: wysylki.filter((w) => w.okres === `${miesiac}-01`),
   };
+}
+
+/** Dlaczego strona VAT nie podaje kwoty za ten miesiąc; `null`: podaje. Przy nieznanej nadwyżce pierwotny powód z wcześniejszego miesiąca. */
+function powodBezKwoty(miesiac: string, dane: DaneVat): PowodNadwyzki | null {
+  if (!dane.ok) return { miesiac, tresc: dane.komunikat };
+  if (!dane.wynik) return dane.powodNadwyzki ?? { miesiac, tresc: brakNadwyzki(miesiac) };
+  return dane.wynik.ok ? null : { miesiac, tresc: dane.wynik.brak };
 }
 
 interface NadwyzkiZatwierdzone {
@@ -175,6 +206,8 @@ interface NadwyzkiZatwierdzone {
   poprzedni: number | null;
   /** P_39 zatwierdzonego rozliczenia VAT tego miesiąca (pełne złote). */
   tenMiesiac: number | null;
+  /** Z-141: to P_39 wpisał klient, więc nie zależy od rozliczenia poprzedniego miesiąca. */
+  tenMiesiacOdKlienta?: boolean;
   /** Czas zatwierdzenia (`zatwierdzone_o`) wersji, z której wzięto kwotę; brak = nieznany. */
   poprzedniO?: string | null;
   tenMiesiacO?: string | null;
@@ -223,15 +256,23 @@ async function nadwyzkiZatwierdzone(client: SupabaseClient, tenantId: string, po
   type Wiersz = {
     okres: string;
     zatwierdzone_o?: string | null;
-    migawka?: { wejscia?: { nadwyzkaNaNastepnyGr?: unknown; nadwyzkaPoprzedniaGr?: unknown } } | null;
+    migawka?: {
+      wejscia?: { nadwyzkaNaNastepnyGr?: unknown; nadwyzkaPoprzedniaGr?: unknown };
+      szczegoly?: { zrodloNadwyzki?: unknown } | null;
+    } | null;
   };
   const wiersze = (data ?? []) as Wiersz[];
   const najnowsza = (okres: string) => wiersze.find((w) => w.okres === okres);
   const wPoprzednim = najnowsza(`${poprzedni}-01`);
   const wTym = najnowsza(`${miesiac}-01`);
+  // Wersja zatwierdzona z kwotą `ten_miesiac` wzięła ją z poprzedniej wersji tego miesiąca, więc o autorze mówi
+  // dopiero pierwsza wersja z innym źródłem. Migawka bez źródła: autor nieznany, czyli nie klient.
+  const wpisana = wiersze.find((w) => w.okres === `${miesiac}-01` && w.migawka?.szczegoly?.zrodloNadwyzki !== 'ten_miesiac');
+  const p39 = (w: Wiersz | undefined) => pelneZlote(w?.migawka?.wejscia?.nadwyzkaPoprzedniaGr);
   return {
     poprzedni: pelneZlote(wPoprzednim?.migawka?.wejscia?.nadwyzkaNaNastepnyGr),
-    tenMiesiac: pelneZlote(wTym?.migawka?.wejscia?.nadwyzkaPoprzedniaGr),
+    tenMiesiac: p39(wTym),
+    tenMiesiacOdKlienta: wpisana?.migawka?.szczegoly?.zrodloNadwyzki === 'klient' && p39(wpisana) === p39(wTym),
     poprzedniO: wPoprzednim?.zatwierdzone_o ?? null,
     tenMiesiacO: wTym?.zatwierdzone_o ?? null,
   };
@@ -243,11 +284,13 @@ export function nadwyzkaZAdresu(wartosc: string | undefined): number | null {
 }
 
 /** Komunikat, gdy nadwyżka z poprzedniej deklaracji jest nieznana. */
-export function brakNadwyzki(miesiac: string): string {
-  return (
-    `Do wyliczenia VAT za ${monthLabel(miesiac)} potrzebna jest nadwyżka z deklaracji za ${monthLabel(shiftMonth(miesiac, -1))} ` +
-    '(pole P_62 tamtej deklaracji, także 0 zł), więc bez niej VAT nie liczymy.'
-  );
+export function brakNadwyzki(miesiac: string, powod?: PowodNadwyzki): string {
+  const poprzedni = monthLabel(shiftMonth(miesiac, -1));
+  const brak =
+    `Do wyliczenia VAT za ${monthLabel(miesiac)} potrzebna jest nadwyżka z deklaracji za ${poprzedni} ` +
+    '(pole P_62 tamtej deklaracji, także 0 zł), więc bez niej VAT nie liczymy.';
+  if (!powod) return brak;
+  return `${brak} Nadwyżki z zatwierdzonego rozliczenia za ${poprzedni} nie odejmujemy, bo za ${monthLabel(powod.miesiac)} nie ma teraz kwoty VAT. Powód: ${powod.tresc}`;
 }
 
 interface PrzychodReczny {

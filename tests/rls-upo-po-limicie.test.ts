@@ -108,7 +108,7 @@ describe.skipIf(!hasDatabase)('Z-011: UPO po limicie prób na prawdziwej bazie',
     expect(error).toBeNull();
     const rows = (data ?? []) as Array<{ invariant: string; invoice_id: string; detail: Record<string, unknown> }>;
     const detail = (id: string) => rows.find((v) => v.invariant === 'I3X' && v.invoice_id === id)?.detail;
-    expect(detail(withSession)).toMatchObject({ no_session: false, ksef_environment: 'test', upo_status: 'failed' });
+    expect(detail(withSession)).toMatchObject({ no_session: false, ksef_environment: 'test', upo_status: 'failed', last_error: limit.last_error });
     expect(detail(withoutSession)).toMatchObject({ no_session: true, ksef_environment: 'test' });
   });
 

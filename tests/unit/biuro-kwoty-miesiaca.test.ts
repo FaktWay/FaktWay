@@ -89,13 +89,12 @@ describe('kwotyKlienta', () => {
     expect(znajdz(kwotyKlienta(dane(pozycja('zus_spoleczne', 0), SKLADKI[1])), 'zus_spoleczne')).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 0, termin: '2026-12-21' });
   });
 
-  it('Fundusz Pracy większy od zera albo o nieznanej części: „brak” z powodem i żadnej kwoty składek', () => {
-    for (const spoleczneBezFpGr of [178_829, undefined]) {
-      const lista = kwotyKlienta(dane(pozycja('zus_spoleczne', 192_676, { spoleczneBezFpGr }), SKLADKI[1]));
-      expect(znajdz(lista, 'zus_spoleczne')).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: expect.stringContaining(FUNDUSZ) });
-      expect(JSON.stringify(lista)).not.toMatch(/192676|178829|13847/);
-      expect(znajdz(lista, 'zdrowotna')).toMatchObject({ stan: 'kwota' });
-    }
+  it('kwota ze składką na Fundusz Pracy wychodzi cała, a „brak” z modułu (np. bez stopy) zostaje „brakiem” (Z-150)', () => {
+    const lista = kwotyKlienta(dane(pozycja('zus_spoleczne', 192_676, { spoleczneBezFpGr: 178_829 }), SKLADKI[1]!));
+    expect(znajdz(lista, 'zus_spoleczne')).toEqual({ rodzaj: 'zus_spoleczne', stan: 'kwota', kwotaGr: 192_676, termin: '2026-12-21', uwaga: UWAGA_ZUS });
+    const bezStopy = kwotyKlienta(dane({ ok: false, rodzaj: 'zus_spoleczne', termin: TERMIN, brak: FUNDUSZ }, SKLADKI[1]!));
+    expect(znajdz(bezStopy, 'zus_spoleczne')).toEqual({ rodzaj: 'zus_spoleczne', stan: 'brak', powod: FUNDUSZ });
+    expect(znajdz(bezStopy, 'zdrowotna')).toMatchObject({ stan: 'kwota' });
   });
 });
 

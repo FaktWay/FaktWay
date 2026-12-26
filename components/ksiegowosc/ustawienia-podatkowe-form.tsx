@@ -37,7 +37,19 @@ import {
   wersjaNa,
 } from '@/lib/ksiegowosc/profil';
 import { SKLADKI_BEZ_USTAWIEN, skladkiPrzedPierwszaWersja, sprawdzSkladkiZus } from '@/lib/ksiegowosc/skladki-ksiegowej';
-import { NAZWY_ODPOWIEDZI, ODPOWIEDZI, pytaniaUstawien, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
+import {
+  MIESIAC_WIEKU,
+  miesiacDoPola,
+  miesiacZPola,
+  NAZWY_ODPOWIEDZI,
+  ODPOWIEDZI,
+  PYTANIE_O_WIEK,
+  pytaniaUstawien,
+  pytaOWiek,
+  skutekWieku,
+  type Odpowiedz,
+  type PoleZus,
+} from '@/lib/ksiegowosc/skladki-pytania';
 
 /** Pola formularza, które należą do wersji ustawień. */
 interface Pola {
@@ -47,6 +59,9 @@ interface Pola {
   zusOd: string;
   chorobowe: boolean;
   odpowiedzi: Record<PoleZus, Odpowiedz | null>;
+  /** Miesiąc ukończenia 55 albo 60 lat tak, jak stoi w polu (MM.RRRR), i „Nie wiem” obok (Z-150). */
+  miesiacWieku: string;
+  wiekNieznany: boolean;
   /** Rok (RRRR), którego dotyczy odpowiedź o pensji: liczy się tylko w roku początku wersji (Z-111). */
   rokPensji: string;
   najem: boolean;
@@ -63,8 +78,11 @@ const polaWersji = (w: WersjaProfilu | null): Pola => ({
     inneOsoby: w?.inneOsoby ?? null,
     wylaczenieUlg: w?.wylaczenieUlg ?? null,
     wyzszaPodstawa: w?.wyzszaPodstawa ?? null,
+    inneTytuly: w?.inneTytuly ?? null,
     najnizszaPensja: w?.najnizszaPensja ?? null,
   },
+  miesiacWieku: w?.miesiacWieku && w.miesiacWieku !== 'nie_wiem' ? miesiacDoPola(w.miesiacWieku) : '',
+  wiekNieznany: w?.miesiacWieku === 'nie_wiem',
   rokPensji: w?.validFrom.slice(0, 4) ?? '',
   najem: w?.najem ?? false,
   nrsZus: w?.nrsZus ?? '',
@@ -122,6 +140,14 @@ export function UstawieniaPodatkoweForm({
   // Wersja od nowego roku nie bierze odpowiedzi o pensji ze starej: płaca minimalna jest już inna.
   const odpowiedz = (pole: PoleZus) =>
     pytania.some((p) => p.pole === pole) && (pole !== 'najnizszaPensja' || pola.rokPensji === rokOd) ? odpowiedzi[pole] : null;
+  const zPytaniemOWiek = pytaOWiek(zusEtap);
+  // Zapis, którego nie da się odczytać, idzie dalej bez zmian, a schemat mówi, jaki ma być.
+  const miesiacWieku =
+    !zPytaniemOWiek ? null
+    : pola.wiekNieznany ? 'nie_wiem'
+    : pola.miesiacWieku.trim() === '' ? null
+    : (miesiacZPola(pola.miesiacWieku) ?? pola.miesiacWieku);
+  const znanyMiesiac = miesiacWieku !== null && MIESIAC_WIEKU.test(miesiacWieku);
   const zSkladkamiSpolecznymi = zusEtap === 'preferencyjny' || zusEtap === 'pelny';
 
   // Komunikat znika, gdy klient zmieni pole, którego dotyczy, albo pole, od którego ono zależy.
@@ -170,7 +196,9 @@ export function UstawieniaPodatkoweForm({
     inneOsoby: odpowiedz('inneOsoby'),
     wylaczenieUlg: odpowiedz('wylaczenieUlg'),
     wyzszaPodstawa: odpowiedz('wyzszaPodstawa'),
+    inneTytuly: odpowiedz('inneTytuly'),
     najnizszaPensja: odpowiedz('najnizszaPensja'),
+    miesiacWieku,
   });
   const wejscie = () => ({
     ...skladki(),
@@ -382,7 +410,7 @@ export function UstawieniaPodatkoweForm({
             disabled={!edycjaSkladek || pending}
             onValueChange={(v) => {
               zmien({ zusEtap: v as EtapZus });
-              wyczysc('zusEtap', 'zusOd', 'inneOsoby', 'wylaczenieUlg', 'wyzszaPodstawa', 'najnizszaPensja');
+              wyczysc('zusEtap', 'zusOd', 'inneOsoby', 'wylaczenieUlg', 'wyzszaPodstawa', 'inneTytuly', 'najnizszaPensja', 'miesiacWieku');
             }}
           >
             {ETAPY_ZUS.map((e) => (
@@ -401,7 +429,9 @@ export function UstawieniaPodatkoweForm({
       <Field orientation="responsive">
         <FieldContent>
           <FieldLabel htmlFor="profil-zus-od">Od kiedy ten rodzaj składek</FieldLabel>
-          <FieldDescription>Przy uldze na start i składkach preferencyjnych ta data jest potrzebna.</FieldDescription>
+          <FieldDescription>
+            Przy uldze na start i składkach preferencyjnych ta data jest potrzebna. Po uldze na start składki społeczne zaczynają się 1. dnia miesiąca.
+          </FieldDescription>
           {blad('zusOd')}
         </FieldContent>
         <div className="flex w-full flex-col gap-2 sm:w-64">
@@ -448,7 +478,47 @@ export function UstawieniaPodatkoweForm({
           </div>
         </Field>
       ))}
-      {pytania.length > 0 ? <FieldDescription>Składki społeczne liczymy tylko przy odpowiedzi „nie”{pytania.some((p) => p.pole === 'najnizszaPensja') ? ' na pytanie o inne osoby w ZUS' : ''}. Firma, która zgłasza do ZUS inne osoby, jest poza zakresem modułu.</FieldDescription> : null}
+      {zPytaniemOWiek ? (
+        <Field orientation="responsive">
+          <FieldContent>
+            <FieldLabel htmlFor="profil-miesiacWieku">{PYTANIE_O_WIEK.nazwa}</FieldLabel>
+            <FieldDescription id="pytanie-miesiacWieku">{PYTANIE_O_WIEK.pytanie}</FieldDescription>
+            <div aria-live="polite">
+              {znanyMiesiac ? <FieldDescription id="skutek-miesiacWieku">{skutekWieku(miesiacWieku)}</FieldDescription> : null}
+            </div>
+            {blad('miesiacWieku')}
+          </FieldContent>
+          <div className="flex w-full flex-col gap-2 sm:w-64">
+            <Input
+              id="profil-miesiacWieku"
+              autoComplete="off"
+              placeholder="MM.RRRR"
+              value={pola.miesiacWieku}
+              disabled={!edycjaSkladek || pending || pola.wiekNieznany}
+              onChange={(e) => {
+                zmien({ miesiacWieku: e.target.value });
+                wyczysc('miesiacWieku');
+              }}
+              aria-invalid={bledy.miesiacWieku ? true : undefined}
+              aria-describedby={['pytanie-miesiacWieku', znanyMiesiac && 'skutek-miesiacWieku', opisBledu('miesiacWieku')].filter(Boolean).join(' ')}
+            />
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                id="profil-wiekNieznany"
+                aria-label={`${NAZWY_ODPOWIEDZI.nie_wiem}, ${PYTANIE_O_WIEK.nazwa.toLowerCase()}`}
+                checked={pola.wiekNieznany}
+                disabled={!edycjaSkladek || pending}
+                onCheckedChange={(v) => {
+                  zmien({ wiekNieznany: Boolean(v) });
+                  wyczysc('miesiacWieku');
+                }}
+              />
+              {NAZWY_ODPOWIEDZI.nie_wiem}
+            </label>
+          </div>
+        </Field>
+      ) : null}
+      {pytania.length > 0 ? <FieldDescription>Składki społeczne liczymy tylko przy odpowiedzi „nie”{pytania.some((p) => p.pole === 'najnizszaPensja') ? ' na pytanie o inne osoby w ZUS' : zPytaniemOWiek ? ', a przy pełnych składkach potrzebny jest też miesiąc ukończenia 55 albo 60 lat' : ''}. Firma, która zgłasza do ZUS inne osoby, jest poza zakresem modułu.</FieldDescription> : null}
 
       {zSkladkamiSpolecznymi ? (
         <Field orientation="horizontal">

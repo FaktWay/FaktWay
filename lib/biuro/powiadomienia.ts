@@ -37,13 +37,13 @@ export function powiadomOPytaniach(tenantId: string, policz: () => Promise<numbe
   });
 }
 
-/** Jedno na wersję kwot wysłaną klientowi. `miesiac`: RRRR-MM. */
-export function powiadomOKwotach(tenantId: string, miesiac: string, wersja: number): Promise<WynikPowiadomienia> {
+/** Jedno na wersję kwot wysłaną klientowi. `miesiac`: RRRR-MM, `poprawka`: wynik `czyPoprawka` dla tej wersji. */
+export function powiadomOKwotach(tenantId: string, miesiac: string, wersja: number, poprawka = false): Promise<WynikPowiadomienia> {
   return powiadom(tenantId, async (nazwaBiura) => {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(miesiac) || !Number.isSafeInteger(wersja) || wersja < 1) {
       throw new Error('Powiadomienie o kwotach wymaga miesiąca RRRR-MM i numeru wersji');
     }
-    return biuroKwotyNotification({ tenantId, nazwaBiura, miesiac, wersja });
+    return biuroKwotyNotification({ tenantId, nazwaBiura, miesiac, wersja, poprawka });
   });
 }
 
@@ -63,11 +63,25 @@ export async function firmyBezPowiadomieniaOKwotach(miesiac: string, wersje: Rea
   });
   const sa = new Set(wpisy.map((w) => `${w.tenant_id} ${w.object_key}`));
   const bez = [...wersje].filter(([firma, wersja]) => !sa.has(`${firma} ${kluczKwotBiura(miesiac, wersja)}`)).map(([firma]) => firma);
-  if (bez.length === 0) return new Set();
-  const { data, error } = await (db as unknown as KlientRpc).rpc('biuro_firmy_z_odbiorca', { p_tenants: bez });
-  if (error || !Array.isArray(data)) throw new Error(`odbiorcy powiadomień: ${error?.message ?? 'odpowiedź poza kształtem z 00273'}`);
-  const zOdbiorca = new Set<unknown>(data);
-  return new Set(bez.filter((firma) => zOdbiorca.has(firma)));
+  return firmyZKontemKlienta(bez);
+}
+
+/** Tyle firm naraz: PostgREST oddaje najwyżej 1000 wierszy, a ucięta firma wyglądałaby na taką bez konta. */
+const FIRM_NARAZ = 500;
+
+/**
+ * Firmy z listy, w których ktoś spoza prowadzącego je biura ma konto z dostępem, czyli zobaczy kwoty i powiadomienie
+ * (`biuro_firmy_z_odbiorca`, 00273). Klucz serwisowy, bo funkcja jest tylko dla niego; firmy podaje wołający,
+ * już po sprawdzeniu dostępu. Błąd odczytu rzuca: „nie wiadomo” to nie to samo co „nikt nie ma konta”.
+ */
+export async function firmyZKontemKlienta(firmy: readonly string[]): Promise<Set<string>> {
+  const zKontem = new Set<unknown>();
+  for (let od = 0; od < firmy.length; od += FIRM_NARAZ) {
+    const { data, error } = await (createAdminClient() as unknown as KlientRpc).rpc('biuro_firmy_z_odbiorca', { p_tenants: firmy.slice(od, od + FIRM_NARAZ) });
+    if (error || !Array.isArray(data)) throw new Error(`konta po stronie klienta: ${error?.message ?? 'odpowiedź poza kształtem z 00273'}`);
+    for (const firma of data) zKontem.add(firma);
+  }
+  return new Set(firmy.filter((firma) => zKontem.has(firma)));
 }
 
 async function powiadom(

@@ -5,8 +5,10 @@ konto jednego klienta i 60 firm: 25 działalności na ryczałcie, 20 na KPiR (12
 Konto biura ma w każdej firmie rolę `accountant`, więc widać je w „Moi klienci”. Dane są zmyślone
 i przy każdym uruchomieniu takie same.
 
-Do firm skrypt dokłada dokumenty jednego miesiąca (domyślnie listopad 2026) i mniejszą historię z trzech
-poprzednich. Na ekranach biura wychodzi z tego:
+Do firm skrypt dokłada dokumenty jednego miesiąca i mniejszą historię z trzech poprzednich. Domyślnie to ostatni
+zakończony miesiąc, czyli ten, na którym otwiera się panel: w grudniu 2026 r. listopad, w styczniu 2027 r. grudzień.
+Kwoty składek firm demo kończą się na marcu 2027 r., więc od maja 2027 r. skrypt zostaje na marcu i sam o tym pisze.
+Na ekranach biura wychodzi z tego:
 
 | Firmy | Stan w miesiącu demo |
 |---|---|
@@ -19,9 +21,11 @@ poprzednich. Na ekranach biura wychodzi z tego:
 Firmy są oznaczone jako połączone z KSeF, ale nie mają danych logowania, więc nic się za nie z KSeF nie
 łączy. Numery KSeF są zmyślone, a plików XML i zdjęć kosztów nie ma: pobranie
 oryginału faktury demo się nie uda, a przy koszcie ze zdjęcia nie widać zdjęcia. Pytania do klientów są ważne rok.
+Cztery działalności mają wpisane auta i po jednym koszcie paliwa, o który skrypt już pyta, więc poranny przebieg nie dokłada pytań.
 
 Składek, których FaktWay nie liczy, gotowym działalnościom brakuje, więc skrypt wpisuje je jako kwoty z programu biura:
 zdrowotną przy skali i podatku liniowym, a społeczne wszystkim, dopóki stawki ZUS na ten rok nie mają podpisu księgowej.
+Za miesiące 2027 r. wpisuje też zdrowotną przy ryczałcie, dopóki nie ma jej stawek na ten rok.
 Przykład do pokazania to „Auto Serwis Gaźnikowo” (skala) ze składką zdrowotną 858,94 zł. Kwoty zdrowotnej są zmyślone.
 Pozostałe działalności tych kwot nie mają: po sprawdzeniu kosztów biuro wpisuje je samo.
 
@@ -32,23 +36,28 @@ preferencyjne). Konto `klient-demo@ksef-saas.test` jest jej właścicielem.
 
 1. Klient ma dwa pytania: do którego auta jest paliwo za 284,60 zł i czym był przelew na 2 300,00 zł.
    Odpowiada na nie w aplikacji na telefon.
-2. Po odpowiedziach biuro ma w tej firmie dwa wyjątki do obejrzenia: koszt od nowego dostawcy i koszt o nietypowej kwocie.
+2. Po odpowiedziach biuro ma w tej firmie trzy pozycje do obejrzenia: koszt od nowego dostawcy, koszt o nietypowej kwocie i rachunek na 2 300,00 zł, którego klient jeszcze nie dodał.
    Odpowiedź „Nie wiem, zapytaj biuro” dokłada następny.
+   Wszystkie dotyczą miesiąca demo. W bieżącym nie ma czego oglądać.
 3. Po ich sprawdzeniu biuro zatwierdza miesiąc i wysyła kwoty, a klient je widzi. Kwoty składek są tylko wtedy,
-   gdy sekcje składek w parametrach roku mają podpis księgowej. Bez podpisu stoi tam „brak” z powodem,
-   a biuro nie ma czego zatwierdzić ani wysłać.
+   gdy sekcje składek w parametrach roku mają podpis księgowej albo kwotę wpisało biuro. Inaczej stoi tam „brak”
+   z powodem, a biuro nie ma czego zatwierdzić ani wysłać.
 
-Ta droga zadziała na ekranach dopiero po zadaniach panelu i aplikacji z `docs/budowa/zadania.json` (między innymi
-Z-030, Z-031 i Z-035). Do tego czasu przechodzi ją test `tests/rls-biuro-demo-pytania.test.ts`.
+Kwotę, której program nie poda, biuro może wpisać ze swojego programu i wtedy zatwierdza miesiąc bez czekania na podpis.
+Tę drogę w panelu opisuje „Pokaz w panelu krok po kroku”, a przechodzi ją test `e2e/tests/10-biuro-demo.spec.ts`.
 
-Zapłacone faktury tej firmy mają wpływy z wyciągu na ekranie „Bank”. Przelewu z pytania na nim nie ma: wypływu
+Tylko ta firma ma też dokumenty z bieżącego miesiąca, bo od niego zaczyna Pulpit aplikacji: dwie zapłacone sprzedaże i trzy
+opisane koszty od stałych dostawców, z datami od 1. dnia miesiąca do dnia uruchomienia. Nie ma z nich pytań do klienta, a wpływów z wyciągu nie mają.
+Gdy zacznie się nowy miesiąc, uruchom skrypt albo reset jeszcze raz, inaczej Pulpit znowu pokaże 0,00 zł.
+
+Zapłacone faktury tej firmy z miesiąca demo i z historii mają wpływy z wyciągu na ekranie „Bank”. Przelewu z pytania na nim nie ma: wypływu
 bez dokumentu aplikacja nie zapisuje.
 
 Powiadomienie o pytaniach dostaje tylko ta firma i tylko wtedy, gdy przed uruchomieniem skryptu flaga `biuroEnabled` jest włączona.
 
 ## Pliki JPK_V7M do kontroli
 
-Ekran kontroli doda zadanie Z-032. Skrypt zapisuje dwa pliki za miesiąc demo. Zgadzają się z dokumentami z tego samego uruchomienia:
+Do ekranu „Kontrola JPK”. Skrypt zapisuje dwa pliki za miesiąc demo. Zgadzają się z dokumentami z tego samego uruchomienia:
 
 | Opcja | Firma | Co pokaże kontrola |
 |---|---|---|
@@ -73,7 +82,7 @@ Baza musi mieć migracje do 00271.
 
 ## Polecenia
 
-Założenie albo powrót do stanu początkowego. Drugie uruchomienie niczego nie powiela, a przerwane dokańcza:
+Założenie albo powrót do stanu początkowego, za ostatni zakończony miesiąc. Drugie uruchomienie niczego nie powiela, a przerwane dokańcza:
 
 ```bash
 pnpm tsx scripts/demo/biuro-demo.ts
@@ -114,20 +123,195 @@ pnpm tsx scripts/demo/biuro-demo.ts --reset
 Gdy ktoś dopisał do biura demo inne firmy, reset odmawia i podaje ich nazwy. Z `--takze-dopisane`
 usuwa też je, razem z ich danymi. Reset idzie w jednej transakcji: przy błędzie nic nie znika.
 
+## Pokaz w panelu krok po kroku
+
+Kolejność jest ta sama co w teście `e2e/tests/10-biuro-demo.spec.ts`. Kroki klienta są tu tylko nazwane,
+a ze zrzutami opisuje je „Aplikacja klienta” niżej.
+
+### Przygotowanie
+
+1. Aplikacja, worker i Redis działają na bazie testowej (lokalnie `pnpm dev` i `pnpm worker:dev`). Bez workera nie działa
+   reset z ekranu, a bez Redisa klient nie zaloguje się w telefonie.
+   `pnpm dev` liczy stany 60 firm nawet minutę i przy tym gubi odczyty. Na pokaz używaj buildu produkcyjnego (kilka sekund).
+2. Włącz obie flagi globalne na lokalnej bazie. Skrypt odmówi, gdy brakuje jej migracji z repo albo gdy zatrzymany jest
+   agent, i poda powód. Panel widzi zmianę do minuty później:
+
+   ```bash
+   ./scripts/ops/panel-biura.sh wlacz --tak --lokalnie
+   ```
+
+   Po pokazie to samo z `wylacz`. Bez `--lokalnie` skrypt pracuje na produkcji ([`panel-biura.md`](panel-biura.md)), a tam na pokaz niczego się nie włącza.
+3. Ustaw hasła kont (sekcja „Zmienne”) i załóż dane razem z plikiem JPK:
+
+   ```bash
+   pnpm tsx scripts/demo/biuro-demo.ts --plik-jpk ./spolka.xml
+   ```
+
+4. Zaloguj się w przeglądarce na `biuro-demo@ksef-saas.test`. Panel otwiera się na tym samym miesiącu, który wpisał skrypt.
+
+### Kwoty według miesiąca demo
+
+Kroki niżej podają listopad 2026. Przy innym miesiącu dokumenty i pytania są te same, a zmieniają się składki i termin:
+
+| | listopad 2026 (pokaz w grudniu) | grudzień 2026 (pokaz w styczniu) | od stycznia do marca 2027 |
+|---|---|---|---|
+| Składki społeczne, krok 4 | 420,86 zł | 420,86 zł | 433,47 zł |
+| Zdrowotna „Remonty Gipsoria” | 498,35 zł, liczy program | 498,35 zł, liczy program | „Brak kwoty”, dopóki nie ma stawek na 2027 r.: wpisz kwotę zmyśloną |
+| Razem u klienta, krok A8 | 919,21 zł | 919,21 zł | zależy od wpisanej kwoty |
+| Zdrowotna „Auto Serwis Gaźnikowo” | 858,94 zł | 858,94 zł | 858,94 zł |
+| Termin | 21.12.2026 | 20.01.2027 | 22.02, 22.03 i 20.04.2027 |
+
+### Kolejność ekranów
+
+| Krok | Ekran | Co zrobić i co widać |
+|---|---|---|
+| 1 | telefon klienta | klient „Remonty Gipsoria” loguje się i odpowiada na dwa pytania |
+| 2 | „Dziś” | 8 działalności czeka na odpowiedź, a 6 jest do decyzji biura (przed odpowiedziami: 9 i 5) |
+| 3 | „Klienci”, „Remonty Gipsoria” | w „Odpowiedzi klienta” są obie odpowiedzi. W „Do obejrzenia” kliknij „Sprawdzone” przy nowym dostawcy, przy nietypowej kwocie i przy rachunku, którego klient nie dodał |
+| 4 | ta sama strona, „Kwoty” | składki społeczne mają „Brak kwoty”, a „Zatwierdź miesiąc” jest nieaktywne, dopóki stawki ZUS nie mają podpisu księgowej. Wpisz 420,86 jako kwotę z programu biura i kliknij „Zapisz” |
+| 5 | ta sama strona, „Zatwierdzenie miesiąca” | na każde pytanie odpowiedz „Nie” i kliknij „Zatwierdź miesiąc” |
+| 6 | „Klienci”, „Auto Serwis Gaźnikowo” | nie ma nic do obejrzenia, są obie kwoty: 420,86 zł i 858,94 zł (zdrowotna z programu biura). Kliknij „Zatwierdź miesiąc”; gdy nad przyciskiem są pytania, najpierw odpowiedz „Nie” |
+| 7 | „Klienci”, „Meblorytm sp. z o.o.”, link „Porównaj plik JPK_V7M z fakturami z KSeF” | wgraj `spolka.xml` i zaznacz trzy potwierdzenia: „86 z 87 zgodne; jednej faktury z KSeF nie ma w pliku”. „Zapisz wynik” wpisuje to na listę kontrolną |
+| 8 | „Klienci”, „Wyślij klientom” | okno wymienia obie działalności z kwotami i terminem 21.12.2026. „Wyślij kwoty” wysyła. Konto klienta ma tylko pierwsza, więc przy drugiej okno pisze, że nikt ich jeszcze nie zobaczy |
+| 9 | telefon klienta | klient widzi 420,86 zł i 498,35 zł z terminem i oznacza je jako zapłacone |
+| 10 | „Statystyki” | napis „Liczby przykładowe” stoi nad liczbami |
+| 11 | „Dane demo”, „Zresetuj dane demo” | wybierz miesiąc i potwierdź. Po „Dane przywrócone…” klient ma znowu dwa pytania i żadnych kwot |
+
+### Gdy krok się nie uda
+
+- **Nie ma linku „Panel biura”:** flaga `biuroEnabled` jest wyłączona (krok 2 przygotowania) albo serwer pamięta jeszcze poprzednią wartość. Odczekaj minutę i odśwież stronę.
+- **Klient nie ma pytań w telefonie:** sprawdź flagi: `./scripts/ops/panel-biura.sh stan --lokalnie`. Gdy obie są włączone, ktoś już na nie odpowiedział: zrób reset.
+- **Telefon odmawia logowania:** „chwilowo niedostępne” znaczy brak Redisa, „zbyt wiele prób” mija po 15 minutach bez następnej próby.
+- **„Zatwierdź miesiąc” jest nieaktywne:** powody stoją nad przyciskiem: w „Nie można jeszcze zatwierdzić”, a pod tą listą także brak odpowiedzi na pytania i kwota wpisana w polu, której nikt nie zapisał.
+- **Kontrola JPK pokazuje inne liczby:** plik jest z innego uruchomienia skryptu albo z innego miesiąca. Załóż dane i plik jeszcze raz poleceniem z przygotowania.
+- **Okno wysyłki nie wymienia firmy albo podaje powód:** jej miesiąc nie jest zatwierdzony albo dane zmieniły się po zatwierdzeniu. Wróć do kroku 5 albo 6.
+- **Reset trwa kilka minut albo kończy się błędem:** patrz „Reset w tle” niżej. Bez workera przywraca dane polecenie z przygotowania.
+- **Cokolwiek innego:** reset i pokaz od kroku 1. Zaczyna się wtedy zawsze od tego samego stanu.
+
+### Aplikacja klienta
+
+Kroki klienta z tabeli wyżej (1, 9 i 11) w aplikacji na iPhone'a, na przemian z panelem. Zrzuty są z symulatora
+iPhone 17e z 25 grudnia 2026 r., dlatego terminy z 21 grudnia już na nich minęły.
+
+#### Przygotowanie aplikacji
+
+1. Aplikacja musi już być w symulatorze. Gdy jej nie ma, zbuduj ją według [`mobile/AGENTS.md`](../../mobile/AGENTS.md),
+   zanim uruchomisz cokolwiek innego, i zamknij Xcode. Na Macu z 16 GB build w Xcode, build strony i start bazy idą po kolei, nigdy razem.
+2. Potem „Przygotowanie” wyżej: baza, strona, worker, Redis i dane demo. Symulator włącz dopiero po zbudowaniu strony.
+   Bez logo aplikacja pokazuje samą nazwę biura. Logo dodaje `--logo` (sekcja „Polecenia”). Reset z ekranu „Dane demo” go nie usuwa, a polecenie `--reset` tak.
+3. Ustaw w powłoce albo w `mobile/.env.local` (poza gitem) trzy zmienne. Bez adresu i klucza bazy aplikacja działa na danych przykładowych zamiast demo.
+
+   | Zmienna | Wartość |
+   |---|---|
+   | `EXPO_PUBLIC_API_URL` | adres strony z „Przygotowania” |
+   | `EXPO_PUBLIC_SUPABASE_URL` | to samo co `NEXT_PUBLIC_SUPABASE_URL` strony |
+   | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | to samo co `NEXT_PUBLIC_SUPABASE_ANON_KEY` strony |
+
+4. W katalogu `mobile/` uruchom serwer aplikacji, a potem otwórz FaktWay w symulatorze.
+   Po zmianie zmiennych uruchom go od nowa, a FaktWay zamknij i otwórz jeszcze raz. Inny port niż 8081 opisuje `mobile/AGENTS.md`, „Pułapki”.
+
+   ```bash
+   pnpm start
+   ```
+
+#### Kolejność ekranów w aplikacji
+
+**A1. Klient loguje się** na `klient-demo@ksef-saas.test` hasłem ze zmiennej `BIURO_DEMO_HASLO_KLIENTA`.
+Gdy iPhone zapyta, czy zachować hasło, albo aplikacja zaproponuje Face ID, wybierz „Nie teraz”.
+
+<img src="biuro-demo/01-logowanie.jpg" width="260" alt="Logowanie: e-mail konta demo i ukryte hasło">
+
+**A2. Pulpit** ma na górze znak biura, a niżej „2 pytania od biura”. Po przewinięciu w dół, w „Nadchodzące”, stoi „Biuro jeszcze nie wysłało kwot za listopad 2026”.
+Karta wyniku liczy bieżący miesiąc: sprzedaż 7850,00 zł, koszty 896,00 zł i wynik 6954,00 zł, zawsze te same.
+Zrzuty Pulpitu niżej są sprzed tej zmiany i mają na karcie 0,00 zł.
+
+<img src="biuro-demo/02-pulpit.jpg" width="260" alt="Pulpit z dwoma pytaniami"> <img src="biuro-demo/02-pulpit-ciemny.jpg" width="260" alt="Pulpit w trybie ciemnym">
+
+Liczby miesiąca demo pokazują „Więcej”, „Analizy” po wybraniu listopada 2026 ikoną kalendarza: sprzedaż 21,6 tys. zł netto.
+
+<img src="biuro-demo/03-analizy-listopad.jpg" width="260" alt="Analizy, sprzedaż za listopad 2026">
+
+**A3. „Księgowość” przed wysłaniem kwot** mówi, że biuro ich jeszcze nie wysłało. Tak samo jest po zatwierdzeniu miesiąca, dopóki biuro nie kliknie „Wyślij kwoty”.
+
+<img src="biuro-demo/04-przed-wyslaniem.jpg" width="260" alt="Księgowość bez kwot od biura">
+
+**A4. Pierwsze pytanie.** Na Pulpicie dotknij „2 pytania od biura”. Przy paliwie za 284,60 zł wybierz „Bus dostawczy”.
+
+<img src="biuro-demo/05-pytanie-auto.jpg" width="260" alt="Pytanie o auto"> <img src="biuro-demo/05-pytanie-auto-ciemny.jpg" width="260" alt="Pytanie o auto w trybie ciemnym">
+
+**A5. Drugie pytanie** otwiera się samo. Przy przelewie na 2300,00 zł wybierz „Podwykonawca, mam rachunek”. Aplikacja poprosi o zdjęcie rachunku: dotknij „Gotowe”.
+
+<img src="biuro-demo/06-pytanie-przelew.jpg" width="260" alt="Pytanie o przelew">
+
+**A6. „Odpowiedzi zapisane”** (na zrzucie jest jeszcze dawny tytuł) znaczy, że obie odpowiedzi są zapisane. Dotknij „Wróć na Pulpit”.
+
+<img src="biuro-demo/07-koniec-pytan.jpg" width="260" alt="Koniec pytań">
+
+**Panel biura, kroki od 2 do 8** z tabeli wyżej: odpowiedzi klienta, zatwierdzenie i „Wyślij klientom”.
+
+**A7. Kwoty na Pulpicie.** Przejdź na inną zakładkę i wróć na Pulpit. W „Nadchodzące” są dwie karty: 420,86 zł i, po przesunięciu w bok, 498,35 zł.
+
+<img src="biuro-demo/08-pulpit-po-wyslaniu.jpg" width="260" alt="Pulpit z kwotami od biura">
+
+**A8. „Do zapłaty”** w zakładce „Księgowość”: razem 919,21 zł, termin 21 grudnia i znak biura pod kwotami. Podatek dochodowy i VAT mają napis „policzy biuro”.
+
+<img src="biuro-demo/09-do-zaplaty.jpg" width="260" alt="Do zapłaty po wysłaniu kwot"> <img src="biuro-demo/09-do-zaplaty-ciemny.jpg" width="260" alt="Do zapłaty w trybie ciemnym">
+
+**A9. „Zapłacone”.** Dotknij składki, a w „Dane do przelewu” wybierz „Oznacz jako zapłacone”. Arkusz sam się zamyka. Zrób to samo z drugą składką.
+
+<img src="biuro-demo/10-przelew.jpg" width="260" alt="Dane do przelewu"> <img src="biuro-demo/11-zaplacone.jpg" width="260" alt="Obie składki zapłacone">
+
+**Dodatkowo: poprawka wysłanej kwoty.** W panelu wpisz klientowi inną kwotę składek społecznych, odpowiedz jeszcze raz „Nie” na pytania,
+kliknij „Zatwierdź ponownie”, a potem „Wyślij klientom”. Klient widzi nową kwotę, pod nią poprzednią, już zapłaconą, i zdanie, żeby o dopłatę albo zwrot zapytał biuro.
+
+<img src="biuro-demo/12-poprawka.jpg" width="260" alt="Zmieniona kwota po zapłacie">
+
+**Panel biura, kroki 10 i 11:** „Statystyki”, a potem „Zresetuj dane demo”.
+
+**A10. Po resecie** przejdź na inną zakładkę i wróć na Pulpit. Klient ma znowu dwa pytania i zostaje zalogowany. Kwot nie ma: w „Nadchodzące” i w „Księgowości” stoi to samo zdanie co w krokach A2 i A3.
+
+<img src="biuro-demo/13-po-resecie.jpg" width="260" alt="Pulpit po resecie">
+
+#### Gdy krok w aplikacji się nie uda
+
+- **„Nie możemy się połączyć” albo „Bez internetu”:** strona albo baza nie działa, albo zmienna ma zły adres. Gdy nie działały, uruchom je i spróbuj ponownie. Po zmianie zmiennej uruchom od nowa serwer aplikacji, a FaktWay zamknij i otwórz jeszcze raz.
+- **„Coś poszło nie tak” przy logowaniu:** brakuje `EXPO_PUBLIC_API_URL`. Dalej jak wyżej.
+- **Zamiast logowania jest blokada, aplikacja pyta o kod 2FA albo w „Więcej” stoi inna firma niż „Remonty Gipsoria”:** aplikacja nie ma adresu albo klucza bazy i działa na danych przykładowych. Ustaw zmienne i zrób to samo co wyżej. Gdy zmienne są dobre, wyloguj się w „Więcej”: to było inne konto.
+- **Kwoty albo pytania są sprzed zmiany w panelu:** pociągnij ekran w dół albo przejdź na inną zakładkę i wróć.
+- **Przy kwotach stoi „Termin minął”:** pokaz jest po terminie z tabeli „Kwoty według miesiąca demo”. Kwoty są poprawne.
+- **Aplikacja pisze o późniejszym miesiącu niż panel:** dane są z poprzedniego miesiąca albo z `--miesiac`. Bez wysłanych kwot aplikacja mówi zawsze o miesiącu poprzedzającym dzisiejszy,
+  a po wysłaniu starszego dopisuje, że na nowszy biuro jeszcze nie wysłało kwot. Zrób reset za ostatni zakończony miesiąc albo wybierz starszy ikoną kalendarza w „Księgowości”.
+- **„Kwoty na tym ekranie były nieaktualne”:** biuro zmieniło kwotę, gdy klient miał otwarty arkusz. Zapłata się nie zapisała: sprawdź nową kwotę i zapisz ją jeszcze raz.
+- **W „Więcej” przy KSeF jest „Niepołączony”:** aplikacja i dane demo mają inne `KSEF_ENV` albo firma nie należy do biura demo. Ustaw jedno środowisko i zrób reset.
+  Firma demo ma napis o połączeniu bez daty, bo certyfikatu nie ma, choć ekran „KSeF” pisze „Certyfikat wgrany”. Faktury z niej nie wyślesz: serwer odmawia. Nie próbuj tego na pokazie.
+- **Aplikacja odmawia logowania albo nie ma pytań:** patrz „Gdy krok się nie uda” wyżej.
+
+### Ten sam pokaz jako test
+
+Test korzysta z działającej już aplikacji, workera i Redisa. Biuro demo nie może być wtedy założone: test zakłada je sam,
+a potem usuwa i przywraca flagi.
+
+```bash
+E2E_SKIP_WEBSERVER=1 E2E_BASE_URL=http://localhost:3000 pnpm exec playwright test e2e/tests/10-biuro-demo.spec.ts --project=chromium --retries=0
+```
+
 ## Reset w tle
 
 To samo przywracanie działa też jako zadanie workera (kolejka `biuro.demo-reset.requested`), bez terminala i bez
-haseł. Przycisk doda ekran „Dane demo” (Z-055). Zadanie usuwa i wpisuje to samo co polecenie bez opcji, a nazwa i logo
+haseł. Uruchamia je przycisk „Zresetuj dane demo” na ekranie „Dane demo” (właściciel biura demo). Zadanie usuwa i wpisuje to samo co polecenie bez opcji, a nazwa i logo
 biura oraz konta zostają, więc osoba prowadząca pokaz nie jest wylogowana. Biuro musi już istnieć: zakłada je skrypt.
 
 - **Działa tylko poza produkcją.** Aplikacja i worker potrzebują `APP_ENV` ze znacznikiem środowiska testowego
   (`lib/security/environment.ts`). Serwer bez znacznika liczy się jak produkcja i zadanie odmawia. Worker potrzebuje też `KSEF_ENV`.
 - **Najwyżej jeden reset naraz.** Drugie zlecenie nie trafia do kolejki. Blokada nie obejmuje skryptu z terminala:
   nie uruchamiaj go w trakcie resetu.
+- **Dawne logo.** Ekran „Dane demo” zapisuje każde logo pod nowym kluczem. Reset po przywróceniu danych usuwa z magazynu
+  wszystkie logo biura demo poza bieżącym. Gdy magazyn nie odpowiada, dane i tak wracają, a pliki usunie następny reset;
+  w logu workera jest wtedy „dawne logo demo zostało w magazynie”.
 - **„Trwa” od kilku minut** znaczy zwykle, że worker nie działa albo właśnie wstaje. Zadanie przerwane razem
   z workerem wraca samo po 1 do 4 minut i zaczyna od zera.
 - **„Moduł zatrzymany globalnie (killKsiegowosc)”**: przy zatrzymanej księgowości stany firm byłyby inne. Reset odmawia
-  i niczego nie usuwa. Wyłącz stop na bazie testowej (`/admin/flags`) i uruchom go jeszcze raz.
+  i niczego nie usuwa. Wyłącz stop w tabeli `global_feature_flags` bazy testowej i uruchom go jeszcze raz.
 - **Błąd** ma powód z listy niżej, a inny tekst to błąd techniczny. Po błędzie w trakcie część dokumentów może zniknąć: uruchom reset jeszcze raz.
 
 ## Kiedy skrypt odmawia

@@ -60,10 +60,13 @@ import { bladTelefonu, bezDlugichMyslnikow, type BladApi } from '@/lib/api/bledy
 import type { OpcjeZapytania, Wynik } from '@/lib/api/rdzen';
 import { dzienWarszawa, statusZBazy } from '@/lib/dane/mapowanie';
 import { pamiec } from '@/lib/dane/pamiec-plikow';
-import { pobierzFaktury, pobierzSkrzynke, pobierzWydatki } from '@/lib/dane/zapytania';
+import { pobierzFaktury, pobierzSkrzynke, pobierzWydatek, pobierzWydatki } from '@/lib/dane/zapytania';
 import { daneTokenu } from '@/lib/logowanie/token';
+import { oznaczNieaktualne } from '@/lib/odczyty';
 import { supabase, ustawienia } from '@/lib/supabase';
-import { bladFirmyWydatku, odswiezPoBledzieZatwierdzenia, stanOdczytuZOdpowiedzi, uwagaPoZapisie, zmianyWydatku } from '@/lib/wydatek/zatwierdzenie';
+import { doczytajWydatek } from '@/lib/wydatek/doczytanie';
+import { SCIEZKA_PODSUMOWANIA } from '@/lib/wydatek/podsumowanie';
+import { bladFirmyWydatku, listaPoZatwierdzeniu, odswiezPoBledzieZatwierdzenia, stanOdczytuZOdpowiedzi, uwagaPoZapisie, zadanieZatwierdzenia } from '@/lib/wydatek/zatwierdzenie';
 import { PodmienStan, type Stan, type StanDanych, type WynikWgrania, type WynikZapisu } from '@/stan/faktury';
 import { useSesja } from '@/stan/sesja';
 
@@ -440,6 +443,8 @@ function DaneZBazy({ children }: { children: ReactNode }) {
   const odswiezWydatki = async (): Promise<void> => {
     const firma = firmaPokazana.current;
     if (!uzytkownik || !firma) return;
+    // Zapis kosztu zmienia też sumy miesiąca nad listą (Z-143): otwarty ekran zapyta o nie od nowa.
+    if (dane.konto) oznaczNieaktualne(dane.konto.konto.id, firma, (sciezka) => sciezka === SCIEZKA_PODSUMOWANIA);
     const moje = pokolenie.current;
     const epoka = pamiec.epoka();
     const w = await pobierzWydatki(firma);
@@ -695,6 +700,8 @@ function DaneZBazy({ children }: { children: ReactNode }) {
       return { stan: 'nieznany' };
     },
     odswiezWydatki,
+    doczytajKoszt: (id, firma) =>
+      doczytajWydatek(id, firma, { pobierz: pobierzWydatek, firmaTeraz: () => firmaTeraz.current, poBledzie: (b) => void bladZapisu(b) }),
     zatwierdzKoszt: async (k, f, firmaEkranu, waluta) => {
       const firma = dane.firmaId;
       if (!firma) return { ok: false, komunikat: 'Wybierz firmę w Więcej i spróbuj ponownie.' };
@@ -707,11 +714,8 @@ function DaneZBazy({ children }: { children: ReactNode }) {
       // Waluta z ekranu (z chwili otwarcia, jak pola), nie z `k`: lista
       // odświeżona w tle może mieć już koszt w złotych, a pola są sprzed tego
       // zapisu. Potwierdzenie złotych w treści pozwala serwerowi to rozpoznać.
-      const w = await zapytajApi<ZatwierdzenieWydatkuOdpowiedz>(`wydatki/${encodeURIComponent(k.id)}/zatwierdzenie`, {
-        metoda: 'POST',
-        firma,
-        cialo: { zmiany: zmianyWydatku(f, waluta) },
-      });
+      const { sciezka, opcje } = zadanieZatwierdzenia(k.id, f, waluta, firma);
+      const w = await zapytajApi<ZatwierdzenieWydatkuOdpowiedz>(sciezka, opcje);
       if (!w.ok) {
         // Koszt na serwerze mógł się zmienić (409, brak odpowiedzi, 5xx): lista
         // od nowa, żeby ponownie otwarty ekran miał zapisany stan.
@@ -720,12 +724,7 @@ function DaneZBazy({ children }: { children: ReactNode }) {
       }
       // Od razu na liście (bez kropki „do opisania”), potem lista z bazy w tle.
       const { opisany, wKpir } = w.dane.wydatek;
-      setDane((d) => ({
-        ...d,
-        wydatki: d.wydatki
-          ? { ...d.wydatki, lista: d.wydatki.lista.map((x) => (x.id === k.id ? { ...x, doOpisania: !opisany, wKpir } : x)) }
-          : d.wydatki,
-      }));
+      setDane((d) => (d.wydatki ? { ...d, wydatki: { ...d.wydatki, lista: listaPoZatwierdzeniu(d.wydatki.lista, k.id, { opisany, wKpir }) } } : d));
       void odswiezWydatki();
       const uwaga = uwagaPoZapisie(opisany, waluta, f);
       return { ok: true, id: k.id, ...(uwaga ? { uwaga } : {}) };

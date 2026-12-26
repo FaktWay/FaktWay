@@ -11,14 +11,14 @@ import { wybranaOdpowiedz } from '@/lib/flo/functions/pytanie-klienta';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import type { FloAnswer, FloApproveInput } from '@/types/flo';
 
-export type Zgoda = Pick<FloApprovalRow, 'id' | 'proposal_id' | 'user_id' | 'consumed_at'> & { input: FloApproveInput | null; odpowiedzi: unknown };
+export type Zgoda = Pick<FloApprovalRow, 'id' | 'proposal_id' | 'user_id' | 'consumed_at'> & { input: FloApproveInput | null; odpowiedzi: unknown; /** Czy odpowiedziała osoba z biura, zapisane przy zgodzie (Z-161). Brak: zgoda sprzed zapisu albo nie udało się sprawdzić. */ zBiura?: unknown };
 
 /** Wszystkie zgody podanych kart, także z prób, które karty nie zamknęły. */
 export async function czytajZgody(client: SupabaseClient, tenantId: string, karty: string[]): Promise<Zgoda[]> {
   return readAllByIdInList<Zgoda>('zgody na odpowiedzi', karty, (ids, afterId, limit) => {
     let q = client
       .from('flo_approvals')
-      .select('id, proposal_id, user_id, consumed_at, input:snapshot->input, odpowiedzi:snapshot->payload->odpowiedzi')
+      .select('id, proposal_id, user_id, consumed_at, input:snapshot->input, odpowiedzi:snapshot->payload->odpowiedzi, zBiura:snapshot->zBiura')
       .eq('tenant_id', tenantId)
       .in('proposal_id', ids);
     if (afterId) q = q.gt('id', afterId);

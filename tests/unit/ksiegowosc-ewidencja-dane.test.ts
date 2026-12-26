@@ -3,8 +3,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { czytajEwidencje, czytajFakturyRoku, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, kontrahentJpk, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
+import { czytajEwidencje, KOMUNIKAT_ODCZYT, KOMUNIKAT_SRODOWISKO, kontrahentJpk, rodzajFaktury } from '@/lib/ksiegowosc/ewidencja-dane';
 import { kwotaNaGrosze, wpisSchema } from '@/lib/ksiegowosc/wpisy-reczne';
+import { odpowiedziKorekt } from '../helpers/odpowiedzi-korekt';
 
 /**
  * Odczyt ewidencji (plan księgowości JDG, K3) na atrapie Supabase, która
@@ -64,7 +65,7 @@ interface Dane {
 function atrapa(dane: Dane) {
   const wywolania: Wywolanie[] = [];
   const from = (tabela: string) => {
-    const stan = { head: false, tylkoZeStawka: false, ids: null as string[] | null, idsFaktur: null as string[] | null };
+    const stan = { head: false, tylkoZeStawka: false, ids: null as string[] | null, idsFaktur: null as string[] | null, rodzaj: '', firma: '', korekty: false };
     const wynik = () => {
       if (tabela === 'invoices' && stan.head) return { count: dane.niepelneSrodowisko ?? 0, error: null };
       if (tabela === 'invoices') {
@@ -73,7 +74,8 @@ function atrapa(dane: Dane) {
           const r = [...(dane.faktury ?? []), ...(dane.rodzice ?? [])].filter((x) => stan.idsFaktur!.includes(x.id as string));
           return { data: r, count: r.length, error: null };
         }
-        const f = dane.faktury ?? [];
+        // Odczyt korekt firmy ze wszystkich lat (Z-076) widzi też dokumenty spoza roku.
+        const f = stan.korekty ? [...(dane.faktury ?? []), ...(dane.rodzice ?? [])].sort((a, b) => String(a.id).localeCompare(String(b.id))) : (dane.faktury ?? []);
         return { data: f, count: f.length, error: null };
       }
       if (tabela === 'invoice_line_items') {
@@ -89,6 +91,11 @@ function atrapa(dane: Dane) {
         return { data: w, count: w.length, error: null };
       }
       if (tabela === 'tenants') return { data: { nip: '1234563218' }, error: null };
+      if (tabela === 'odpowiedzi_ksiegowe' && stan.rodzaj === 'korekta') {
+        if (stan.firma === '') throw new Error('odpowiedzi o korekty czytane bez firmy');
+        const o = odpowiedziKorekt([...(dane.faktury ?? []), ...(dane.rodzice ?? [])]);
+        return { data: o, count: o.length, error: null };
+      }
       if (tabela === 'odpowiedzi_ksiegowe' && dane.wersje?.some((w) => w.najem)) {
         // Z-074: o okres czynszu program pyta. Te testy są o progu i zasłanianiu, więc klient odpowiedział już „to nie usługa za okres”.
         const o = (dane.faktury ?? []).map((f) => ({ id: `o-${String(f.id)}`, dotyczy: 'faktura', dotyczy_id: f.id, odpowiedz: { okres: 'nie' } }));
@@ -105,6 +112,9 @@ function atrapa(dane: Dane) {
           return (...args: unknown[]) => {
             wywolania.push({ tabela, metoda: String(prop), args });
             if (prop === 'select' && (args[1] as { head?: boolean } | undefined)?.head) stan.head = true;
+            if (prop === 'or' && String(args[0]).includes('invoice_kind.eq.correction')) stan.korekty = true;
+            if (prop === 'eq' && args[0] === 'rodzaj') stan.rodzaj = String(args[1]);
+            if (prop === 'eq' && args[0] === 'tenant_id') stan.firma = String(args[1]);
             if (prop === 'not') stan.tylkoZeStawka = true;
             if (prop === 'in' && args[0] === 'invoice_id') stan.ids = args[1] as string[];
             if (prop === 'in' && args[0] === 'id' && tabela === 'invoices') stan.idsFaktur = args[1] as string[];
@@ -118,7 +128,7 @@ function atrapa(dane: Dane) {
   return { client: { from } as unknown as SupabaseClient, wywolania };
 }
 
-const PROFIL = { id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null, zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie' };
+const PROFIL = { id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: false, nrs_zus: null, zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie', zus_miesiac_wieku: '2050-05' };
 
 function faktura(z: Record<string, unknown> = {}) {
   return {
@@ -265,29 +275,31 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
     expect(odczytPierwotnej.some((w) => w.metoda === 'in' && w.args[0] === 'id' && (w.args[1] as string[]).includes('p1'))).toBe(true);
   });
 
-  it('korekta korekty: idzie po łańcuchu do pierwszej faktury, która nie jest korektą', async () => {
+  it('korekta korekty: idzie po łańcuchu do pierwszej faktury, która nie jest korektą; kolejna korekta tej samej faktury ma brak (Z-076)', async () => {
     const { client } = atrapa({
       faktury: [korekta({ id: 'k2', internal_number: 'KOR/2/2026', parent_invoice_id: 'k0' })],
-      rodzice: [korekta({ id: 'k0', internal_number: 'KOR/0/2026', correction_cause: null, parent_invoice_id: 'p1' }), pierwotna()],
+      rodzice: [korekta({ id: 'k0', internal_number: 'KOR/0/2026', issue_date: '2026-04-04', parent_invoice_id: 'p1' }), pierwotna()],
       wersje: [PROFIL],
     });
     const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
     if (!wynik.ok) throw new Error(wynik.komunikat);
-    expect(wynik.ewidencja.wiersze.map((w) => [w.dowod, w.dataPrzychodu])).toEqual([['KOR/2/2026', '2026-03-10']]);
+    expect([wynik.ewidencja.wiersze, wynik.ewidencja.braki.map((b) => [b.dokument, b.dzien, b.komunikat.includes('kolejną korektą tej samej faktury')])]).toEqual([
+      [],
+      [['KOR/2/2026', '2026-03-10', true], ['KOR/2/2026', '2026-05-04', true]],
+    ]);
   });
 
-  it('łańcuch dłuższy niż limit albo brak faktury pierwotnej: komunikat z numerem korekty i drogą do Pomocy, nie ogólny błąd', async () => {
+  it('łańcuch dłuższy niż limit albo brak faktury pierwotnej: brak przy tej korekcie w każdym możliwym miesiącu, z drogą do Pomocy, a nie odmowa całego roku', async () => {
     const lancuch = Array.from({ length: 8 }, (_, i) => korekta({ id: `c${i}`, internal_number: `KOR/C${i}`, correction_cause: null, parent_invoice_id: i === 7 ? 'p1' : `c${i + 1}` }));
     const dlugi = atrapa({ faktury: [korekta({ parent_invoice_id: 'c0' })], rodzice: [...lancuch, pierwotna()], wersje: [PROFIL] });
     const brak = atrapa({ faktury: [korekta()], rodzice: [], wersje: [PROFIL] });
     for (const { client } of [dlugi, brak]) {
-      const wynik = await czytajFakturyRoku(client, 'firma-1', 2026, { kurs: vi.fn() });
-      expect(wynik.ok).toBe(false);
-      if (wynik.ok) return;
-      expect(wynik.komunikat).not.toBe(KOMUNIKAT_ODCZYT);
-      expect(wynik.komunikat).toContain('KOR/1/2026');
-      expect(wynik.komunikat).toContain('Pomocy');
-      expect(wynik.komunikat).toContain('Nie pokazujemy niepełnych kwot');
+      const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
+      if (!wynik.ok) throw new Error(wynik.komunikat);
+      const braki = wynik.ewidencja.braki.filter((b) => b.dokument === 'KOR/1/2026');
+      expect(braki.map((b) => b.dzien.slice(0, 7))).toEqual(['2026-01', '2026-02', '2026-03', '2026-04', '2026-05']);
+      for (const b of braki) expect(b.komunikat).toMatch(/KOR\/1\/2026.*nie rozpoznaje.*Pomocy/);
+      expect(wynik.ewidencja.wiersze.map((w) => w.dowod)).not.toContain('KOR/1/2026');
     }
   });
 
@@ -302,18 +314,17 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
     expect(wynik.ewidencja.wiersze.map((w) => [w.dowod, w.dataPrzychodu])).toEqual([['KOR/1/2026', '2026-12-20']]);
   });
 
-  it('waluta obca: kurs NBP z dnia przychodu faktury pierwotnej, nie z dnia wystawienia korekty', async () => {
+  it('waluta obca: brak w obu miesiącach, bo reguła korekt jest tylko dla złotych (Z-076)', async () => {
     const kurs = vi.fn().mockResolvedValue({ found: true, gapDays: 1, rate: { currency: 'EUR', mid: 4.25, tableNo: '048/A/NBP/2026', effectiveDate: '2026-03-09' } });
     const { client } = atrapa({ faktury: [korekta({ currency: 'EUR', net_total: -100 })], rodzice: [pierwotna({ currency: 'EUR' })], wersje: [PROFIL] });
     const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs });
     if (!wynik.ok) throw new Error(wynik.komunikat);
-    expect(kurs).toHaveBeenCalledTimes(1);
-    expect(kurs).toHaveBeenCalledWith('EUR', '2026-03-10');
-    expect(wynik.ewidencja.wiersze.map((w) => [w.dataPrzychodu, w.kwotaGr])).toEqual([['2026-03-10', -425_00]]);
+    expect(wynik.ewidencja.wiersze).toEqual([]);
+    expect(wynik.ewidencja.braki.map((b) => [b.dzien, b.komunikat.includes('w innej walucie niż złoty')])).toEqual([['2026-03-10', true], ['2026-05-04', true]]);
   });
 
-  it('inna przyczyna albo brak przyczyny: dzień wystawienia korekty, choć faktura pierwotna jest z marca', async () => {
-    for (const przyczyna of ['nowa_okolicznosc', 'blad_w_dniu_sprzedazy', null]) {
+  it('inna przyczyna: dzień wystawienia korekty, choć faktura pierwotna jest z marca', async () => {
+    for (const przyczyna of ['nowa_okolicznosc', 'blad_w_dniu_sprzedazy']) {
       const { client, wywolania } = atrapa({ faktury: [korekta({ correction_cause: przyczyna })], rodzice: [pierwotna()], wersje: [PROFIL] });
       const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
       if (!wynik.ok) throw new Error(wynik.komunikat);
@@ -321,6 +332,14 @@ describe('korekta z błędu rachunkowego: okres faktury pierwotnej', () => {
       // Z-074: okres faktury pierwotnej trzeba znać przy każdej korekcie, więc czytamy ją raz, po id.
       expect(wywolania.filter((w) => w.tabela === 'invoices' && w.metoda === 'in').map((w) => w.args)).toEqual([['id', [pierwotna().id]]]);
     }
+  });
+
+  it('korekta bez przyczyny: brak w miesiącu sprzedaży i korekty, z miejscem pytania (Z-076)', async () => {
+    const { client } = atrapa({ faktury: [korekta({ correction_cause: null })], rodzice: [pierwotna()], wersje: [PROFIL] });
+    const wynik = await czytajEwidencje(client, 'firma-1', 2026, { kurs: vi.fn() });
+    if (!wynik.ok) throw new Error(wynik.komunikat);
+    expect([wynik.ewidencja.wiersze, wynik.ewidencja.braki.map((b) => b.dzien)]).toEqual([[], ['2026-03-10', '2026-05-04']]);
+    expect(wynik.ewidencja.braki[0].komunikat).toMatch(/nie ma podanej przyczyny.*Pytanie o tę korektę jest na jej stronie/);
   });
 });
 

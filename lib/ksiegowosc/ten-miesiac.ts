@@ -40,10 +40,10 @@ import { terminDla, type Termin } from '@/lib/ksiegowosc/kalendarz';
 import { rokSkladkowyZdrowotnej, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
 import { rokZdrowotnej } from '@/lib/ksiegowosc/rok-zdrowotnej';
 import { wersjaNa, type WersjaProfilu } from '@/lib/ksiegowosc/profil';
-import { brakProguZdrowotnej, brakZPytan, inneOdpowiedzi, skladkiBezKwoty, type Odpowiedz } from '@/lib/ksiegowosc/skladki-pytania';
+import { brakProguZdrowotnej, inneOdpowiedzi, skladkiBezKwoty, type Odpowiedz } from '@/lib/ksiegowosc/skladki-pytania';
 import { ryczaltMiesiaca, type RyczaltMiesiaca, type WejscieRyczaltu } from '@/lib/ksiegowosc/ryczalt';
 import { zdrowotnaOdDochodu, zdrowotnaRyczaltu, type ZdrowotnaOdDochodu, type ZdrowotnaRyczaltu } from '@/lib/ksiegowosc/zdrowotna';
-import { dodajMiesiace, PROPORCJA, skladkiSpoleczne, type SkladkiSpoleczne } from '@/lib/ksiegowosc/zus';
+import { PROPORCJA, skladkiSpoleczne, type SkladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 import type { PozaZdrowotna } from '@/lib/ksiegowosc/sprzedaz-majatku';
 import type { WynikVat } from '@/lib/ksiegowosc/vat';
 import type { ZrodloNadwyzki } from '@/lib/ksiegowosc/vat-dane';
@@ -67,7 +67,8 @@ export const NAZWY_ROZLICZEN: Readonly<Record<RodzajRozliczenia, string>> = {
  */
 export type VatWejscie =
   | { ok: true; wynik: WynikVat; nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } }
-  | { ok: false; brak: string; nadwyzkaNieznana: boolean };
+  /** `powodNadwyzki` (Z-141): przez jaki miesiąc i dokument nadwyżka jest nieznana. */
+  | { ok: false; brak: string; nadwyzkaNieznana: boolean; powodNadwyzki?: { miesiac: string; tresc: string } };
 
 /** VAT w wyniku miesiąca: dla kafla, podpisu i pola nadwyżki na ekranie. */
 export interface VatWyniku {
@@ -75,6 +76,7 @@ export interface VatWyniku {
   nadwyzka: { zl: number; zrodlo: ZrodloNadwyzki } | null;
   /** Brak, bo nadwyżka z poprzedniej deklaracji jest nieznana (ekran pokazuje pole). */
   nadwyzkaNieznana: boolean;
+  powodNadwyzki?: { miesiac: string; tresc: string };
 }
 
 /** Zapłacona wersja rozliczenia (status `zaplacone`). */
@@ -240,19 +242,14 @@ export function wersjaMiesiaca(wersje: readonly WersjaProfilu[], miesiac: string
 /**
  * Czy wersja nie ma w tym miesiącu składek społecznych: etat obok albo trwająca ulga na start (RP-ZUS-ULGA-01). Rok bez parametrów
  * (Z-071): etat ich nie potrzebuje, a długość ulgi jest w parametrach roku, w którym się zaczęła. Przy uldze `ok` z silnika znaczy
- * wyłącznie, że trwa: po jej końcu jest brak, nigdy kwota. `nastepnaOd`: dzień tego miesiąca, od którego obowiązuje
- * kolejna wersja. Liczą się tylko dni przed nim, więc wystarczy, że ulga obejmuje je wszystkie. Jak liczyć 6 miesięcy ulgi zaczętej
- * w trakcie miesiąca, jest w rejestrze pytaniem otwartym: dni po końcu według silnika nie da się wykluczyć, tak samo jak przy jednej wersji.
+ * wyłącznie, że trwa: po jej końcu jest brak, nigdy kwota. Ulga kończy się zawsze z końcem miesiąca (`pierwszyDzienPoUldze` w zus.ts, R-0047-v2),
+ * więc odpowiedź jest ta sama dla każdego dnia miesiąca, także gdy od któregoś dnia obowiązuje już inna wersja ustawień (Z-155).
  */
-function bezSpolecznych(w: WejscieMiesiaca, wersja: WersjaProfilu, nastepnaOd: string | null): boolean {
+function bezSpolecznych(w: WejscieMiesiaca, wersja: WersjaProfilu): boolean {
   if (wersja.zusEtap !== 'etat_obok' && wersja.zusEtap !== 'ulga_na_start') return false;
   const p = w.parametry(Number(w.miesiac.slice(0, 4))) ?? (wersja.zusOd === null ? null : w.parametry(Number(wersja.zusOd.slice(0, 4))));
   if (!p) return wersja.zusEtap === 'etat_obok' && !skladkiBezKwoty(wersja);
-  if (skladkiSpoleczne(w.miesiac, wersja, p.zus.liczby).ok) return true;
-  const miesiecy = p.zus.liczby.ulgaNaStartMiesiecy.wartosc;
-  if (nastepnaOd === null || wersja.zusEtap !== 'ulga_na_start' || wersja.zusOd === null || miesiecy === null || brakZPytan(w.miesiac, wersja) !== null) return false;
-  const koniecUlgi = dodajMiesiace(wersja.zusOd, miesiecy);
-  return koniecUlgi >= nastepnaOd && koniecUlgi <= monthRange(w.miesiac).to;
+  return skladkiSpoleczne(w.miesiac, wersja, p.zus.liczby).ok;
 }
 
 /**
@@ -278,7 +275,7 @@ function spoleczneWMiesiacu(w: WejscieMiesiaca): boolean {
   let pozniejsza: WersjaProfilu | null = null;
   for (const v of w.wersje.filter((x) => x.validFrom <= koniec).sort((a, b) => b.validFrom.localeCompare(a.validFrom))) {
     const wersja: WersjaProfilu = pozniejsza ? zPoprawkami(v, pozniejsza) : v;
-    if (!bezSpolecznych(w, wersja, pozniejsza?.validFrom ?? null)) return true;
+    if (!bezSpolecznych(w, wersja)) return true;
     if (v.validFrom <= od) return false;
     pozniejsza = wersja;
   }
@@ -490,7 +487,8 @@ function pozycjaVat(v: VatWejscie, termin: Termin | null): PozycjaMiesiaca {
 }
 
 function vatWyniku(v: VatWejscie): VatWyniku {
-  return v.ok ? { wynik: v.wynik, nadwyzka: v.nadwyzka, nadwyzkaNieznana: false } : { wynik: null, nadwyzka: null, nadwyzkaNieznana: v.nadwyzkaNieznana };
+  if (v.ok) return { wynik: v.wynik, nadwyzka: v.nadwyzka, nadwyzkaNieznana: false };
+  return { wynik: null, nadwyzka: null, nadwyzkaNieznana: v.nadwyzkaNieznana, ...(v.powodNadwyzki ? { powodNadwyzki: v.powodNadwyzki } : {}) };
 }
 
 type Przyrost = ReturnType<typeof przyrostyZaplat>[number];

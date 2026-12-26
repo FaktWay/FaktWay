@@ -97,7 +97,8 @@ const client = {
   },
 } as unknown as import('@supabase/supabase-js').SupabaseClient;
 
-const wrzesien = (p62Gr: unknown, wersja = 2) => ({ okres: '2026-09-01', wersja, migawka: { wejscia: { nadwyzkaNaNastepnyGr: p62Gr } } });
+/** Zatwierdzenie VAT ma zawsze także P_39; bez niej wrzesień sam nie miałby kwoty (Z-141). */
+const wrzesien = (p62Gr: unknown, wersja = 2) => ({ okres: '2026-09-01', wersja, migawka: { wejscia: { nadwyzkaPoprzedniaGr: 0, nadwyzkaNaNastepnyGr: p62Gr } } });
 const pazdziernik = (p39Gr: unknown, wersja = 1) => ({ okres: '2026-10-01', wersja, migawka: { wejscia: { nadwyzkaPoprzedniaGr: p39Gr } } });
 
 const przyjetaZaWrzesien = (p62: number): Wysylka =>
@@ -140,7 +141,9 @@ describe('nadwyżka z poprzedniej deklaracji (P_39)', () => {
     expect(dane.wynik).toMatchObject({ ok: true, nadwyzkaPoprzedniaGr: 120_000 });
     // Najwyższa wersja rozliczeń VAT tej firmy za wrzesień i październik, jednym zapytaniem.
     // F11-A6 (11.11): także czas zatwierdzenia, bo z dwóch zatwierdzeń wygrywa nowsze.
-    expect(mocks.filtry).toEqual(['select:okres, wersja, migawka, zatwierdzone_o', 'eq:tenant_id,t1', 'eq:rodzaj,vat', 'in:okres,2026-09-01,2026-10-01', 'order:wersja']);
+    // Z-141: potem to samo zapytanie dla września, bo jego nadwyżka liczy się tylko, gdy wrzesień dalej ma kwotę.
+    const zapytanie = (okresy: string) => ['select:okres, wersja, migawka, zatwierdzone_o', 'eq:tenant_id,t1', 'eq:rodzaj,vat', `in:okres,${okresy}`, 'order:wersja'];
+    expect(mocks.filtry).toEqual([...zapytanie('2026-09-01,2026-10-01'), ...zapytanie('2026-08-01,2026-09-01')]);
   });
 
   describe('Z-132: wrzesień rozliczyło biuro, które potem odeszło', () => {
@@ -264,6 +267,14 @@ describe('F11-A4: stany trwałe z odczytu faktur to osobne komunikaty z wyjście
     const w = await czytajVat(client, 'firma-1', '2026-10', 0);
     expect(w).toMatchObject({ ok: false, komunikat: expect.stringContaining('INV-77 z 12.10.2026 (kwoty w EUR)') });
     expect(w).toMatchObject({ komunikat: expect.stringContaining('w złotych') });
+    expect(sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it('spór o przyczynę korekty (Z-076): komunikat z numerem i drogą do Pomocy, bez Sentry', async () => {
+    const { SpornaKorektaVatError } = await import('@/lib/exports/okres-vat');
+    mocks.bladFaktur = new SpornaKorektaVatError({ numer: 'KOR/5', numerKsef: null, dataWystawienia: '2026-10-12' }, { rodzaj: 'ukryta' });
+    const w = await czytajVat(client, 'firma-1', '2026-10', 0);
+    expect(w).toMatchObject({ ok: false, komunikat: expect.stringMatching(/KOR\/5 jest korektą z 12\.10\.2026.*zgłoszeniu w Pomocy/) });
     expect(sentry.captureException).not.toHaveBeenCalled();
   });
 
