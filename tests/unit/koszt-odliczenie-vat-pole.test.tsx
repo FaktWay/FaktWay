@@ -206,6 +206,14 @@ describe('serwer', () => {
     expect(wBazie().is_reviewed).toBe(false);
   });
 
+  it.each([['w euro bez kursu', 'EUR'], ['bez znanej waluty', null]])('faktura z KSeF %s: pola nie ma, a kwota z samego żądania jest odrzucona', async (_opis, waluta) => {
+    m.tables.invoices![0]!.currency = waluta;
+    await otworz(waluta ?? '');
+    expect(pole(ODLICZENIE)).toBeNull();
+    expect(await zmien({ vat_deductible_amount: 24, is_deductible: false })).toMatchObject({ success: false, error: expect.stringContaining('w złotych') });
+    expect(wBazie()).toMatchObject({ vat_deductible_amount: 0, is_reviewed: false });
+  });
+
   it('korekta na minus przyjmuje kwotę ze swoim znakiem', () => {
     expect([bladOdliczenia(-10, -24), bladOdliczenia(0, -24), bladOdliczenia(0, 24), bladOdliczenia(24, 24)]).toEqual([null, null, null, null]);
     expect(bladOdliczenia(10, -24)).toContain('Przy korekcie na minus');
