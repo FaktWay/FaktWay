@@ -222,7 +222,7 @@ export async function generateUpoPdf(data: UpoPdfData): Promise<Buffer> {
       doc
         .fontSize(7)
         .text(
-          `Wygenerowano: ${new Date().toLocaleString('pl-PL')} | FaktWay, ${PUBLIC_SITE_DOMAIN} | https://ksef.mf.gov.pl`,
+          `Wygenerowano: ${new Date().toLocaleString('pl-PL', { timeZone: POLSKA })} | FaktWay, ${PUBLIC_SITE_DOMAIN} | https://ksef.mf.gov.pl`,
           50,
           775,
           { width: 495, align: 'center' },
@@ -270,15 +270,28 @@ function drawSeparator(doc: PdfKitDoc) {
     .stroke();
 }
 
+/**
+ * Daty i godziny na wydruku w czasie polskim, niezależnie od strefy procesu:
+ * kontener produkcyjny ma TZ=UTC (UPO-01, RP-MIES-01, niezmiennik NZ-WSP-06).
+ */
+const POLSKA = 'Europe/Warsaw';
+
+/**
+ * Data wystawienia to dzień z kalendarza (RRRR-MM-DD), nie chwila: `new Date`
+ * czyta go jako północ UTC, więc formatujemy w UTC i dzień zostaje ten sam
+ * na każdym serwerze.
+ */
 function formatDate(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('pl-PL');
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('pl-PL', { timeZone: 'UTC' });
 }
 
+/** Chwila przyjęcia w KSeF (ISO, UTC) w czasie polskim. */
 function formatTimestamp(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString('pl-PL', {
+    timeZone: POLSKA,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
