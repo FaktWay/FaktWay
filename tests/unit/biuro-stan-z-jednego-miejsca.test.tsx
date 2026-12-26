@@ -872,6 +872,7 @@ describe('czytelne zdjęcie kosztu nie jest pytaniem (Z-162)', () => {
     ['z cofniętą kategorią', zdjecie([], { kpir_column: null })],
     ['z kategorią domyślną, bo program niczego nie rozpoznał', zdjecie([], { category_label: 'Pozostałe wydatki', categorization_method: 'manual', categorization_confidence: '0.30' })],
     ['z kategorią domyślną bez zapisanej pewności', zdjecie([], { category_label: 'Pozostałe wydatki', categorization_method: 'manual', categorization_confidence: null })],
+    ['z niepewną kategorią od modelu', zdjecie([], { categorization_method: 'ai_claude', categorization_confidence: '0.40' })],
     ['z kategorią zmienioną po odczycie na spożywczą', zdjecie([], { category_label: 'Artykuły spożywcze' })],
     ['zapisany przed zmianą, bez oceny', zdjecie(null)],
     ['z zepsutą oceną', zdjecie('')],

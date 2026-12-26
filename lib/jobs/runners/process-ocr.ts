@@ -40,6 +40,7 @@ import { sendPushToUser } from '@/lib/push/sender';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { czyPojazdZUe, ZNAK_POJAZDU } from '@/lib/expenses/pojazd-z-ue';
 import { KLUCZ_UWAG, uwagiKosztu } from '@/lib/expenses/uwagi-odczytu';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { downloadExpensePhoto } from '@/lib/storage/expenses';
 import type { Database, Json } from '@/types/database';
@@ -645,12 +646,14 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
       vatAmount: plnOrDocument.vat,
       grossAmount: plnOrDocument.gross,
       issueDate: extractedData.issue_date,
+      readOn: todayInWarsaw(),
       confidence: extractedData.ocr_confidence,
       categoryLabel: categorization.category_label,
       // Waluta KWOT, nie dokumentu: po przeliczeniu kursem są już w złotych.
       amountCurrency: cost.kind === 'missing_rate' ? currency : HOME_CURRENCY,
       ...(czyPojazdZUe(extractedData) ? { pojazdZUe: true } : {}),
     };
+    // `step.run` niczego nie zapamiętuje: ponowienie idzie od zera i kończy się wyżej, na zapisanym koszcie (`finishSaved`).
     // Ocena idzie do bazy razem z kosztem (Z-162), żeby biuro znało ją także bez karty. Koszt jest ważniejszy niż ona: po błędzie
     // zapisuje się bez oceny, a wtedy jest „Kosztem do opisania”, dopóki ktoś go nie obejrzy.
     const issues = await step.run('assess-read', async () => {

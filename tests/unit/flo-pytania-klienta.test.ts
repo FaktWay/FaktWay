@@ -530,6 +530,7 @@ describe('czyPytanieDoKlienta', () => {
     missing_rate: { facts: { amountCurrency: 'EUR' } },
     low_confidence: { facts: { confidence: 0.69 } },
     missing_field: { facts: { issueDate: null } },
+    unusual_date: { facts: { issueDate: '2062-11-19', readOn: '2026-11-20' } },
     arithmetic: { facts: { grossAmount: 150 } },
     magnitude: { history: { count: 5, medianGross: 20 } },
     unknown_seller: { facts: { netAmount: 1000, vatAmount: 230, grossAmount: 1230 }, history: { count: 0, medianGross: 0 } },

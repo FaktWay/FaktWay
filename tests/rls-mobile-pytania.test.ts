@@ -211,7 +211,7 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
       return { kosztId, kartaId: await karta(FIRMA, { kind: 'expense.review', payload: { expenseId: kosztId, ...(uwagi ? { issues: uwagi } : {}) } }) };
     };
     const pytania: string[] = [];
-    for (const uwaga of ['eu_vehicle', 'missing_rate', 'low_confidence', 'missing_field', 'arithmetic', 'magnitude', 'unknown_seller', 'sensitive_category']) {
+    for (const uwaga of ['eu_vehicle', 'missing_rate', 'low_confidence', 'missing_field', 'unusual_date', 'arithmetic', 'magnitude', 'unknown_seller', 'sensitive_category']) {
       pytania.push((await zdjecie([uwaga])).kartaId);
     }
     pytania.push((await zdjecie(null)).kartaId);

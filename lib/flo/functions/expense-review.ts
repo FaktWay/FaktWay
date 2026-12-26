@@ -24,6 +24,7 @@
 import * as Sentry from '@sentry/nextjs';
 
 import { isAlwaysAskCategory } from '@/lib/categorization/always-ask';
+import { addDaysToIsoDate } from '@/lib/format/warsaw-date';
 import { formatMoneyPlain } from '@/lib/flo/money';
 import { renderCopyVariant } from '@/lib/flo/copy';
 import { floDb } from '@/lib/flo/db-types';
@@ -65,6 +66,9 @@ const HISTORY_MIN = 3;
  */
 const UNKNOWN_SELLER_LIMIT_PLN = 500;
 
+/** Starszy dokument daje pytanie o datę. Zdjęcia z poprzedniego miesiąca, robione do 20. dnia następnego, mieszczą się w tym czasie. */
+const USUAL_AGE_DAYS = 60;
+
 /** Po tylu minutach odczyt uznajemy za porzucony. */
 export const OCR_STUCK_AFTER_MS = 3 * 60_000;
 
@@ -79,6 +83,8 @@ export interface OcrFacts {
   vatAmount: number | null;
   grossAmount: number | null;
   issueDate: string | null;
+  /** Dzień odczytu zdjęcia, RRRR-MM-DD. Bez niego daty dokumentu nie ma z czym porównać. */
+  readOn?: string;
   confidence: number | null;
   categoryLabel: string | null;
   /**
@@ -125,6 +131,7 @@ export type ExpenseIssue =
   | 'missing_rate'
   | 'low_confidence'
   | 'missing_field'
+  | 'unusual_date'
   | 'arithmetic'
   | 'magnitude'
   | 'unknown_seller'
@@ -145,6 +152,7 @@ const ISSUE_REASON: Record<ExpenseIssue, string> = {
     'Kwota jest w obcej walucie, a kursu NBP do niej nie mam — do KPiR wejdzie dopiero z kwotą w złotych.',
   low_confidence: 'Zdjęcie jest słabo czytelne, więc nie ufam swojemu odczytowi.',
   missing_field: 'Nie odczytałem wszystkiego, czego potrzebuję.',
+  unusual_date: 'Data na dokumencie jest z przyszłości albo sprzed ponad dwóch miesięcy.',
   arithmetic: 'Kwoty na paragonie mi się nie sumują.',
   magnitude: 'Ta kwota mocno odbiega od tego, co zwykle płacisz u tego sprzedawcy.',
   unknown_seller: 'Pierwszy raz widzę tego sprzedawcę, a kwota jest niemała.',
@@ -169,6 +177,12 @@ export function assessExpense(
 
   if (!facts.sellerName?.trim() || facts.grossAmount === null || !facts.issueDate) {
     issues.push('missing_field');
+  }
+
+  // Koszt ze źle odczytaną datą stanąłby w miesiącu, którego nikt nie otworzy (Z-162).
+  if (facts.issueDate && facts.readOn) {
+    const oldest = addDaysToIsoDate(facts.readOn, -USUAL_AGE_DAYS)!;
+    if (addDaysToIsoDate(facts.issueDate, 0) === null || facts.issueDate > facts.readOn || facts.issueDate < oldest) issues.push('unusual_date');
   }
 
   if (facts.confidence !== null && facts.confidence < CONFIDENCE_MIN) {

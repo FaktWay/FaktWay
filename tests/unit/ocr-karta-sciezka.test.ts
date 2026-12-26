@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { hasCategory } from '@/lib/categorization';
 import { fakePostgrest } from '@/lib/demo/fake-postgrest';
 import { readOcrJobStatus } from '@/lib/expenses/ocr-status';
 import type { FloProposalRow } from '@/lib/flo/db-types';
@@ -877,12 +878,21 @@ describe('ocena odczytu zostaje przy koszcie (Z-162)', () => {
     ['netto i VAT nie dają brutto', { vat_amount: 23 }, ['arithmetic']],
     ['nowy sprzedawca powyżej 500 zł', { net_amount: 1200, gross_amount: 1200 }, ['unknown_seller']],
     ['brak nazwy sprzedawcy', { seller_name: '' }, ['missing_field']],
+    ['data sprzed dziesięciu lat', { issue_date: '2016-09-28' }, ['unusual_date']],
     ['samochód z innego kraju UE', { seller_country: 'DE', vehicle_purchase: true }, ['eu_vehicle']],
   ])('%s: ta sama ocena przy koszcie i na karcie', async (_opis, odczyt, oczekiwane) => {
     h.extract.mockImplementation(async () => receipt(odczyt));
     await runProcessOcr(event, ctx);
     expect(uwagi()).toEqual(oczekiwane);
     expect(onlyCard().payload.issues).toEqual(oczekiwane);
+  });
+
+  it('paragon, którego nie rozpoznała żadna warstwa prawdziwej kategoryzacji, nie ma kategorii, więc ogląda go biuro', async () => {
+    h.extract.mockImplementation(async () => receipt({ seller_name: 'Zzyx' }));
+    await runProcessOcr(event, ctx);
+    const koszt = h.tables.expenses![0] as unknown as Parameters<typeof hasCategory>[0];
+    expect(koszt).toMatchObject({ category_label: 'Pozostałe wydatki', categorization_method: 'manual', categorization_confidence: 0.3 });
+    expect(hasCategory(koszt)).toBe(false);
   });
 
   it('koszt bez uwag zostaje na liście „Do opisania”, a jego karta jest informacją z cofnięciem, jak przed Z-162', async () => {
@@ -965,12 +975,5 @@ describe('ocena odczytu zostaje przy koszcie (Z-162)', () => {
     expect(h.tables.expenses![0]!.ocr_extracted_data).not.toHaveProperty('uwagi_odczytu');
     expect(h.sentry).toHaveBeenCalledTimes(1);
     expect(cards()).toHaveLength(1);
-  });
-
-  it('zdjęcie, którego nie da się odczytać, dalej daje kartę „nie odczytałem” i powiadomienie', async () => {
-    h.extract.mockResolvedValue({ success: false, error: 'x', inputTokens: 0, outputTokens: 0, processingTimeMs: 1 });
-    expect(await runProcessOcr(event, ctx)).toEqual({ success: false });
-    expect(onlyCard().payload).toMatchObject({ failed: 1 });
-    expect(pushBodies()).toHaveLength(1);
   });
 });

@@ -188,6 +188,13 @@ describe('W-01 — ocena odczytu', () => {
     expect(assessExpense(facts({ categoryLabel }), history).issues).toEqual([]);
   });
 
+  // Z-162: koszt ze źle odczytaną datą stanąłby w miesiącu, którego nikt nie otworzy.
+  it.each([
+    ['2026-12-10', false], ['2026-12-11', true], ['2062-11-19', true], ['2016-11-19', true], ['2026-10-11', false], ['2026-10-10', true], ['2026-13-45', true],
+  ])('zdjęcie odczytane 10.12.2026, data na dokumencie %s: uwaga %s', (issueDate, uwaga) => {
+    expect(assessExpense(facts({ issueDate, readOn: '2026-12-10' }), history).issues).toEqual(uwaga ? ['unusual_date'] : []);
+  });
+
   it('AWARIA 2: nieznany sprzedawca przy większej kwocie', () => {
     const result = assessExpense(
       facts({ netAmount: 3414.63, vatAmount: 785.37, grossAmount: 4200 }),

@@ -335,7 +335,7 @@ describe('pierwszy przebieg — karta, powiadomienie i ślad odczytu jak dotąd'
       facts: {
         sellerName: 'Stacja Paliw', sellerNip: '5260001246',
         netAmount: 100, vatAmount: 23, grossAmount: 123,
-        issueDate: '2026-09-28', confidence: 0.95, categoryLabel: 'Paliwo',
+        issueDate: '2026-09-28', readOn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), confidence: 0.95, categoryLabel: 'Paliwo',
         amountCurrency: 'PLN',
       },
       applied: { kpirColumn: 'col_13', categoryLabel: 'Paliwo' },
