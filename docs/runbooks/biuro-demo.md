@@ -262,7 +262,8 @@ kliknij „Zatwierdź ponownie”, a potem „Wyślij klientom”. Klient widzi 
 - **Aplikacja pisze o grudniu 2026 albo późniejszym miesiącu zamiast o listopadzie:** pokaz jest po 31 grudnia 2026 r. Bez wysłanych kwot aplikacja mówi zawsze o miesiącu poprzedzającym dzisiejszy,
   a po wysłaniu listopada dopisuje, że na nowszy biuro jeszcze nie wysłało kwot. Reset tego nie zmieni; listopad wybierzesz ikoną kalendarza w „Księgowości”.
 - **„Kwoty na tym ekranie były nieaktualne”:** biuro zmieniło kwotę, gdy klient miał otwarty arkusz. Zapłata się nie zapisała: sprawdź nową kwotę i zapisz ją jeszcze raz.
-- **W „Więcej” przy KSeF jest „Niepołączony”:** firmy demo nie mają danych logowania do KSeF. Na pokazie tego nie zmieniaj.
+- **W „Więcej” przy KSeF jest „Niepołączony”:** aplikacja i dane demo mają inne `KSEF_ENV` albo firma nie należy do biura demo. Ustaw jedno środowisko i zrób reset.
+  Firma demo ma napis o połączeniu bez daty, bo certyfikatu nie ma, choć ekran „KSeF” pisze „Certyfikat wgrany”. Faktury z niej nie wyślesz: serwer odmawia. Nie próbuj tego na pokazie.
 - **Aplikacja odmawia logowania albo nie ma pytań:** patrz „Gdy krok się nie uda” wyżej.
 
 ### Ten sam pokaz jako test

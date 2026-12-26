@@ -41,6 +41,7 @@ vi.mock('@/lib/cache/redis', async (importOriginal) => {
 vi.mock('@/lib/feature-flags/maintenance', () => ({ isMaintenanceMode: async () => false, MAINTENANCE_PATH: '/przerwa-techniczna' }));
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }));
 
+import { BIURO_DEMO_ID } from '@/lib/biuro/dane-demo';
 import { GET as ustawieniaRoute } from '@/app/api/mobile/v1/ustawienia/route';
 
 const b64url = (value: string) => Buffer.from(value).toString('base64url');
@@ -65,6 +66,8 @@ let tenant: Tenant;
 let reminderRow: Record<string, unknown> | null;
 let reads: Array<{ path: string; select: string | null; org: string | null }> = [];
 let failReminders = false;
+/** Odpowiedź `biuro_klienta` (00246): identyfikator biura, `null` bez biura albo błąd bazy. */
+let biuroFirmy: string | null | 'awaria' = null;
 
 const eq = (url: URL, column: string) => {
   const value = url.searchParams.get(column);
@@ -92,6 +95,10 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
   reads.push({ path: url.pathname, select: url.searchParams.get('select'), org: request.headers.get('x-active-org') });
   if (url.pathname === '/rest/v1/tenants') return one(eq(url, 'id') === ORG_A ? tenant : null);
+  if (url.pathname === '/rest/v1/rpc/biuro_klienta') {
+    if (biuroFirmy === 'awaria') return Response.json({ message: 'boom' }, { status: 500 });
+    return Response.json(biuroFirmy ? [{ biuro_id: biuroFirmy, nazwa: 'Biuro', logo_storage_key: null }] : []);
+  }
   if (url.pathname === '/rest/v1/reminder_settings') {
     if (failReminders) return Response.json({ message: 'boom' }, { status: 500 });
     // maybeSingle bez wiersza: PostgREST oddaje pustą listę, supabase-js daje `null`.
@@ -129,6 +136,7 @@ const REMINDERS = {
 beforeEach(() => {
   reads = [];
   failReminders = false;
+  biuroFirmy = null;
   reminderRow = null;
   tenant = {
     name: 'Pracownia Testowa',
@@ -193,6 +201,49 @@ describe('GET /api/mobile/v1/ustawienia', () => {
     vi.stubEnv('KSEF_ENV', '');
     const body = await (await ustawieniaRoute(req())).json();
     expect(body.ksef.stan).toBe('do_potwierdzenia');
+  });
+
+  describe('firma pokazowa biura demo (Z-172)', () => {
+    const INNE_BIURO = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    const ksef = async () => (await (await ustawieniaRoute(req())).json()).ksef;
+    const pytanoOBiuro = () => reads.some((r) => r.path === '/rest/v1/rpc/biuro_klienta');
+    beforeEach(() => {
+      Object.assign(tenant, { has_ksef_credentials: false, ksef_certificate_expiry: null });
+      biuroFirmy = BIURO_DEMO_ID;
+    });
+
+    it('bez certyfikatu, ale potwierdzona w środowisku aplikacji: „połączono” bez daty, jak w panelu biura', async () => {
+      expect(await ksef()).toEqual({ stan: 'polaczono', certyfikatDo: null });
+    });
+
+    it.each([['bez biura', null], ['u innego biura', INNE_BIURO]])('firma %s bez certyfikatu ma „brak”', async (_, biuro) => {
+      biuroFirmy = biuro;
+      expect(await ksef()).toEqual({ stan: 'brak', certyfikatDo: null });
+    });
+
+    it('firma biura demo bez potwierdzenia albo z potwierdzeniem w innym środowisku ma „brak”', async () => {
+      tenant.ksef_verified_environment = 'demo';
+      expect(await ksef()).toEqual({ stan: 'brak', certyfikatDo: null });
+      tenant.ksef_verified_at = null;
+      expect(await ksef()).toEqual({ stan: 'brak', certyfikatDo: null });
+    });
+
+    it('certyfikat wgrany i niepotwierdzony: dalej „do potwierdzenia”', async () => {
+      Object.assign(tenant, { has_ksef_credentials: true, ksef_verified_environment: 'production' });
+      expect(await ksef()).toEqual({ stan: 'do_potwierdzenia', certyfikatDo: null });
+    });
+
+    it('na produkcji nigdy, a baza nie jest nawet pytana o biuro', async () => {
+      vi.stubEnv('KSEF_ENV', 'production');
+      tenant.ksef_verified_environment = 'production';
+      expect(await ksef()).toEqual({ stan: 'brak', certyfikatDo: null });
+      expect(pytanoOBiuro()).toBe(false);
+    });
+
+    it('błąd odczytu biura: 503, nie „brak”', async () => {
+      biuroFirmy = 'awaria';
+      expect((await ustawieniaRoute(req())).status).toBe(503);
+    });
   });
 
   it('zwolnienie z art. 113 to zwolnienie podmiotowe; art. 43 nie', async () => {
