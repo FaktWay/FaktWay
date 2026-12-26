@@ -18,10 +18,19 @@ import { AKCJA_ODLICZENIA } from '@/lib/expenses/odliczenie-vat-dane';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 
-export async function poprawOdliczeniePoPliku(
-  supabase: SupabaseClient,
-  { tenantId, invoiceId, pozycje }: { tenantId: string; invoiceId: string; pozycje: string[] },
-): Promise<{ poprawiono: boolean }> {
+interface Wejscie { tenantId: string; invoiceId: string; pozycje: string[] }
+
+/** Poprawka jest dodatkiem: błąd zostawia kwotę z nazwy i zdanie w formularzu, a termin i rachunek zapisują się dalej. */
+export async function poprawOdliczeniePoPliku(supabase: SupabaseClient, wejscie: Wejscie): Promise<{ poprawiono: boolean }> {
+  try {
+    return await popraw(supabase, wejscie);
+  } catch (e) {
+    Sentry.captureException(e, { tags: { area: 'expenses.vat_deduction' }, extra: { tenantId: wejscie.tenantId, invoiceId: wejscie.invoiceId } });
+    return { poprawiono: false };
+  }
+}
+
+async function popraw(supabase: SupabaseClient, { tenantId, invoiceId, pozycje }: Wejscie): Promise<{ poprawiono: boolean }> {
   const bezZmian = { poprawiono: false };
   if (pozycje.length === 0) return bezZmian;
   const { data: koszt, error } = await supabase

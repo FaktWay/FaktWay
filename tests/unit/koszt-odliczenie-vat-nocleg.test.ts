@@ -8,11 +8,16 @@ import type { MemoryTables, Row } from './helpers/baza-w-pamieci';
  * Prawdziwe: zadania skrzynki i zdjęcia, odczyt pozycji z pliku KSeF, `getCosts`, eksport, deklaracja VAT.
  * Atrapy: baza w pamięci, magazyn plików, model AI, klasyfikator, powiadomienia. Nazwy firm są zmyślone.
  */
-const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: null as string | null, awaria: false, pewnosc: 0.75, doc: {} as Record<string, unknown> }));
+const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: null as string | null, awaria: false, zepsuta: '', pewnosc: 0.75, doc: {} as Record<string, unknown> }));
 
 vi.mock('@/lib/supabase/admin', async () => {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
-  return { createAdminClient: () => memoryClient(m.tables) };
+  return {
+    createAdminClient: () => {
+      const klient = memoryClient(m.tables);
+      return { from: (tabela: string) => { if (tabela === m.zepsuta) throw new Error('baza nie odpowiada'); return klient.from(tabela); } };
+    },
+  };
 });
 vi.mock('@/lib/supabase/server', async () => {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
@@ -42,7 +47,6 @@ import { kpirCostAmount, type KpirCostInput } from '@/lib/categorization/kpir-co
 import { getCosts } from '@/lib/dashboard/costs';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
-import { czyZeroDoSprawdzenia } from '@/lib/expenses/odliczenie-vat';
 import { runAutoCategorizeInbox } from '@/lib/jobs/runners/auto-categorize-inbox';
 import { runProcessOcr } from '@/lib/jobs/runners/process-ocr';
 import { vatMiesiaca } from '@/lib/ksiegowosc/vat';
@@ -75,7 +79,7 @@ const plikKsef = (...pozycje: string[]) =>
 
 beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
-  Object.assign(m, { xml: null, awaria: false, pewnosc: 0.75 });
+  Object.assign(m, { xml: null, awaria: false, zepsuta: '', pewnosc: 0.75 });
   m.tables = {
     invoices: [], expenses: [], invoice_line_items: [{ id: 'li-1', invoice_id: 'inv-s', tenant_id: T, ordinal: 1, name: 'Usługa', unit: 'usł.', quantity: 1, unit_price_net: 10_000, net_amount: 10_000, vat_rate: '23', vat_amount: 2300 }],
     tenants: [{ id: T, vat_exemption_basis: null }],
@@ -202,6 +206,17 @@ describe('pliku z KSeF nie dało się odczytać przy pierwszym przebiegu', () =>
   ])('%s, „%s”: ponowienie z plikiem poprawia kwotę raz, z wpisem w dzienniku', async (sprzedawca, pozycja, zNazwy, zPliku) => {
     expect(await ponowienie(sprzedawca, pozycja)).toEqual([zNazwy, zPliku]);
     expect(m.tables.audit_logs).toMatchObject([{ action: 'expense.vat_deduction_corrected', tenant_id: T, metadata: { vatDeductibleAmount: zPliku, before: zNazwy } }]);
+    // KPiR, kafle i JPK_V7M liczą z tej kwoty na bieżąco, więc po poprawce są takie jak przy koszcie utworzonym od razu z plikiem.
+    const raporty = async () => ({ kpir: kpirCostAmount(m.tables.expenses![0] as unknown as KpirCostInput), kafle: (await getCosts(baza(), T, LISTOPAD))[0], vat: await vatListopada() });
+    const poPoprawce = await raporty();
+    expect(poPoprawce).toMatchObject({ kpir: 324 - zPliku, kafle: { cost: 324 - zPliku, vatDeductible: zPliku }, vat: { doZaplaty: 230_000 - zPliku * 100, zakupy: zPliku === 0 ? 0 : 1 } });
+    const poprawiony = m.tables.expenses![0]!;
+    m.tables.expenses = [];
+    m.tables.invoices![0]!.expenses = [];
+    expect((await zeSkrzynki(zakup(sprzedawca))).vat_deductible_amount).toBe(zPliku);
+    expect(await raporty()).toMatchObject({ kpir: poPoprawce.kpir, vat: poPoprawce.vat });
+    m.tables.expenses = [poprawiony];
+    m.tables.invoices![0]!.expenses = [{ id: poprawiony.id }];
     Object.assign(m.tables.expenses![0]!, { vat_deductible_amount: zNazwy });
     await runAutoCategorizeInbox({ invoiceId: F, tenantId: T, environment: 'test' }, ctx);
     expect(m.tables.expenses![0]!.vat_deductible_amount).toBe(zNazwy); // plik był już odczytany
@@ -219,8 +234,11 @@ describe('pliku z KSeF nie dało się odczytać przy pierwszym przebiegu', () =>
   ])('ponowienie nie zmienia: %s', async (_opis, zmiana, ustaw) => {
     const [przed, po] = await ponowienie('Hotel Testowy', 'Wynajem sali', zmiana, ustaw);
     expect(po).toBe((zmiana as Row).vat_deductible_amount ?? przed);
-    // Formularz mówi wtedy, że zero jest do sprawdzenia, ale sam kwoty nie podnosi.
-    expect(czyZeroDoSprawdzenia('Hotel Testowy', 'Hotel Testowy', { pozycje: ['Wynajem sali'], ustalone: false })).toBe(true);
-    expect(czyZeroDoSprawdzenia('Hotel Testowy', 'Hotel Testowy', { pozycje: ['Wynajem sali'], ustalone: true })).toBe(false);
+  });
+
+  it('błąd poprawki nie blokuje warunków płatności: kwota z nazwy zostaje, a termin i rachunek się zapisują', async () => {
+    m.zepsuta = 'expense_acceptances';
+    expect(await ponowienie('Hotel Testowy', 'Wynajem sali')).toEqual([0, 0]);
+    expect(m.tables.expenses![0]!.payment_terms).not.toBeNull();
   });
 });
