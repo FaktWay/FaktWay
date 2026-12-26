@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { ID_ODPOWIEDZI, type OdpowiedzNaPytanieOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
-import { czyPytaniaWlaczone, czytajPytania } from '@/lib/api/mobile/pytania';
+import { czyPytaniaWlaczone, czytajPytania, mozeOdpowiadac } from '@/lib/api/mobile/pytania';
 import { mobileError, mobileJson, MobileUpstreamError } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
@@ -24,6 +24,10 @@ import { isFloProposalKind } from '@/types/flo';
  * Odpowiedź klienta na pytanie od biura (Z-052). Przyjmuje tylko to, co klient widzi
  * na liście z Z-007 (`czytajPytania`): to samo pytanie, ta sama wersja, id z listy.
  *
+ * Osoba z biura firmy nie odpowiada tu za klienta, także jako właściciel tej firmy (Z-161, `mozeOdpowiadac`).
+ * Reguła dotyczy tylko aplikacji. Karty agenta na stronie celowo zostają bez niej: to ekran prowadzącego firmę, a nie
+ * pytania od biura. Odpowiedź osoby z biura na stronie ma w panelu znak `zBiura`, więc nie udaje odpowiedzi klienta.
+ *
  * Odczyt tokenem telefonu (RLS). Zapis tą samą drogą co na stronie: zgoda przez
  * `approveFloProposal`, a „Nie mam dokumentów” i „Pytaj za każdym razem” przez
  * `dismissFloProposal`.
@@ -39,6 +43,7 @@ const ZAMKNIETE = 'To pytanie ma już odpowiedź albo jest nieaktualne. Odświe�
 const ZMIENIONE = 'To pytanie zmieniło się w międzyczasie. Odśwież listę i odpowiedz jeszcze raz.';
 const NIEZAPISANA = 'Odpowiedź się nie zapisała. Spróbuj ponownie za chwilę.';
 const ZAPISYWANA = 'Odpowiedź na to pytanie jest właśnie zapisywana. Odśwież listę za chwilę.';
+const ODPOWIADA_KLIENT = 'Na pytania od biura odpowiada klient, więc osoba z biura nie może odpowiedzieć za niego.';
 const WYLACZONE = 'Odpowiadanie na pytania od biura jest teraz wyłączone.';
 
 const zadanieSchema = z.object({ wersja: z.string().refine(isApprovalVersion), odpowiedz: z.string().min(1).max(200) }).strict();
@@ -138,6 +143,7 @@ export async function answerQuestionFromMobile(caller: MobileCaller, pytanieId: 
   const id = pytanieId.toLowerCase();
   if (!(await czyPytaniaWlaczone(caller, org.tenantId))) return odmowa(422, 'question_refused', WYLACZONE);
   if (!mayApproveProposal(org.role)) return odmowa(403, 'forbidden', 'Na pytania od biura odpowiada właściciel albo administrator firmy.');
+  if (!(await mozeOdpowiadac(caller))) return odmowa(403, 'forbidden', ODPOWIADA_KLIENT);
   const tresc = await readJsonBody(request, headers, { maxBytes: 10_000, tooLarge: 'Treść jest za długa do wysłania z telefonu.' });
   if (!tresc.ok) return tresc.response;
   const zadanie = zadanieSchema.safeParse(tresc.value);

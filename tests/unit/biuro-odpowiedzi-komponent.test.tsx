@@ -192,3 +192,13 @@ it('odpowiedź bez zapisanej treści mówi o tym wprost', async () => {
   expect(tekst()).toContain('treści odpowiedzi nie ma w zapisie');
   expect(tekst()).toContain('Żadne pytanie nie czeka na odpowiedź.');
 });
+
+it('przy odpowiedzi osoby z biura stoi, kto odpowiedział, a przy odpowiedzi klienta nie (Z-161)', async () => {
+  const [klienta] = ODPOWIEDZIAL.odpowiedzi;
+  await pokaz({ czekaja: [], odpowiedzi: [klienta!, { ...klienta!, id: 'k2', zBiura: true }, { ...klienta!, id: 'k3', zBiura: true, odpowiedz: null }] });
+  const wiersz = (id: string) => host.querySelector(`[data-odpowiedz="${id}"]`)?.textContent;
+  expect(wiersz('k1')).not.toContain('z biura');
+  expect(wiersz('k2')).toMatch(/PrywatneOsoba Testowa, 03\.12\.2026, 11:15, odpowiedziała osoba z biura/);
+  expect(wiersz('k3')).toContain('odpowiedziała osoba z biura');
+  expect(wiersz('k3')).not.toContain('Klient odpowiedział');
+});

@@ -1,6 +1,9 @@
 /**
  * Sekcja „Odpowiedzi klienta” w „Miesiącu klienta” (Z-034): które pytania czekają
- * i co klient odpowiedział. Tylko odczyt: biuro nie odpowiada za klienta.
+ * i co klient odpowiedział. Tylko odczyt.
+ * Odpowiedź, którą dała osoba z biura, ma znak `zBiura` (Z-161). Rozstrzyga zapis przy zgodzie z chwili odpowiedzi, więc
+ * późniejsze przyjście albo odejście z biura znaku nie zmienia. Odrzucenie („Nie mam tego dokumentu”, „Pytaj za każdym
+ * razem”) nie ma zgody, więc przy nim liczy się obecny skład biura; nie zapisuje ono też nic w kosztach ani w podatkach.
  *
  * Czekają wszystkie otwarte pytania firmy, bez względu na miesiąc na ekranie.
  * Odpowiedzi są wszystkie od pierwszego dnia miesiąca na ekranie (czas polski), więc pytanie nie znika
@@ -16,6 +19,7 @@ import type { FloDismissedReason, FloProposalRow } from '@/lib/flo/db-types';
 import { czyPytanieDoKlienta, czytajZgodyPrzerwanych, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi, toProposalView } from '@/lib/flo/proposals';
 import { warsawMidnightIso } from '@/lib/format/warsaw-date';
+import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { readAllById } from '@/lib/pagination/keyset';
 import type { FloAction } from '@/types/flo';
 
@@ -39,6 +43,8 @@ export interface OdpowiedzKlienta extends Pytanie {
   odpowiedz: string | null;
   nieWiem: boolean;
   kto: string;
+  /** Odpowiedziała osoba, która pracuje w tym biurze (Z-161). */
+  zBiura?: true;
   kiedy: string;
 }
 
@@ -58,7 +64,7 @@ export async function czytajOdpowiedziKlienta(tenantId: string, miesiac: string,
   try {
     const [czekaja, odpowiedzi] = await Promise.all([
       czytajCzekajace(otwarty.client, tenantId, teraz),
-      czytajOdpowiedzi(otwarty.client, tenantId, miesiac, teraz),
+      czytajOdpowiedzi(otwarty.client, otwarty.biuroId, tenantId, miesiac, teraz),
     ]);
     return { ok: true, dane: { czekaja, odpowiedzi } };
   } catch (e) {
@@ -106,7 +112,21 @@ const ODRZUCENIA: Partial<Record<FloDismissedReason, { przycisk: Przycisk; slowa
   silence_subject: { przycisk: (a) => a.intent === 'dismiss', slowa: 'Pytaj za każdym razem' },
 };
 
-async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date): Promise<OdpowiedzKlienta[]> {
+/**
+ * Które z podanych osób pracują w tym biurze. Sesja pracownika widzi w RLS wszystkie osoby swojego biura, nie tylko siebie
+ * (`biuro_pracownicy_select`, 00243: `biuro_id IN (SELECT moje_biura())`; test na bazie w `rls-biuro-odpowiedzi`). Błąd odczytu rzuca.
+ */
+async function osobyZBiura(client: SupabaseClient, biuroId: string, osoby: string[]): Promise<ReadonlySet<string>> {
+  if (osoby.length === 0) return new Set();
+  const wiersze = await readAllByIdInList<{ id: string; user_id: string }>('osoby z biura', osoby, (ids, afterId, limit) => {
+    let q = client.from('biuro_pracownicy').select('id, user_id').eq('biuro_id', biuroId).in('user_id', ids);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  return new Set(wiersze.map((w) => w.user_id));
+}
+
+async function czytajOdpowiedzi(client: SupabaseClient, biuroId: string, tenantId: string, miesiac: string, teraz: Date): Promise<OdpowiedzKlienta[]> {
   const chwila = warsawMidnightIso(`${miesiac}-01`);
   const [wykonane, odrzucone] = await Promise.all([
     czytajKarty(client, tenantId, 'done', { kolumna: 'executed_at', chwila }),
@@ -124,19 +144,22 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
       koszt,
       osoba: wykonana ? (zgoda?.user_id ?? karta.approved_by) : (karta.dismissed_by ?? null),
       kiedy: (wykonana ? karta.executed_at : karta.dismissed_at)!,
+      zapisane: wykonana ? zgoda?.zBiura : undefined,
       wybor: wykonana ? slowaZgody(karta, zgoda) : { slowa: slowaOdrzucenia(karta), nieWiem: false },
     };
   });
 
-  const nazwy = await czytajNazwy(client, wpisy.flatMap(({ osoba }) => osoba ?? []));
+  const osoby = wpisy.flatMap(({ osoba }) => osoba ?? []);
+  const [nazwy, zBiura] = await Promise.all([czytajNazwy(client, osoby), osobyZBiura(client, biuroId, osoby)]);
   return wpisy
-    .map(({ karta, koszt, osoba, kiedy, wybor }) => ({
+    .map(({ karta, koszt, osoba, kiedy, wybor, zapisane }) => ({
       id: karta.id,
       ...opisPytania(karta, koszt),
       miesiac: miesiacPytania(karta, koszt),
       odpowiedz: wybor.slowa,
       nieWiem: wybor.nieWiem,
       kto: osoba === null ? 'Konto usunięte' : (nazwy.get(osoba) ?? 'Osoba spoza firmy'),
+      ...((typeof zapisane === 'boolean' ? zapisane : osoba !== null && zBiura.has(osoba)) && { zBiura: true as const }),
       kiedy,
     }))
     .sort((a, b) => Number(b.nieWiem) - Number(a.nieWiem) || Date.parse(b.kiedy) - Date.parse(a.kiedy));
