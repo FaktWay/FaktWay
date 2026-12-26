@@ -55,6 +55,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
   const [serverError, setServerError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const grossTouched = useRef(false);
+  const [wpisaneOdliczenie, setWpisaneOdliczenie] = useState<string | null>(null);
 
   const {
     register,
@@ -62,7 +63,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
     setValue,
     getValues,
     watch,
-    formState: { errors },
+    formState: { errors, isSubmitted },
   } = useForm<z.input<typeof manualExpenseSchema>, unknown, ManualExpenseInput>({
     resolver: zodResolver(manualExpenseSchema),
     defaultValues: {
@@ -94,6 +95,16 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
   // eslint-disable-next-line react-hooks/incompatible-library -- RHF watch dla warunkowej podpowiedzi
   const documentType = watch('documentType');
 
+  const noVatDeduction = vatExempt || documentType !== 'invoice';
+  // Z-156: do pierwszej zmiany pole pokazuje kwotę, którą policzy serwer.
+  const vatKwota = Number(watch('vatAmount'));
+  const odliczenieTekst = wpisaneOdliczenie ?? (Number.isFinite(vatKwota) ? String(vatKwota) : '');
+  const ustawOdliczenie = (tekst: string | null) => {
+    setWpisaneOdliczenie(tekst);
+    setValue('vatDeductibleAmount', tekst === null ? undefined : tekst.trim() === '' ? NaN : Number(tekst), { shouldValidate: isSubmitted });
+  };
+  const rodzaj = register('documentType');
+
   const onSubmit = (values: ManualExpenseInput) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -114,8 +125,6 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
       }
     });
   };
-
-  const noVatDeduction = vatExempt || documentType !== 'invoice';
 
   return (
     <Card className="shadow-none">
@@ -155,7 +164,12 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
               <Field data-invalid={!!errors.documentType}>
                 <FieldLabel htmlFor="manual-expense-type">Rodzaj dokumentu</FieldLabel>
                 <FieldContent>
-                  <select id="manual-expense-type" className={selectClass} {...describe('manual-expense-type', !!errors.documentType)} {...register('documentType')}>
+                  <select id="manual-expense-type" className={selectClass} {...describe('manual-expense-type', !!errors.documentType)} {...rodzaj}
+                    onChange={(e) => {
+                      void rodzaj.onChange(e);
+                      ustawOdliczenie(null); // pole znika z innym rodzajem, więc wpisana kwota nie może zostać w ukryciu
+                    }}
+                  >
                     {DOCUMENT_TYPES.map((t) => (
                       <option key={t.value} value={t.value}>
                         {t.label}
@@ -243,6 +257,25 @@ export function ManualExpenseForm({ tenantId, today, vatExempt }: { tenantId: st
                 </FieldContent>
               </Field>
             </div>
+
+            {noVatDeduction ? null : (
+              <Field data-invalid={!!errors.vatDeductibleAmount}>
+                <FieldLabel htmlFor="manual-expense-vat-deductible">VAT do odliczenia (zł)</FieldLabel>
+                <FieldContent>
+                  <Input
+                    id="manual-expense-vat-deductible"
+                    type="number"
+                    step="0.01"
+                    inputMode="decimal"
+                    className="text-right tabular-nums"
+                    {...describe('manual-expense-vat-deductible', !!errors.vatDeductibleAmount)}
+                    value={odliczenieTekst}
+                    onChange={(e) => ustawOdliczenie(e.target.value)}
+                  />
+                  <FieldError id={errId('manual-expense-vat-deductible')} errors={[errors.vatDeductibleAmount]} />
+                </FieldContent>
+              </Field>
+            )}
 
             {noVatDeduction ? (
               <FieldDescription role="status">

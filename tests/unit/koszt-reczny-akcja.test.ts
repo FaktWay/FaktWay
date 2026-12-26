@@ -190,6 +190,18 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(kpirCostAmount(w as never)).toBe(100);
   });
 
+  // Z-156: pole „VAT do odliczenia”.
+  it('kwota wpisana przez człowieka zostaje i ma swój wpis w dzienniku, a firma zwolniona i paragon dalej mają 0,00 zł', async () => {
+    const FAKTURA = { ...OK, documentType: 'invoice', documentNumber: 'FV/2', netAmount: 300, vatAmount: 24, grossAmount: 324 } as const;
+    await createManualExpenseAction({ ...FAKTURA, vatDeductibleAmount: 10 }, TENANT);
+    expect(wiersze()[0]!.vat_deductible_amount).toBe(10);
+    expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', entityId: 'exp-1', metadata: { vatDeductibleAmount: 10 } }));
+    await createManualExpenseAction({ ...FAKTURA, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 10 }, TENANT);
+    m.exempt = 'art. 113 ust. 1 ustawy o VAT';
+    await createManualExpenseAction({ ...FAKTURA, documentNumber: 'FV/4', vatDeductibleAmount: 10 }, TENANT);
+    expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
+  });
+
   it('paragon i inny dokument z VAT: VAT nie jest odliczany, koszt w KPiR to brutto (jak koszt z odczytu)', async () => {
     await createManualExpenseAction({ ...OK, documentType: 'receipt', netAmount: 100, vatAmount: 23, grossAmount: 123 }, TENANT);
     const w = wiersze()[0]!;

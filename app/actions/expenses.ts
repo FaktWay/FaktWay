@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { readOcrJobStatus, OCR_JOB_MISSING } from '@/lib/expenses/ocr-status';
 import { logAudit } from '@/lib/audit/log';
 import { createManualExpense } from '@/lib/expenses/manual-expense';
+import { AKCJA_ODLICZENIA } from '@/lib/expenses/odliczenie-vat-dane';
 import { reviewExpense, type ExpenseReviewUpdates } from '@/lib/expenses/review';
 import { isUuid } from '@/lib/supabase/active-org';
 import { createClient } from '@/lib/supabase/server';
@@ -129,6 +130,13 @@ export async function createManualExpenseAction(
         isDeductible: result.row.is_deductible,
       },
     });
+    // Z-156: ślad, że kwotę odliczenia podał człowiek, a nie program.
+    if (result.odliczenieWpisane) {
+      await logAudit({
+        action: AKCJA_ODLICZENIA, tenantId, userId: user.id, entityType: 'expense', entityId: result.expenseId,
+        metadata: { vatDeductibleAmount: result.row.vat_deductible_amount ?? 0 },
+      });
+    }
     revalidatePath('/expenses');
   }
   return { success: true, expenseId: result.expenseId, duplicate: result.duplicate };
