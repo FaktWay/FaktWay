@@ -74,10 +74,19 @@ interface Ustawienia {
   wiersz?: Partial<BiuroStanMiesiacaRow>;
   /** Tabele, których odczyt pada, ale tylko dla firmy `T`. */
   pada?: string[];
+  /** Tabela, której odczyt pada w zapytaniu o wiele firm naraz. */
+  padaWspolny?: string;
   adres?: string;
 }
 
-function ustawBaze({ tabele = { invoices: [faktura()] }, wiersz = {}, pada = [] }: Ustawienia) {
+/** Tabele z zapytań o wiele firm naraz (`tenant_id` na liście) od ostatniego `ustawBaze`. */
+let wspolneZapytania: string[] = [];
+/** Tabele z zapytań o samą firmę `T`. */
+let zapytaniaFirmy: string[] = [];
+
+function ustawBaze({ tabele = { invoices: [faktura()] }, wiersz = {}, pada = [], padaWspolny }: Ustawienia) {
+  wspolneZapytania = [];
+  zapytaniaFirmy = [];
   const wszystko = razem(tabele, zatwierdzone(DRUGA, WYSLANE), { invoices: [faktura({ id: id(62), tenant_id: DRUGA })], biuro_klienci: [powiazanie(BIURO, T), powiazanie(BIURO, DRUGA)] });
   const pamiec = memoryClient(wszystko, { maxRows: 1000 });
   const wierszListy = (tenant_id: string, nazwa: string, o: Partial<BiuroStanMiesiacaRow>): BiuroStanMiesiacaRow => {
@@ -110,8 +119,20 @@ function ustawBaze({ tabele = { invoices: [faktura()] }, wiersz = {}, pada = [] 
         eq(kolumna, wartosc);
         return q;
       };
+      const wLiscie = q.in!;
+      let wspolne = false;
+      q.in = (kolumna: unknown, wartosci: unknown) => {
+        if (kolumna === 'tenant_id') wspolne = true;
+        wLiscie(kolumna, wartosci);
+        return q;
+      };
       const then = q.then!;
-      q.then = (tak: unknown, nie: unknown) => (firma === T && pada.includes(tabela) ? Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak as never) : then.call(q, tak, nie));
+      q.then = (tak: unknown, nie: unknown) => {
+        if (wspolne) wspolneZapytania.push(tabela);
+        if (firma === T) zapytaniaFirmy.push(tabela);
+        const awaria = (firma === T && pada.includes(tabela)) || (wspolne && padaWspolny === tabela);
+        return awaria ? Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak as never) : then.call(q, tak, nie);
+      };
       return q;
     },
   };
@@ -519,6 +540,232 @@ describe('pytanie, na które klient nie odpowiedział (Z-124)', () => {
     const { strona, dzis } = await ekrany(z([przelew(PO_TERMINIE), nowsza({})]));
     expect(strona).toMatchObject({ doObejrzenia: [], przeszkody: ['1 pytanie do klienta czeka na odpowiedź.'] });
     expect(dzis.grupa).toBe('Czeka na klienta');
+  });
+});
+
+describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
+  const GRUDZIEN = '2026-12';
+  /** Pytanie z 5.12.2026 o przelew z 20.11.2026 r.; 30 dni mija 4 stycznia 2027 r. o 10:00 UTC. */
+  const przelew = (o: Row = {}) => karta('payment.unknown', { month: MIESIAC, data: '2026-11-20', kwotaGr: 123_000, waluta: 'PLN', kontrahent: 'Jan Testowy' }, {
+    topic_key: 'payment.unknown:op-1', created_at: '2026-12-05T10:00:00Z', expires_at: '2027-01-04T10:00:00Z', dismissed_reason: null, ...o,
+  });
+  const auto = (kosztId: string, o: Row = {}) => karta('expense.vehicle', { expenseId: kosztId }, { topic_key: `expense.vehicle:${kosztId}`, created_at: '2026-12-05T10:00:00Z', dismissed_reason: null, ...o });
+  const NIE_TERAZ = { status: 'dismissed', dismissed_reason: 'not_now' };
+  const NIE_WIE = { status: 'done', executed_at: CZAS };
+  const zgoda = (value: string, o: Row = {}): Row => ({
+    id: id(30), tenant_id: T, proposal_id: id(20), user_id: id(6), consumed_at: CZAS, snapshot: { input: { value }, clickedAt: CZAS, payload: { odpowiedzi: ['prywatne', 'nie_wiem'].map((x) => ({ id: x, label: x })) } }, ...o,
+  });
+  const ZDJECIE = { source: 'ocr_photo', ksef_invoice_id: null, faktura: null };
+  const przerwana = (o: Row = {}) => karta('expense.review', { expenseId: id(10) }, { status: 'approved', approved_at: CZAS, topic_key: `expense.review:${id(10)}`, created_at: '2026-12-01T10:00:00Z', ...o });
+  const sprawdzone = (...klucze: string[]) => zapisMiesiaca(T, { sprawdzone_wyjatki: klucze });
+
+  const linkStarszych = () => [...host.querySelectorAll('a[href^="/biuro?"]')].map((a) => [a.textContent, a.getAttribute('href')]);
+  /** Sam ekran „Dziś”: wiersz „Starsze miesiące” i cały tekst. */
+  async function dzis(tabele: MemoryTables, { miesiac = GRUDZIEN, ...u }: Ustawienia & { miesiac?: string } = {}) {
+    ustawBaze({ ...u, tabele });
+    await pokaz((await Dzis({ searchParams: Promise.resolve({ miesiac }) })) as ReactElement);
+    return { wiersz: linkStarszych(), tekst: host.textContent! };
+  }
+  const wiersz = (tekst: string, miesiac = MIESIAC) => [[`Starsze miesiące: ${tekst}`, `/biuro?miesiac=${miesiac}`]];
+  const JEDNA = wiersz('1 sprawa u 1 klienta, z listopada 2026');
+  const JEDNO = wiersz('1 pytanie u 1 klienta, z listopada 2026');
+
+  beforeEach(() => void vi.setSystemTime(new Date('2027-01-05T12:00:00Z')));
+
+  it('pytanie, które minęło 4 stycznia, zostaje na „Dziś” za grudzień i prowadzi do listopada, a „Sprawdzone” w listopadzie je zdejmuje', async () => {
+    // Bez miesiąca w adresie „Dziś” 5 stycznia pokazuje grudzień.
+    ustawBaze({ tabele: { flo_proposals: [przelew()] } });
+    await pokaz((await Dzis({ searchParams: Promise.resolve({}) })) as ReactElement);
+    expect(host.textContent).toContain('grudzień 2026');
+    expect(linkStarszych()).toEqual(JEDNA);
+    // To samo po kliknięciu: listopad ma jedną pozycję „Do obejrzenia”.
+    const { strona, dzis: listopad } = await ekrany({ tabele: { invoices: [faktura()], flo_proposals: [przelew()] } });
+    expect(strona.doObejrzenia).toHaveLength(1);
+    expect(listopad.tekst).not.toContain('Starsze miesiące');
+
+    expect((await dzis({ flo_proposals: [przelew()], biuro_miesiace: [sprawdzone(`pytanie:${id(20)}`)] })).wiersz).toEqual([]);
+    // „Sprawdzone” w innym miesiącu albo u innej firmy tej sprawy nie zamyka.
+    const obce = [zapisMiesiaca(T, { id: 'm-x', miesiac: '2026-10-01', sprawdzone_wyjatki: [`pytanie:${id(20)}`] }), zapisMiesiaca(DRUGA, { id: 'm-y', sprawdzone_wyjatki: [`pytanie:${id(20)}`] })];
+    expect((await dzis({ flo_proposals: [przelew()], biuro_miesiace: obce })).wiersz).toEqual(JEDNA);
+  });
+
+  it('dzień wcześniej klient może jeszcze odpowiedzieć, więc wiersz mówi o pytaniu', async () => {
+    vi.setSystemTime(new Date('2027-01-04T09:00:00Z'));
+    expect((await dzis({ flo_proposals: [przelew()] })).wiersz).toEqual(JEDNO);
+  });
+
+  const nowsza = (o: Row) => przelew({ id: id(21), created_at: '2026-12-21T12:00:00Z', ...o });
+  it.each<[string, MemoryTables, ReturnType<typeof wiersz>]>([
+    ['otwarte pytanie', { flo_proposals: [przelew({ expires_at: '2099-01-01T00:00:00Z' })] }, JEDNO],
+    ['przerwana zgoda', { expenses: [koszt(ZDJECIE)], flo_proposals: [przerwana()], flo_approvals: [zgoda('zgadza_sie')] }, JEDNO],
+    ['„Nie teraz”', { flo_proposals: [przelew(NIE_TERAZ)] }, JEDNA],
+    ['„Nie wiem”', { flo_proposals: [przelew(NIE_WIE)], flo_approvals: [zgoda('nie_wiem')] }, JEDNA],
+    ['„Nie teraz” o auto przy koszcie', { expenses: [koszt()], flo_proposals: [auto(id(10), NIE_TERAZ)] }, JEDNA],
+    ['odpowiedź „Prywatne”', { flo_proposals: [przelew(NIE_WIE)], flo_approvals: [zgoda('prywatne')] }, []],
+    ['karta zgaszona, bo sprawa zniknęła', { flo_proposals: [przelew({ status: 'expired', dismissed_reason: 'stale' })] }, []],
+    ['karta z nowszą kartą, na którą klient odpowiedział', { flo_proposals: [przelew(NIE_TERAZ), nowsza(NIE_WIE)], flo_approvals: [zgoda('prywatne', { proposal_id: id(21) })] }, []],
+    ['karta z nowszą otwartą kartą: jedna sprawa, nie dwie', { flo_proposals: [przelew(NIE_TERAZ), nowsza({ expires_at: '2099-01-01T00:00:00Z' })] }, JEDNO],
+    ['zamknięte pytanie o usunięty koszt', { flo_proposals: [auto(id(99), { created_at: '2026-11-21T10:00:00Z', ...NIE_TERAZ })] }, []],
+    ['otwarte pytanie o auto przy usuniętym koszcie', { flo_proposals: [auto(id(99), { created_at: '2026-11-21T10:00:00Z', expires_at: '2099-01-01T00:00:00Z' })] }, []],
+    ['otwarte pytanie o opis usuniętego kosztu', { flo_proposals: [karta('expense.review', { expenseId: id(99) }, { topic_key: 'r', created_at: '2026-11-21T10:00:00Z' })] }, []],
+    ['pytanie z wybranego miesiąca', { flo_proposals: [przelew({ payload: { month: GRUDZIEN, data: '2026-12-03' } }), przelew({ id: id(21), topic_key: 'x', payload: { month: GRUDZIEN }, ...NIE_TERAZ })] }, []],
+    ['pytanie z miesiąca po wybranym', { flo_proposals: [przelew({ payload: { month: '2027-01', data: '2027-01-02' }, ...NIE_TERAZ })] }, []],
+  ])('%s', async (_opis, tabele, wynik) => {
+    expect((await dzis(tabele)).wiersz).toEqual(wynik);
+  });
+
+  it('sprawa przy koszcie zamyka się razem z pozycją kosztu, a po zmianie kwoty wraca, tak jak w listopadzie', async () => {
+    const klucz = `koszt:${id(10)}:12300:${id(20).slice(-8)}`;
+    const z = (kwota: string, zapisany: string): MemoryTables => ({ expenses: [koszt({ gross_amount: kwota })], flo_proposals: [auto(id(10), NIE_TERAZ)], biuro_miesiace: [sprawdzone(zapisany)] });
+    for (const [kwota, zapisany, ile] of [['123.00', klucz, 0], ['150.00', klucz, 1], ['123.00', `koszt:${id(10)}:12300`, 1], ['123.00', `koszt:${id(10)}:12300:opis`, 1]] as const) {
+      expect((await dzis(z(kwota, zapisany))).wiersz).toHaveLength(ile);
+      expect((await ekrany({ tabele: { invoices: [faktura()], ...z(kwota, zapisany) } })).strona.doObejrzenia).toHaveLength(ile);
+    }
+  });
+
+  it.each<[string, Row, string]>([
+    ['w walucie obcej', { gross_amount: '123.00', faktura: { currency: 'EUR' } }, '12300'],
+    ['ze zdjęcia w walucie obcej, bez kursu', { gross_amount: '99.99', ...ZDJECIE, ocr_extracted_data: { currency: 'USD' } }, '9999'],
+    ['bez kwoty', { gross_amount: null }, 'brak'],
+    ['z ostatniego dnia miesiąca', { issue_date: '2026-11-30' }, '12300'],
+  ])('koszt %s: ten sam klucz „Sprawdzone” zamyka sprawę w listopadzie i na „Dziś”', async (_opis, o, kwota) => {
+    const z = (...klucze: string[]): MemoryTables => ({ expenses: [koszt({ is_reviewed: true, ...o })], flo_proposals: [auto(id(10), NIE_TERAZ)], biuro_miesiace: [sprawdzone(...klucze)] });
+    for (const [tabele, ile] of [[z(), 1], [z(`koszt:${id(10)}:${kwota}:${id(20).slice(-8)}`), 0]] as const) {
+      expect((await dzis(tabele)).wiersz).toHaveLength(ile);
+      expect((await ekrany({ tabele: { invoices: [faktura()], ...tabele } })).strona.doObejrzenia).toHaveLength(ile);
+    }
+  });
+
+  it.each([
+    ['koszt z KSeF jest w tym samym miesiącu: pozycja jest przy nim', '2026-11-10', `koszt:${id(10)}:20000:${id(20).slice(-8)}`],
+    ['koszt z KSeF jest w innym miesiącu: pozycja jest osobna', '2026-10-31', `pytanie:${id(20)}`],
+  ])('pytanie o kopię połączoną z KSeF, %s', async (_opis, issue_date, klucz) => {
+    const tabele = (...klucze: string[]): MemoryTables => ({
+      expenses: [koszt({ gross_amount: '200.00', issue_date }), koszt({ id: id(11), ...ZDJECIE })],
+      expense_ksef_copies: [{ id: id(40), tenant_id: T, copy_expense_id: id(11), ksef_expense_id: id(10), status: 'linked' }],
+      flo_proposals: [auto(id(11), NIE_TERAZ)],
+      biuro_miesiace: [sprawdzone(...klucze)],
+    });
+    expect((await dzis(tabele())).wiersz).toEqual(JEDNA);
+    expect((await dzis(tabele(klucz))).wiersz).toEqual([]);
+    const zKluczem = await ekrany({ tabele: { invoices: [faktura()], ...tabele(klucz) } });
+    expect(zKluczem.strona.doObejrzenia.join()).not.toContain('klient nie odpowiedział');
+  });
+
+  describe('przelew, do którego klient ma dokument, a kosztu nie ma (Z-165)', () => {
+    /** Karta na 1 850,00 zł z każdego podanego dnia, z odpowiedzią `value`. */
+    const przelewy = (value: string, ...dni: string[]): MemoryTables => ({
+      flo_proposals: dni.map((data, i) => przelew({ id: id(20 + i), topic_key: `p-${i}`, payload: { month: data.slice(0, 7), data, kwotaGr: 185_000, waluta: 'PLN', kontrahent: 'Jan Testowy' }, ...NIE_WIE })),
+      flo_approvals: dni.map((_, i) => zgoda(value, { id: id(30 + i), proposal_id: id(20 + i), snapshot: { input: { value }, payload: { odpowiedzi: ['podwykonawca', 'inne'].map((x) => ({ id: x, label: x })) } } })),
+    });
+    const rachunek = (o: Row = {}) => koszt({ gross_amount: 1850, is_reviewed: true, ...o });
+
+    it.each(['podwykonawca', 'inne'])('odpowiedź „%s”: sprawa liczy się, dopóki nie ma kosztu albo „Sprawdzone”, tak jak w listopadzie', async (value) => {
+      const z = (o: MemoryTables = {}): MemoryTables => ({ ...przelewy(value, '2026-11-14'), ...o });
+      for (const [tabele, ile] of [
+        [z(), 1],
+        [z({ expenses: [rachunek({ issue_date: '2026-12-03' })] }), 0],
+        [z({ biuro_miesiace: [sprawdzone(`pytanie:${id(20)}:dokument`)] }), 0],
+        [z({ biuro_miesiace: [sprawdzone(`pytanie:${id(20)}`)] }), 1],
+      ] as const) {
+        expect((await dzis(tabele)).wiersz).toEqual(ile === 1 ? JEDNA : []);
+        expect((await ekrany({ tabele: { invoices: [faktura()], ...tabele } })).strona.doObejrzenia).toHaveLength(ile);
+      }
+    });
+
+    it('jeden koszt zamyka starszy z dwóch przelewów, więc zostaje sprawa z tego miesiąca, w którym stoi pozycja', async () => {
+      const tabele: MemoryTables = { ...przelewy('podwykonawca', '2026-11-14', '2026-10-20'), expenses: [rachunek({ issue_date: '2026-11-05' })] };
+      expect((await dzis(tabele)).wiersz).toEqual(JEDNA);
+      expect((await ekrany({ tabele })).strona.doObejrzenia).toHaveLength(1);
+      expect((await ekrany({ tabele }, '2026-10')).strona.doObejrzenia).toEqual([]);
+    });
+
+    it('faktura z KSeF spoza okresu przelewu nie odbiera mu połączonej z nią kopii, choć inny przelew ma ją w swoim okresie', async () => {
+      const inny = przelewy('podwykonawca', '2026-07-10', '2026-11-14');
+      Object.assign(inny.flo_proposals![1]!.payload as Row, { kwotaGr: 50_000 });
+      const tabele: MemoryTables = {
+        ...inny,
+        expenses: [rachunek({ issue_date: '2026-10-20' }), rachunek({ id: id(11), issue_date: '2026-07-05', ...ZDJECIE })],
+        expense_ksef_copies: [{ id: id(40), tenant_id: T, copy_expense_id: id(11), ksef_expense_id: id(10), status: 'linked' }],
+      };
+      expect((await ekrany({ tabele }, '2026-07')).strona.doObejrzenia).toEqual([]);
+      expect((await dzis(tabele)).wiersz).toEqual(JEDNA);
+    });
+
+    it('nieudany odczyt kosztów: liczba z drugiej firmy ma „co najmniej”', async () => {
+      const druga = przelew({ id: id(29), topic_key: 'd', tenant_id: DRUGA });
+      const tabele = przelewy('podwykonawca', '2026-11-14');
+      expect((await dzis({ ...tabele, flo_proposals: [...tabele.flo_proposals!, druga] }, { pada: ['expenses'] })).wiersz).toEqual(wiersz('co najmniej 1 sprawa u 1 klienta, z listopada 2026'));
+    });
+  });
+
+  it('dwie firmy i dwa miesiące: suma spraw, liczba firm i najstarszy miesiąc, a po kliknięciu zostaje to, co w nim stoi', async () => {
+    const tabele: MemoryTables = {
+      flo_proposals: [
+        przelew(),
+        przelew({ id: id(21), topic_key: 'b', payload: { month: '2026-10', data: '2026-10-20' }, ...NIE_TERAZ }),
+        przelew({ id: id(22), topic_key: 'c', tenant_id: DRUGA, expires_at: '2099-01-01T00:00:00Z' }),
+      ],
+    };
+    expect((await dzis(tabele)).wiersz).toEqual(wiersz('3 sprawy u 2 klientów, najstarsza z października 2026', '2026-10'));
+    expect((await dzis(tabele, { miesiac: MIESIAC })).wiersz).toEqual(wiersz('1 sprawa u 1 klienta, z października 2026', '2026-10'));
+    const pazdziernik = await ekrany({ tabele }, '2026-10');
+    expect(pazdziernik.strona.doObejrzenia).toHaveLength(1);
+    expect(pazdziernik.dzis.tekst).not.toContain('Starsze miesiące');
+  });
+
+  describe('nieudany odczyt', () => {
+    const DWIE: MemoryTables = { flo_proposals: [przelew(), przelew({ id: id(22), topic_key: 'c', tenant_id: DRUGA })] };
+
+    it.each(['flo_proposals', 'expense_ksef_copies'])('%s jednej firmy: liczba pozostałych ze słowem „co najmniej”', async (tabela) => {
+      expect((await dzis(DWIE, { pada: [tabela] })).wiersz).toEqual(wiersz('co najmniej 1 sprawa u 1 klienta, z listopada 2026'));
+    });
+
+    it('awaria części, która z pytaniami nie ma związku, liczby nie zmienia', async () => {
+      expect((await dzis(DWIE, { pada: ['expenses'] })).wiersz).toEqual(wiersz('2 sprawy u 2 klientów, najstarsza z listopada 2026'));
+    });
+
+    it('gdy nie wiadomo o żadnej sprawie, a jednej firmy nie sprawdzono, strona mówi to wprost i nie ma linku', async () => {
+      const { wiersz: link, tekst } = await dzis({}, { pada: ['flo_proposals'] });
+      expect(link).toEqual([]);
+      expect(tekst).toContain('Nie udało się sprawdzić starszych miesięcy u 1 klienta.');
+    });
+
+    it('nie wiadomo, co jest „Sprawdzone”: pytania liczą się dalej, a pozycje nie udają otwartych ani zamkniętych', async () => {
+      const zPytaniem: MemoryTables = { flo_proposals: [przelew(), przelew({ id: id(22), topic_key: 'c', tenant_id: DRUGA, expires_at: '2099-01-01T00:00:00Z' })] };
+      expect((await dzis(zPytaniem, { padaWspolny: 'biuro_miesiace' })).wiersz).toEqual(wiersz('co najmniej 1 pytanie u 1 klienta, z listopada 2026'));
+      expect((await dzis({ flo_proposals: [przelew()] }, { padaWspolny: 'biuro_miesiace' })).tekst).toContain('Nie udało się sprawdzić starszych miesięcy u 1 klienta.');
+    });
+  });
+
+  it('pusta lista wie, że są starsze sprawy', async () => {
+    const wyslaneObie = { ...razem(zatwierdzone(T, WYSLANE), { invoices: [faktura()] }), flo_proposals: [przelew({ payload: { month: '2026-10', data: '2026-10-20' }, ...NIE_TERAZ })] };
+    const { wiersz: link, tekst } = await dzis(wyslaneObie, { miesiac: MIESIAC });
+    expect(link).toHaveLength(1);
+    expect(tekst).toContain('Za listopad 2026 nie ma nic do zrobienia');
+    expect(tekst).not.toContain('Nie ma nic do zrobienia');
+  });
+
+  it('długa historia odpowiedzi: 81 zamkniętych kart z 9 miesięcy to jeden odczyt zgód i jeden kosztów, a nie po jednym na miesiąc', async () => {
+    const dni = Array.from({ length: 81 }, (_, i) => `2026-0${1 + (i % 9)}-15`);
+    const historia: MemoryTables = {
+      flo_proposals: dni.map((data, i) => przelew({ id: id(200 + i), topic_key: `h-${i}`, payload: { month: data.slice(0, 7), data, kwotaGr: 10_000 + i, waluta: 'PLN' }, ...NIE_WIE })),
+      flo_approvals: dni.map((_, i) => zgoda('inne', { id: id(400 + i), proposal_id: id(200 + i), snapshot: { input: { value: 'inne' }, payload: { odpowiedzi: ['podwykonawca', 'inne'].map((x) => ({ id: x, label: x })) } } })),
+    };
+    const ile = (tabela: string) => zapytaniaFirmy.filter((t) => t === tabela).length;
+    await dzis({});
+    const [zgody, koszty] = [ile('flo_approvals'), ile('expenses')];
+    expect((await dzis(historia)).wiersz).toEqual(wiersz('81 spraw u 1 klienta, najstarsza ze stycznia 2026', '2026-01'));
+    // Odczyt stronami: strona z wierszami i pusta, która kończy listę. W jednym zapytaniu mieści się 88 kart (`inListChunks`), każde następne 88 to znów dwa zapytania. Kosztów na te kwoty nie ma, więc jest tylko pusta.
+    expect([ile('flo_approvals') - zgody, ile('expenses') - koszty]).toEqual([2, 1]);
+  });
+
+  it('„Sprawdzone” starszych miesięcy czyta jedno zapytanie dla wszystkich firm, a bez takich spraw żadne', async () => {
+    await dzis({ flo_proposals: [przelew(), przelew({ id: id(22), topic_key: 'c', tenant_id: DRUGA })] });
+    // Jeden odczyt stronami: strona z wierszami i pusta, która kończy listę. Liczba firm tego nie zmienia.
+    expect(wspolneZapytania).toEqual(['biuro_miesiace', 'biuro_miesiace']);
+    await dzis({ flo_proposals: [przelew({ expires_at: '2099-01-01T00:00:00Z' })] });
+    expect(wspolneZapytania).toEqual([]);
   });
 });
 

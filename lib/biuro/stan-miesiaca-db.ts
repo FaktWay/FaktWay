@@ -46,9 +46,9 @@ export interface BiuroStanMiesiacaRow
   /** Otwarte pytania do klienta, które dotyczą tego miesiąca. */
   pytania_otwarte: number;
   najstarsze_pytanie_o: string | null;
-  /** Otwarte pytania z miesięcy przed wybranym; nie zmieniają stanu firmy. */
+  /** Otwarte pytania z miesięcy przed wybranym. Panel tego nie używa: „Starsze miesiące” liczy kod (`StarszeSprawy`, Z-168), bo baza nie zna pytań bez odpowiedzi. */
   starsze_pytania: number;
-  /** `RRRR-MM-01`; null, gdy starszych pytań nie ma. */
+  /** `RRRR-MM-01`; null, gdy starszych pytań nie ma. Panel tego nie używa, tak jak `starsze_pytania`. */
   najstarszy_miesiac_pytan: string | null;
   /** Bez kosztów, o które biuro pyta klienta, i bez kopii połączonych z kosztem z KSeF. */
   koszty_do_opisania: number;
