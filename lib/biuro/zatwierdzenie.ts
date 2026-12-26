@@ -8,7 +8,7 @@
 
 import { powodZeZmian, zmianyDokumentow, type ZmianaDokumentu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { terminKwotyBiura, zKwotamiBiura, type SkladkaMiesiaca } from '@/lib/biuro/kwota-biura';
-import { kwotyKlienta, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
+import { BEZ_TERMINU, kwotyKlienta, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
 import { kluczKwot, RODZAJE_KWOT, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import type { DaneKlienta, DaneStanu, ZatwierdzoneKwoty, ZatwierdzonyMiesiac } from '@/lib/biuro/miesiac-klienta-dane';
 import { wyjatki } from '@/lib/biuro/wyjatki';
@@ -114,13 +114,13 @@ export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] 
   if (!dane.wyliczenie.ok && skladki.some((p) => p.stan === 'kwota')) lista.push(dane.wyliczenie.komunikat);
   const bezKwoty = RODZAJE_KWOT.filter((rodzaj) => skladki.find((p) => p.rodzaj === rodzaj)?.stan !== 'kwota');
   // Wpisana kwota usuwa każdy „brak” programu, ale nie nieudany odczyt ani brak terminu: te zostają ze swoim zdaniem.
-  const wpisanieWystarczy = dane.wyliczenie.ok && dane.kwotyBiura.ok && skladki.length > 0 && terminKwotyBiura(dane.miesiac) !== undefined;
-  if (wpisanieWystarczy) {
+  const odczytane = dane.wyliczenie.ok && dane.kwotyBiura.ok && skladki.length > 0;
+  if (odczytane && terminKwotyBiura(dane.miesiac) !== undefined) {
     if (bezKwoty.length > 0) lista.push(wpiszKwoty(bezKwoty));
   } else {
     for (const rodzaj of bezKwoty) {
       const pozycja = skladki.find((p) => p.rodzaj === rodzaj);
-      lista.push(`${NAZWY_SKLADEK[rodzaj]}: brak kwoty. ${pozycja?.stan === 'brak' ? pozycja.powod : 'Nie udało się jej policzyć.'}`);
+      lista.push(`${NAZWY_SKLADEK[rodzaj]}: brak kwoty. ${odczytane ? BEZ_TERMINU : pozycja?.stan === 'brak' ? pozycja.powod : 'Nie udało się jej policzyć.'}`);
     }
   }
 

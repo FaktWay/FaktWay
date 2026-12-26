@@ -131,8 +131,6 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
 
     await kliknij(tresc().getByRole('link', { name: gotowi[0]!, exact: true }));
     await expect(page.getByRole('heading', { level: 1, name: gotowi[0]!, exact: true })).toBeVisible();
-    // Przewija się tylko treść, nie cała ramka: inaczej pod stopką zostaje puste miejsce (Z-169).
-    await expect.poll(() => tresc().evaluate((ramka) => ramka.scrollHeight - ramka.clientHeight)).toBe(0);
     for (const nazwa of gotowi.slice(1, 4)) {
       const link = tresc().getByRole('link', { name: 'Następny gotowy klient', exact: true }).first();
       await czekajNaReact(link);

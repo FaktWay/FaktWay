@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
+import { BEZ_TERMINU, BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { przeszkody, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 
@@ -48,8 +48,9 @@ const TABELA: [string, Partial<DaneKlienta>, string[]][] = [
   ['wyłączony moduł i nieodczytane kwoty biura', { wyliczenie: BEZ_MODULU, kwotyBiura: blad('Błąd kwot biura.') }, osobno('Błąd kwot biura.')],
   ['działalność bez wyliczenia', { wyliczenie: ok(null) }, osobno('Nie udało się jej policzyć.')],
   // Kalendarz nie zna terminu składek za ten miesiąc, więc wpisana kwota też nie idzie do zatwierdzenia.
-  ['miesiąc bez terminu', { miesiac: '2025-10', wyliczenie: BEZ_OBU }, osobno('Powód z modułu.')],
-  ['miesiąc bez terminu, wpisane obie', { miesiac: '2025-10', wyliczenie: BEZ_OBU, kwotyBiura: wpisane('zus_spoleczne', 'zdrowotna') }, osobno('BEZ_TERMINU')],
+  ['miesiąc bez terminu', { miesiac: '2025-10', wyliczenie: BEZ_OBU }, osobno(BEZ_TERMINU)],
+  ['wyłączony moduł, miesiąc bez terminu', { miesiac: '2025-10', wyliczenie: BEZ_MODULU }, osobno(BEZ_TERMINU)],
+  ['miesiąc bez terminu, wpisane obie', { miesiac: '2025-10', wyliczenie: BEZ_OBU, kwotyBiura: wpisane('zus_spoleczne', 'zdrowotna') }, osobno(BEZ_TERMINU)],
 ];
 
 describe('brakujące kwoty a zatwierdzenie (Z-169)', () => {
@@ -60,9 +61,6 @@ describe('brakujące kwoty a zatwierdzenie (Z-169)', () => {
   });
 
   it.each(TABELA)('%s: powody', (_opis, o, powody) => {
-    const zdania = przeszkody(dane(o), NA_10_GRUDNIA);
-    if (powody.some((p) => p.includes('BEZ_TERMINU'))) {
-      expect(zdania).toEqual([expect.stringMatching(/^Składki społeczne ZUS: brak kwoty\. .*termin/i), expect.stringMatching(/^Składka zdrowotna: brak kwoty\. .*termin/i)]);
-    } else expect(zdania).toEqual(powody);
+    expect(przeszkody(dane(o), NA_10_GRUDNIA)).toEqual(powody);
   });
 });
