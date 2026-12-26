@@ -1104,6 +1104,7 @@
       "sciezki": [
         "app/admin/**",
         "lib/admin/**",
+        "scripts/ops/panel-biura.{sh,sql}",
         "lib/supabase/admin-queries.ts"
       ]
     },
