@@ -253,7 +253,7 @@ describe('U7a–U7c: „czeka na Twoją decyzję” — raz na (fakturę, K)', (
       body: 'KSeF ma już fakturę o tym numerze — porównaj dane i zdecyduj.',
       url: `/invoices/${ID}`,
       tag: `invoice-${ID}`,
-    });
+    }, T);
     expect(notices()).toHaveLength(1);
     expect(notices()[0]).toMatchObject({
       tenant_id: T, action: ACTION, entity_type: 'invoice', entity_id: ID,
@@ -393,7 +393,7 @@ describe('U7i–U7k: odczyt właściciela i jego e-maila — błąd to nie „br
     expect(result).toMatchObject({ notified: true, emailed: false });
     expect(m.duplicateEmail).not.toHaveBeenCalled();
     expect(m.push).toHaveBeenCalledTimes(1);
-    expect(m.push).toHaveBeenCalledWith(OWNER, 'invoice_rejected', expect.objectContaining({ url: `/invoices/${ID}` }));
+    expect(m.push).toHaveBeenCalledWith(OWNER, 'invoice_rejected', expect.objectContaining({ url: `/invoices/${ID}` }), T);
     expect(notices()).toHaveLength(1);
     expect(notices()[0]).toMatchObject({ metadata: expect.objectContaining({ emailed: false, push_sent: 1, via: 'auto' }) });
   });
@@ -505,7 +505,7 @@ describe('D-A4-1b-3 PR C: wariant powiadomienia o decyzji = oferta panelu (INV-2
       body: DUPLICATE_DECISION_TEXTS.NOTICE.PUSH_BODY,
       url: `/invoices/${ID}`,
       tag: `invoice-${ID}`,
-    });
+    }, T);
     expect(notices()).toHaveLength(1);
     expect(lastNotice()?.metadata).toMatchObject({ original_ksef_number: K, variant: 'pair', idempotency_key: KEY, via: 'auto' });
   });
@@ -537,7 +537,7 @@ describe('D-A4-1b-3 PR C: wariant powiadomienia o decyzji = oferta panelu (INV-2
       body: FF.NOTICE_PUSH_BODY_RECORD,
       url: `/invoices/${ID}`,
       tag: `invoice-${ID}`,
-    }));
+    }), T);
     expect(lastNotice()?.metadata).toMatchObject({ variant: 'record', idempotency_key: KEY });
   });
 
@@ -583,7 +583,7 @@ describe('D-A4-1b-3 PR C: przegląd pliku (provenance-review) — klient dostaje
       body: FF.NOTICE_PUSH_BODY_REVIEW,
       url: `/invoices/${ID}`,
       tag: `invoice-${ID}`,
-    });
+    }, T);
     expect(notices()).toHaveLength(1);
     expect(lastNotice()?.metadata).toMatchObject({
       original_ksef_number: K, variant: 'review', idempotency_key: REVIEW_KEY, via: 'auto', emailed: true, push_sent: 1,

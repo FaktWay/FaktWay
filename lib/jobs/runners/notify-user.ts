@@ -193,7 +193,7 @@ export async function runNotifySuccess(data: Parameters<typeof invoiceSubmitSucc
         body: `Faktura ${label} przeszła walidację KSeF`,
         url: `/invoices/${invoiceId}`,
         tag: `invoice-${invoiceId}`,
-      });
+      }, tenantId);
     });
 
     if ('error' in emailFailure) {
@@ -382,7 +382,7 @@ async function notifyDuplicateDecision(
         body: pushText.body,
         url: `/invoices/${invoiceId}`,
         tag: `invoice-${invoiceId}`,
-      })
+      }, tenantId)
     : { skipped: true as const, reason: 'no-owner' as const };
   const pushSent = 'sent' in push ? push.sent : 0;
 
@@ -589,7 +589,7 @@ export async function runNotifyFailure(data: Parameters<typeof invoiceSubmitFail
         body: `${label}: ${errShort}`,
         url: `/invoices/${invoiceId}`,
         tag: `invoice-${invoiceId}`,
-      });
+      }, tenantId);
     });
 
     if ('error' in emailFailure) {

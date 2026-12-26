@@ -12,7 +12,7 @@ import type { ZmianaDokumentu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca';
 import type { OdpowiedziBiura, Ponowienie, PytanieDoBiura } from '@/lib/biuro/zatwierdzenie';
 
-import { useNiezapisaneKwoty } from './niezapisane-kwoty';
+import { useNiezapisaneKwoty, useZglosZasilek } from './niezapisane-kwoty';
 
 /** Tyle dokumentów zmienionych po zatwierdzeniu stoi na liście; dalej jest sama liczba. */
 const NA_LISCIE = 10;
@@ -97,6 +97,7 @@ function Formularz({ tenantId, miesiac, skrot, przeszkody, pytania, bezOdpowiedz
   // Co biuro ma jeszcze zrobić na tej stronie (Z-144). Osobno od przeszkód: listy firm mówią wtedy „gotowy”, bo miesiącowi nic nie brakuje.
   const doZrobienia = [...niezapisane, ...(pytania.some((p) => odpowiedzi[p.id] === undefined) ? [bezOdpowiedzi] : [])];
   const naTak = pytania.filter((p) => odpowiedzi[p.id] === 'tak');
+  useZglosZasilek(naTak.some((p) => p.id === 'wakacje_albo_zasilek'));
   const gotowe = skrot !== null && przeszkody.length === 0 && doZrobienia.length === 0 && naTak.length === 0;
   const opis = [
     ...naTak.map((p) => `${id}-${p.id}-tak`),

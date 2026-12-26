@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import { emailsForUserIds, scanAuthUsers } from '@/lib/auth/auth-users';
 import type { BiuroPracownikRow, BiuroRow } from '@/lib/biuro/db-types';
+import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { readAllById, type KeysetPage } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -122,6 +123,25 @@ async function czytajBiuro(
   const { data, error } = await klient.from('biura').select('id, nazwa, demo').eq('id', biuroId).maybeSingle();
   if (error) throw new Error(`biura: odczyt: ${error.message}`);
   return data as Pick<BiuroRow, 'id' | 'nazwa' | 'demo'> | null;
+}
+
+/** `tylko_*`: ktoś zmienił ręcznie jedną flagę. Włącza i wyłącza je razem `scripts/ops/panel-biura.sh`. */
+export type StanFlagBiura = 'wlaczone' | 'wylaczone' | 'tylko_panel' | 'tylko_pytania' | 'nieznane';
+
+/** Obie flagi wprost z bazy (Z-160): `getGlobalFlag` pamięta je minutę, a awarię oddaje jako „wyłączone”. */
+export async function stanFlagBiura(): Promise<StanFlagBiura> {
+  await requireAdmin();
+  try {
+    const [panel, pytania] = await Promise.all([
+      getGlobalFlagForExecution('biuroEnabled'),
+      getGlobalFlagForExecution('pytaniaKlientaEnabled'),
+    ]);
+    if (panel && pytania) return 'wlaczone';
+    return panel ? 'tylko_panel' : pytania ? 'tylko_pytania' : 'wylaczone';
+  } catch (e) {
+    console.error('[admin/biura] odczyt flag:', e instanceof Error ? e.message : 'nieznany błąd');
+    return 'nieznane';
+  }
 }
 
 // ─── Zapisy ─────────────────────────────────────────────────────

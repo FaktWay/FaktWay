@@ -95,7 +95,7 @@ export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwo
 /** Etap i odpowiedzi o składkach każdej działalności demo: z nich wynika kwota niżej. */
 export const profilZus = (miesiac: string) => ({
   zus_etap: 'preferencyjny' as const, zus_od: poczatekPreferencyjnych(miesiac),
-  zus_inne_osoby: 'nie' as const, zus_wylaczenie_ulg: 'nie' as const, zus_wyzsza_podstawa: 'nie' as const,
+  zus_inne_osoby: 'nie' as const, zus_wylaczenie_ulg: 'nie' as const, zus_wyzsza_podstawa: 'nie' as const, zus_inne_tytuly: 'nie' as const,
 });
 
 /**

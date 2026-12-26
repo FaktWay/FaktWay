@@ -170,7 +170,7 @@ export async function notifyUnsentInvoice(
       body: [`${invoiceNumber}: ${texts.what}`, texts.deadlineNote ?? ''].filter(Boolean).join(' '),
       url: `/invoices/${row.id}`,
       tag: `invoice-${row.id}`,
-    });
+    }, row.tenant_id);
     pushed = push.sent > 0;
     if (pushed) await trace('push');
   }

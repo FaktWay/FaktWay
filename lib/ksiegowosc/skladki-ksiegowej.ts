@@ -20,7 +20,7 @@ import type { PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 export type SkladkiZusWejscie = Pick<
   ProfilWejscie,
-  'validFrom' | 'zusEtap' | 'zusOd' | 'chorobowe' | PoleZus
+  'validFrom' | 'zusEtap' | 'zusOd' | 'chorobowe' | 'miesiacWieku' | PoleZus
 >;
 
 /** `forma` z wersji obowiązującej w `w.validFrom`. */
@@ -34,6 +34,8 @@ export const sprawdzSkladkiZus = (w: SkladkiZusWejscie, forma: Forma) =>
     wylaczenieUlg: w.wylaczenieUlg,
     wyzszaPodstawa: w.wyzszaPodstawa,
     najnizszaPensja: w.najnizszaPensja,
+    inneTytuly: w.inneTytuly,
+    miesiacWieku: w.miesiacWieku,
     forma,
     stawkaDomyslna: forma === 'ryczalt' ? STAWKI_RYCZALTU[0]!.pb : null,
     najem: false,

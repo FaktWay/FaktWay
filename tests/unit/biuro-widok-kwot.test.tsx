@@ -194,6 +194,7 @@ function zapytanie(tabela: string) {
   const l: Record<string, unknown> = {};
   for (const n of ['select', 'lte', 'or', 'order', 'limit', 'gte', 'not']) l[n] = () => l;
   l.eq = (k: string, v: unknown) => (filtry.push((w) => w[k] === v), l);
+  l.gt = (k: string, v: string) => (filtry.push((w) => String(w[k]) > v), l);
   l.in = (k: string, v: unknown[]) => (filtry.push((w) => v.includes(w[k])), l);
   if (tabela === 'biuro_kwoty') {
     l.not = (k: string, _is: 'is', v: null) => (filtry.push((w) => w[k] !== v), l);

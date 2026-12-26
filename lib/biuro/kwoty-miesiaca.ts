@@ -7,8 +7,8 @@
  *   Zero (np. ulga na start) to kwota, a brak nigdy nie jest zerem.
  * - Podatek dochodowy i VAT liczy biuro w swoim programie, więc ich kwoty nie
  *   wychodzą stąd nigdy, także gdy moduł je policzył.
- * - Składka na Fundusz Pracy nie ma zatwierdzonej reguły: kwota składek, która
- *   ją zawiera, to „brak”, a nie kwota bez niej (przelew do ZUS jest jeden).
+ * - Składka na Fundusz Pracy (Z-150) wchodzi do kwoty składek ZUS, bo przelew jest jeden. Bez podpisu
+ *   sekcji zus albo bez stopy roku „brak” daje już moduł (`brakujace`, `skladkiSpoleczne`).
  * - Składka zdrowotna (Z-102): program nie zna wszystkich składek społecznych
  *   zapłaconych przez klienta ani kosztów z księgi biura. Skala i liniowy
  *   liczą ją od dochodu po ich odjęciu (R-0042-v2), więc zawsze mają „brak”.
@@ -20,7 +20,8 @@
  *   jest w tym roku wyższa niż najniższa (Z-111). O pozostałych mówi `uwaga`, także
  *   o części etatu z niską pensją, bo taki klient ma w ustawieniach inny etap.
  * - Kwota składek ZUS też ma `uwaga` (`UWAGA_ZUS`). Jest tylko od najniższej
- *   podstawy, przy odpowiedzi „nie” na pytanie o wyższą (Z-111). Zero przy etacie obok zależy od pensji.
+ *   podstawy, przy odpowiedzi „nie” na pytania o wyższą (Z-111) i o inne tytuły (Z-150). Przy etacie
+ *   obok zero zależy od pensji, której program nie zna, więc biuro ma „brak” (`BRAK_PRZY_ETACIE`).
  * - Kwota składki zdrowotnej ma `uwaga`: program pomija tylko oznaczoną
  *   sprzedaż rzeczy używanych w firmie, nie zna zawieszenia (Z-087) ani
  *   wyboru przychodu z poprzedniego roku ani składek wyższych niż pełne
@@ -47,14 +48,11 @@ import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { brakujace, NAZWY_SEKCJI, PARAMETRY, parametryRoku, SEKCJE, type NazwaSekcji, type ParametryRoku } from '@/lib/ksiegowosc/parametry';
 import type { Forma } from '@/lib/ksiegowosc/profil';
 import { pensjaWyzszaNizNajnizsza, zdanieOPensji } from '@/lib/ksiegowosc/skladki-pytania';
-import type { WynikMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import type { DaneMiesiaca } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import type { ZaliczkaBezDnia } from '@/lib/ksiegowosc/zaliczki';
 import { procentGr } from '@/lib/ksiegowosc/zus';
 
 export const LICZY_PROGRAM = 'liczy Twój program';
-/** To samo zdanie co w lib/ksiegowosc/zus.ts przy braku stopy; zgodność sprawdza ksiegowosc-odbior-miesiaca.test.ts. */
-const BRAK_FUNDUSZU_PRACY = 'Kwoty składek społecznych nie pokazujemy, bo składka na Fundusz Pracy czeka na potwierdzenie.';
 export const BEZ_TERMINU = 'Nie znamy terminu tej składki, więc kwoty nie pokazujemy.';
 /**
  * Czego program nie wie o podstawie składki zdrowotnej (Z-087, Z-102): ekran
@@ -72,16 +70,16 @@ export const UWAGA_ZDROWOTNEJ =
 /**
  * Czego program nie wie o składkach ZUS (ustawa o systemie ubezpieczeń
  * społecznych, t.j. Dz.U. 2026 poz. 1474). Wyższą podstawę (art. 18 ust. 8,
- * art. 18a ust. 1) wyklucza odpowiedź w ustawieniach (Z-111). Mniej albo zero:
- * zasiłek (art. 9 ust. 1c, art. 18 ust. 9 i 10), wakacje składkowe (art. 17a),
- * emerytura lub renta (art. 9 ust. 5), niepełny miesiąc działalności.
+ * art. 18a ust. 1) wyklucza odpowiedź w ustawieniach (Z-111), a emeryturę, rentę
+ * (art. 9 ust. 5) i inne tytuły druga (Z-150). Mniej albo zero: zasiłek (art. 9 ust. 1c,
+ * art. 18 ust. 9 i 10), wakacje składkowe (art. 17a), niepełny miesiąc działalności.
  */
 export const UWAGA_ZUS =
-  'Liczymy od najniższej podstawy, bo w ustawieniach podatkowych na pytanie o wyższą jest odpowiedź „nie”. Nie wiemy, czy klient w tym miesiącu miał prawo do zasiłku albo korzystał z wakacji składkowych, czy ma emeryturę lub rentę ani czy działalność była zawieszona albo zakończona. ' +
+  'Liczymy od najniższej podstawy, bo w ustawieniach podatkowych na pytanie o wyższą jest odpowiedź „nie”, tak samo jak na pytanie o inne tytuły do ubezpieczeń, emeryturę lub rentę. Nie wiemy, czy klient w tym miesiącu miał prawo do zasiłku albo korzystał z wakacji składkowych ani czy działalność była zawieszona albo zakończona. ' +
   'Każda z tych rzeczy może zmienić tę kwotę, także do zera.';
-/** Zero przy etacie obok: przy pensji poniżej płacy minimalnej składki z działalności są obowiązkowe (art. 9 ust. 1a tej ustawy). */
-export const UWAGA_ZERO_PRZY_ETACIE =
-  'Zero jest przy pensji co najmniej równej płacy minimalnej. Nie wiemy, ile klient zarobił na etacie w tym miesiącu. Przy niższej pensji, na przykład na części etatu albo przy urlopie bezpłatnym, składki ZUS z działalności trzeba zapłacić.';
+/** Etat obok (Z-150): przy pensji poniżej płacy minimalnej składki z działalności są obowiązkowe (art. 9 ust. 1a tej ustawy), a R-0096-v2 tej sytuacji nie obejmuje. */
+export const BRAK_PRZY_ETACIE =
+  'Kwoty składek ZUS nie pokazujemy, bo nie wiemy, ile klient zarobił na etacie w tym miesiącu. Składek z działalności nie ma przy pensji co najmniej równej płacy minimalnej. Przy niższej, na przykład na części etatu albo przy urlopie bezpłatnym, trzeba je zapłacić. Tę kwotę ma program biura, także gdy to 0,00 zł.';
 /** Skala i podatek liniowy (Z-102): kwota z samych danych FaktWay byłaby zła, także gdy wychodzi składka najniższa. */
 export const BRAK_ZDROWOTNEJ_OD_DOCHODU =
   'Nie znamy kwoty wszystkich zapłaconych składek społecznych ani kosztów i odpisów zapisanych tylko w księdze biura, a od nich zależy dochód, więc kwoty składki zdrowotnej nie pokazujemy. Tę kwotę ma program biura.';
@@ -212,22 +210,16 @@ function skladka(dane: WyliczenieKlienta, rodzaj: RodzajKwoty): PozycjaSkladki {
     const pozycja = brak(poz.brak);
     return poz.miesiacBraku && pozycja.stan === 'brak' ? { ...pozycja, miesiacBraku: poz.miesiacBraku } : pozycja;
   }
-  // Reszta ponad część bez Funduszu Pracy to Fundusz Pracy; nieznana część też zatrzymuje kwotę.
-  if (rodzaj === 'zus_spoleczne' && poz.kwotaGr !== (poz.spoleczneBezFpGr ?? 0)) return brak(BRAK_FUNDUSZU_PRACY);
+  if (rodzaj === 'zus_spoleczne' && dane.wynik.profil.zusEtap === 'etat_obok') return brak(BRAK_PRZY_ETACIE);
   if (rodzaj === 'zdrowotna') {
     const powod = brakZdrowotnej(dane);
     if (typeof powod === 'string') return brak(powod);
     if (powod !== null) return { rodzaj, stan: 'brak', ...powod };
   }
   if (!poz.termin) return brak(BEZ_TERMINU);
-  const uwaga = rodzaj === 'zdrowotna' ? UWAGA_ZDROWOTNEJ : uwagaZus(poz.kwotaGr, dane.wynik.profil.zusEtap);
+  // Ulga na start to zero bez uwagi: składek społecznych wtedy nie ma.
+  const uwaga = rodzaj === 'zdrowotna' ? UWAGA_ZDROWOTNEJ : poz.kwotaGr > 0 ? UWAGA_ZUS : null;
   return { rodzaj, stan: 'kwota', kwotaGr: poz.kwotaGr, termin: poz.termin.faktyczny, ...(uwaga === null ? {} : { uwaga }) };
-}
-
-/** Ulga na start to zero bez uwagi: składek społecznych wtedy nie ma. */
-function uwagaZus(kwotaGr: number, etap: WynikMiesiaca['profil']['zusEtap']): string | null {
-  if (kwotaGr > 0) return UWAGA_ZUS;
-  return etap === 'etat_obok' ? UWAGA_ZERO_PRZY_ETACIE : null;
 }
 
 type BrakDoSprawdzenia = Pick<Extract<PozycjaSkladki, { stan: 'brak' }>, 'powod' | 'doPotwierdzenia' | 'zaliczki'>;

@@ -22,7 +22,7 @@ import { z } from 'zod';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isMissingColumnError } from '@/lib/invoices/business-start';
 import { czyRachunekNrb } from '@/lib/ksiegowosc/mikrorachunek';
-import { bezOdpowiedzi, ODPOWIEDZI, pytaniaUstawien, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
+import { bezOdpowiedzi, MIESIAC_WIEKU, ODPOWIEDZI, PYTANIE_O_WIEK, pytaniaUstawien, pytaOWiek, ZLY_MIESIAC_WIEKU, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 export const FORMY = ['ryczalt', 'skala', 'liniowy'] as const;
 export type Forma = (typeof FORMY)[number];
@@ -116,11 +116,14 @@ export const profilSchema = z
     zusEtap: z.enum(ETAPY_ZUS, { message: 'Brak rodzaju składek ZUS.' }),
     zusOd: data.nullable(),
     chorobowe: z.boolean(),
-    /** Odpowiedzi na pytania przy składkach (Z-099, Z-111, `skladki-pytania.ts`); `null` to brak odpowiedzi. */
+    /** Odpowiedzi na pytania przy składkach (Z-099, Z-111, Z-150, `skladki-pytania.ts`); `null` to brak odpowiedzi. */
     inneOsoby: z.enum(ODPOWIEDZI).nullish(),
     wylaczenieUlg: z.enum(ODPOWIEDZI).nullish(),
     wyzszaPodstawa: z.enum(ODPOWIEDZI).nullish(),
+    inneTytuly: z.enum(ODPOWIEDZI).nullish(),
     najnizszaPensja: z.enum(ODPOWIEDZI).nullish(),
+    /** Miesiąc ukończenia 55 albo 60 lat (RRRR-MM) albo `nie_wiem` (Z-150). Bez płci i daty urodzenia. */
+    miesiacWieku: z.string().refine((v) => v === 'nie_wiem' || MIESIAC_WIEKU.test(v), { message: ZLY_MIESIAC_WIEKU }).nullish(),
     /** Przychody 8,5 % z progiem (najem, dzierżawa, zakwaterowanie, B+R): ponad 100 tys. zł w roku 12,5 % (00168, K4). */
     najem: z.boolean().default(false),
     nrsZus: z
@@ -144,6 +147,7 @@ export const profilSchema = z
     for (const pytanie of pytaniaUstawien(p.zusEtap, p.forma)) {
       if (!p[pytanie.pole]) ctx.addIssue({ code: 'custom', path: [pytanie.pole], message: bezOdpowiedzi(pytanie) });
     }
+    if (pytaOWiek(p.zusEtap) && !p.miesiacWieku) ctx.addIssue({ code: 'custom', path: ['miesiacWieku'], message: bezOdpowiedzi(PYTANIE_O_WIEK) });
     if (p.najem && p.forma !== 'ryczalt') {
       ctx.addIssue({ code: 'custom', path: ['najem'], message: 'Próg najmu dotyczy tylko ryczałtu.' });
     }
@@ -192,9 +196,14 @@ interface WierszProfilu {
   zus_wylaczenie_ulg?: Odpowiedz | null;
   zus_wyzsza_podstawa?: Odpowiedz | null;
   zus_najnizsza_pensja?: Odpowiedz | null;
+  zus_inne_tytuly?: Odpowiedz | null;
+  zus_miesiac_wieku?: string | null;
 }
 
 export const KOLUMNY_PROFILU =
+  'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus, najem, zus_inne_osoby, zus_wylaczenie_ulg, zus_wyzsza_podstawa, zus_najnizsza_pensja, zus_inne_tytuly, zus_miesiac_wieku';
+/** Przed wgraniem 00294 nie ma odpowiedzi o innych tytułach i o wieku: odczyt bez nich, czyli „bez odpowiedzi”. */
+const KOLUMNY_PROFILU_PRZED_00294 =
   'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus, najem, zus_inne_osoby, zus_wylaczenie_ulg, zus_wyzsza_podstawa, zus_najnizsza_pensja';
 /** Przed wgraniem 00272 nie ma odpowiedzi o podstawie i o pensji: odczyt bez nich, czyli „bez odpowiedzi”. */
 const KOLUMNY_PROFILU_PRZED_00272 =
@@ -205,7 +214,7 @@ const KOLUMNY_PROFILU_PRZED_00253 = 'id, valid_from, forma, stawka_domyslna, zus
 const KOLUMNY_PROFILU_PRZED_00168 = 'id, valid_from, forma, stawka_domyslna, zus_etap, zus_od, chorobowe, nrs_zus';
 
 /** Wersja z bazy ma zawsze odpowiedź albo jawny brak (`null`), nigdy pominięte pole (Z-099). */
-export type WersjaZBazy = WersjaProfilu & Record<PoleZus, Odpowiedz | null>;
+export type WersjaZBazy = WersjaProfilu & Record<PoleZus, Odpowiedz | null> & { miesiacWieku: string | null };
 
 export function zWiersza(w: WierszProfilu): WersjaZBazy {
   return {
@@ -221,6 +230,8 @@ export function zWiersza(w: WierszProfilu): WersjaZBazy {
     wylaczenieUlg: w.zus_wylaczenie_ulg ?? null,
     wyzszaPodstawa: w.zus_wyzsza_podstawa ?? null,
     najnizszaPensja: w.zus_najnizsza_pensja ?? null,
+    inneTytuly: w.zus_inne_tytuly ?? null,
+    miesiacWieku: w.zus_miesiac_wieku ?? null,
     nrsZus: w.nrs_zus,
   };
 }
@@ -242,6 +253,8 @@ export function doWiersza(tenantId: string, p: Profil) {
     zus_wylaczenie_ulg: odpowiedz('wylaczenieUlg'),
     zus_wyzsza_podstawa: odpowiedz('wyzszaPodstawa'),
     zus_najnizsza_pensja: odpowiedz('najnizszaPensja'),
+    zus_inne_tytuly: odpowiedz('inneTytuly'),
+    zus_miesiac_wieku: pytaOWiek(p.zusEtap) ? (p.miesiacWieku ?? null) : null,
     nrs_zus: p.nrsZus,
   };
 }
@@ -340,8 +353,8 @@ export async function czytajWersjeProfilu(client: SupabaseClient, tenantId: stri
   const czytaj = (kolumny: string) =>
     client.from('tax_profiles').select(kolumny).eq('tenant_id', tenantId).order('valid_from', { ascending: true });
   let { data: wiersze, error } = await czytaj(KOLUMNY_PROFILU);
-  // Odczyt przed migracjami 00272 i 00253 (odpowiedzi) oraz 00168 (najem); zapis i tak ich wymaga (migracja przed wdrożeniem).
-  for (const kolumny of [KOLUMNY_PROFILU_PRZED_00272, KOLUMNY_PROFILU_PRZED_00253, KOLUMNY_PROFILU_PRZED_00168]) {
+  // Odczyt przed migracjami 00294, 00272 i 00253 (odpowiedzi) oraz 00168 (najem); zapis i tak ich wymaga (migracja przed wdrożeniem).
+  for (const kolumny of [KOLUMNY_PROFILU_PRZED_00294, KOLUMNY_PROFILU_PRZED_00272, KOLUMNY_PROFILU_PRZED_00253, KOLUMNY_PROFILU_PRZED_00168]) {
     if (error && isMissingColumnError(error.code)) ({ data: wiersze, error } = await czytaj(kolumny));
   }
   if (error) {

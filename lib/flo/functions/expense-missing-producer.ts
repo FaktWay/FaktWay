@@ -8,19 +8,25 @@
  * zasady językowej: mówimy o DOKUMENCIE, nigdy o kwocie do dopisania. Tutaj
  * mieszka wyłącznie odczyt i decyzja, kiedy pytać.
  *
- * PIĘĆ ZASAD:
+ * SZEŚĆ ZASAD:
  *
  * 1. NIE PRZED DZIESIĄTYM. Faktura za hosting potrafi przyjść piątego;
  *    pytanie pierwszego dnia miesiąca to nagabywanie o coś, co jest w drodze.
  *    Warunek jest PIERWSZY, przed bramkami — przez dziewięć dni miesiąca puls
  *    nie kosztuje nawet odczytu flag.
  *
+ *    Do dziesiątego przebieg tylko zamyka: pytanie o listopad, na które dokument
+ *    przyszedł 3 grudnia, nie może czekać do 10 grudnia (Z-151). Firma bez
+ *    otwartej karty nie kosztuje wtedy żadnego odczytu.
+ *
  * 2. JEDNA KARTA NA MIESIĄC. Klucz tematu to `expense.missing:RRRR-MM`, więc
  *    kolejne przebiegi aktualizują tę samą kartę zamiast stawiać nowe. Karta
  *    odrzucona albo po terminie zamyka miesiąc: pytanie wraca w następnym.
  *
  * 3. KARTA ZNIKA, GDY DOKUMENT SIĘ ZNAJDZIE. Klient wgrywa fakturę, cykl jest
- *    kompletny — otwarte pytanie zamykamy przy najbliższym przebiegu.
+ *    kompletny — otwarte pytanie zamyka zapis kosztu (`expense-missing-close.ts`),
+ *    a koszt, który przyszedł inną drogą, najbliższy przebieg. Dotyczy to
+ *    każdej otwartej karty, także za poprzedni miesiąc.
  *    Pytanie o coś, co system już widzi, traktuje klienta jak niekompetentnego.
  *
  * 4. KONTO WYŁĄCZONE NIE KOSZTUJE ODCZYTU KOSZTÓW — chyba że jedyną
@@ -31,27 +37,39 @@
  *    dopóki sprzedawca nie przyśle nowego kosztu. Pamięcią są same karty.
  *    Wpis w `flo_decisions` liczyłby się jak kolejna odrzucona sprawa
  *    i uciszałby cały rodzaj.
+ *
+ * 6. FIRMA Z BIUREM (Z-151). Pytanie czeka do 20. dnia następnego miesiąca, bo
+ *    biuro dopiero wtedy pracuje nad miesiącem. „Dokumenty kompletne” kończy je
+ *    wcześniej, a miesiąc z kompletem nowego pytania nie dostaje.
  */
 
+import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { firmyZBiurem, kompletneMiesiace } from '@/lib/biuro/firmy-z-biurem';
 import { readCompletePagesByKey } from '@/lib/accounting/read-complete-pages';
 import { unlimitedCap, type DailyCap } from '@/lib/flo/daily-cap';
 import { floDb, type FloDbClient, type FloProposalRow } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
 import {
+  biuroCardExpiry,
   buildMissingDocsProposal,
   detectRecurringCycles,
   findMissingThisMonth,
   monthsBefore,
+  sellerKey,
+  sellersFromCard,
   withoutForgotten,
+  withStillMissing,
   type ExpenseRecord,
 } from '@/lib/flo/functions/expense-missing';
+import { closeCompleteMonth, closeFound, closedByDocument, closeFoundDocs, missingDocsTopic, monthOfTopic } from '@/lib/flo/functions/expense-missing-close';
 import { isKindEnabledForTenant, shouldCompute } from '@/lib/flo/kind-switch';
 import { createProposal } from '@/lib/flo/proposals';
 import { emptySweep, runSweep, type FloSweepResult } from '@/lib/flo/sweep';
 import type { JobLogger } from '@/lib/jobs/logger';
 import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
+import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database';
 
@@ -69,12 +87,25 @@ export const HISTORY_MONTHS = 12;
 export interface ExpenseMissingSources {
   /** Koszty konta z ostatnich `HISTORY_MONTHS` miesięcy. */
   readRecentExpenses: (tenantId: string, now: Date) => Promise<ExpenseRecord[]>;
+  /** Które z tych firm prowadzi biuro i które z podanych miesięcy mają komplet. Bez tego pola każda firma jest bez biura. */
+  readBiura?: (tenantIds: readonly string[], months: readonly string[]) => Promise<BiuraWPulsie>;
   /** Globalny wyłącznik — wstrzykiwany tylko w testach. */
   readGlobalKill?: () => Promise<boolean>;
 }
 
+/** Firma w pulsie: firmy bez biura nie ma na liście. */
+export type BiuraWPulsie = ReadonlyMap<string, { kompletne: ReadonlySet<string> }>;
+
 export function productionExpenseMissingSources(): ExpenseMissingSources {
-  return { readRecentExpenses };
+  return { readRecentExpenses, readBiura };
+}
+
+/** Dwa wspólne odczyty dla wszystkich firm. */
+async function readBiura(tenantIds: readonly string[], months: readonly string[]): Promise<BiuraWPulsie> {
+  const firmy = await firmyZBiurem(new Set(tenantIds));
+  if (firmy.length === 0) return new Map();
+  const komplety = await kompletneMiesiace(months);
+  return new Map(firmy.map((firma) => [firma, { kompletne: komplety.get(firma) ?? new Set<string>() }]));
 }
 
 /**
@@ -149,6 +180,8 @@ export async function produceMissingDocs(
   sources: ExpenseMissingSources,
   /** Dzienny limit nowych kart na konto — patrz `daily-cap.ts`. */
   cap: DailyCap = unlimitedCap(),
+  /** Wpis firmy, którą prowadzi biuro. */
+  biuro?: { kompletne: ReadonlySet<string> },
 ): Promise<MissingDocsResult> {
   if (now.getUTCDate() < ASK_FROM_DAY) {
     return { outcome: 'too_early', closed: 0 };
@@ -166,20 +199,26 @@ export async function produceMissingDocs(
   }
 
   const month = now.toISOString().slice(0, 7);
+  // Biuro powiedziało, że dokumenty są. Otwartą kartę zamknęło oznaczenie albo początek przebiegu.
+  if (biuro?.kompletne.has(month)) return { outcome: 'nothing', closed: 0 };
+
   const expenses = await sources.readRecentExpenses(tenantId, now);
   const cards = await readCards(tenantId, month, db);
+  const thisMonth = cards.filter((card) => card.month === month);
+  const live = thisMonth.find((card) => card.status === 'open' || card.status === 'approved');
   const missing = withoutForgotten(
-    findMissingThisMonth(detectRecurringCycles(expenses), now, ASK_FROM_DAY),
+    withStillMissing(
+      findMissingThisMonth(detectRecurringCycles(expenses), now, ASK_FROM_DAY),
+      live ? sellersFromCard(live.payload, 'missing', month) : [],
+      expenses,
+    ),
     cards.filter((card) => card.status === 'dismissed' && card.dismissed_reason === 'never_subject'),
     expenses,
   );
 
-  const thisMonth = cards.filter((card) => card.month === month);
-  const live = thisMonth.find((card) => card.status === 'open' || card.status === 'approved');
-
   if (missing.length === 0) {
-    // Dokument się znalazł (albo cykl się skończył). Otwarte pytanie o coś,
-    // co system już widzi, jest gorsze niż brak pytania.
+    // Dokument się znalazł albo klient powiedział, że go nie ma. Otwarte pytanie
+    // o coś, co system już wie, jest gorsze niż brak pytania.
     if (live?.status === 'open' && (await closeFound(live.id, db))) {
       return { outcome: 'closed', closed: 1 };
     }
@@ -189,7 +228,19 @@ export async function produceMissingDocs(
   // O ten miesiąc już pytaliśmy: klient odmówił albo przemilczał kartę.
   if (!live && thisMonth.some(closesMonth)) return { outcome: 'nothing', closed: 0 };
 
-  const proposal = buildMissingDocsProposal({ tenantId, missing, month, now });
+  // Kogo zdjął z karty dokument, pamięta sama karta, więc odświeżenie tego nie gubi. Także tego, którego
+  // dokument doszedł już w trakcie tego przebiegu.
+  const asked = new Set(missing.map(({ sellerName }) => sellerKey(sellerName)));
+  const arrived = new Set(
+    expenses.flatMap((e) => (e.sellerName && e.grossAmount > 0 && e.issueDate.startsWith(month) ? [sellerKey(e.sellerName)] : [])),
+  );
+  const found = live
+    ? [
+        ...sellersFromCard(live.payload, 'found', month),
+        ...sellersFromCard(live.payload, 'missing', month).filter(({ sellerName }) => arrived.has(sellerKey(sellerName))),
+      ].filter(({ sellerName }) => !asked.has(sellerKey(sellerName)))
+    : [];
+  const proposal = buildMissingDocsProposal({ tenantId, missing, found, month, zBiurem: biuro !== undefined, now });
   if (!proposal) return { outcome: 'nothing', closed: 0 };
 
   // Limit obejmuje NOWĄ kartę; odświeżenie istniejącej już nie — to ta sama
@@ -200,7 +251,8 @@ export async function produceMissingDocs(
   const result = await createProposal(
     // Termin ważności ustala karta przy pierwszym przebiegu. Odświeżanie go
     // co dzień sprawiłoby, że przemilczane pytanie nie wygaśnie nigdy.
-    live ? { ...proposal, expiresAt: new Date(live.expires_at) } : proposal,
+    // Przy biurze termin wynika z miesiąca pytania, więc karta sprzed przejęcia firmy przez biuro też go dostaje.
+    live ? { ...proposal, expiresAt: biuro ? biuroCardExpiry(month) : new Date(live.expires_at) } : proposal,
     db,
     sources.readGlobalKill,
   );
@@ -238,7 +290,7 @@ async function readCards(
 ): Promise<MonthCard[]> {
   const topics = Array.from(
     { length: HISTORY_MONTHS + 1 },
-    (_, back) => `${KIND}:${monthsBefore(month, back)}`,
+    (_, back) => missingDocsTopic(monthsBefore(month, back)),
   );
   const { data, error } = await db
     .from('flo_proposals')
@@ -250,7 +302,7 @@ async function readCards(
   return ((data ?? []) as (Omit<MonthCard, 'month'> & { topic_key: string })[]).map((row) => ({
     ...row,
     payload: row.payload ?? {},
-    month: row.topic_key.slice(KIND.length + 1),
+    month: monthOfTopic(row.topic_key),
   }));
 }
 
@@ -268,29 +320,34 @@ function closesMonth(card: MonthCard): boolean {
   );
 }
 
-/**
- * Zamyka pytanie, na które klient nie ma już po co odpowiadać.
- *
- * Powód `stale` — dane zmieniły się po pokazaniu karty. Warunek
- * `status = 'open'` chroni przed wyścigiem z klientem, który klika w tej
- * samej sekundzie.
- */
-async function closeFound(id: string, db: FloDbClient): Promise<boolean> {
-  const { data, error } = await db
-    .from('flo_proposals')
-    .update({ status: 'expired', dismissed_reason: 'stale' })
-    .eq('id', id)
-    .eq('status', 'open')
-    .select('id');
-
-  if (error) throw new Error(error.message);
-  return (data ?? []).length > 0;
-}
-
 // ═══════════════════════════════════════════════════════════════
 // Wszystkie konta
 // ═══════════════════════════════════════════════════════════════
 
+
+/**
+ * Miesiące (RRRR-MM), o które pytanie jeszcze trwa, po firmie; jeden odczyt dla wszystkich. Liczy się też karta
+ * zamknięta przez dokument przed swoim terminem: po poprawce daty tego dokumentu może znowu brakować.
+ */
+async function readOpenMonths(tenantIds: ReadonlySet<string>, now: Date, db: FloDbClient): Promise<Map<string, string[]>> {
+  type Card = Pick<FloProposalRow, 'id' | 'tenant_id' | 'topic_key' | 'status' | 'dismissed_reason' | 'expires_at'>;
+  const cards = await readAllById<Card>('trwające pytania o dokumenty', (afterId, limit) => {
+    let query = db
+      .from('flo_proposals')
+      .select('id, tenant_id, topic_key, status, dismissed_reason, expires_at')
+      .eq('kind', KIND)
+      .in('status', ['open', 'expired'])
+      .gt('expires_at', now.toISOString());
+    if (afterId) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit);
+  });
+  const open = new Map<string, string[]>();
+  for (const card of cards) {
+    const { tenant_id, topic_key } = card;
+    if (tenantIds.has(tenant_id) && (card.status === 'open' || closedByDocument(card, now))) open.set(tenant_id, [...(open.get(tenant_id) ?? []), monthOfTopic(topic_key)]);
+  }
+  return open;
+}
 
 export async function runMissingDocsSweep(
   tenantIds: readonly string[],
@@ -300,21 +357,41 @@ export async function runMissingDocsSweep(
   logger?: Pick<JobLogger, 'error'>,
   cap: DailyCap = unlimitedCap(),
 ): Promise<FloSweepResult> {
-  // Przed dziesiątym dniem miesiąca nie ma po co wchodzić w pętlę po kontach.
-  if (now.getUTCDate() < ASK_FROM_DAY) return emptySweep();
+  const asks = now.getUTCDate() >= ASK_FROM_DAY;
+  const month = now.toISOString().slice(0, 7);
+  let open: Map<string, string[]>;
+  let accounts: readonly string[];
+  let biura: BiuraWPulsie = new Map();
+  try {
+    open = await readOpenMonths(new Set(tenantIds), now, db);
+    // Przed dziesiątym dniem miesiąca nie ma po co wchodzić na konta bez otwartej karty.
+    accounts = asks ? tenantIds : tenantIds.filter((id) => open.has(id));
+    if (accounts.length > 0 && sources.readBiura) {
+      biura = await sources.readBiura(accounts, [...new Set([month, ...[...open.values()].flat()])]);
+    }
+  } catch (e) {
+    // Odczyty wspólne dla wszystkich firm. Ich błąd nie może zatrzymać pozostałych reguł, więc liczy się jako jedna awaria.
+    Sentry.captureException(e, { tags: { job: 'flo-tick', kind: KIND } });
+    (logger ?? console).error(`[flo.tick] ${KIND}: wspólny odczyt: ${e instanceof Error ? e.message : 'nieznany błąd'}`);
+    return { ...emptySweep(), failed: 1 };
+  }
 
   return runSweep(
     KIND,
-    tenantIds,
+    accounts,
     async (tenantId) => {
-      const { outcome, closed } = await produceMissingDocs(
-        tenantId,
-        now,
-        db,
-        sources,
-        cap,
-      );
-      return { asked: outcome === 'created' ? 1 : 0, closed };
+      const biuro = biura.get(tenantId);
+      const months = open.get(tenantId) ?? [];
+      let cleaned = 0;
+      // Zamykanie nie pyta o wyłączniki agenta: niczego nowego nie mówi klientowi. Powrót pytania sprawdza je sam.
+      for (const complete of months.filter((m) => biuro?.kompletne.has(m))) {
+        cleaned += await closeCompleteMonth(tenantId, complete, db);
+      }
+      if (months.length > 0) cleaned += await closeFoundDocs(tenantId, db, now, sources.readGlobalKill);
+      if (!asks) return { closed: cleaned };
+
+      const { outcome, closed } = await produceMissingDocs(tenantId, now, db, sources, cap, biuro);
+      return { asked: outcome === 'created' ? 1 : 0, closed: cleaned + closed };
     },
     logger,
   );
