@@ -157,7 +157,13 @@ export function memoryDb(tables: Record<string, Row[]>, rpc: RpcHandler = () => 
       in: (k: string, vs: unknown[]) => { filters[k] = vs; predicates.push((r) => vs.includes(r[k])); return q; },
       is: (k: string, v: unknown) => { predicates.push((r) => (r[k] ?? null) === v); return q; },
       or: (expr: string) => {
-        // Jedyny `or` na tej ścieżce: zapis porażki „chyba że przyjęta” (runner).
+        // „Czy faktura ma wpis naszej wysyłki” (Z-163, strona faktury): same równości.
+        const equal = expr.split(',').map((part) => /^(\w+)\.eq\."?([^",()]+)"?$/.exec(part));
+        if (equal.every((part) => part !== null)) {
+          predicates.push((r) => equal.some((part) => r[part![1]!] === part![2]));
+          return q;
+        }
+        // Zapis porażki „chyba że przyjęta” (runner).
         if (expr !== 'ksef_status.is.null,ksef_status.neq.accepted') {
           throw new Error(`baza w pamięci: nieobsługiwany filtr or(${expr})`);
         }

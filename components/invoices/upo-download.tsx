@@ -1,6 +1,6 @@
 'use client';
 
-import { useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { Download, FileCheck2, FileClock, FileText, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -12,6 +12,21 @@ interface UpoDownloadProps {
   invoiceId: string;
   upoStatus?: 'pending' | 'downloaded' | 'failed' | 'archived' | null;
   ksefNumber?: string | null;
+  /** Czy UPO przyjdzie do FaktWay (`readUpoExpected`); `null` = nie udało się sprawdzić. */
+  upoExpected: boolean | null;
+  /** Kiedy KSeF przyjął fakturę; gdy nie podał daty, kiedy ją wysłano (jak w I3, 00286). */
+  acceptedAt: string | null;
+  /** Czas serwera z chwili budowania strony. */
+  renderedAt: string;
+}
+
+/** Tak długo od przyjęcia „1–5 minut” jest jeszcze prawdą z zapasem. */
+const UPO_FRESH_MS = 60 * 60 * 1000;
+
+/** Ile zostało z godziny po przyjęciu. Bez żadnej daty: zero, bo nie wiadomo, od kiedy klient czeka. */
+function freshMsLeft(acceptedAt: string | null, renderedAt: string): number {
+  const left = acceptedAt ? Date.parse(acceptedAt) + UPO_FRESH_MS - Date.parse(renderedAt) : 0;
+  return left > 0 ? Math.min(left, UPO_FRESH_MS) : 0;
 }
 
 function safeXmlBasename(ksefNumber: string): string {
@@ -22,7 +37,22 @@ export function UpoDownload({
   invoiceId,
   upoStatus,
   ksefNumber,
+  upoExpected,
+  acceptedAt,
+  renderedAt,
 }: UpoDownloadProps) {
+  // Strona otwarta dłużej niż godzinę też przestaje kręcić kółkiem. Pierwszy render liczy się
+  // z czasu serwera, więc serwer i przeglądarka pokazują to samo.
+  const freshLeft = freshMsLeft(acceptedAt, renderedAt);
+  const waitKey = `${acceptedAt}|${renderedAt}`;
+  const [expiredKey, setExpiredKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (freshLeft === 0) return;
+    const timer = setTimeout(() => setExpiredKey(waitKey), freshLeft);
+    return () => clearTimeout(timer);
+  }, [freshLeft, waitKey]);
+  const fresh = freshLeft > 0 && expiredKey !== waitKey;
+
   const [isPdfLoading, startPdfDownload] = useTransition();
   const [isXmlLoading, startXmlDownload] = useTransition();
 
@@ -63,13 +93,35 @@ export function UpoDownload({
     });
   };
 
+  const waiting = !upoStatus || upoStatus === 'pending';
+
+  // Faktura wysłana z innego programu (historia KSeF, zakup): automat nie pyta o jej UPO.
+  if (upoExpected === false && (waiting || upoStatus === 'failed')) {
+    return (
+      <div className="flex items-center gap-3 border bg-muted/40 p-4">
+        <FileText className="text-muted-foreground h-5 w-5 shrink-0" />
+        <p className="text-sm">UPO ma program, z którego wysłano tę fakturę.</p>
+      </div>
+    );
+  }
+
+  if (upoExpected === null && (waiting || upoStatus === 'failed')) {
+    return (
+      <div className="flex items-center gap-3 border bg-muted/40 p-4">
+        <FileClock className="text-muted-foreground h-5 w-5 shrink-0" />
+        <p className="text-sm">Nie udało się sprawdzić, czy jest UPO tej faktury. Odśwież stronę.</p>
+      </div>
+    );
+  }
+
   // `failed` ma i wpis, który automat jeszcze ponawia, i wpis po błędzie trwałym
   // (lib/ksef/upo-limits.ts); po trwałym `download-upo` wysyła alarm do operatora
   // (test: upo-tenant-boundaries.test.ts, „UPO zamknięte”).
   // Tekst jest prawdziwy w obu przypadkach, a pomoc to wyjście, gdy plik nie przychodzi.
   // Numer KSeF jest tu zawsze (warunek wyżej), a stronę faktury dzieli od tego
   // komponentu jeszcze `ksef_status === 'accepted'`.
-  if (upoStatus === 'failed') {
+  // Z-163: tak samo po godzinie od przyjęcia, bo „1–5 minut” nie jest już prawdą.
+  if (upoStatus === 'failed' || (waiting && !fresh)) {
     return (
       <div className="flex items-center gap-3 border bg-muted/40 p-4">
         <FileClock className="text-muted-foreground h-5 w-5 shrink-0" />
@@ -85,7 +137,7 @@ export function UpoDownload({
     );
   }
 
-  if (!upoStatus || upoStatus === 'pending') {
+  if (waiting) {
     return (
       <div className="flex items-center gap-3 border bg-muted/40 p-4">
         <Loader2 className="text-muted-foreground h-5 w-5 shrink-0 animate-spin" />

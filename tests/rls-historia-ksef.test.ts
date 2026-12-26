@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import { UPO_IDENTITY_MISMATCH, UPO_RETRYABLE_RECEIPT } from '@/lib/jobs/runners/upo-identity';
 import { asHistoryClient, claimLease } from '@/lib/ksef/history-sync/db';
+import { readUpoExpected } from '@/lib/ksef/upo-expected';
 import { UPO_PERMANENT_ERROR, UPO_RETRY_EXHAUSTED } from '@/lib/ksef/upo-limits';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
@@ -303,6 +304,14 @@ describe.skipIf(!hasDatabase)('00155: historia KSeF na prawdziwej bazie', () => 
       expect(await wracaDoCrona(`${UPO_RETRY_EXHAUSTED}: KSeF zwrócił HTTP 503 kody:-`)).toBe(true);
       expect(await wracaDoCrona('UPO nie zostało jeszcze wygenerowane przez KSeF')).toBe(true);
       expect(await wracaDoCrona(null)).toBe(true);
+    });
+
+    it('Z-163: strona faktury (sesja klienta) dochodzi do tego samego co predykat', async () => {
+      const { data, error } = await clientA.from('invoices').select('id, tenant_id, direction, origin, ksef_number')
+        .in('id', [INV_APP, INV_IMPORT, INV_IMPORT_LINKED]);
+      expect(error).toBeNull();
+      const expected = await Promise.all((data ?? []).map(async (row) => [row.id, await readUpoExpected(clientA, row)]));
+      expect(Object.fromEntries(expected)).toEqual({ [INV_APP]: true, [INV_IMPORT]: false, [INV_IMPORT_LINKED]: true });
     });
 
     it('klient nie woła predykatu (EXECUTE tylko service_role)', async () => {

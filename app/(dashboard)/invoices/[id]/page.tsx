@@ -24,6 +24,7 @@ import { buyerLinkRefusal, canManageBuyerLinks } from '@/lib/invoice-share/polic
 import { KSEF_RESEND_SOURCE_COLUMNS, ksefResendFacts } from '@/lib/invoices/ksef-requeue-event';
 import { canManageKsefSend } from '@/lib/invoices/ksef-send-policy';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
+import { readUpoExpected } from '@/lib/ksef/upo-expected';
 import { describeDuplicateOriginal, parseDuplicateCheck } from '@/lib/ksef/duplicate-check';
 import {
   duplicateDecisionOptions,
@@ -89,6 +90,7 @@ export default async function InvoiceDetailPage({
       ksef_status,
       ksef_number,
       ksef_accepted_at,
+      submitted_to_ksef_at,
       xml_storage_path,
       net_total,
       vat_total,
@@ -120,11 +122,21 @@ export default async function InvoiceDetailPage({
   if (!invoice) notFound();
   const env = configuredKsefEnvironment();
 
-  const { data: upo } = await supabase
+  const { data: upo, error: upoError } = await supabase
     .from('upo_receipts')
     .select('status')
     .eq('invoice_id', id)
     .maybeSingle();
+  // Z-163: nieudany odczyt wpisu albo wysyłki to „nie wiadomo” (null), nie „UPO w drodze”.
+  const upoExpected = upoError
+    ? null
+    : await readUpoExpected(supabase, {
+        id,
+        tenant_id: invoice.tenant_id as string,
+        direction: (invoice.direction as string | null) ?? null,
+        origin: (invoice.origin as string | null) ?? null,
+        ksef_number: (invoice.ksef_number as string | null) ?? null,
+      });
 
   // Rola w firmie TEJ faktury (nie z ciasteczka aktywnej firmy): decyduje
   // o przyciskach po błędzie wysyłki (PR 3b, D4). Akcje sprawdzają rolę
@@ -250,6 +262,7 @@ export default async function InvoiceDetailPage({
     ksef_status: invoice.ksef_status as string,
     ksef_number: (invoice.ksef_number as string | null) ?? null,
     ksef_accepted_at: (invoice.ksef_accepted_at as string | null) ?? null,
+    submitted_to_ksef_at: (invoice.submitted_to_ksef_at as string | null) ?? null,
     xml_storage_path: (invoice.xml_storage_path as string | null) ?? null,
     net_total: invoice.net_total as string | number | null,
     vat_total: invoice.vat_total as string | number | null,
@@ -309,6 +322,8 @@ export default async function InvoiceDetailPage({
     upo_status:
       upo?.status ??
       null,
+    upo_expected: upoExpected,
+    rendered_at: new Date().toISOString(),
     can_manage_send: canManageSend,
     // A4b PR2b: fakty ponowienia z kopii — dla każdego stanu (Realtime zmienia stan, nie fakty);
     // sama treść (fa3_data, special_data) nie trafia do komponentu klienckiego.

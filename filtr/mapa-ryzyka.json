@@ -527,6 +527,7 @@
         "lib/ksef/offline*.ts",
         "lib/ksef/{idempotency,upo-client,upo-storage,upo-pdf-generator}.ts",
         "lib/ksef/upo-limits.ts",
+        "lib/ksef/upo-expected.ts",
         "lib/admin/upo-operator.ts",
         "lib/jobs/runners/{download-upo,upo-retry-stale,upo-identity,process-offline-queue}.ts",
         "supabase/migrations/00284_upo_czas_ostatniej_proby.sql",
