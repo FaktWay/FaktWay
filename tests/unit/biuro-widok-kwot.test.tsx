@@ -1429,6 +1429,8 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
   const PIEC_DNI_PRZED_28_12 = '2026-12-23'; // VAT za listopad: termin 28.12.2026
   const POCZATEK = 'Za 5 dni, 21.12.2026, mija termin za listopad 2026.';
   const BRAK_ZAPLATY = 'Bez oznaczonej zapłaty';
+  /** Z-161: klient zapłacił poprzednią kwotę, więc przypomnienie nie wzywa do zapłaty nowej. */
+  const ZMIANA_PO_ZAPLACIE = 'Biuro zmieniło kwotę po zapłacie: składka zdrowotna. O dopłatę albo zwrot można zapytać biuro.';
   const ZAPLACONO = '2026-12-12T10:00:00Z';
   type Kwota = { gr?: number; zaplacono?: string | null; wyslano?: string | null };
   /** Wersja kwot biura w kształcie `biuro_kwoty` (00245); domyślnie wysłana i niezapłacona. */
@@ -1529,12 +1531,12 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     expect(await tresc()).toBe(`${POCZATEK} Bez oznaczonej zapłaty: składka zdrowotna. Kwotę podaje biuro: ryczałt.`);
   });
 
-  it('nowa kwota po zapłaconej poprzedniej jest wymieniona, ale dopiero po wysłaniu', async () => {
+  it('nowa kwota po zapłaconej poprzedniej ma zdanie o zmianie (Z-161), ale dopiero po wysłaniu', async () => {
     wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { zaplacono: ZAPLACONO } });
     wersjaKwot(2, { zus_spoleczne: { zaplacono: ZAPLACONO, wyslano: null }, zdrowotna: { gr: 90_000, wyslano: null } });
     expect(await tresc()).not.toContain(BRAK_ZAPLATY);
     for (const k of m.tabele.biuro_kwoty) k.wyslano_o ??= '2026-12-14T10:00:00Z';
-    expect(await tresc()).toContain(`${BRAK_ZAPLATY}: składka zdrowotna. `);
+    expect(await tresc()).toBe(`${POCZATEK} ${ZMIANA_PO_ZAPLACIE} Kwotę podaje biuro: ryczałt.`);
   });
 
   it('o składkach decyduje wersja wysłana przez biuro, także gdy moduł w tym etapie ZUS by ich nie wymienił', async () => {
@@ -1550,7 +1552,8 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: {} });
     expect(await tresc()).toBe(`${POCZATEK} Kwotę podaje biuro: ryczałt.`);
     wersjaKwot(2, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { gr: 83_059 } });
-    expect(await tresc()).toContain(`${BRAK_ZAPLATY}: składka zdrowotna. `);
+    // Zapłata ręczna pokryła pierwszą kwotę, a druga jest o grosz wyższa (Z-161).
+    expect(await tresc()).toBe(`${POCZATEK} ${ZMIANA_PO_ZAPLACIE} Kwotę podaje biuro: ryczałt.`);
   });
 
   it('dawna zapłata składki wyliczonej w module nie zastępuje zapłaty kwoty od biura, bo klient jej nie widzi (Z-065)', async () => {

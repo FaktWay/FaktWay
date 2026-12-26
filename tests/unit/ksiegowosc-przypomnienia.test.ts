@@ -379,3 +379,58 @@ describe('Z-112: zdania w miesiącu, który prowadzi biuro', () => {
     }
   });
 });
+
+describe('Z-161: kto zapłacił jedną kwotę od biura, nie dostaje wezwania do zapłaty innej', () => {
+  const termin = terminDla({ rodzaj: 'zus', rok: 2026, miesiac: 11 })!;
+  const KWOTY = [0, 83_058, 90_000, 95_000];
+
+  /**
+   * Wszystkie historie do trzech wysłanych wersji, w których klient po każdej oznacza zapłatę, cofa ją albo nic nie robi.
+   * Wysłanie przenosi oznaczenie z ostatniej wersji o tej samej kwocie, jak `biuro_wyslij_kwoty` (00245).
+   */
+  function* historie(dotad: { kwota_gr: number; zaplacono_o: string | null }[] = []): Generator<typeof dotad> {
+    if (dotad.length > 0) yield dotad;
+    if (dotad.length === 3) return;
+    for (const kwota_gr of KWOTY) {
+      const przeniesione = dotad.findLast((w) => w.kwota_gr === kwota_gr)?.zaplacono_o ?? null;
+      for (const zaplacono_o of new Set([przeniesione, null, '2026-12-11T10:00:00Z'])) yield* historie([...dotad, { kwota_gr, zaplacono_o }]);
+    }
+  }
+
+  it('każda historia do trzech wersji: „Bez oznaczonej zapłaty” tylko bez żadnej zapłaty, a zdanie o zmianie tylko po innej kwocie', () => {
+    let ile = 0;
+    const po = { wezwanie: 0, zmiana: 0, cisza: 0 };
+    for (const historia of historie()) {
+      ile++;
+      const wersje = historia.map((w) => ({ ...w, rodzaj: 'zdrowotna' as const }));
+      const obecna = wersje.at(-1)!;
+      const pozycje = niezaplacone({ grupy: ['zus'], rozliczenia: [], pozycje: null, profil: null, biuro: { wyslane: [obecna], wczesniejsze: wersje.slice(0, -1).reverse() } });
+      const opis = JSON.stringify(historia);
+      if (obecna.kwota_gr === 0 || obecna.zaplacono_o) {
+        expect(pozycje, opis).toEqual([]);
+        po.cisza++;
+        continue;
+      }
+      const tresc = trescTerminu({ miesiac: '2026-11', termin, dni: 5, pozycje, miesiacBiura: true }).tresc;
+      // Co klient ma oznaczone jako zapłacone: ostatni stan każdej kwoty.
+      const stan = new Map(historia.map((w) => [w.kwota_gr, w.zaplacono_o !== null]));
+      const zaplacilInna = [...stan].some(([gr, zaplacona]) => gr > 0 && zaplacona);
+      expect(tresc.includes('Bez oznaczonej zapłaty'), opis).toBe(!zaplacilInna);
+      expect(tresc.includes('Biuro zmieniło kwotę'), opis).toBe(stan.size > 1);
+      expect(tresc.includes('o dopłatę albo zwrot można zapytać biuro') || tresc.includes('O dopłatę albo zwrot można zapytać biuro'), opis).toBe(stan.size > 1);
+      expect(tresc, opis).not.toMatch(/\d\s*zł/);
+      po[zaplacilInna ? 'zmiana' : 'wezwanie']++;
+    }
+    // Pętla naprawdę przeszła przez wszystkie trzy wyniki.
+    expect(ile).toBeGreaterThan(500);
+    expect(Math.min(po.wezwanie, po.zmiana, po.cisza)).toBeGreaterThan(50);
+  });
+
+  it('NZ-TRESC-04: zdania o zmianie bez trybu rozkazującego i długich myślników, a bez biura bez odesłania do niego', () => {
+    for (const zmiana of ['po-zaplacie', 'bez-oznaczenia'] as const) {
+      const tresc = (miesiacBiura: boolean) => trescTerminu({ miesiac: '2026-11', termin, dni: 1, miesiacBiura, pozycje: [{ rodzaj: 'zdrowotna', kwotaGr: null, zmiana }] }).tresc;
+      expect(tresc(true)).not.toMatch(/(?<!\p{L})(?:zapłać\p{L}*|musisz|należy|sprawdź|podaj|wpisz|zapytaj|skontaktuj|pamiętaj|oznacz|zaznacz)(?!\p{L})|[—–]/iu);
+      expect(tresc(false)).not.toContain('zapytać');
+    }
+  });
+});

@@ -20,7 +20,8 @@
  *
  * W miesiącu, który prowadzi biuro, o składkach rozstrzygają kwoty wysłane
  * przez biuro i zapłata oznaczona w aplikacji (Z-112), także wtedy, gdy biuro
- * już odeszło (Z-132).
+ * już odeszło (Z-132). Gdy biuro zmieniło kwotę, którą klient już zapłacił,
+ * przypomnienie mówi o zmianie, a nie o braku zapłaty (Z-161).
  *
  * Do firm z modułem dochodzą działalności, które prowadzi biuro (Z-138). Gdy
  * moduł nic u nich nie liczy (wyłączony albo bez ustawień podatkowych),
@@ -35,7 +36,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { publishAppNotification } from '@/lib/app-notifications/publish';
 import { zglosAlarmy } from '@/lib/bezpieczniki/alarm';
 import { sprawdzPrzypomnienie } from '@/lib/bezpieczniki/przypomnienia';
-import { czytajWyslaneKwoty } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneWersje } from '@/lib/biuro/kwoty-zapis';
 import { dzialalnosciZBiurem, dzialalnoscZBiurem, miesiacProwadziBiuro } from '@/lib/biuro/widok-kwot';
 import { taxDeadlineNotification } from '@/lib/app-notifications/texts';
 import { sendTerminRozliczeniaEmail } from '@/lib/email/send';
@@ -87,16 +88,17 @@ async function kwotyOdBiura(
   ostatniaProba: boolean,
 ): Promise<KwotyOdBiura | 'nieznane' | undefined> {
   let prowadziBiuro: Awaited<ReturnType<typeof miesiacProwadziBiuro>> = false;
-  const wynikKwot = (wyslane: KwotyOdBiura['wyslane']): KwotyOdBiura => (prowadziBiuro === 'dawne-biuro' ? { wyslane, dawne: true } : { wyslane });
+  const wynikKwot = (wyslane: KwotyOdBiura['wyslane'], wczesniejsze: KwotyOdBiura['wczesniejsze'] = []): KwotyOdBiura =>
+    prowadziBiuro === 'dawne-biuro' ? { wyslane, wczesniejsze, dawne: true } : { wyslane, wczesniejsze };
   try {
     prowadziBiuro = await miesiacProwadziBiuro(tenantId, t.miesiac);
     if (!prowadziBiuro) return undefined;
     // Biuro wysyła same składki, więc w dniu samego VAT nie ma czego czytać. Klient serwisowy omija RLS, ale odczyt filtruje firmę,
     // miesiąc i `wyslano_o`, więc to ta sama ostatnia wysłana wersja, którą klient ma w aplikacji, także po zmianie biura (00245).
     if (!grupy.includes('zus')) return wynikKwot([]);
-    const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
+    const wynik = await czytajWyslaneWersje(admin, tenantId, t.miesiac);
     if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);
-    return wynikKwot(wynik.kwoty);
+    return wynikKwot(wynik.kwoty, wynik.wczesniejsze);
   } catch (e) {
     if (!ostatniaProba) throw e;
     Sentry.captureException(e, {
@@ -129,10 +131,10 @@ async function przypomnijOKwotachBiura(
   try {
     zBiurem = await dzialalnoscZBiurem(tenantId);
     if (!zBiurem) return 'pominiete';
-    const wynik = await czytajWyslaneKwoty(admin, tenantId, t.miesiac);
+    const wynik = await czytajWyslaneWersje(admin, tenantId, t.miesiac);
     if (!wynik.ok) throw new Error(`Nie udało się odczytać kwot biura firmy ${tenantId} za ${t.miesiac}`);
     const doZaplaty = (rozliczenia: readonly Rozliczenie[]) =>
-      niezaplacone({ grupy: ['zus'], rozliczenia, pozycje: null, profil: null, biuro: { wyslane: wynik.kwoty } });
+      niezaplacone({ grupy: ['zus'], rozliczenia, pozycje: null, profil: null, biuro: { wyslane: wynik.kwoty, wczesniejsze: wynik.wczesniejsze } });
     pozycje = doZaplaty([]);
     // Zapłata wpisana ręcznie w „Ten miesiąc” liczy się jak w Z-112; przy wyłączonym module jego danych się nie czyta (NZ-WYL-01).
     if (modul && pozycje.length > 0) {
@@ -146,7 +148,8 @@ async function przypomnijOKwotachBiura(
       extra: { tenantId, miesiac: t.miesiac, etap: t.etap, krok: 'kwoty-biura-ostatnia-proba' },
     });
     if (!zBiurem) return 'pominiete';
-    pozycje = pozycje.map((p) => ({ ...p, zdanie: 'biuro' }));
+    // Bez `zmiana`: zdanie o zmianie po zapłacie też mówi o zapłacie.
+    pozycje = pozycje.map(({ rodzaj }) => ({ rodzaj, kwotaGr: null, zdanie: 'biuro' }));
   }
   return wyslijPrzypomnienie(admin, tenantId, t, { pozycje, prowadziBiuro: true, ostatniaProba });
 }

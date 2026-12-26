@@ -23,6 +23,8 @@ const m = vi.hoisted(() => ({
   maile: [] as { to: string[]; html: string }[],
   dzwonki: [] as Row[],
   zUstawieniami: new Set<string>(),
+  /** Rozliczenia z „Ten miesiąc” firmy z ustawieniami. */
+  rozliczenia: [] as Row[],
   sentry: vi.fn(),
 }));
 
@@ -110,7 +112,7 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
 }));
 vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({
   ...(await orig<typeof import('@/lib/ksiegowosc/ten-miesiac-dane')>()),
-  czytajTenMiesiac: async () => ({ ok: true, wynik: { profil: PROFIL }, parametryWersja: 'x', rozliczenia: [], pozycje: [] }),
+  czytajTenMiesiac: async () => ({ ok: true, wynik: { profil: PROFIL }, parametryWersja: 'x', rozliczenia: m.rozliczenia, pozycje: [] }),
 }));
 
 const { PONOWIENIA_TERMINOW, runKsiegowoscTerminy } = await import('@/lib/jobs/runners/ksiegowosc-terminy');
@@ -157,6 +159,7 @@ beforeEach(() => {
   m.maile = [];
   m.dzwonki = [];
   m.zUstawieniami = new Set();
+  m.rozliczenia = [];
   m.sentry.mockClear();
   const osoby = [KLIENT, DRUGI, BEZ_BIURA].map((f) => [f, `wlasciciel-${f[0]}`] as const);
   m.tabele = {
@@ -370,5 +373,133 @@ describe('Z-138 (5): nieudany odczyt', () => {
     expect(await uruchom(PONOWIENIA_TERMINOW)).toMatchObject({ pominiete: 1 });
     expect(pushDo(BEZ_BIURA)).toEqual([]);
     expect(m.sentry).toHaveBeenCalledWith(expect.anything(), zKrokiem('kwoty-biura-ostatnia-proba'));
+  });
+});
+
+describe('Z-161: biuro poprawiło kwotę składki, którą klient już dostał', () => {
+  const BEZ = 'Bez oznaczonej zapłaty: składka zdrowotna.';
+  const PO_ZAPLACIE = 'Biuro zmieniło kwotę po zapłacie: składka zdrowotna. O dopłatę albo zwrot można zapytać biuro.';
+  const ZMIANA = `${BEZ} Biuro zmieniło kwotę: składka zdrowotna. Jeśli z banku wyszedł już przelew za poprzednią kwotę, o dopłatę albo zwrot można zapytać biuro.`;
+
+  interface Wersja { gr: number; zaplacona?: true; niewyslana?: true }
+  /** Kolejne wersje kwot za listopad: pierwsza wysłana 10.12, druga 14.12, trzecia 15.12.2026. Składki społeczne bez zmian i zapłacone. */
+  const wersje = (...zdrowotna: Wersja[]): Row[] =>
+    zdrowotna.flatMap((z, i) =>
+      kwoty(KLIENT, { zus_spoleczne: { zaplacono_o: '2026-12-11T10:00:00Z' }, zdrowotna: { kwota_gr: z.gr, zaplacono_o: z.zaplacona ? '2026-12-11T10:00:00Z' : null } }).map((w) => ({
+        ...w, id: `${w.id as string}-${i + 1}`, wersja: i + 1, wyslano_o: z.niewyslana ? null : `2026-12-${['10', '14', '15'][i]}T10:00:00Z`,
+      })),
+    );
+  const zModulem = () => { m.tabele.tenant_feature_flags = [modul(KLIENT)]; };
+  const zUstawieniami = () => { zModulem(); m.zUstawieniami.add(KLIENT); };
+
+  it('830,58 zł zapłacone 11.12, poprawka 900,00 zł z 14.12: push, mail i dzwonek mówią o zmianie po zapłacie, a nie o braku zapłaty', async () => {
+    m.tabele.biuro_kwoty = wersje({ gr: 83_058, zaplacona: true }, { gr: 90_000 });
+    expect(await uruchom()).toMatchObject({ wyslane: 1 });
+    expect(pushDo(KLIENT)).toEqual([`${POCZATEK} ${PO_ZAPLACIE}`]);
+    expect(m.maile).toHaveLength(1);
+    expect(m.dzwonki).toHaveLength(1);
+    // Klient nie dostaje ani wezwania do zapłaty całej kwoty, ani żadnej kwoty; zapłaconych składek społecznych nie ma w treści.
+    for (const tresc of [m.pushe[0]!.payload.body, tekst(m.maile[0]!.html), JSON.stringify(m.dzwonki)]) {
+      expect(tresc).toContain(PO_ZAPLACIE);
+      expect(tresc).not.toMatch(/Bez oznaczonej zapłaty|składki społeczne|\d\s*zł|830|900|69,42/);
+    }
+  });
+
+  const PRZYPADKI: [string, Wersja[], string | null][] = [
+    ['poprawka, a żadna kwota nie jest oznaczona', [{ gr: 83_058 }, { gr: 90_000 }], ZMIANA],
+    ['poprawka w dół po zapłacie', [{ gr: 90_000, zaplacona: true }, { gr: 83_058 }], PO_ZAPLACIE],
+    ['poprawka w dół bez zapłaty', [{ gr: 90_000 }, { gr: 83_058 }], ZMIANA],
+    ['poprawka na 0,00 zł po zapłacie', [{ gr: 83_058, zaplacona: true }, { gr: 0 }], null],
+    ['poprawka na 0,00 zł bez zapłaty', [{ gr: 83_058 }, { gr: 0 }], null],
+    ['najpierw 0,00 zł, potem kwota', [{ gr: 0 }, { gr: 90_000 }], ZMIANA],
+    ['ta sama kwota wysłana drugi raz', [{ gr: 83_058 }, { gr: 83_058 }], BEZ],
+    ['wersja 2 jako pierwsza wysłana', [{ gr: 83_058, niewyslana: true }, { gr: 90_000 }], BEZ],
+    ['trzy różne wersje, zapłacona pierwsza', [{ gr: 83_058, zaplacona: true }, { gr: 90_000 }, { gr: 95_000 }], PO_ZAPLACIE],
+    ['po poprawce ta sama kwota jeszcze raz', [{ gr: 83_058 }, { gr: 90_000 }, { gr: 90_000 }], ZMIANA],
+    ['klient cofnął oznaczenie zapłaty przed poprawką', [{ gr: 83_058, zaplacona: true }, { gr: 83_058 }, { gr: 90_000 }], ZMIANA],
+    ['poprawka zatwierdzona i niewysłana, kwota bez zapłaty', [{ gr: 83_058 }, { gr: 90_000, niewyslana: true }], BEZ],
+    ['poprawka zatwierdzona i niewysłana, kwota zapłacona', [{ gr: 83_058, zaplacona: true }, { gr: 90_000, niewyslana: true }], null],
+  ];
+  describe.each<[string, () => void, string]>([
+    ['moduł wyłączony', () => undefined, ''],
+    ['moduł włączony bez ustawień', zModulem, ''],
+    ['moduł włączony z ustawieniami', zUstawieniami, 'Kwotę podaje biuro: ryczałt.'],
+  ])('%s', (_n, ustaw, reszta) => {
+    it.each(PRZYPADKI)('%s', async (_opis, historia, zdanie) => {
+      ustaw();
+      m.tabele.biuro_kwoty = wersje(...historia);
+      await uruchom();
+      const zdania = [zdanie, reszta].filter(Boolean);
+      expect(pushDo(KLIENT)).toEqual(zdania.length > 0 ? [[POCZATEK, ...zdania].join(' ')] : []);
+    });
+  });
+
+  it('obie składki poprawione, zapłacone tylko społeczne: każda ma swoje zdanie', async () => {
+    m.tabele.biuro_kwoty = wersje({ gr: 83_058 }, { gr: 90_000 }).map((w) => (w.rodzaj === 'zus_spoleczne' && w.wersja === 2 ? { ...w, kwota_gr: 130_000, zaplacono_o: null } : w));
+    await uruchom();
+    expect(pushDo(KLIENT)).toEqual([`${POCZATEK} ${BEZ} ${PO_ZAPLACIE.replace('składka zdrowotna', 'składki społeczne')} ${ZMIANA.slice(BEZ.length + 1)}`]);
+  });
+
+  it('historia innego miesiąca i innej firmy niczego nie zmienia', async () => {
+    m.tabele.biuro_kwoty = [
+      ...wersje({ gr: 83_058, niewyslana: true }, { gr: 90_000 }),
+      ...wersje({ gr: 83_058, zaplacona: true }).map((w) => ({ ...w, id: `x-${w.id as string}`, miesiac: '2026-10-01' })),
+      ...kwoty(DRUGI, { zdrowotna: { kwota_gr: 70_000, zaplacono_o: '2026-12-11T10:00:00Z' } }),
+    ];
+    await uruchom();
+    expect(pushDo(KLIENT)).toEqual([`${POCZATEK} ${BEZ}`]);
+  });
+
+  describe('zapłata wpisana ręcznie w „Ten miesiąc”', () => {
+    const wiersz = (kwota_gr: number): Row => ({
+      id: 'r1', tenant_id: KLIENT, okres: '2026-11-01', rodzaj: 'zdrowotna', wersja: 1, kwota_gr, termin: '2026-12-21', status: 'zaplacone',
+      wejscia_hash: 'a'.repeat(64), zatwierdzone_o: '2026-12-11T10:00:00Z', zaplacone_o: '2026-12-11', spoleczne_bez_fp: 0, reczna: true,
+    });
+    const rozliczenie = (kwotaGr: number): Row => ({ miesiac: '2026-11', rodzaj: 'zdrowotna', wersja: 1, kwotaGr, status: 'zaplacone', reczna: true });
+    beforeEach(() => { m.tabele.biuro_kwoty = wersje({ gr: 83_058 }, { gr: 90_000 }); });
+
+    it.each<[string, number, string | null]>([
+      ['za poprzednią kwotę', 83_058, PO_ZAPLACIE],
+      ['mniejsza niż poprzednia kwota', 50_000, ZMIANA],
+      ['za nową kwotę', 90_000, null],
+    ])('%s: tak samo z ustawieniami i bez nich', async (_n, kwotaGr, zdanie) => {
+      zModulem();
+      m.tabele.tax_settlements = [wiersz(kwotaGr)];
+      await uruchom();
+      expect(pushDo(KLIENT)).toEqual(zdanie ? [`${POCZATEK} ${zdanie}`] : []);
+
+      m.tabele.tax_notifications = [];
+      m.pushe = [];
+      m.zUstawieniami.add(KLIENT);
+      m.rozliczenia = [rozliczenie(kwotaGr)];
+      await uruchom();
+      expect(pushDo(KLIENT)).toEqual([[POCZATEK, zdanie, 'Kwotę podaje biuro: ryczałt.'].filter(Boolean).join(' ')]);
+    });
+  });
+
+  it.each<[string, Wersja[], string]>([
+    ['po zapłacie', [{ gr: 83_058, zaplacona: true }, { gr: 90_000 }], 'Biuro zmieniło kwotę po zapłacie: składka zdrowotna.'],
+    ['bez oznaczonej zapłaty', [{ gr: 83_058 }, { gr: 90_000 }], `${BEZ} Biuro zmieniło kwotę: składka zdrowotna.`],
+  ])('biuro odeszło, zmiana %s: samo zdanie o zmianie, bo nie ma kogo zapytać', async (_n, historia, zdanie) => {
+    zUstawieniami();
+    m.tabele.biuro_klienci = [];
+    m.tabele.biuro_miesiace = [{ tenant_id: KLIENT, miesiac: '2026-11-01', zatwierdzono_o: '2026-12-10T09:00:00Z', kwoty_wyslano_o: '2026-12-10T10:00:00Z', dokumenty_komplet_o: null }];
+    m.tabele.biuro_kwoty = wersje(...historia);
+    await uruchom();
+    expect(pushDo(KLIENT)).toEqual([`${POCZATEK} ${zdanie} Rozliczenia za ten miesiąc przygotowało biuro, które prowadziło wtedy firmę: ryczałt.`]);
+  });
+
+  it.each<[string, () => void, string, string]>([
+    ['wersje kwot, moduł wyłączony', () => undefined, 'biuro_kwoty', 'składki społeczne, składka zdrowotna'],
+    ['wersje kwot, moduł z ustawieniami', zUstawieniami, 'biuro_kwoty', 'ryczałt, składki społeczne, składka zdrowotna'],
+    ['zapłaty wpisane ręcznie', zModulem, 'tax_settlements', 'składka zdrowotna'],
+  ])('nieudany odczyt (%s): ponowienie, a w ostatniej próbie ani słowa o zapłacie i zmianie', async (_n, ustaw, tabela, pozycje) => {
+    ustaw();
+    m.tabele.biuro_kwoty = wersje({ gr: 83_058, zaplacona: true }, { gr: 90_000 });
+    m.bledy = [{ tabela }];
+    await expect(uruchom()).rejects.toThrow('1 przypomnień do ponowienia');
+    expect(m.pushe).toEqual([]);
+    await uruchom(PONOWIENIA_TERMINOW);
+    expect(pushDo(KLIENT)).toEqual([`${POCZATEK} Kwotę podaje biuro: ${pozycje}.`]);
   });
 });
