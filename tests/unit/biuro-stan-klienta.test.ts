@@ -108,7 +108,7 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
   });
 
   it.each<[string, Partial<DaneStanu>]>([
-    ...(['firma', 'koszty', 'sprzedaz', 'pytania', 'nieWiem', 'wyliczenie', 'kwotyBiura', 'zapis', 'zatwierdzone'] as const).map((k): [string, Partial<DaneStanu>] => [k, { [k]: awaria }]),
+    ...(['firma', 'koszty', 'sprzedaz', 'pytania', 'nieWiem', 'bezKosztu', 'wyliczenie', 'kwotyBiura', 'zapis', 'zatwierdzone'] as const).map((k): [string, Partial<DaneStanu>] => [k, { [k]: awaria }]),
     // `widziKwotyBiura` przy awarii oddaje „nie”, a moduł zasłania wtedy kwoty jak klientowi.
     ['sprawdzenie pracownika biura', { wyliczenie: ok(wyliczenie([SKLADKI[0], { ok: false, rodzaj: 'zdrowotna', termin: null, brak: brakDlaKlienta('zdrowotna') }])) }],
     ['wnętrze modułu', { wyliczenie: ok({ ok: false, braki: ['x'], rozliczenia: [], zaplatyReczne: [], bladOdczytu: true }) }],
