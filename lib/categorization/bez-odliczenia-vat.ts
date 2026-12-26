@@ -1,0 +1,125 @@
+/**
+ * Usługi, od których VAT się nie odlicza (Z-156, R-0108-v1): art. 88 ust. 1 pkt 4 ustawy o VAT (Dz.U. 2026 poz. 1263)
+ * wyłącza „usługi noclegowe i gastronomiczne”. Wyjątkiem jest m.in. nocleg kupiony do odsprzedaży, więc kwotę może
+ * zmienić człowiek w formularzu kosztu.
+ *
+ * Catering, jedzenie na wynos i zakupy spożywcze to dostawa posiłków albo towaru, a sala, parking i bilet to inne
+ * usługi: odliczenie zostaje. Zabrać je komuś, komu się należy, jest gorzej niż nie rozpoznać noclegu. Dlatego słowo
+ * „hotel”, „nocleg” czy „restauracja” liczy się tylko na początku nazwy albo pozycji („Baner NOCLEGI” i „Meble Hotel”
+ * to nie nocleg), a przy wątpliwości wynik to `null`. Nazw „Cafe” i „Pub” świadomie nie ma: tak samo nazywają się
+ * dostawcy kawy i przedsiębiorstwa usług budowlanych.
+ *
+ * Moduł czysty: czytają go zadania w tle, serwer i formularze.
+ */
+import { toNocleg, ujednolic } from './heuristics';
+
+export type UslugaBezOdliczenia = 'nocleg' | 'gastronomia';
+
+export interface DokumentDoRozpoznania {
+  sprzedawca: string | null | undefined;
+  /** Nazwy pozycji; `null` albo pusta lista, gdy dokument ich nie ma. */
+  pozycje?: readonly (string | null | undefined)[] | null;
+}
+
+/** Cały wyraz (albo zwrot) na początku tekstu. */
+const naPoczatku = (przedtem: string, zwroty: readonly string[]) => new RegExp(`^${przedtem}(?:${zwroty.join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'u');
+/** Początek dowolnego wyrazu, dalej dowolna końcówka; `!` na końcu zamyka wyraz. */
+const gdziekolwiek = (rdzenie: readonly string[]) =>
+  new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${rdzenie.map((r) => (r.endsWith('!') ? `${r.slice(0, -1)}(?![\\p{L}\\p{M}\\p{N}])` : r)).join('|')})`, 'u');
+
+/** „Usługa” albo „Sprzedaż wg paragonu” nic nie mówi, więc rozstrzyga sprzedawca, jak bez pozycji. */
+const NIC_NIE_MOWI = /^(?:pozycja|usług[ai]|sprzedaż|towar)$|(?<!\p{L})paragon/u;
+
+/** Zwierzę, opony i rośliny też mają swoje „hotele”. */
+const NIE_DLA_LUDZI = gdziekolwiek([
+  'zwierz', 'psa!', 'psów!', 'psy!', 'psi!', 'kota!', 'kotów!', 'koty!', 'koci!', 'koń!', 'koni[ae]?!', 'końsk', 'jeździec', 'stajni', 'czworonog', 'pupil', 'roślin', 'opon', 'weteryn', 'zoolog',
+]);
+/** Rzecz albo usługa wokół noclegu i posiłku, także gdy pozycja od nich się zaczyna. */
+const WOKOL = [
+  'prowizj', 'pośredni', 'reklam', 'promocj', 'abonament', 'subskrypcj', 'licencj', 'oprogramow', 'ogłosz', 'portal', 'moduł', 'domen',
+  'pozycjonow', 'baner', 'szyld', 'ulot', 'katalog', 'książk', 'ubezpiecz', 'wyposaż', 'dostaw', 'dow[oó]z', 'sprząta', 'pralni', 'prani', 'pościel', 'mebl',
+  'szkoleni', 'doradz', 'konsult',
+];
+/** „noclegi-testowe.pl” to domena, a „Nocleg, rezerwacja z booking.com” dalej nocleg. */
+const WOKOL_NOCLEGU = new RegExp(`${gdziekolwiek(WOKOL).source}|^nocleg[\\p{L}-]*\\.\\p{L}`, 'u');
+/** Pozycja, która nie jest noclegiem ani posiłkiem na miejscu, choć sprzedaje ją hotel albo restauracja. */
+const INNA_POZYCJA = gdziekolwiek([
+  ...WOKOL,
+  // Jedzenie, które wychodzi z lokalu, i towar.
+  '[ck]atering', '(?:na )?wynos', 'odbi[oó]r', 'gotow[aey]!', 'box', 'pudełk', 'opakowa', 'mrożon', 'słoik', 'konserw', 'ziarn', 'mielon', 'prezentow', 'upomink',
+  '\\d+(?:[.,]\\d+)? ?(?:kg|dag)!', '(?:kaw|herbat)\\p{L}* (?:.* )?\\d+ ?g!',
+  // Sala, impreza, samochód, bilet.
+  'sal[aięe]!', 'przestrze', 'konferenc', 'spotka', 'coworking', 'ładowar', 'warsztat', 'parking', 'parkow', 'postojow', 'garaż', 'bilet', 'przejazd', 'przew[oó]z', 'transport', 'transfer',
+  'taxi', 'samoch', 'rower', 'wypożycz', 'voucher', 'bon!', 'kart[ay] podarunk', 'masaż', 'basen', 'siłowni',
+  // Najem, media, sprzęt i roboty.
+  'najem', 'najmu', 'wynaj', 'dzierżaw', 'czynsz', 'lokal', 'energi', 'prąd', 'gaz!', 'ściek', 'refaktur', 'paliw', 'benzyn', 'olej', 'diesel', 'montaż', 'malowani',
+  'remont', 'napraw', 'projekt', 'naczyni', 'zastaw[aęy]!', 'porcelan', 'sprzęt', 'urządze', 'ekspres', 'używan', 'krzes', 'klimatyz', 'instalac', 'wymian', 'ochron',
+]);
+
+const ILE = '(?:\\d+ ?(?:x|szt\\.?)? ?)?';
+const ZA = '(?:(?:opłata|zaliczka|korekta|rezerwacja|refaktura)(?: za| na)?:? )?';
+const NOCLEG = naPoczatku(ILE + ZA, ['nocleg(?:i|u|ów)?', '(?:usługa|usługi|usług|usługę|usł\\.|doba|doby|dób) (?:noclegow\\p{L}*|hotelow\\p{L}*|hotelarsk\\p{L}*)']);
+/** Poza hotelem „pokój” i „hotel” potrzebują doby, nocy albo liczby osób (`toNocleg`). */
+const POKOJ_ALBO_HOTEL = naPoczatku(ILE + ZA, ['pokój', 'pokoje', 'pokoju', 'pokoi', 'hotel', 'pensjonat', 'pobyt', 'pobytu', '(?:jedno|dwu|trzy|cztero)osobow\\p{L}* pok\\p{L}*']);
+const W_HOTELU = naPoczatku(ILE + ZA, ['pokój', 'pokoje', 'pokoju', 'pokoi', 'pobyt', 'pobytu', 'apartament', 'zakwaterowanie', 'doba', '(?:wynajem|najem) poko(?:ju|i)']);
+const GASTRONOMIA = naPoczatku(ILE + ZA, ['(?:usługa|usługi|usług|usługę|usł\\.) (?:gastronomiczn\\p{L}*|restauracyjn\\p{L}*)']);
+const CALA_POZYCJA = /^(?:restauracja|kawiarnia|konsumpcja)$/u;
+const POSILEK = naPoczatku(ILE, ['obiad', 'kolacja', 'lunch', 'śniadanie']);
+
+/** Skróty przed nazwą własną („F.H.U. Hotel Testowy”) i słowa, po których „hotel” dalej jest hotelem. */
+const FIRMA = '[^\\p{L}\\p{N}]*(?:(?:p\\.?p?\\.?h\\.?u|f\\.?h\\.?u)\\.?[^\\p{L}\\p{N}]+)?';
+const HOTEL = naPoczatku(`${FIRMA}(?:(?:grand|royal|city|park|boutique|palace|airport) )?`, [
+  'hotel', 'hotele', 'hostel', 'motel', 'pensjonat', 'aparthotel', 'nocleg', 'noclegi', 'zajazd', 'agroturystyka',
+]);
+const LOKAL = naPoczatku(FIRMA, [
+  'restauracja', 'restauracje', 'kawiarnia', 'pizzeria', 'bistro', 'karczma', 'oberża', 'tawerna', 'gospoda', 'naleśnikarnia',
+  'pierogarnia', 'jadłodajnia', 'trattoria', 'kebab', 'sushi',
+  // Sam „bar” bywa skrótem („BAR Sp. z o.o.”), a w środku nazwy lampą („LED Bar”) albo salonem („Nail Bar u Ani”).
+  'bar (?:mleczny|kawowy|przekąskowy|sałatkowy|restauracyjny|bistro|u|pod|przy)', '(?:milk|snack|wine|cocktail|koktajl|tapas|lunch|salad) bar',
+]);
+/** Sprzedawca, który dostarcza hotelom i lokalom albo robi też coś innego. Restauracja mebli i dachów to konserwacja. */
+const INNA_BRANZA = gdziekolwiek([
+  'mebl', 'wyposaż', 'sprzęt', 'akcesor', 'urządze', 'maszyn', 'narzędz', 'serwis', 'service', 'supply', 'supplies', 'equipment', 'management', 'consult',
+  'solution', 'software', 'soft!', 'tech!', 'technolog', 'oprogramow', 'informaty', 'internet', 'online', 'media!', 'portal', 'design', 'invest', 'system', 'szkole', 'konsult', 'doradz', 'marketing', 'reklam', 'projekt',
+  'budow', 'instalac', 'remont', 'renowac', 'konserwac', 'zabytk', 'antyk', 'obraz[óuy]', 'dzieł', 'zegar', 'kamieni', 'pianin', 'fortepian', 'instrument', 'rzeźb', 'książ', 'aut!', 'motocykl', 'witraż', 'dach[óuy]', 'drzwi', 'parkiet', 'karoser', 'silnik', 'pojazd', 'samoch',
+  'nieruchomo', 'biurow', 'hurt', 'dystrybuc', 'produc', 'produk', 'składnik', 'sklep', 'delikates', 'spożyw', 'supermarket', 'minimarket', 'piekarni', 'cukierni',
+  'wędlin', 'palarni', '[ck]atering', 'chemi', 'kosmety', 'linen', 'textil', 'tekstyl', 'pralni', 'sprząta', 'ochron', 'parking', 'paliw', 'wulkaniz', 'warsztat', 'taxi', 'przew[oó]z',
+  'transport', 'booking',
+]);
+
+/** „Nocleg.pl” to portal z ogłoszeniami. */
+const DOMENA = /\p{L}\.(?:pl|com|eu|net|travel)(?!\p{L})/u;
+/** „Pokój ze śniadaniem i parkingiem”: dodatki po „z”, „i” oraz „+” nie zmieniają pokoju w coś innego. */
+const bezDodatkow = (pozycja: string) => pozycja.replace(/^(?:wy)?najem /u, '').replace(/ (?:z|ze|i|oraz|\+|w cenie) .*$/u, '');
+
+function rodzajSprzedawcy(nazwa: string): UslugaBezOdliczenia | null {
+  if (DOMENA.test(nazwa) || INNA_BRANZA.test(nazwa) || NIE_DLA_LUDZI.test(nazwa)) return null;
+  if (HOTEL.test(nazwa)) return 'nocleg';
+  return LOKAL.test(nazwa) ? 'gastronomia' : null;
+}
+
+function rodzajPozycji(pozycja: string, rodzaj: UslugaBezOdliczenia | null): UslugaBezOdliczenia | null {
+  if (NOCLEG.test(pozycja)) return WOKOL_NOCLEGU.test(pozycja) ? null : 'nocleg';
+  if (GASTRONOMIA.test(pozycja)) return /[ck]atering|wynos/u.test(pozycja) || gdziekolwiek(WOKOL).test(pozycja) ? null : 'gastronomia';
+  if (CALA_POZYCJA.test(pozycja)) return 'gastronomia';
+  if (rodzaj === 'nocleg' && W_HOTELU.test(pozycja) && !INNA_POZYCJA.test(bezDodatkow(pozycja))) return 'nocleg';
+  // „Usługa DJ” albo „Sprzedaż środka trwałego” od restauracji to nie posiłek.
+  if (INNA_POZYCJA.test(pozycja) || /^(?:usług|sprzedaż)/u.test(pozycja)) return null;
+  if (POKOJ_ALBO_HOTEL.test(pozycja) && toNocleg(pozycja)) return 'nocleg';
+  // Sam „obiad” od sprzedawcy, który nie jest hotelem ani lokalem, bywa dietą pudełkową albo zakupem w sklepie.
+  return rodzaj === 'gastronomia' || (rodzaj === 'nocleg' && POSILEK.test(pozycja)) ? 'gastronomia' : null;
+}
+
+/** Nocleg albo gastronomia na dokumencie; `null`, gdy ich nie ma albo nie wiadomo. Wystarcza jedna taka pozycja. */
+export function uslugaBezOdliczenia({ sprzedawca, pozycje }: DokumentDoRozpoznania): UslugaBezOdliczenia | null {
+  const nazwa = ujednolic(sprzedawca);
+  const rodzaj = rodzajSprzedawcy(nazwa);
+  const nazwy = (pozycje ?? []).map(ujednolic).filter((p) => p !== '' && !NIC_NIE_MOWI.test(p));
+  if (nazwy.length === 0) return rodzaj;
+  if (NIE_DLA_LUDZI.test(nazwa)) return null;
+  for (const p of nazwy) {
+    const wynik = NIE_DLA_LUDZI.test(p) ? null : rodzajPozycji(p, rodzaj);
+    if (wynik) return wynik;
+  }
+  return null;
+}
