@@ -371,7 +371,8 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     const [karta] = przed.karty;
     const firmaZKwota = FIRMY[NR_Z_KWOTA_BIURA]!;
     const zatwierdz = async (kwoty: unknown) => (await sesjaKonta()).rpc('biuro_zatwierdz_miesiac', { p_tenant: firmaZKwota, p_miesiac: `${MIESIAC}-01`, p_kwoty: kwoty });
-    // Składki ZUS 2026 mają podpis, więc podaje je program, a zdrowotną przy skali biuro. Kwotę programu liczy przed zapisem serwer, bo baza zna tylko wpisy biura.
+    // Składki ZUS 2026 mają podpis, więc podaje je program, a zdrowotną przy skali biuro.
+    // Źródło „program” potwierdza dziś serwer aplikacji, który liczy kwotę od nowa przed zapisem, a sprawdzenie w bazie dodaje Z-178; kwota i tak przechodzi przez tę samą osobę, która może wpisać kwotę biura.
     m.klient = await klientFirmyZSesji(await sesjaKonta(), environment!);
     const odczytany = await czytajMiesiacKlienta(firmaZKwota, MIESIAC, TERAZ);
     if (!odczytany.ok) throw new Error(odczytany.powod);
