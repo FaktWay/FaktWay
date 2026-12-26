@@ -22,7 +22,7 @@ import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
  */
 
 type Wiersz = Record<string, unknown>;
-const m = vi.hoisted(() => ({ profile: [] as Record<string, unknown>[], brakKolumn: [] as string[], zapytania: [] as string[], faktury: [] as unknown[], rozliczenia: [] as unknown[] }));
+const m = vi.hoisted(() => ({ profile: [] as Record<string, unknown>[], brakKolumn: [] as string[], zapytania: [] as string[], faktury: [] as unknown[], rozliczenia: [] as unknown[], oznaczone: [] as string[] }));
 
 vi.mock('@/lib/biuro/widok-kwot', async (orig) => ({
   ...(await orig<typeof import('@/lib/biuro/widok-kwot')>()),
@@ -78,8 +78,9 @@ const baza = {
       return l;
     }
     const l: Record<string, unknown> = {};
-    for (const metoda of ['select', 'eq', 'lte', 'or', 'order']) l[metoda] = () => l;
-    l.range = async () => ({ data: m.rozliczenia, count: m.rozliczenia.length, error: null });
+    for (const metoda of ['select', 'eq', 'in', 'lte', 'or', 'order']) l[metoda] = () => l;
+    const dane = tabela === 'sprzedaz_majatku' ? m.oznaczone.map((id) => ({ id: `s-${id}`, invoice_id: id, ledger_entry_id: null })) : tabela === 'tax_settlements' ? m.rozliczenia : [];
+    l.range = async () => ({ data: dane, count: dane.length, error: null });
     return l;
   },
 } as unknown as SupabaseClient;
@@ -115,6 +116,7 @@ beforeEach(() => {
   m.brakKolumn = [];
   m.zapytania = [];
   m.rozliczenia = [];
+  m.oznaczone = [];
   m.faktury = ['2026-10-10', '2026-11-10'].map((dzien) => ({
     id: `f-${dzien}`, numer: `FV/${dzien}`, dataWystawienia: dzien, dataSprzedazy: dzien, rodzaj: 'zwykla', nettoGr: 1_000_000, waluta: 'PLN', numerKsef: null, fp: false,
     kontrahent: { kraj: 'PL', identyfikator: '1234567890', nazwa: 'Klient', adres: 'ul. Prosta 1, 00-001 Warszawa' }, rozliczoneZaliczkiGr: 0, pozycje: null,
@@ -452,6 +454,73 @@ describe('podstawa wyższa niż najniższa (Z-111)', () => {
   });
 });
 
+describe('inne osoby w ZUS a próg składki zdrowotnej', () => {
+  const PELNE = { ...NIE, zus_etap: 'pelny', zus_od: null };
+  const OSOBY = 'inne osoby w ZUS';
+  const ETAPY = [
+    ['pełne', PELNE],
+    ['preferencyjne', NIE],
+    ['ulga na start', { ...NIE, zus_etap: 'ulga_na_start', zus_od: '2026-08-01' }],
+    ['mały ZUS plus', { ...NIE, zus_etap: 'maly_zus_plus', zus_od: null }],
+    ['etat obok', { ...NIE, zus_etap: 'etat_obok', zus_od: null }],
+  ] as const;
+
+  // Osoba współpracująca na pełnych składkach: 80 000 zł minus 2 × 17 882,90 zł to ok. 44 234 zł, czyli niższy próg.
+  it.each(ETAPY.flatMap(([etap, z]) => BEZ_NIE.map((odpowiedz) => [etap, odpowiedz, z] as const)))(
+    '%s, przychód 80 000 zł, odpowiedź %s: „brak” zdrowotnej, także w samym module',
+    async (_etap, odpowiedz, z) => {
+      ustaw({ ...z, zus_inne_osoby: odpowiedz });
+      sprzedaz({ '2026-10': 80_000 });
+      const powod = await powodZdrowotnej('2026-10');
+      for (const fragment of [OSOBY, 'za osoby współpracujące', 'ponad próg 60 000,00 zł', 'składki zdrowotnej za październik 2026 nie liczymy', GDZIE]) expect(powod).toContain(fragment);
+      expect((await policz('2026-10')).pozycja('zdrowotna')).toMatchObject({ ok: false, brak: powod });
+    },
+  );
+
+  it.each(ETAPY)('%s, przychód 80 000 zł i „nie”: 830,58 zł', async (_etap, z) => {
+    ustaw({ ...z, zus_najnizsza_pensja: 'nie' });
+    sprzedaz({ '2026-10': 80_000 });
+    expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'kwota', kwotaGr: 83_058 });
+  });
+
+  it.each(['nie', ...BEZ_NIE])('do 60 000 zł włącznie 498,35 zł przy odpowiedzi %s, a grosz wyżej „brak”', async (odpowiedz) => {
+    ustaw({ ...PELNE, zus_inne_osoby: odpowiedz });
+    for (const zl of [50_000, 60_000]) {
+      sprzedaz({ '2026-10': zl });
+      expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'kwota', kwotaGr: 49_835 });
+    }
+    sprzedaz({ '2026-10': 60_000.01 });
+    expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'brak' });
+  });
+
+  it('ponad 300 000 zł przy „tak” też „brak”, a przy „nie” 1 495,04 zł', async () => {
+    sprzedaz({ '2026-10': 400_000 });
+    ustaw({ ...PELNE, zus_inne_osoby: 'tak' });
+    expect(await powodZdrowotnej('2026-10')).toContain(OSOBY);
+    ustaw(PELNE);
+    expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'kwota', kwotaGr: 149_504 });
+  });
+
+  it('w nowym roku „tak” do grudnia jeszcze się liczy, bo te składki płaci się w styczniu, a do listopada już nie', async () => {
+    const wersje = (nowaOd: string) => ustaw({ ...PELNE, zus_inne_osoby: 'tak' }, { ...PELNE, id: 'p2', valid_from: nowaOd });
+    sprzedaz({ '2027-02': 90_000 });
+    wersje('2027-01-01');
+    expect(await powodZdrowotnej('2027-02')).toContain(OSOBY);
+    wersje('2026-12-01');
+    expect((await policz('2027-02')).pozycja('zdrowotna')).toMatchObject({ ok: true, kwotaGr: 90_000 });
+  });
+
+  it('liczy się też „tak” z wcześniejszej wersji ustawień w tym roku, a z późniejszej nie', async () => {
+    sprzedaz({ '2026-10': 80_000 });
+    const nowa = { ...PELNE, id: 'p2', valid_from: '2026-09-01' };
+    ustaw({ ...PELNE, zus_inne_osoby: 'tak' }, nowa);
+    expect((await policz('2026-10')).spoleczne.ok).toBe(true);
+    expect(await powodZdrowotnej('2026-10')).toContain('W ustawieniach podatkowych od 01.01.2026');
+    ustaw(PELNE, { ...nowa, valid_from: '2026-11-01', zus_inne_osoby: 'tak' });
+    expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'kwota', kwotaGr: 83_058 });
+  });
+});
+
 // Płaca minimalna 2026 r.: 4 806 zł, połowa 2 403 zł; 2027 r.: 4 950 zł, połowa 2 475 zł.
 describe('najniższa pensja na etacie (Z-111)', () => {
   const ETAT = { ...NIE, zus_etap: 'etat_obok', zus_od: null, zus_wyzsza_podstawa: null };
@@ -490,6 +559,60 @@ describe('najniższa pensja na etacie (Z-111)', () => {
     if (odpowiedz === 'nie') return;
     pazdziernik(odpowiedz, 2_403);
     expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'brak' });
+  });
+
+  // R-0107-v1 pkt 2: gdy ponad połowę płacy minimalnej przychód podnosi dopiero sprzedaż rzeczy używanej w firmie, rozstrzyga biuro.
+  describe('oznaczona sprzedaż rzeczy używanej w firmie', () => {
+    const [AUTO, KOREKTA] = ['2026-10-auto', '2026-10-kor'];
+    /** Październik: zwykły przychód i oznaczone dokumenty (sprzedaż auta, korekta) w złotych. */
+    const zAutem = (odpowiedz: string | null, zl: number, oznaczone: Record<string, number>) => {
+      pazdziernik(odpowiedz, zl);
+      const wzor = m.faktury[1] as FakturaEwidencji;
+      m.faktury.push(...Object.entries(oznaczone).map(([id, kwotaZl]) => ({ ...wzor, id, numer: id, nettoGr: Math.round(kwotaZl * 100) })));
+      m.oznaczone = Object.keys(oznaczone);
+    };
+
+    it.each(BEZ_NIE)('zwykły przychód 1 000 zł i auto za 20 000 zł, odpowiedź %s: „brak” z obiema kwotami', async (odpowiedz) => {
+      zAutem(odpowiedz, 1_000, { [AUTO]: 20_000 });
+      const powod = await powodZdrowotnej('2026-10');
+      expect(powod).toContain('bez oznaczonej sprzedaży rzeczy używanych w firmie to 1 000,00 zł, a z nią 21 000,00 zł');
+      expect(powod).toContain('połowa płacy minimalnej (2 403,00 zł)');
+      expect(powod).toContain(GDZIE);
+      // Moduł bez zmian: kwota i skrót zatwierdzonej pozycji zostają.
+      const zOznaczeniem = (await policz('2026-10')).pozycja('zdrowotna');
+      pazdziernik(odpowiedz, 1_000);
+      expect(zOznaczeniem).toMatchObject({ ok: true, kwotaGr: 49_835 });
+      expect(zOznaczeniem).toEqual((await policz('2026-10')).pozycja('zdrowotna'));
+    });
+
+    it.each(BEZ_NIE)('granica przy odpowiedzi %s: 2 403,00 zł bez auta to „brak”, a 2 403,01 zł kwota', async (odpowiedz) => {
+      zAutem(odpowiedz, 2_403, { [AUTO]: 20_000 });
+      expect(await zdrowotna('2026-10')).toMatchObject({ stan: 'brak' });
+      zAutem(odpowiedz, 2_403.01, { [AUTO]: 20_000 });
+      expect(await zdrowotna('2026-10')).toMatchObject(KWOTA);
+    });
+
+    it('pensja wyższa niż najniższa: kwota, bo zwolnienia nie ma', async () => {
+      zAutem('nie', 1_000, { [AUTO]: 20_000 });
+      expect(await zdrowotna('2026-10')).toMatchObject(KWOTA);
+    });
+
+    it('oznaczona korekta, która sama obniża przychód do połowy płacy minimalnej, to dalej „brak”', async () => {
+      zAutem(null, 5_000, { [KOREKTA]: -4_000 });
+      const powod = await powodZdrowotnej('2026-10');
+      expect(powod).toContain('przychód z działalności w tym miesiącu to 1 000,00 zł');
+    });
+
+    it('ujemny zwykły przychód i auto: „brak”', async () => {
+      zAutem(null, -500, { [AUTO]: 20_000 });
+      expect(await powodZdrowotnej('2026-10')).toContain('a z nią 19 500,00 zł');
+    });
+
+    it('oznaczona sprzedaż z innego miesiąca nie zmienia października', async () => {
+      pazdziernik(null, 10_000);
+      m.oznaczone = ['2026-03'];
+      expect(await zdrowotna('2026-10')).toMatchObject(KWOTA);
+    });
   });
 
   it('płaca minimalna roku bez podpisu: „nie” daje kwotę, bez odpowiedzi jest „brak”', async () => {

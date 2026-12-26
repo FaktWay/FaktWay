@@ -4,6 +4,7 @@ import { act, useSyncExternalStore, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { zapiszKontroleJpk } from '@/lib/biuro/kontrola-jpk-zapis';
 import { wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { StanKlienta } from '@/lib/biuro/stan-miesiaca';
@@ -31,6 +32,7 @@ vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 vi.mock('next/navigation', () => ({
   notFound: () => { throw new Error('NOT_FOUND'); },
+  redirect: (adres: string) => { throw new Error(`REDIRECT ${adres}`); },
   usePathname: () => '/biuro/klienci',
   useSearchParams: () => new URLSearchParams(useSyncExternalStore((s) => (m.sluchacze.add(s), () => m.sluchacze.delete(s)), () => m.adres)),
   useRouter: () => ({ push: () => {}, refresh: () => {}, replace: () => {}, prefetch: () => {} }),
@@ -66,13 +68,14 @@ const demo = (stan: StanKlienta, rodzaj: 'dzialalnosc' | 'spolka' = 'dzialalnosc
 let Dzis: typeof import('@/app/(dashboard)/biuro/page').default;
 let Klienci: typeof import('@/app/(dashboard)/biuro/klienci/page').default;
 let Klient: typeof import('@/app/(dashboard)/biuro/klient/[tenantId]/page').default;
+let Nastepny: typeof import('@/app/(dashboard)/biuro/klient/nastepny/page').default;
 let host: HTMLDivElement;
 let root: Root;
 
 /** Zapytania do bazy od ostatniego wyczyszczenia: wspólne (klient sesji) i firm (klient z firmą w nagłówku). */
-const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string }[] = [];
+const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string; metoda: string }[] = [];
 const liczace = (czyje: 'wspolne' | 'firmy'): typeof fetch => (adres, opcje) => {
-  zapytania.push({ czyje, adres: adres instanceof Request ? adres.url : String(adres) });
+  zapytania.push({ czyje, adres: adres instanceof Request ? adres.url : String(adres), metoda: opcje?.method ?? 'GET' });
   return fetch(adres, opcje);
 };
 
@@ -137,6 +140,7 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
     ({ default: Dzis } = await import('@/app/(dashboard)/biuro/page'));
     ({ default: Klienci } = await import('@/app/(dashboard)/biuro/klienci/page'));
     ({ default: Klient } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page'));
+    ({ default: Nastepny } = await import('@/app/(dashboard)/biuro/klient/nastepny/page'));
 
     for (const f of [NIEWYSLANA, WYSLANA, ZMIENIONA]) {
       const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, new Date('2026-12-10T12:00:00Z'));
@@ -201,6 +205,52 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       expect(zdania.get(f.nazwa)).toBe('Na razie niczego nie brakuje, miesiąc jeszcze trwa.');
     }
     expect((await strona(GOTOWA.id, MIESIAC)).powody).toEqual(['Miesiąc zatwierdza się po jego zakończeniu, gdy są już wszystkie przychody.']);
+  });
+
+  it('„Następny gotowy klient” idzie w kolejności listy do pierwszej gotowej działalności i niczego nie zapisuje (Z-173)', async () => {
+    const kolejnosc = [...(await tablica(MIESIAC, [])).zdania.keys()];
+    const gotowe = new Set(GOTOWE.map((f) => f.nazwa).filter((nazwa) => ![NIEWYSLANA, WYSLANA, ZMIENIONA].some((f) => f.nazwa === nazwa)));
+    for (const po of [NIEWYSLANA, GOTOWA, demo('czeka')]) {
+      const nr = kolejnosc.indexOf(po.nazwa);
+      const nastepna = [...kolejnosc.slice(nr + 1), ...kolejnosc.slice(0, nr)].find((nazwa) => gotowe.has(nazwa));
+      zapytania.length = 0;
+      const od = performance.now();
+      const przejscie = Nastepny({ searchParams: Promise.resolve({ miesiac: MIESIAC, po: po.id }) });
+      await expect(przejscie, po.nazwa).rejects.toThrow(`REDIRECT /biuro/klient/${FIRMY_DEMO.find((f) => f.nazwa === nastepna)!.id}?miesiac=${MIESIAC}`);
+      console.info(`[Z-173] szukanie następnego gotowego: ${Math.round(performance.now() - od)} ms, ${zapytania.length} zapytań.`);
+      // Funkcje bazy woła się przez POST także do odczytu, a zapis do tabeli to zawsze inna metoda niż GET i HEAD.
+      expect(zapytania.filter((z) => !['GET', 'HEAD'].includes(z.metoda) && !z.adres.includes('/rpc/'))).toEqual([]);
+      expect(zapytania.filter((z) => /\/rpc\/biuro_(wpisz|wycofaj|zatwierdz|wyslij|sprawdz|cofnij|oznacz)/.test(z.adres))).toEqual([]);
+    }
+  });
+
+  it('błąd kontroli JPK: listy pokazują wynik tego biura, a wyniku poprzedniego nie widzą (Z-167)', async () => {
+    const admin = createClient(environment!.url, environment!.serviceRoleKey, { auth: { persistSession: false } });
+    const POPRZEDNIE_BIURO = '01670167-0000-4000-8000-000000000001';
+    const spolka = demo('gotowy', 'spolka');
+    const bezBledu = async (zapytanie: PromiseLike<{ error: unknown }>) => expect((await zapytanie).error).toBeNull();
+    const sprzatnij = async () => {
+      await bezBledu(admin.from('biuro_kontrole_jpk').delete().in('tenant_id', [spolka.id, GOTOWA.id]));
+      await bezBledu(admin.from('biura').delete().eq('id', POPRZEDNIE_BIURO));
+    };
+    await sprzatnij();
+    try {
+      // Spółkę sprawdza zalogowane biuro, a GOTOWĄ sprawdziło biuro, które już jej nie prowadzi. Oba wyniki mają jeden błąd.
+      const liczby = { razem: 1, zgodne: 0, brakWPliku: 1, zlyMiesiac: 0, zaWczesnie: 0, niezgodneKwoty: 0, informacje: 0, doSprawdzenia: 0, wierszeDoSprawdzenia: 0 };
+      expect(await zapiszKontroleJpk(m.sesja as SupabaseClient, spolka.id, MIESIAC, { ocena: { tryb: 'ocena', liczby }, fakturMiesiaca: 1, plikSha256: 'a'.repeat(64) })).toBe('zapisano');
+      await bezBledu(admin.from('biura').insert([{ id: POPRZEDNIE_BIURO, nazwa: 'Poprzednie biuro testowe' }]));
+      await bezBledu(admin.from('biuro_kontrole_jpk').insert([{
+        biuro_id: POPRZEDNIE_BIURO, tenant_id: GOTOWA.id, miesiac: `${MIESIAC}-01`, tryb: 'ocena', faktur: 1, zgodnych: 0, bledow: 1, niezgodnych_kwot: 0,
+        do_sprawdzenia: 0, informacji: 0, wierszy_do_sprawdzenia: 0, faktur_miesiaca: 1, plik_sha256: 'b'.repeat(64),
+      }]));
+      const { grupy } = await grupyDzis(MIESIAC);
+      expect([grupy.get(spolka.nazwa), grupy.get(GOTOWA.nazwa)]).toEqual(['Do decyzji', undefined]);
+      const { zdania } = await tablica(MIESIAC, []);
+      expect(zdania.get(spolka.nazwa)).toMatch(/^Kontrola JPK_V7M: błędy: 1\./);
+      expect(zdania.get(GOTOWA.nazwa)).toMatch(/^Niczego nie brakuje/);
+    } finally {
+      await sprzatnij();
+    }
   });
 
   describe('starsze miesiące 5 stycznia (Z-168)', () => {

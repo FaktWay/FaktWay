@@ -167,6 +167,10 @@ describe.skipIf(!hasDatabase)('00274: wynik kontroli JPK', () => {
     });
     await ok(admin.from('invoices').insert([faktura(1, '2026-11-10'), faktura(2, '2026-12-03')]));
     expect((await czytajKontroleJpk(sesje['pracownik-a'], FIRMA, MIESIAC))?.doszlo).toBe(1);
+    // Z-167: na listach firm faktury liczą się od nowa tylko przy błędach.
+    expect(await czytajKontroleJpk(sesje['pracownik-a'], FIRMA, MIESIAC, 'przy_bledach')).toMatchObject({ wynik: { bledow: 1 }, doszlo: 1 });
+    await zapisz('pracownik-a', kontrola({ zgodne: 87, brakWPliku: 0 }));
+    expect(await czytajKontroleJpk(sesje['pracownik-a'], FIRMA, MIESIAC, 'przy_bledach')).toMatchObject({ wynik: { bledow: 0 }, doszlo: null });
   });
 
   it('po zmianie biura wyniku nie widzi ani nowe, ani poprzednie, a po usunięciu biura wynik znika', async () => {

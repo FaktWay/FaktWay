@@ -222,8 +222,8 @@ export interface OdczytStarszych {
   niepelne: boolean;
 }
 
-/** Z tego wynika stan miesiąca (`stan-klienta.ts`) i to, czy da się go zatwierdzić (`przeszkody`). */
-export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank' | 'kontrolaJpk' | 'wyslane' | 'wczesniejZaplacone' | 'klientMaKonto'>;
+/** Z tego wynika stan miesiąca (`stan-klienta.ts`) i to, czy da się go zatwierdzić (`przeszkody`). Kontrola JPK zmienia tylko stan. */
+export type DaneStanu = Omit<DaneKlienta, 'forma' | 'bank' | 'wyslane' | 'wczesniejZaplacone' | 'klientMaKonto'>;
 
 /** Firma na liście wielu firm: „Dziś” pokazuje też sprawy ze starszych miesięcy. */
 export type DaneNaLiscie = DaneStanu & { starsze: OdczytStarszych };
@@ -288,7 +288,7 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
     czesc('wcześniejsze zapłaty', 'Nie udało się sprawdzić, czy klient zapłacił wcześniej inną kwotę.', async () => czytajWczesniejZaplacone(client, miesiac, await wyslaneKwoty)),
     // Dostęp zalogowanego do tej firmy sprawdził wyżej `otworzKlienta`.
     czesc('konto klienta', 'Nie udało się sprawdzić, czy klient ma konto w FaktWay.', async () => (await firmyZKontemKlienta([tenantId])).has(tenantId)),
-    czesc('kontrola JPK', 'Nie udało się odczytać wyniku kontroli JPK.', () => czytajKontroleJpk(client, tenantId, miesiac)),
+    odczytKontroliJpk(client, tenantId, miesiac, 'zawsze'),
   ]);
   return { ok: true, dane: { ...stan, forma, bank, wyslane, wczesniejZaplacone, klientMaKonto, kontrolaJpk } };
 }
@@ -299,8 +299,9 @@ export async function czytajMiesiacKlienta(tenantId: string, miesiac: string, te
  * Wiersze czyta to samo żądanie tuż przed tą funkcją, więc połączenie z KSeF jest tak świeże jak lista na ekranie.
  * `moi_klienci_biura` pyta o `auth.uid()`, a nie o firmę z nagłówka, więc jedno wywołanie daje tę samą odpowiedź co `otworzKlienta`
  * dla każdej firmy osobno. Firma spoza niej nie dostaje klienta, więc nic z niej nie czytamy (test na bazie: „odmowa na liście wielu firm”).
+ * `koniec` przerywa czytanie po partii, po której dalszych firm już nie trzeba (Z-173).
  */
-export async function czytajDaneKlientow(client: SupabaseClient, wiersze: readonly BiuroStanMiesiacaRow[], miesiac: string, teraz: Date): Promise<(DaneNaLiscie | null)[]> {
+export async function czytajDaneKlientow(client: SupabaseClient, wiersze: readonly BiuroStanMiesiacaRow[], miesiac: string, teraz: Date, koniec?: (partia: readonly (DaneNaLiscie | null)[]) => boolean): Promise<(DaneNaLiscie | null)[]> {
   const moje = await firmyZalogowanego(client);
   if (!moje.ok) return wiersze.map(() => null);
   const firmy = new Map(moje.firmy.map((f) => [f.tenant_id, f]));
@@ -309,16 +310,19 @@ export async function czytajDaneKlientow(client: SupabaseClient, wiersze: readon
     if (!firma) return null;
     try {
       const klient = { client: await klientFirmy(wiersz.tenant_id), userId: moje.userId, biuroId: firma.biuro_id, rodzaj: firma.rodzaj };
-      const { stan, starsze } = await czytajDaneStanu(klient, wiersz.tenant_id, miesiac, teraz, async () => zWiersza(wiersz));
-      return { ...stan, starsze: await starsze() };
+      const [{ stan, starsze }, kontrolaJpk] = await Promise.all([
+        czytajDaneStanu(klient, wiersz.tenant_id, miesiac, teraz, async () => zWiersza(wiersz)),
+        odczytKontroliJpk(klient.client, wiersz.tenant_id, miesiac, 'przy_bledach'),
+      ]);
+      return { ...stan, kontrolaJpk, starsze: await starsze() };
     } catch (e) {
       console.error('[biuro] stan klienta:', e instanceof Error ? e.message : e);
       return null;
     }
-  });
+  }, koniec);
 }
 
-async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tenantId: string, miesiac: string, teraz: Date, czytajNazweIKsef: () => Promise<FirmaKlientaBiura>): Promise<{ stan: DaneStanu; starsze: () => Promise<OdczytStarszych> }> {
+async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tenantId: string, miesiac: string, teraz: Date, czytajNazweIKsef: () => Promise<FirmaKlientaBiura>): Promise<{ stan: Omit<DaneStanu, 'kontrolaJpk'>; starsze: () => Promise<OdczytStarszych> }> {
   const kopie = czytajPolaczoneKopie(client, tenantId);
   kopie.catch(() => undefined);
   const zapisany = czytajZapis(client, tenantId, miesiac);
@@ -414,6 +418,9 @@ export async function czytajMiesiacDoWysylki(tenantId: string, miesiac: string):
 
 const odczytKosztow = (client: SupabaseClient, tenantId: string, miesiac: string, kopie: Promise<Kopie>): Promise<DaneKlienta['koszty']> =>
   czesc('koszty', 'Nie udało się odczytać kosztów.', async () => czytajKoszty(client, tenantId, miesiac, await kopie));
+
+const odczytKontroliJpk = (client: SupabaseClient, tenantId: string, miesiac: string, liczZmiany: 'zawsze' | 'przy_bledach'): Promise<DaneKlienta['kontrolaJpk']> =>
+  czesc('kontrola JPK', 'Nie udało się odczytać wyniku kontroli JPK.', () => czytajKontroleJpk(client, tenantId, miesiac, liczZmiany));
 
 async function czesc<T>(nazwa: string, komunikat: string, odczyt: () => Promise<T>): Promise<Odczyt<T>> {
   try {

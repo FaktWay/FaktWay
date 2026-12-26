@@ -6,6 +6,9 @@
  *   ich składki, a płatnikowi z co najmniej 10 ubezpieczonymi stopę wypadkową
  *   ustala ZUS (art. 28 ust. 2 ustawy wypadkowej). Stopa obowiązuje od kwietnia
  *   do marca, więc pytanie obejmuje dwa poprzednie lata: do marca liczy się wcześniejszy.
+ *   Składki za osoby współpracujące obniżają też przychód przy ryczałcie, więc bez „nie” próg
+ *   składki zdrowotnej jest nieznany (`brakProguZdrowotnej`). Za pracowników nie obniżają, ale
+ *   pytanie ich nie odróżnia, więc „brak” mają także firmy z samymi pracownikami.
  * - Wyłączenie ulgi na start i składek preferencyjnych: art. 18a ust. 2 ustawy
  *   o systemie ubezpieczeń społecznych i art. 18 ust. 1 Prawa przedsiębiorców.
  * - Mały ZUS plus: podstawa zależy od dochodu z poprzedniego roku (art. 18c
@@ -206,21 +209,24 @@ function wersjeOkresu(wersje: readonly WersjaProfilu[], od: string, koniec: stri
 
 /**
  * Powód, dla którego przy ryczałcie nie znamy progu składki zdrowotnej, choć przychód jest ponad `progGr`: przy podstawie
- * wyższej niż najniższa zapłacone składki społeczne mogły go obniżyć (Z-111). Liczą się wszystkie miesiące, których składki
+ * wyższej niż najniższa (Z-111) i przy innych osobach w ZUS zapłacone składki społeczne mogły go obniżyć. Liczą się wszystkie miesiące, których składki
  * odejmuje się w tym roku, od grudnia poprzedniego (jego składki płaci się w styczniu). `null`: próg jest znany.
  */
 export function brakProguZdrowotnej(miesiac: string, wersje: readonly WersjaProfilu[], progGr: number): string | null {
   const odGrudnia = `${Number(miesiac.slice(0, 4)) - 1}-12-01`;
-  const p = WYZSZA_PODSTAWA;
+  const pytania = [
+    [WYZSZA_PODSTAWA, 'Zapłacone składki społeczne obniżają ten przychód, a ich kwoty wtedy nie znamy'],
+    [INNE_OSOBY, 'Składki społeczne zapłacone za osoby współpracujące obniżają ten przychód, a nie wiemy, czy i ile ich było'],
+  ] as const;
   for (const w of wersjeOkresu(wersje, odGrudnia, monthRange(miesiac).to)) {
-    const odpowiedz = pytaniaEtapu(w.zusEtap).includes(p) ? w[p.pole] : undefined;
-    if (odpowiedz === undefined || odpowiedz === 'nie') continue;
-    const ustawienia = `ustawieniach podatkowych od ${formatIsoDatePl(w.validFrom)}`;
-    const skutek =
-      `a przychód od stycznia jest ponad próg ${formatPlnPlain(progGr / 100)}. Zapłacone składki społeczne obniżają ten przychód, a ich kwoty wtedy nie znamy, ` +
-      `więc składki zdrowotnej za ${monthLabel(miesiac)} nie liczymy.`;
-    if (odpowiedz === null) return `W ${ustawienia} brakuje odpowiedzi na pytanie ${p.oCo}, ${skutek} Odpowiada się ${GDZIE}`;
-    return `W ${ustawienia} na pytanie ${p.oCo} jest odpowiedź „${NAZWY_ODPOWIEDZI[odpowiedz].toLowerCase()}”, ${skutek} ${GDZIE_KWOTA} ${ZMIANA}`;
+    for (const [p, dlaczego] of pytania) {
+      const odpowiedz = pytaniaEtapu(w.zusEtap).includes(p) ? w[p.pole] : undefined;
+      if (odpowiedz === undefined || odpowiedz === 'nie') continue;
+      const ustawienia = `ustawieniach podatkowych od ${formatIsoDatePl(w.validFrom)}`;
+      const skutek = `a przychód od stycznia jest ponad próg ${formatPlnPlain(progGr / 100)}. ${dlaczego}, więc składki zdrowotnej za ${monthLabel(miesiac)} nie liczymy.`;
+      if (odpowiedz === null) return `W ${ustawienia} brakuje odpowiedzi na pytanie ${p.oCo}, ${skutek} Odpowiada się ${GDZIE}`;
+      return `W ${ustawienia} na pytanie ${p.oCo} jest odpowiedź „${NAZWY_ODPOWIEDZI[odpowiedz].toLowerCase()}”, ${skutek} ${GDZIE_KWOTA} ${ZMIANA}`;
+    }
   }
   return null;
 }
