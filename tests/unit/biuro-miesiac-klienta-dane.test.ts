@@ -49,7 +49,7 @@ const zgoda = (n: number, kartaNr: number, value: string, consumed_at: string | 
   id: id(n), tenant_id: T, proposal_id: id(kartaNr), user_id: KTO, consumed_at, snapshot: { input: { value }, payload: { odpowiedzi: ODPOWIEDZI } },
 });
 
-function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
+function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; /** Pada zapytanie z `in` po tej kolumnie. */ padaKolumna?: string; padaRpc?: string; klienci?: Row[]; bank?: unknown; user?: string | null; bladSesji?: Error } = {}) {
   const pamiec = memoryClient({ biuro_klienci: [powiazanie(id(3))], ...tabele }, { maxRows: 1000 });
   const uzyte: string[] = [];
   const padnij = () => {
@@ -70,8 +70,10 @@ function baza(tabele: MemoryTables, o: { stan?: Row; padaTabela?: string; padaRp
       if (tabela === o.padaTabela) return padnij();
       const q = pamiec.from(tabela);
       const { select } = q;
+      const w = q.in;
       return Object.assign(q, {
         returns: () => q,
+        in: (kolumna: string, wartosci: unknown[]) => (kolumna === o.padaKolumna ? padnij() : w(kolumna, wartosci)),
         // Kolumny tabeli firm: są w niej też dane dostępowe do KSeF.
         select: (kolumny?: string) => { if (tabela === 'tenants') uzyte.push(`tenants:${kolumny}`); return select(kolumny); },
       });
@@ -325,7 +327,10 @@ describe('przelew, do którego klient ma dokument (Z-165)', () => {
   it('jeden koszt zamyka jedną pozycję, a połączona kopia nie jest drugim kosztem; po usunięciu kosztu wraca druga', async () => {
     const dwa = [przelew(20, 'podwykonawca'), przelew(21, 'inne', { data: '2026-11-20' })];
     const zKopia = { expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status: 'linked' }] };
-    expect(klucze(await czytaj(zPrzelewami(dwa, [rachunek(10, '2026-11-14'), rachunek(11, '2026-11-14')], zKopia)))).toEqual([pozycja(21)]);
+    // Także w grudniu, którego strona listopada nie ma w swoich kosztach.
+    for (const dzien of ['2026-11-14', '2026-12-03']) {
+      expect(klucze(await czytaj(zPrzelewami(dwa, [rachunek(10, dzien), rachunek(11, dzien)], zKopia))), dzien).toEqual([pozycja(21)]);
+    }
     expect(klucze(await czytaj(zPrzelewami(dwa, [rachunek(10, '2026-11-14'), rachunek(11, '2026-11-14')])))).toEqual([]);
     expect(klucze(await czytaj(zPrzelewami(dwa)))).toEqual([pozycja(20), pozycja(21)]);
   });
@@ -376,9 +381,10 @@ describe('przelew, do którego klient ma dokument (Z-165)', () => {
   });
 
   it('nieudany odczyt kosztów do przelewu: komunikat zamiast pustej listy, a awaria odpowiedzi ma jeden komunikat', async () => {
-    const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca')]), { padaTabela: 'expenses' });
+    const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [rachunek(10, '2026-12-03')]), { padaKolumna: 'gross_amount' });
+    expect(d.koszty.ok).toBe(true);
     expect(d.bezKosztu).toEqual({ ok: false, awaria: true, komunikat: 'Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.' });
-    expect(wyjatki(d).bledy).toContain('Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.');
+    expect(wyjatki(d)).toEqual({ otwarte: [], bledy: ['Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.'] });
     const bezZgod = await czytaj(zPrzelewami([przelew(20, 'podwykonawca')]), { padaTabela: 'flo_approvals' });
     expect(wyjatki(bezZgod).bledy).toEqual(['Nie udało się odczytać odpowiedzi klienta.']);
   });

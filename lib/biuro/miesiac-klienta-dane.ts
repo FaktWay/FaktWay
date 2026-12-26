@@ -437,6 +437,7 @@ export async function czytajNazwy(client: SupabaseClient, osoby: string[]): Prom
 /** Id połączonej kopii → id kosztu z KSeF, który jest dokumentem. */
 type Kopie = ReadonlyMap<string, string>;
 
+/** Wszystkie połączone kopie firmy, bez granicy dat: `czytajBezKosztu` pyta też o koszty z innych miesięcy. */
 export async function czytajPolaczoneKopie(client: SupabaseClient, tenantId: string): Promise<Kopie> {
   const wiersze = await readAllById<{ id: string; copy_expense_id: string; ksef_expense_id: string }>('połączone kopie', (afterId, limit) => {
     let q = client.from('expense_ksef_copies').select('id, copy_expense_id, ksef_expense_id').eq('tenant_id', tenantId).eq('status', 'linked');
