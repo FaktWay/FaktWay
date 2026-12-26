@@ -468,6 +468,21 @@ describe('Z-011: I3W i I3X w raporcie i w alarmie', () => {
     expect(m.slack).toHaveBeenCalledWith(expect.objectContaining({ context: expect.objectContaining({ naruszenia: 2 }) }));
   });
 
+  it('Z-163: raport mówi, ile I3X czeka na certyfikat klienta, i dalej liczy je do naruszeń', async () => {
+    vi.stubEnv('KSEF_ENV', 'test');
+    const wpis = (last_error: string | null, detail = {}) => ({ invariant: 'I3X', detail: { last_error, ksef_environment: 'test', no_session: false, ...detail } });
+    m.violations = [wpis('UPO_RETRY_EXHAUSTED NO_CREDENTIALS: x'), wpis('UPO_RETRY_EXHAUSTED CREDENTIALS_REJECTED: x'),
+      wpis('UPO_RETRY_EXHAUSTED: NO_CREDENTIALS w treści'), wpis(null),
+      // Te dwa milczą z innego powodu i nowy certyfikat ich nie ruszy.
+      wpis('UPO_RETRY_EXHAUSTED NO_CREDENTIALS: x', { no_session: true }), wpis('UPO_RETRY_EXHAUSTED NO_CREDENTIALS: x', { ksef_environment: 'production' })];
+    await expect(runKsefLifecycleReport(ctx)).resolves.toMatchObject({ violations: { I3X: 6 }, awaitingCertificate: 2 });
+    expect(reportText()).toContain('UPO czeka na certyfikat klienta (część I3X, bez alarmu): 2');
+    m.slack.mockClear();
+    m.violations = [wpis(null)];
+    await runKsefLifecycleReport(ctx);
+    expect(reportText()).not.toContain('certyfikat');
+  });
+
   it('raport bez I3W nie ma wiersza o nich', async () => {
     m.violations = [upo('I3X')];
     await runKsefLifecycleReport(ctx);

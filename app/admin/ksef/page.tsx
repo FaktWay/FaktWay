@@ -117,7 +117,7 @@ export default async function AdminKsefPage(props: { searchParams: Promise<Searc
         </h2>
         {awaitingUpo.length > 0 ? (
           <p className="text-sm text-muted-foreground">
-            Przyjęte krócej niż 24 h temu, jeszcze bez wpisu UPO (I3W): {awaitingUpo.length}. Po 24 h automat zleca pobranie sam.
+            Przyjęte krócej niż 24 h temu, jeszcze bez wpisu UPO (I3W): {awaitingUpo.length}. Po 22 h automat zleca pobranie sam.
           </p>
         ) : null}
         {violations.length === 0 ? (
@@ -154,6 +154,7 @@ export default async function AdminKsefPage(props: { searchParams: Promise<Searc
                       <td className="px-4 py-2.5 text-muted-foreground">{v.tenantName ?? v.tenantId}</td>
                       <td className="px-4 py-2.5 font-mono text-xs">{v.ksefStatus ?? '—'}</td>
                       <td className="px-4 py-2.5 font-mono text-xs text-muted-foreground break-all">
+                        {v.note ? <p className="mb-1 font-sans text-sm text-foreground break-words">{v.note}</p> : null}
                         {JSON.stringify(v.detail)}
                       </td>
                     </tr>

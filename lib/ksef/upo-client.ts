@@ -9,13 +9,15 @@ import type { KsefEnvironment } from '@/types/ksef';
 
 import { bodyWithinTimeout } from '@/lib/http/body-within-timeout';
 import { WZORZEC_NUMERU_KSEF } from '@/lib/invoices/tytul-przelewu';
-import { getTenantKsefCredentials } from '@/lib/supabase/admin-queries';
+import { getTenantKsefCredentials, type KsefCredentialsError } from '@/lib/supabase/admin-queries';
+import { KsefAuthRejectedError } from './auth-errors';
 import { requireMatchingKsefEnvironment } from './claim-environment';
 
 import { getKsefBaseUrl, isKsefLocalPause, KsefApiError, ksefErrorCodes, parseRetryAfterMs } from './client';
 import { ksefPauseLengthMs, ksefPausedUntil, recordKsefRateLimit } from './rate-limit-pause';
 import { ksefRateLimiter } from './rate-limiter';
 import { ksefSessionCache } from './session-cache';
+import { UPO_CREDENTIALS_REJECTED, UPO_NO_CREDENTIALS } from './upo-limits';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -58,6 +60,40 @@ const UPO_NOT_READY: UpoDownloadError = {
   errorCode: 'UPO_NOT_READY',
   retryable: true,
 };
+
+/**
+ * Firma nie ma czym zalogować się do KSeF i naprawi to tylko klient (te same dwa powody co w
+ * `history-sync/errors.ts`). Po `reason`, nie po treści: nasz błąd odczytu też wymienia w treści
+ * `ksef_credentials_encrypted`, a on ma alarmować.
+ */
+function credentialsMissing(error: unknown): boolean {
+  if (!(error instanceof Error) || error.name !== 'KsefCredentialsError') return false;
+  const { reason } = error as KsefCredentialsError;
+  return reason === 'missing' || reason === 'not-verified';
+}
+
+/**
+ * Statusy `GET /auth/rev2/{ref}`, które usunie tylko klient (tabela statusów w `open-api.json` KSeF 2.0):
+ * 415 brak uprawnień, 425 unieważnione przez użytkownika, 460 certyfikat, 480 blokada.
+ */
+const CLIENT_AUTH_STATUSES: readonly number[] = [415, 425, 460, 480];
+/** Te statusy opisują też błąd naszego żądania (450: wyzwanie, szyfrowanie, kodowanie albo czas tokena), więc decyduje szczegół. */
+const CLIENT_AUTH_DETAILS: Readonly<Record<number, RegExp>> = {
+  450: /^(nieprawidłowy token|token unieważniony|token nieaktywny|token poza okresem ważności|token nie może być użyty w kontekście)/i,
+  470: /osoby zmarłej/i,
+};
+
+/**
+ * KSeF sprawdził certyfikat albo token i odmówił z winy, którą naprawi klient. Lista jest jawna:
+ * po naszym błędzie w podpisie cisza objęłaby wszystkie firmy naraz, więc status spoza listy,
+ * nieznany szczegół, status od 500 i sam błąd HTTP przy logowaniu dalej alarmują.
+ */
+function credentialsRejected(error: unknown): boolean {
+  if (!(error instanceof KsefAuthRejectedError)) return false;
+  if (CLIENT_AUTH_STATUSES.includes(error.code)) return true;
+  const detail = CLIENT_AUTH_DETAILS[error.code];
+  return detail !== undefined && error.details.length > 0 && error.details.every((text) => detail.test(text.trim()));
+}
 
 function resolveEnv(env?: KsefEnvironment): KsefEnvironment {
   return requireMatchingKsefEnvironment(env);
@@ -154,22 +190,17 @@ export async function downloadUpoFromKsef(
     try {
       auth = await getTenantKsefCredentials(tenantId);
     } catch (credErr) {
-      const message =
-        credErr instanceof Error ? credErr.message : 'Unknown error';
-      if (
-        message.includes('nie ma skonfigurowanych credentials') ||
-        message.includes('ksef_credentials_encrypted')
-      ) {
+      if (credentialsMissing(credErr)) {
         return {
           success: false,
           error: 'Brak aktywnej sesji KSeF — sprawdź certyfikat',
-          errorCode: 'NO_CREDENTIALS',
+          errorCode: UPO_NO_CREDENTIALS,
           retryable: false,
         };
       }
       return {
         success: false,
-        error: message,
+        error: credErr instanceof Error ? credErr.message : 'Unknown error',
         retryable: false,
       };
     }
@@ -197,6 +228,7 @@ export async function downloadUpoFromKsef(
       return {
         success: false,
         error: 'Brak aktywnej sesji KSeF — sprawdź certyfikat',
+        ...(credentialsRejected(sessionErr) ? { errorCode: UPO_CREDENTIALS_REJECTED } : {}),
         retryable: false,
       };
     }

@@ -122,6 +122,10 @@ describe('odmowa logowania w odpowiedzi rev2', () => {
   it('token: ten sam błąd co dotąd', async () => {
     statuses = [{ code: 450, description: 'Błędny token', details: ['Token unieważniony'] }];
 
-    expect(await settle(byToken)).toMatchObject({ message: 'KSeF auth failed: Błędny token' });
+    const error = await settle(byToken);
+    expect(error).toMatchObject({ message: 'KSeF auth failed: Błędny token' });
+    // Z-163: ta sama klasa co przy certyfikacie, więc UPO wie, że token odrzucił KSeF.
+    expect(error).toEqual(new KsefAuthRejectedError(450, 'Błędny token', ['Token unieważniony']));
+    expect(error).toBeInstanceOf(KsefAuthRejectedError);
   });
 });
