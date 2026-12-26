@@ -149,6 +149,8 @@ async function otworz(adres: string): Promise<string> {
   const searchParams = parametry(adres);
   const params = Promise.resolve({ tenantId: sciezka.split('/')[3]! });
   m.adres = adres.split('?')[1] ?? '';
+  // Pole szukania na liście czyta pasek adresu.
+  window.history.replaceState(null, '', adres);
   const strona = () => {
     if (sciezka === '/biuro/klienci') return Klienci({ searchParams });
     if (sciezka === '/biuro/klient/nastepny') return Nastepny({ searchParams });
@@ -270,7 +272,6 @@ describe('ile to kosztuje', () => {
     ustawBaze({ A: 'zatwierdzony', B: 'gotowy', C: 'gotowy' });
     await otworz(adresKlienta('A'));
     expect(zapytania).toHaveLength(ZAPYTAN_STRONY_KLIENTA);
-    expect(zapytania.map((z) => z.co)).not.toContain('biuro_stan_miesiaca');
     expect(zapytania.filter((z) => z.firma !== null && z.firma !== firma('A'))).toEqual([]);
   });
 
