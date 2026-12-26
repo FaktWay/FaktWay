@@ -33,9 +33,10 @@
  */
 
 import { getGlobalFlag } from '@/lib/feature-flags/global-flags';
-import { floDb, type FloDbClient } from '@/lib/flo/db-types';
+import { floDb, type FloDbClient, type FloProposalRow } from '@/lib/flo/db-types';
 import { kindStatus, type FloKindStatus } from '@/lib/flo/flags';
 import { isInCanary, readRollout, ROLLOUT_ORDER } from '@/lib/flo/rollout';
+import { inListChunks } from '@/lib/pagination/in-list';
 import type { FloProposalKind } from '@/types/flo';
 
 export type SwitchLayer =
@@ -252,4 +253,25 @@ export async function listTenantOverrides(
     enabled: row.enabled,
     reason: row.reason,
   }));
+}
+
+/**
+ * Gasi pytania, które po przerwanym zapisie odpowiedzi wróciły do klienta, choć operator wyłączył w tym czasie ich rodzaj
+ * (Z-152). Błąd niczego nie zatrzymuje: takie karty zamyka też operator („Zamknij pytania”) i podpięcie firmy do biura.
+ */
+export async function expireSwitchedOff(cards: readonly Pick<FloProposalRow, 'id' | 'tenant_id' | 'kind'>[], db: FloDbClient): Promise<void> {
+  try {
+    const off = new Set<string>();
+    for (const tenants of inListChunks(cards.map((c) => c.tenant_id))) {
+      const { data, error } = await db.from('flo_kind_flags').select('tenant_id, kind').in('tenant_id', tenants).in('kind', [...new Set(cards.map((c) => c.kind))]).eq('enabled', false);
+      if (error) throw new Error(error.message);
+      for (const f of data ?? []) off.add(`${f.tenant_id}:${f.kind}`);
+    }
+    for (const ids of inListChunks(cards.filter((c) => off.has(`${c.tenant_id}:${c.kind}`)).map((c) => c.id))) {
+      const { error } = await db.from('flo_proposals').update({ status: 'expired', dismissed_reason: 'questions_off' }).in('id', ids).in('status', ['open', 'approved']);
+      if (error) throw new Error(error.message);
+    }
+  } catch (e) {
+    console.error('[flo] pytania wyłączonego rodzaju zostały otwarte:', e instanceof Error ? e.message : e);
+  }
 }

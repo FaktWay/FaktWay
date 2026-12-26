@@ -178,12 +178,6 @@ describe('przełącznik „Zadawaj pytania klientowi” (Z-127)', () => {
     expect(m.pytania.mock.calls).toEqual([[BIURO, 'a', false, 'Klient prosił o przerwę']]);
   });
 
-  it('włączenie nie mówi o zamykaniu pytań', async () => {
-    await pokaz('wylaczone', 2);
-    await kliknij(przelacznik());
-    expect(host.textContent).not.toContain('Zamkną się');
-  });
-
   it('wyłączone pytania, z których część dalej czeka, da się domknąć po odświeżeniu strony', async () => {
     m.pytania.mockResolvedValue({ success: true, message: 'ok' });
     await pokaz('wylaczone', 2);

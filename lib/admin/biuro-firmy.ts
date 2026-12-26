@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 
 import { normalizujNip } from '@/lib/accountant/uprawnienia-ksef';
 import { UUID, awaria, odmowa, przeszkodaZapisu, type KlientAdmina, type Odmowa, type Slad, type WynikZapisu } from '@/lib/admin/biura';
-import { policzCzekajace, stanPytan, wpisyPytan, zamknijPytaniaPrzyOdpieciu, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
+import { policzCzekajace, stanPytan, wpisyPytan, zamknijPytaniaPrzyOdpieciu, zamknijPytaniaPrzyPodpieciu, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { hasConfiguredKsefProof } from '@/lib/ksef/claim-environment';
@@ -218,10 +218,12 @@ export async function podepnijFirme(klient: KlientAdmina, biuroId: string, tenan
   const przeszkodaTejFirmy = await przeszkodaFirmy(klient, tenantId);
   if (przeszkodaTejFirmy) return przeszkodaTejFirmy;
 
-  const slad: Slad = { biuroId, firmaId: tenantId, dane: { rodzaj } };
   const zastane = await powiazanieFirmy(klient, tenantId);
   if (zastane.error) return awaria('odczyt powiązania', zastane.error);
   if (zastane.data) return odmowa(zastane.data.biuro_id === biuroId ? 'juzPodpieta' : 'inneBiuro');
+  const pytania = await zamknijPytaniaPrzyPodpieciu(klient, tenantId);
+  if (!pytania) return odmowa('zapis');
+  const slad: Slad = { biuroId, firmaId: tenantId, dane: { rodzaj, ...pytania } };
 
   // Własny identyfikator: po zgubionej odpowiedzi wiadomo, czy wiersz jest z tego zapisu.
   const id = randomUUID();

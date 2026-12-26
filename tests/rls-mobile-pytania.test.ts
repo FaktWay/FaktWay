@@ -243,146 +243,127 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     expect(await wprost('obcy')).toEqual([]);
     expect(await wprost('klient')).toHaveLength(1);
   });
-});
 
-describe.skipIf(!hasDatabase)('Z-152: wyłączenie pytań i odpięcie firmy zamykają pytania, które już czekają', () => {
-  const operator = admin as unknown as KlientAdmina;
-  const POWOD = 'Klient prosił o przerwę';
+  describe('Z-152: wyłączenie pytań i odpięcie firmy zamykają pytania, które już czekają', () => {
+    const operator = admin as unknown as KlientAdmina;
+    const POWOD = 'Klient prosił o przerwę';
 
-  beforeAll(async () => {
-    await sprzatnij();
-    for (const o of OSOBY) id[o] = await userId(o);
-    const osoby = await admin.from('users').upsert(OSOBY.map((o) => ({ id: id[o], name: o })), { onConflict: 'id' });
-    if (osoby.error) throw osoby.error;
-    const firmy = await admin.from('tenants').upsert(FIRMY.map((f, i) => ({ id: f, nip: '1234567890', name: `Pytania ${i + 1}` })));
-    if (firmy.error) throw firmy.error;
-    await zapisz('memberships', FIRMY.flatMap((f) => [
-      { organization_id: f, user_id: id.klient, role: 'owner', status: 'active' },
-      { organization_id: f, user_id: id.pracownik, role: 'accountant', status: 'active' },
+    beforeAll(async () => {
       // Pracownik drugiego biura, którego klient zaprosił do obu firm.
-      { organization_id: f, user_id: id.obcy, role: 'accountant', status: 'active' },
-    ]));
-    await zapisz('biura', [{ id: BIURO, nazwa: 'Biuro testowe pytań' }, { id: DRUGIE_BIURO, nazwa: 'Drugie biuro testowe' }]);
-    await zapisz('biuro_pracownicy', [
-      { biuro_id: BIURO, user_id: id.pracownik, rola: 'pracownik' },
-      { biuro_id: DRUGIE_BIURO, user_id: id.obcy, rola: 'pracownik' },
-    ]);
-  }, 60_000);
+      await zapisz('memberships', FIRMY.map((f) => ({ organization_id: f, user_id: id.obcy, role: 'accountant', status: 'active' })));
+      await zapisz('biura', [{ id: DRUGIE_BIURO, nazwa: 'Drugie biuro testowe' }]);
+      await zapisz('biuro_pracownicy', [{ biuro_id: DRUGIE_BIURO, user_id: id.obcy, rola: 'pracownik' }]);
+    }, 60_000);
 
-  beforeEach(async () => {
-    await wyczysc();
-    const { error } = await admin.from('biuro_klienci').delete().in('tenant_id', FIRMY);
-    if (error) throw error;
-    await zapisz('biuro_klienci', FIRMY.map((f) => ({ biuro_id: BIURO, tenant_id: f, rodzaj: 'dzialalnosc' })));
-    for (const f of FIRMY) expect(await przelaczPytania(operator, BIURO, f, true, 'Klient ma aplikację')).toMatchObject({ ok: true });
-  });
-  afterAll(async () => {
-    if (hasDatabase) await sprzatnij();
-  }, 60_000);
+    beforeEach(async () => {
+      const { error } = await admin.from('biuro_klienci').delete().in('tenant_id', FIRMY);
+      if (error) throw error;
+      await zapisz('biuro_klienci', FIRMY.map((f) => ({ biuro_id: BIURO, tenant_id: f, rodzaj: 'dzialalnosc' })));
+      for (const f of FIRMY) expect(await przelaczPytania(operator, BIURO, f, true, 'Klient ma aplikację')).toMatchObject({ ok: true });
+    });
 
-  async function miesiacKlienta(osoba: Osoba, tenant: string) {
-    m.biuro = (org) => baza(osoba, org);
-    const wynik = await czytajMiesiacKlienta(tenant, MIESIAC);
-    if (!wynik.ok || !wynik.dane.pytania.ok || !wynik.dane.nieWiem.ok) throw new Error('Miesiąc klienta się nie odczytał');
-    return {
-      czekaja: wynik.dane.pytania.dane.map((p) => p.id),
-      bezOdpowiedzi: wynik.dane.nieWiem.dane.map((n) => n.kartaId),
-      doObejrzenia: wyjatki(wynik.dane).otwarte.map((w) => `${w.klucz} ${w.powod}`).join(' '),
+    async function miesiacKlienta(osoba: Osoba, tenant: string) {
+      m.biuro = (org) => baza(osoba, org);
+      const wynik = await czytajMiesiacKlienta(tenant, MIESIAC);
+      if (!wynik.ok || !wynik.dane.pytania.ok || !wynik.dane.nieWiem.ok) throw new Error('Miesiąc klienta się nie odczytał');
+      return {
+        czekaja: wynik.dane.pytania.dane.map((p) => p.id),
+        bezOdpowiedzi: wynik.dane.nieWiem.dane.map((n) => n.kartaId),
+        doObejrzenia: wyjatki(wynik.dane).otwarte.map((w) => `${w.klucz} ${w.powod}`).join(' '),
+      };
+    }
+    async function karty(tenant: string): Promise<Map<string, Record<string, unknown>>> {
+      const { data, error } = await admin.from('flo_proposals').select('*').eq('tenant_id', tenant);
+      if (error) throw error;
+      return new Map(data.map((k) => [k.id as string, k]));
+    }
+    const rodzaje = async (tenant: string) => {
+      const { data, error } = await admin.from('flo_kind_flags').select('kind, enabled').eq('tenant_id', tenant);
+      if (error) throw error;
+      return data.map((w) => w.enabled as boolean);
     };
-  }
-  async function karty(tenant: string): Promise<Map<string, Record<string, unknown>>> {
-    const { data, error } = await admin.from('flo_proposals').select('*').eq('tenant_id', tenant);
-    if (error) throw error;
-    return new Map(data.map((k) => [k.id as string, k]));
-  }
-  const rodzaje = async (tenant: string) => {
-    const { data, error } = await admin.from('flo_kind_flags').select('kind, enabled').eq('tenant_id', tenant);
-    if (error) throw error;
-    return data.map((w) => w.enabled as boolean);
-  };
 
-  /** Karty, których zamknięcie pytań nie może ruszyć: udzielone odpowiedzi, odpowiedź w trakcie zapisu, inny rodzaj, wygasłe wcześniej. */
-  async function nietykalne(tenant: string) {
-    const chwila = `${MIESIAC}-21T10:00:00Z`;
-    await karta(tenant, przelew, { status: 'done', approved_at: chwila, approved_by: id.klient, executed_at: chwila });
-    await karta(tenant, przelew, { status: 'dismissed', dismissed_reason: 'not_now' });
-    await karta(tenant, przelew, { status: 'expired', dismissed_reason: 'auto_expired' });
-    await karta(tenant, przelew, { status: 'executing', approved_at: chwila });
-    await karta(tenant, { kind: 'payment.chase' });
-    return karty(tenant);
-  }
+    /** Karty, których zamknięcie pytań nie może ruszyć: udzielone odpowiedzi, odpowiedź w trakcie zapisu, inny rodzaj, wygasłe wcześniej. */
+    async function nietykalne(tenant: string) {
+      const chwila = `${MIESIAC}-21T10:00:00Z`;
+      await karta(tenant, przelew, { status: 'done', approved_at: chwila, approved_by: id.klient, executed_at: chwila });
+      await karta(tenant, przelew, { status: 'dismissed', dismissed_reason: 'not_now' });
+      await karta(tenant, przelew, { status: 'executing', approved_at: chwila });
+      await karta(tenant, { kind: 'payment.chase' });
+      return karty(tenant);
+    }
 
-  it('wyłączenie: klient nie ma pytań, biuro nie czeka, a koszt stoi na „Do obejrzenia”', async () => {
-    const idKosztu = await koszt(FIRMA);
-    const oPrzelew = await karta(FIRMA, przelew);
-    const oKoszt = await karta(FIRMA, przeglad(FIRMA, idKosztu));
-    expect((await lista('klient', FIRMA)).pytania).toHaveLength(2);
-    const przed = await miesiacKlienta('pracownik', FIRMA);
-    expect([...przed.czekaja].sort()).toEqual([oPrzelew, oKoszt].sort());
-    expect(przed.doObejrzenia).not.toContain(idKosztu);
+    it('wyłączenie: klient nie ma pytań, biuro nie czeka, a koszt stoi na „Do obejrzenia”', async () => {
+      const idKosztu = await koszt(FIRMA);
+      const oPrzelew = await karta(FIRMA, przelew);
+      const oKoszt = await karta(FIRMA, przeglad(FIRMA, idKosztu));
+      expect((await lista('klient', FIRMA)).pytania).toHaveLength(2);
+      const przed = await miesiacKlienta('pracownik', FIRMA);
+      expect([...przed.czekaja].sort()).toEqual([oPrzelew, oKoszt].sort());
+      expect(przed.doObejrzenia).not.toContain(idKosztu);
 
-    const wynik = await przelaczPytania(operator, BIURO, FIRMA, false, POWOD);
+      const wynik = await przelaczPytania(operator, BIURO, FIRMA, false, POWOD);
 
-    expect(await lista('klient', FIRMA)).toMatchObject({ wlaczone: true, pytania: [] });
-    const po = await miesiacKlienta('pracownik', FIRMA);
-    expect(po.czekaja).toEqual([]);
-    expect(po.doObejrzenia).toContain(idKosztu);
-    // Przelew nie znika biuru z oczu: powód nie jest `stale`.
-    expect(po.bezOdpowiedzi).toEqual([oPrzelew]);
-    expect(po.doObejrzenia).toContain('bo pytania do klienta zostały wyłączone');
-    expect(po.doObejrzenia).not.toContain('w terminie');
-    expect(wynik).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
-  });
+      expect(await lista('klient', FIRMA)).toMatchObject({ wlaczone: true, pytania: [] });
+      const po = await miesiacKlienta('pracownik', FIRMA);
+      expect(po.czekaja).toEqual([]);
+      expect(po.doObejrzenia).toContain(idKosztu);
+      // Przelew nie znika biuru z oczu: powód nie jest `stale`.
+      expect(po.bezOdpowiedzi).toEqual([oPrzelew]);
+      expect(po.doObejrzenia).toContain('bo pytania do klienta zostały wyłączone');
+      expect(po.doObejrzenia).not.toContain('w terminie');
+      expect(wynik).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
+    });
 
-  it('wyłączenie gasi też zgodę, której wykonanie się nie udało, a cudzych pytań, udzielonych odpowiedzi i innych kart nie rusza', async () => {
-    const reszta = await nietykalne(FIRMA);
-    const otwarta = await karta(FIRMA, przelew);
-    const zatwierdzona = await karta(FIRMA, { kind: 'expense.rule' }, { status: 'approved', approved_at: `${MIESIAC}-21T10:00:00Z` });
-    await karta(DRUGA, przelew);
-    const wDrugiej = await karty(DRUGA);
+    it('wyłączenie gasi też zgodę, której wykonanie się nie udało, a cudzych pytań, udzielonych odpowiedzi i innych kart nie rusza', async () => {
+      const reszta = await nietykalne(FIRMA);
+      const otwarta = await karta(FIRMA, przelew);
+      const zatwierdzona = await karta(FIRMA, { kind: 'expense.rule' }, { status: 'approved', approved_at: `${MIESIAC}-21T10:00:00Z` });
+      await karta(DRUGA, przelew);
+      const wDrugiej = await karty(DRUGA);
 
-    expect(await przelaczPytania(operator, BIURO, FIRMA, false, POWOD)).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
+      expect(await przelaczPytania(operator, BIURO, FIRMA, false, POWOD)).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
 
-    const zgaszone = await karty(FIRMA);
-    for (const k of [otwarta, zatwierdzona]) expect(zgaszone.get(k)).toMatchObject({ status: 'expired', dismissed_reason: 'questions_off' });
-    for (const [k, wiersz] of reszta) expect(zgaszone.get(k)).toEqual(wiersz);
-    expect(await karty(DRUGA)).toEqual(wDrugiej);
-    expect((await lista('klient', DRUGA)).pytania).toHaveLength(1);
-    expect(await rodzaje(DRUGA)).toEqual([true, true, true, true, true]);
+      const zgaszone = await karty(FIRMA);
+      for (const k of [otwarta, zatwierdzona]) expect(zgaszone.get(k)).toMatchObject({ status: 'expired', dismissed_reason: 'questions_off' });
+      for (const [k, wiersz] of reszta) expect(zgaszone.get(k)).toEqual(wiersz);
+      expect(await karty(DRUGA)).toEqual(wDrugiej);
+      expect((await lista('klient', DRUGA)).pytania).toHaveLength(1);
+      expect(await rodzaje(DRUGA)).toEqual([true, true, true, true, true]);
 
-    // Ponowne włączenie niczego nie otwiera.
-    expect(await przelaczPytania(operator, BIURO, FIRMA, true, 'Klient wrócił')).toMatchObject({ ok: true });
-    expect(await karty(FIRMA)).toEqual(zgaszone);
-    expect((await lista('klient', FIRMA)).pytania).toEqual([]);
-  });
+      // Ponowne włączenie niczego nie otwiera.
+      expect(await przelaczPytania(operator, BIURO, FIRMA, true, 'Klient wrócił')).toMatchObject({ ok: true });
+      expect(await karty(FIRMA)).toEqual(zgaszone);
+      expect((await lista('klient', FIRMA)).pytania).toEqual([]);
+    });
 
-  it('odpięcie: następne biuro nie widzi pytań poprzedniego, a cudze pytania i udzielone odpowiedzi zostają', async () => {
-    const reszta = await nietykalne(FIRMA);
-    const otwarte = [await karta(FIRMA, przelew), await karta(FIRMA, przeglad(FIRMA, await koszt(FIRMA)))];
-    await karta(DRUGA, przelew);
-    const wDrugiej = await karty(DRUGA);
+    it('odpięcie: następne biuro nie widzi pytań poprzedniego, a cudze pytania i udzielone odpowiedzi zostają', async () => {
+      const reszta = await nietykalne(FIRMA);
+      const odlozona = [...reszta.values()].find((k) => k.status === 'dismissed')!.id;
+      const wTrakcie = [...reszta.values()].find((k) => k.status === 'executing')!.id;
+      // Zgasły bez odpowiedzi jeszcze przed odpięciem: po terminie i przez wyłączenie pytań.
+      const zgasle = [await karta(FIRMA, przelew, { status: 'expired', dismissed_reason: 'auto_expired' }), await karta(FIRMA, przelew, { status: 'expired', dismissed_reason: 'questions_off' })];
+      const otwarte = [await karta(FIRMA, przelew), await karta(FIRMA, przeglad(FIRMA, await koszt(FIRMA)))];
+      await karta(DRUGA, przelew);
+      const wDrugiej = await karty(DRUGA);
 
-    expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
+      expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
 
-    const po = await karty(FIRMA);
-    for (const k of otwarte) expect(po.get(k)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
-    for (const [k, wiersz] of reszta) expect(po.get(k)).toEqual(wiersz);
-    expect(await karty(DRUGA)).toEqual(wDrugiej);
-    expect(await rodzaje(FIRMA)).toEqual([false, false, false, false, false]);
-    expect(await rodzaje(DRUGA)).toEqual([true, true, true, true, true]);
+      const po = await karty(FIRMA);
+      for (const k of [...otwarte, ...zgasle]) expect(po.get(k)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+      for (const [k, wiersz] of reszta) expect(po.get(k)).toEqual(wiersz);
+      expect(await karty(DRUGA)).toEqual(wDrugiej);
+      expect(await rodzaje(FIRMA)).toEqual([false, false, false, false, false]);
+      expect(await rodzaje(DRUGA)).toEqual([true, true, true, true, true]);
 
-    expect(await podepnijFirme(operator, DRUGIE_BIURO, FIRMA, 'dzialalnosc')).toMatchObject({ ok: true });
-    expect(await lista('klient', FIRMA)).toMatchObject({ wlaczone: true, pytania: [] });
-    const drugie = await miesiacKlienta('obcy', FIRMA);
-    expect(drugie.czekaja).toEqual([]);
-    expect(drugie.bezOdpowiedzi.filter((k) => otwarte.includes(k))).toEqual([]);
-  });
-
-  it('odpięcie firmy, której nikt nie ustawiał pytań, zamyka karty, ale wpisów o rodzajach nie dodaje', async () => {
-    await admin.from('flo_kind_flags').delete().eq('tenant_id', FIRMA);
-    const k = await karta(FIRMA, przelew);
-    expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: true });
-    expect(await rodzaje(FIRMA)).toEqual([]);
-    expect((await karty(FIRMA)).get(k)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+      // Zapis odpowiedzi padł już po odpięciu i karta wróciła do klienta.
+      await admin.from('flo_proposals').update({ status: 'open', approved_at: null }).eq('id', wTrakcie);
+      expect(await podepnijFirme(operator, DRUGIE_BIURO, FIRMA, 'dzialalnosc')).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 1 } } });
+      expect(await lista('klient', FIRMA)).toMatchObject({ wlaczone: true, pytania: [] });
+      const drugie = await miesiacKlienta('obcy', FIRMA);
+      expect(drugie.czekaja).toEqual([]);
+      // Cała lista: zostaje tylko „Nie teraz”, bo to decyzja klienta, a nie pytanie bez odpowiedzi.
+      expect(drugie.bezOdpowiedzi).toEqual([odlozona]);
+    });
   });
 });

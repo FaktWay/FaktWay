@@ -420,6 +420,8 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
       // Dziennik nie mówi o odpięciu, którego nie było, tylko o pytaniach, gdy ich stan się zmienił.
       const zmienione = miejsce === 'flo_proposals:update' || miejsce === 'biuro_klienci:delete';
       expect(wpisy().map((w) => w.action)).toEqual(zmienione ? ['admin.biuro.questions_changed'] : []);
+      // Liczba zamkniętych pytań nie ginie, gdy pada dopiero samo odpięcie.
+      if (miejsce === 'biuro_klienci:delete') expect(wpisy()[0]!.metadata).toEqual({ wlaczone: false, powod: 'Odpięcie firmy od biura', zamkniete_pytania: 2 });
 
       m.audyt.mockClear();
       delete db.failures[miejsce];
@@ -431,11 +433,16 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
     },
   );
 
-  it('liczba zamkniętych pytań nie ginie, gdy pada dopiero samo odpięcie', async () => {
-    ustaw(PODPIETA, true);
-    db.failures['biuro_klienci:delete'] = AWARIA;
-    await odepnijFirmeAction(BIURO, PODPIETA);
-    expect(wpisy()).toEqual([expect.objectContaining({ tenantId: PODPIETA, metadata: { wlaczone: false, powod: 'Odpięcie firmy od biura', zamkniete_pytania: 2 } })]);
+  it('podpięcie zamyka pytania, które wróciły do klienta już po odpięciu, a firmy bez wpisów o rodzajach nie rusza', async () => {
+    db.tables.flo_proposals = [karta(201, NOWA), karta(202, SPOLKA)];
+    ustaw(NOWA, false);
+    db.failures['flo_proposals:update'] = AWARIA;
+    expect(await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')).toMatchObject({ success: false });
+    expect(powiazaniaFirmy(NOWA)).toEqual([]);
+    delete db.failures['flo_proposals:update'];
+    for (const f of [NOWA, SPOLKA]) expect(await podepnijFirmeAction(BIURO, f, 'dzialalnosc')).toMatchObject({ success: true });
+    expect(stany()).toEqual([STALE, ['open', null]]);
+    expect(wpisy().map((w) => w.metadata)).toEqual([{ rodzaj: 'dzialalnosc', zamkniete_pytania: 1 }, { rodzaj: 'dzialalnosc' }]);
   });
 });
 

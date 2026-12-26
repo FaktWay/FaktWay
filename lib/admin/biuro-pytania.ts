@@ -16,6 +16,7 @@ import { awaria, odmowa, type KlientAdmina, type Slad, type WynikZapisu } from '
 import type { FloDbClient } from '@/lib/flo/db-types';
 import { RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
 import { setKindForTenant } from '@/lib/flo/kind-switch';
+import { RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 
 /** `bez_wpisow`: nikt nie ustawiał, decyduje rollout. `niepelne`: wpisów brakuje albo się różnią. */
@@ -84,11 +85,44 @@ async function zamknijPytania(klient: KlientAdmina, tenantId: string, powod: 'qu
 
 const liczbaZamknietych = (ile: number | null) => ({ zamkniete_pytania: ile ?? 'nieznane' });
 
+/**
+ * Pytania poprzedniego biura nie przechodzą na następne: czekające gasną jako `stale`, a te, które zgasły wcześniej bez
+ * odpowiedzi, dostają ten sam powód, więc nie stoją w „Do obejrzenia”, a o tę samą sprawę można zapytać od nowa.
+ * Odpowiedzi klienta zostają, także „Nie teraz”.
+ */
+async function zamknijDlaNastepnegoBiura(klient: KlientAdmina, tenantId: string): Promise<Zamkniecie & { ile?: number | null }> {
+  const zamkniecie = await zamknijPytania(klient, tenantId, 'stale');
+  if (!zamkniecie.ok) return zamkniecie;
+  const { error } = await klient
+    .from('flo_proposals')
+    .update({ dismissed_reason: 'stale' })
+    .eq('tenant_id', tenantId)
+    .in('kind', [...RODZAJE_Z_WYBOREM])
+    .eq('status', 'expired')
+    .in('dismissed_reason', ['auto_expired', 'questions_off']);
+  if (!error) return zamkniecie;
+  awaria('pytania: sprawy poprzedniego biura', error);
+  return { ok: false, ile: zamkniecie.ile };
+}
+
+/**
+ * Przed podpięciem: karty, które wróciły do klienta albo powstały już po odpięciu. Poznaje się je po tym, że czekają mimo
+ * wyłączonych rodzajów. Bez wpisów o rodzajach to zwykłe karty firmy, która biura jeszcze nie miała. `null`: błąd.
+ */
+export async function zamknijPytaniaPrzyPodpieciu(klient: KlientAdmina, tenantId: string): Promise<Slad['dane'] | null> {
+  const wpisy = await wpisyPytan(klient, [tenantId]);
+  if (wpisy.error || !wpisy.data) return null;
+  if (stanPytan(wpisy.data) !== 'wylaczone') return {};
+  const zamkniecie = await zamknijDlaNastepnegoBiura(klient, tenantId);
+  if (!zamkniecie.ok) return null;
+  return zamkniecie.ile === 0 ? {} : liczbaZamknietych(zamkniecie.ile);
+}
+
 export const POWOD_ODPIECIA = 'Odpięcie firmy od biura';
 
 /**
- * Pytania przed odpięciem firmy: wyłącza rodzaje i zamyka karty jako `stale`, żeby następne biuro nie dostało cudzych spraw.
- * Rodzajów, których nikt nie ustawiał, nie dopisuje. `zmiana` jest dla dziennika, gdy firma mimo to zostanie podpięta; bez zmiany jej nie ma.
+ * Pytania przed odpięciem firmy. Rodzajów, których nikt nie ustawiał, nie dopisuje. `zmiana` jest dla dziennika, gdy firma
+ * mimo to zostanie podpięta; bez zmiany jej nie ma.
  */
 export async function zamknijPytaniaPrzyOdpieciu(
   klient: KlientAdmina,
@@ -111,8 +145,11 @@ export async function zamknijPytaniaPrzyOdpieciu(
       return { ok: false, ...(zmiana ? { zmiana: { ...zmiana, niepelna: true } } : {}) };
     }
   }
-  const zamkniecie = await zamknijPytania(klient, tenantId, 'stale');
-  if (!zamkniecie.ok) return { ok: false, ...(zmiana ? { zmiana: { ...zmiana, niepelna: true } } : {}) };
+  const zamkniecie = await zamknijDlaNastepnegoBiura(klient, tenantId);
+  if (!zamkniecie.ok) {
+    const zamkniete = zamkniecie.ile ? liczbaZamknietych(zamkniecie.ile) : {};
+    return { ok: false, ...(zmiana || zamkniecie.ile ? { zmiana: { powod: POWOD_ODPIECIA, ...zmiana, ...zamkniete, niepelna: true } } : {}) };
+  }
   const dane = { ...(zmiana ? { wlaczone: false } : {}), ...liczbaZamknietych(zamkniecie.ile) };
   return { ok: true, dane, ...(zmiana || zamkniecie.ile !== 0 ? { zmiana: { powod: POWOD_ODPIECIA, ...zmiana, ...dane } } : {}) };
 }

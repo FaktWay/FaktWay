@@ -24,7 +24,7 @@ import { isApprovalVersion, parseApprovalInput, proposalApprovalVersion } from '
 import { floDb, type FloDbClient, type FloProposalRow } from '@/lib/flo/db-types';
 import { assertFresh, FloStaleError } from '@/lib/flo/fingerprint';
 import { getFloHandler } from '@/lib/flo/handlers';
-import { isKindEnabledForTenant } from '@/lib/flo/kind-switch';
+import { expireSwitchedOff, isKindEnabledForTenant } from '@/lib/flo/kind-switch';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { closeProposal } from '@/lib/flo/decisions';
 import { maWyborOdpowiedzi } from '@/lib/flo/proposals';
@@ -383,13 +383,16 @@ async function losOdpowiedzi(
     .eq('id', proposalId)
     .eq('tenant_id', tenantId)
     .eq('status', 'executing')
-    .select('id');
+    .select('id, tenant_id, kind');
   if (wrocila.error) {
     // Baza nie odpowiada: karta jest zamknięta albo w „wykonuję”, a wtedy podniesie ją strażnik (`flo.tick`).
     console.error('[flo/execute] nie udało się otworzyć pytania ponownie:', wrocila.error.message);
     return 'nieznany';
   }
-  if ((wrocila.data ?? []).length > 0) return 'nie_zapisana';
+  if ((wrocila.data ?? []).length > 0) {
+    await expireSwitchedOff(wrocila.data ?? [], db);
+    return 'nie_zapisana';
+  }
 
   const teraz = await db.from('flo_proposals').select('*').eq('id', proposalId).eq('tenant_id', tenantId).maybeSingle();
   if (teraz.error) return 'nieznany';

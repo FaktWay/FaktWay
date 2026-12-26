@@ -44,6 +44,8 @@ import {
   runPaymentConfirmSweep,
   type PaymentConfirmSources,
 } from '@/lib/flo/functions/payment-confirm-producer';
+import { RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
+import { expireSwitchedOff } from '@/lib/flo/kind-switch';
 import { expireStale, isUniqueViolation, RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
 import { emptySweep, type FloSweepResult } from '@/lib/flo/sweep';
 import type { JobLogger } from '@/lib/jobs/logger';
@@ -468,6 +470,7 @@ async function releaseWithRetry(
     const { data, error } = await write();
     if (!error) {
       await auditAbandoned(data ?? [], 'podniesiona przez flo.tick');
+      await expireSwitchedOff((data ?? []).filter((k) => (RODZAJE_PYTAN_DO_KLIENTA as readonly string[]).includes(k.kind)), db);
       return (data ?? []).length;
     }
     if (!isUniqueViolation(error) || attempt === RELEASE_ATTEMPTS) throw new Error(error.message);
