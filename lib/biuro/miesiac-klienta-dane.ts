@@ -371,7 +371,7 @@ async function kluczeStarszych(client: SupabaseClient, tenantId: string, starsze
   for (const { kartaId, koszt, miesiac } of starsze) {
     const dokumentId = dokument(koszt, kopie);
     const wKosztach = dokumentId === koszt?.id ? koszt : poId.get(dokumentId ?? '');
-    if (!wKosztach || wKosztach.issue_date.slice(0, 7) !== miesiac) {
+    if (!wKosztach || miesiacWystawienia(wKosztach) !== miesiac) {
       osobne.push({ miesiac, klucz: kluczPytania(kartaId) });
       continue;
     }
@@ -379,7 +379,7 @@ async function kluczeStarszych(client: SupabaseClient, tenantId: string, starsze
     pozycja.karty.push({ kartaId });
     przyKoszcie.set(wKosztach.id, pozycja);
   }
-  return [...osobne, ...[...przyKoszcie.values()].map(({ koszt, miesiac, karty }) => ({ miesiac, klucz: kluczKosztu({ id: koszt.id, bruttoGr: groszeZBazy(koszt.gross_amount) }, karty) }))];
+  return [...osobne, ...[...przyKoszcie.values()].map(({ koszt, miesiac, karty }) => ({ miesiac, klucz: kluczKosztu(doKlucza(koszt), karty) }))];
 }
 
 /** Co biuro oznaczyło jako sprawdzone w tych miesiącach, jednym odczytem dla wszystkich firm. Zasada dostępu (00244) nie patrzy na firmę z nagłówka. */
@@ -527,6 +527,9 @@ interface WierszKwoty {
   faktura: { currency: string | null } | null;
 }
 const KOLUMNY_KWOTY = 'issue_date, gross_amount, source, ksef_invoice_id, ocr_extracted_data, faktura:invoices!expenses_ksef_invoice_id_fkey(currency)';
+/** Id i kwota, z których powstaje klucz pozycji kosztu (`kluczKosztu`), i miesiąc, w którym koszt stoi: jedna reguła dla strony miesiąca i starszych spraw. Waluta nie wchodzi do klucza. */
+const doKlucza = (w: Pick<WierszKwoty, 'id' | 'gross_amount'>) => ({ id: w.id, bruttoGr: groszeZBazy(w.gross_amount) });
+const miesiacWystawienia = (w: Pick<WierszKwoty, 'issue_date'>) => w.issue_date.slice(0, 7);
 const walutaKwoty = (w: WierszKwoty) => expenseAmountsCurrency(w, w.faktura?.currency);
 
 interface WierszKosztu extends WierszKwoty {
@@ -562,8 +565,8 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
   const srodki = await srodkiTrwale(client, tenantId, wiersze.filter((w) => w.is_deductible && !kopie.has(w.id) && w.issue_date.slice(0, 7) === miesiac));
   // Samochód z innego kraju UE ma swoją sprawę (Z-093), więc o środek trwały nie pytamy drugi raz.
   const pojazdy = srodki.size > 0 ? await stanyPojazdow(client, tenantId) : new Map<string, never>();
-  const kwota = (w: WierszKosztu) => ({ id: w.id, utworzono: w.created_at, bruttoGr: groszeZBazy(w.gross_amount), waluta: walutaKwoty(w) });
-  const miesiacKosztu = new Map(wiersze.map((w) => [w.id, w.issue_date.slice(0, 7)]));
+  const kwota = (w: WierszKosztu) => ({ ...doKlucza(w), utworzono: w.created_at, waluta: walutaKwoty(w) });
+  const miesiacKosztu = new Map(wiersze.map((w) => [w.id, miesiacWystawienia(w)]));
   const kopieKosztu = new Map<string, KosztKlienta['kopie']>();
   for (const w of wiersze) {
     const dokumentId = kopie.get(w.id);
@@ -584,7 +587,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
       }),
     )
     .sort((a, b) => a.dataWystawienia.localeCompare(b.dataWystawienia) || a.id.localeCompare(b.id));
-  const wMiesiacu = (k: KosztKlienta) => k.dataWystawienia.slice(0, 7) === miesiac;
+  const wMiesiacu = (k: KosztKlienta) => miesiacKosztu.get(k.id) === miesiac;
   return { miesiac: koszty.filter(wMiesiacu), historia: koszty.filter((k) => !wMiesiacu(k)) };
 }
 

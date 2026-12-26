@@ -81,9 +81,12 @@ interface Ustawienia {
 
 /** Tabele z zapytań o wiele firm naraz (`tenant_id` na liście) od ostatniego `ustawBaze`. */
 let wspolneZapytania: string[] = [];
+/** Tabele z zapytań o samą firmę `T`. */
+let zapytaniaFirmy: string[] = [];
 
 function ustawBaze({ tabele = { invoices: [faktura()] }, wiersz = {}, pada = [], padaWspolny }: Ustawienia) {
   wspolneZapytania = [];
+  zapytaniaFirmy = [];
   const wszystko = razem(tabele, zatwierdzone(DRUGA, WYSLANE), { invoices: [faktura({ id: id(62), tenant_id: DRUGA })], biuro_klienci: [powiazanie(BIURO, T), powiazanie(BIURO, DRUGA)] });
   const pamiec = memoryClient(wszystko, { maxRows: 1000 });
   const wierszListy = (tenant_id: string, nazwa: string, o: Partial<BiuroStanMiesiacaRow>): BiuroStanMiesiacaRow => {
@@ -126,6 +129,7 @@ function ustawBaze({ tabele = { invoices: [faktura()] }, wiersz = {}, pada = [],
       const then = q.then!;
       q.then = (tak: unknown, nie: unknown) => {
         if (wspolne) wspolneZapytania.push(tabela);
+        if (firma === T) zapytaniaFirmy.push(tabela);
         const awaria = (firma === T && pada.includes(tabela)) || (wspolne && padaWspolny === tabela);
         return awaria ? Promise.resolve({ data: null, error: { message: 'awaria' } }).then(tak as never) : then.call(q, tak, nie);
       };
@@ -618,6 +622,19 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
     }
   });
 
+  it.each<[string, Row, string]>([
+    ['w walucie obcej', { gross_amount: '123.00', faktura: { currency: 'EUR' } }, '12300'],
+    ['ze zdjęcia w walucie obcej, bez kursu', { gross_amount: '99.99', ...ZDJECIE, ocr_extracted_data: { currency: 'USD' } }, '9999'],
+    ['bez kwoty', { gross_amount: null }, 'brak'],
+    ['z ostatniego dnia miesiąca', { issue_date: '2026-11-30' }, '12300'],
+  ])('koszt %s: ten sam klucz „Sprawdzone” zamyka sprawę w listopadzie i na „Dziś”', async (_opis, o, kwota) => {
+    const z = (...klucze: string[]): MemoryTables => ({ expenses: [koszt({ is_reviewed: true, ...o })], flo_proposals: [auto(id(10), NIE_TERAZ)], biuro_miesiace: [sprawdzone(...klucze)] });
+    for (const [tabele, ile] of [[z(), 1], [z(`koszt:${id(10)}:${kwota}:${id(20).slice(-8)}`), 0]] as const) {
+      expect((await dzis(tabele)).wiersz).toHaveLength(ile);
+      expect((await ekrany({ tabele: { invoices: [faktura()], ...tabele } })).strona.doObejrzenia).toHaveLength(ile);
+    }
+  });
+
   it.each([
     ['koszt z KSeF jest w tym samym miesiącu: pozycja jest przy nim', '2026-11-10', `koszt:${id(10)}:20000:${id(20).slice(-8)}`],
     ['koszt z KSeF jest w innym miesiącu: pozycja jest osobna', '2026-10-31', `pytanie:${id(20)}`],
@@ -732,6 +749,20 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
     expect(link).toHaveLength(1);
     expect(tekst).toContain('Za listopad 2026 nie ma nic do zrobienia');
     expect(tekst).not.toContain('Nie ma nic do zrobienia');
+  });
+
+  it('długa historia odpowiedzi: 81 zamkniętych kart z 9 miesięcy to jeden odczyt zgód i jeden kosztów, a nie po jednym na miesiąc', async () => {
+    const dni = Array.from({ length: 81 }, (_, i) => `2026-0${1 + (i % 9)}-15`);
+    const historia: MemoryTables = {
+      flo_proposals: dni.map((data, i) => przelew({ id: id(200 + i), topic_key: `h-${i}`, payload: { month: data.slice(0, 7), data, kwotaGr: 10_000 + i, waluta: 'PLN' }, ...NIE_WIE })),
+      flo_approvals: dni.map((_, i) => zgoda('inne', { id: id(400 + i), proposal_id: id(200 + i), snapshot: { input: { value: 'inne' }, payload: { odpowiedzi: ['podwykonawca', 'inne'].map((x) => ({ id: x, label: x })) } } })),
+    };
+    const ile = (tabela: string) => zapytaniaFirmy.filter((t) => t === tabela).length;
+    await dzis({});
+    const [zgody, koszty] = [ile('flo_approvals'), ile('expenses')];
+    expect((await dzis(historia)).wiersz).toEqual(wiersz('81 spraw u 1 klienta, najstarsza ze stycznia 2026', '2026-01'));
+    // Odczyt stronami: strona z wierszami i pusta, która kończy listę. W jednym zapytaniu mieści się 88 kart (`inListChunks`), każde następne 88 to znów dwa zapytania. Kosztów na te kwoty nie ma, więc jest tylko pusta.
+    expect([ile('flo_approvals') - zgody, ile('expenses') - koszty]).toEqual([2, 1]);
   });
 
   it('„Sprawdzone” starszych miesięcy czyta jedno zapytanie dla wszystkich firm, a bez takich spraw żadne', async () => {

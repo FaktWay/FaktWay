@@ -206,12 +206,14 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
   describe('starsze miesiące 5 stycznia (Z-168)', () => {
     const WIERSZ = (tekst: string) => [`Starsze miesiące: ${tekst} z listopada 2026`, `/biuro?miesiac=${MIESIAC}`];
     /**
-     * Odczyty firmy, które mogą dojść przez starsze sprawy: zgody zamkniętych kart, koszty do przelewów i koszt z KSeF zamiast kopii.
-     * Dane pokazowe nie mają takich kart, więc żadna firma nie ma ich wcale.
+     * Wszystkie odczyty firmy, które Z-168 dodaje albo rozszerza: zgody zamkniętych kart, koszty do przelewów i koszt z KSeF zamiast kopii.
+     * Reszta zapytań jest taka sama jak przed zmianą, więc pusta lista znaczy tyle samo zapytań co przedtem (zmierzone 26.12.2026: 2177
+     * i 2128 ms bez starszych spraw, 2177 i 2134 ms z dziesięcioma; w Z-117 było 2162). Jak rosną przy
+     * długiej historii odpowiedzi, liczy `biuro-stan-z-jednego-miejsca.test.tsx`.
      */
     const DODATKOWE = [/\/flo_approvals\?/, /\/expenses\?.*gross_amount=in\./, /\/expenses\?select=id,issue_date,gross_amount&/];
     let admin: SupabaseClient;
-    let wazne: string;
+    let przed: { id: string; expires_at: string }[];
     const karty = async (zmiana: { expires_at?: string; dismissed_reason?: string | null }) => {
       const { error } = await admin.from('flo_proposals').update(zmiana).in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('status', 'open');
       if (error) throw error;
@@ -234,12 +236,14 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
 
     beforeAll(async () => {
       admin = createClient(environment!.url, environment!.serviceRoleKey, { auth: { persistSession: false } });
-      const { data, error } = await admin.from('flo_proposals').select('expires_at').in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('status', 'open').limit(1).single();
+      const { data, error } = await admin.from('flo_proposals').select('id, expires_at').in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('status', 'open');
       if (error) throw error;
-      wazne = (data as { expires_at: string }).expires_at;
+      przed = data as typeof przed;
     });
     beforeEach(() => void vi.setSystemTime(new Date('2027-01-05T12:00:00Z')));
-    afterEach(() => karty({ expires_at: wazne, dismissed_reason: null }));
+    afterEach(async () => {
+      for (const { id, expires_at } of przed) expect((await admin.from('flo_proposals').update({ expires_at, dismissed_reason: null }).eq('id', id)).error).toBeNull();
+    });
 
     it('pytania, na które klienci mogą jeszcze odpowiedzieć: bez żadnego dodatkowego zapytania', async () => {
       expect(await dzis(MIESIAC)).toMatchObject({ wiersz: null, dodatkowe: [], sprawdzone: 0 });

@@ -22,7 +22,7 @@ type Sprawdzone = ((firma: string, miesiac: string) => readonly string[]) | null
 async function czytajSprawdzone(client: SupabaseClient, wiersze: readonly BiuroStanMiesiacaRow[], dane: readonly (DaneNaLiscie | null)[]): Promise<Sprawdzone> {
   const pozycje = wiersze.flatMap((w, i) => (dane[i]?.starsze.sprawy ?? []).flatMap((s) => (s.klucz === null ? [] : [{ firma: w.tenant_id, miesiac: s.miesiac }])));
   try {
-    const zapisy = await czytajSprawdzoneMiesiecy(client, pozycje.map((p) => p.firma), pozycje.map((p) => p.miesiac));
+    const zapisy = await czytajSprawdzoneMiesiecy(client, [...new Set(pozycje.map((p) => p.firma))], pozycje.map((p) => p.miesiac));
     const klucze = new Map(zapisy.map((z) => [`${z.tenant_id}:${z.miesiac.slice(0, 7)}`, z.sprawdzone_wyjatki]));
     return (firma, miesiac) => klucze.get(`${firma}:${miesiac}`) ?? [];
   } catch (e) {
