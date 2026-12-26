@@ -586,12 +586,13 @@ describe('ekrany', () => {
     expect(plik('komponenty/pulpit-konta.tsx')).toContain('useSwiezyPoPowrocie(() => void pytania.odswiez(), dane.bezSieci, 0)');
   });
 
-  it('ekran trzyma wysyłane pytanie, a po „Zgadza się” i przed „Popraw” odświeża listę kosztów', () => {
+  it('ekran trzyma wysyłane pytanie, a po „Zgadza się” odświeża listę kosztów', () => {
     const ekran = plik('app/(zakladki)/(pulpit)/pytania.tsx');
     expect(ekran).toContain('const ponow = ponowienie(klopot, p);');
     expect(ekran).toContain('pytania.dane && !wysylana ? zgraj(zapamietany, lista) : zapamietany');
     expect(ekran).toContain("if (p.rodzaj === 'expense.review') void odswiezWydatki()");
-    expect(ekran).toMatch(/if \(naLiscie\(akcja\.id\)\) return router\.push[^]*?await odswiezWydatki\(\);/);
+    // Koszt, którego nie ma na liście, doczytuje formularz (`mobile-starszy-koszt.test.ts`), więc „Popraw” otwiera go od razu.
+    expect(ekran).toContain("koszt: (id) => router.push({ pathname: '/koszty/[id]', params: { id } })");
   });
 
   it('bez zdań asystenta i bez długich myślników (D13)', () => {

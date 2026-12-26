@@ -270,7 +270,7 @@ describe('ekran otwarty przed potwierdzeniem złotych', () => {
     const cialo = zatwierdzKosztWStanie();
     expect(cialo).toMatch(/^zatwierdzKoszt: async \(k, f, firmaEkranu, waluta\) =>/);
     expect(cialo).not.toContain('czekaNaZlote(');
-    expect(cialo).toContain('zmianyWydatku(f, waluta)');
+    expect(cialo).toContain('zadanieZatwierdzenia(k.id, f, waluta, firma)');
     expect(cialo).toContain('uwagaPoZapisie(opisany, waluta, f)');
     expect(cialo).toMatch(/if \(odswiezPoBledzieZatwierdzenia\(w\.blad\)\) void odswiezWydatki\(\);\s*return bladZapisu\(w\.blad\);/);
   });
