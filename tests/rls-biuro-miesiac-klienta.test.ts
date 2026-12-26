@@ -291,7 +291,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     const przelew = async () => {
       const nowa = await karta('payment.unknown', { month: '2026-11', data: '2026-11-14', kwotaGr: 185_001, waluta: 'PLN', kontrahent: 'Jan Testowy' }, { status: 'done', executed_at: ODPOWIEDZ });
       await zgoda(nowa, 'podwykonawca', ODPOWIEDZ);
-      return `pytanie:${nowa}`;
+      return `pytanie:${nowa}:dokument`;
     };
     const klucze = [await przelew(), await przelew()].sort();
     const otwarte = async () => wyjatki(await czytaj()).otwarte.map((w) => w.klucz).filter((k) => k.startsWith('pytanie:')).sort();
@@ -312,6 +312,11 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     expect(await otwarte()).toEqual([]);
     await zapisz('expense_receipt_matches', { tenant_id: A1, invoice_expense_id: fakturaDoParagonu, receipt_expense_id: paragon, status: 'linked', receipt_was_deductible: true });
     expect(await otwarte()).toHaveLength(1);
+    // Baza przyjmuje klucz tej pozycji, a sprawdzona znika.
+    const [klucz] = await otwarte();
+    const sesja = (await m.klient(A1)) as SupabaseClient;
+    expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: A1, p_miesiac: '2026-11-01', p_klucz: klucz })).error).toBeNull();
+    expect(await otwarte()).toEqual([]);
   });
 
   it('korekta bez przyczyny z bazy nie jest wyjątkiem (Z-076), a odrzucona faktura jest i baza przyjmuje jej klucz (Z-035)', async () => {

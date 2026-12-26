@@ -787,8 +787,9 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
 
   // Koszt zamyka jeden przelew, także z innego miesiąca, więc o koszt na tę samą kwotę ubiegają się wszystkie takie przelewy firmy.
   const kwoty = new Set(przelewy.flatMap((p) => (p.okres && p.kwota ? [p.kwota.kwotaGr] : [])));
-  const zMiesiaca = new Set(karty.map(({ karta }) => karta.id));
-  const inne = wszystkie.flatMap(({ karta }) => (karta.status === 'done' && !zMiesiaca.has(karta.id) && kwoty.has(Number(karta.payload?.kwotaGr)) ? [karta] : []));
+  const inne = wszystkie.flatMap(({ karta, koszt }) =>
+    kwoty.size > 0 && karta.kind === 'payment.unknown' && karta.status === 'done' && miesiacPytania(karta, koszt) !== miesiac && kwoty.has(trescPytania(karta, null)?.kwotaGr ?? 0) ? [karta] : [],
+  );
   return { nieWiem, przelewy, zInnychMiesiecy: przelewyZDokumentem(inne, await czytajZgody(client, tenantId, inne.map((k) => k.id))) };
 }
 
@@ -828,10 +829,11 @@ async function czytajBezKosztu(client: SupabaseClient, tenantId: string, { przel
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<WierszKwoty[]>();
   });
-  // Paragon i faktura do niego (00175) to jeden zakup. Paragon odpada tylko obok swojej faktury: wystawiona później bywa poza okresem.
+  // Kopia i faktura z KSeF, tak jak paragon i faktura do niego (00175), to jeden zakup. Drugi dokument odpada tylko obok pierwszego:
+  // faktura wystawiona później bywa poza okresem.
   const faktury = await czytajFakturyDoParagonow(client, tenantId, wiersze.map((w) => w.id));
   const odczytane = new Set(wiersze.map((w) => w.id));
-  const drugiDokument = (id: string) => kopie.has(id) || odczytane.has(faktury.get(id) ?? '');
+  const drugiDokument = (id: string) => [kopie.get(id), faktury.get(id)].some((pierwszy) => pierwszy !== undefined && odczytane.has(pierwszy));
   const koszty = wiersze.filter((w) => !drugiDokument(w.id) && walutaKwoty(w) === 'PLN').map((w) => ({ wystawiony: w.issue_date, bruttoGr: groszeZBazy(w.gross_amount) }));
   const bez = new Set(przelewyBezKosztu(kandydaci, koszty).map((p) => p.id));
   return przelewy.filter((p) => p.okres === null || bez.has(p.kartaId));

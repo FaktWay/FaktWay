@@ -294,13 +294,13 @@ describe('przelew, do którego klient ma dokument (Z-165)', () => {
   // Baza oddaje `gross_amount` jako liczbę.
   const rachunek = (n: number, issue_date: string, gross_amount = 1850, o: Row = {}) => koszt(n, { issue_date, gross_amount, is_reviewed: true, ...o });
   const klucze = (d: DaneKlienta) => wyjatki(d).otwarte.map((w) => w.klucz);
-  const pozycja = (n: number) => `pytanie:${id(n)}`;
+  const pozycja = (n: number) => `pytanie:${id(n)}:dokument`;
 
   it('„mam rachunek” i „Inne” bez kosztu: po jednej pozycji z kwotą, dniem i odbiorcą, „Prywatne” żadnej, a „Nie wiem” ma dzisiejszą', async () => {
     const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca'), przelew(21, 'inne', { kwotaGr: 230_000, kontrahent: null }), przelew(22, 'prywatne', { kwotaGr: 1 }), przelew(23, 'nie_wiem', { kwotaGr: 2 })]));
     const [nieWiem, rachunekKlienta, inne, ...reszta] = wyjatki(d).otwarte;
     expect(reszta).toEqual([]);
-    expect(nieWiem).toMatchObject({ klucz: pozycja(23), tytul: 'Klient nie zna odpowiedzi' });
+    expect(nieWiem).toMatchObject({ klucz: `pytanie:${id(23)}`, tytul: 'Klient nie zna odpowiedzi' });
     expect(rachunekKlienta).toEqual({
       klucz: pozycja(20), link: null, tytul: 'Klient ma rachunek na 1 850,00 zł, jeszcze go nie dodał',
       powod: expect.stringMatching(/^Przelew z 14\.11\.2026, odbiorca: Jan Testowy\. .*od 15\.09\.2026 do 15\.12\.2026/),
@@ -378,6 +378,18 @@ describe('przelew, do którego klient ma dokument (Z-165)', () => {
     const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [], { biuro_miesiace: [{ ...zapis(), tenant_id: T, sprawdzone_wyjatki: [pozycja(20)] }] }));
     expect(klucze(d)).toEqual([]);
     expect(sprawdzoneWyjatki(d).map((w) => w.zapisane)).toEqual([[pozycja(20)]]);
+  });
+
+  it('dawne „Sprawdzone” przy „nie wiem” nie zamyka rachunku, o którym klient powiedział później na tej samej karcie', async () => {
+    const wczesniej = '2026-12-05T10:00:00Z';
+    const tabele = zPrzelewami([przelew(20, 'podwykonawca')], [], { biuro_miesiace: [{ ...zapis(), tenant_id: T, sprawdzone_wyjatki: [`pytanie:${id(20)}`] }] });
+    tabele.flo_approvals!.push(zgoda(140, 20, 'nie_wiem', wczesniej));
+    expect(klucze(await czytaj(tabele))).toEqual([pozycja(20)]);
+  });
+
+  it('sama połączona kopia w okresie zamyka pozycję, gdy jej faktury z KSeF tam nie ma', async () => {
+    const kopia = { expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status: 'linked' }] };
+    expect(klucze(await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [rachunek(10, '2027-01-20'), rachunek(11, '2026-12-03')], kopia)))).toEqual([]);
   });
 
   it('nieudany odczyt kosztów do przelewu: komunikat zamiast pustej listy, a awaria odpowiedzi ma jeden komunikat', async () => {
