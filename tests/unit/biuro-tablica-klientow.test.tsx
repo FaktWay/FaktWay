@@ -99,7 +99,7 @@ const { oznaczDokumentyAction } = await import('@/app/(dashboard)/biuro/klienci/
 const CZAS = '2026-12-05T10:00:00+00:00';
 /** Jeszcze 9 listopada w UTC, w Warszawie już 10. */
 const WYGASL = { ksef_podlaczony: false, ksef_certyfikat_wygasl_o: '2026-11-09T23:30:00+00:00' };
-const BEZ_KSEF = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.';
+const BEZ_KSEF = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.';
 const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
 
 function wiersz(i: number, z: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMiesiacaRow {
@@ -279,7 +279,7 @@ describe('tablica 60 firm', () => {
     ['brak_dokumentow', { rodzaj: 'spolka' }, 'Brakuje: kompletu dokumentów.'],
     ['do_decyzji', { ksef_podlaczony: false }, BEZ_KSEF],
     ['brak_dokumentow', { rodzaj: 'spolka', ksef_podlaczony: false }, 'Brakuje: kompletu dokumentów, połączenia z KSeF.'],
-    ['do_decyzji', WYGASL, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.'],
+    ['do_decyzji', WYGASL, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.'],
     [
       'brak_dokumentow',
       { ...WYGASL, rodzaj: 'spolka' },
