@@ -52,7 +52,7 @@ async function czyOdlicza(supabase: SupabaseClient, tenantId: string, pojazd: St
 }
 
 /**
- * Czy kwotę ustalił człowiek. Kwotę zapisują tylko: zadania zdjęcia i skrzynki razem z poprawką po odczycie pliku (program), wpis ręczny i `reviewExpense`; listy tych
+ * Czy kwotę ustalił człowiek. Kwotę zapisują tylko: zadania zdjęcia i skrzynki (program), wpis ręczny i `reviewExpense`; listy tych
  * miejsc pilnuje `tests/unit/koszt-odliczenie-vat-pole.test.tsx`. `reviewExpense` bez wpisu odmawia, a wpis ręczny niesie decyzję
  * także w `expense.created_manually`. Ręczny koszt bez żadnego wpisu znaczy, że dziennik wtedy zawiódł: nie wiadomo, więc `true`.
  *

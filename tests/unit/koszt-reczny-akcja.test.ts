@@ -227,9 +227,10 @@ describe('koszt wpisany ręcznie: zapis', () => {
     await createManualExpenseAction({ ...HOTEL, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 10 }, TENANT);
     m.exempt = 'art. 113 ust. 1 ustawy o VAT';
     await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/4', vatDeductibleAmount: 10 }, TENANT);
-    expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
+    await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/9', vatDeductibleAmount: 24 }, TENANT);
+    expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0, 0]);
     // Kwota nie została użyta, więc w dzienniku jest sam zapis kosztu, bez wpisu o decyzji.
-    expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually', 'expense.created_manually']);
+    expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(Array(3).fill('expense.created_manually'));
   });
 
   it('funkcja w bazie pilnuje zakresu sama: od 0,00 zł do VAT, w groszach, poza fakturą 0,00 zł', () => {

@@ -56,7 +56,7 @@ import { getCosts } from '@/lib/dashboard/costs';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
 import { manualExpenseSchema } from '@/lib/expenses/manual-expense';
-import { bladOdliczenia, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA, ZDANIE_SPRAWDZ_ZERO } from '@/lib/expenses/odliczenie-vat';
+import { bladOdliczenia, zdanieMinionyMiesiac, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA } from '@/lib/expenses/odliczenie-vat';
 import { dziennikPamietaDecyzje, wczytajPoleOdliczenia } from '@/lib/expenses/odliczenie-vat-dane';
 import { reviewExpense } from '@/lib/expenses/review';
 
@@ -153,18 +153,18 @@ describe('formularz kosztu', () => {
     expect(await zakupyJpk()).toEqual([24]);
     expect(pole(ODLICZENIE)!.value).toBe('0');
     expect(host.textContent).toContain(ZDANIE_BEZ_ODLICZENIA);
+    expect(host.textContent).toContain('zmieni VAT za listopad 2026');
     await zapisz();
     expect(wBazie().vat_deductible_amount).toBe(0);
     expect(await zakupyJpk()).toEqual([]);
   });
 
-  it('zapisane 0,00 zł, które już nie pasuje do pozycji (albo z okresu zwolnienia z VAT): zdanie zamiast propozycji, kwotę wpisuje człowiek', async () => {
+  it('zapisane 0,00 zł, które już nie pasuje do pozycji (albo z okresu zwolnienia z VAT): program nie podnosi kwoty, wpisuje ją człowiek', async () => {
     m.tables.expenses = [koszt({ is_reviewed: true })];
     m.tables.invoices![0]!.xml_storage_path = 'x.xml';
     m.xml = '<Faktura><Fa><FaWiersz><P_7>Wynajem sali</P_7></FaWiersz></Fa></Faktura>';
     await otworz();
     expect(pole(ODLICZENIE)!.value).toBe('0');
-    expect(host.textContent).toContain(ZDANIE_SPRAWDZ_ZERO);
     await wpisz('expense-category', 'Delegacje');
     await zapisz();
     expect(wBazie()).toMatchObject({ category_label: 'Delegacje', vat_deductible_amount: 0 });
@@ -205,9 +205,14 @@ describe('formularz kosztu', () => {
       .flatMap((k) => readdirSync(k, { recursive: true, encoding: 'utf8' }).filter((p) => /\.(tsx?|sql)$/.test(p)).map((p) => `${k}/${p}`))
       .filter((p) => wzor.test(readFileSync(p, 'utf8'))).sort();
     const zapis = pliki(['app', 'lib'], /from\(\s*['"]expenses['"][^;]{0,60}?\)\s*\.(insert|update|upsert)\(/).filter((p) => readFileSync(p, 'utf8').includes('vat_deductible_amount'));
-    expect(zapis).toEqual(['lib/expenses/odliczenie-vat-ksef.ts', 'lib/expenses/review.ts', 'lib/jobs/runners/auto-categorize-inbox.ts', 'lib/jobs/runners/process-ocr.ts']);
+    expect(zapis).toEqual(['lib/expenses/review.ts', 'lib/jobs/runners/auto-categorize-inbox.ts', 'lib/jobs/runners/process-ocr.ts']);
     const baza = pliki(['supabase/migrations'], /(?:UPDATE\s+public\.expenses(?:(?!;)[\s\S])*?vat_deductible_amount\s*=|INSERT INTO public\.expenses(?:(?!;)[\s\S])*?vat_deductible_amount)/i);
     expect(baza.map((p) => p.split('/').pop()!.slice(0, 5))).toEqual(['00127', '00212', '00295']); // 00212 i 00295 to `expense_create_manual` (wpis ręczny)
+  });
+
+  it('zdanie o korekcie JPK_V7M: tylko przy koszcie z miesiąca, który się skończył', () => {
+    expect(zdanieMinionyMiesiac('2026-11-30', '2026-12-01')).toContain('listopad 2026');
+    expect(zdanieMinionyMiesiac('2026-12-01', '2026-12-31')).toBeNull();
   });
 
   it('po roku dziennik nie pamięta decyzji, więc formularz nie proponuje 0,00 zł i zapis zostawia kwotę', async () => {
@@ -221,7 +226,7 @@ describe('formularz kosztu', () => {
     expect(dziennikPamietaDecyzje('2027-05-10T10:00:00Z', new Date('2028-05-11T10:00:00Z'))).toBe(false);
   });
 
-  it('poprawiona nazwa sprzedawcy: hotel dostaje 0,00 zł, a w drugą stronę jest zdanie i kwotę wpisuje człowiek', async () => {
+  it('poprawiona nazwa sprzedawcy: hotel dostaje 0,00 zł, a w drugą stronę kwotę wpisuje człowiek', async () => {
     m.tables.expenses = [zeZdjecia({ seller_name: 'H0tel Testowy', vat_deductible_amount: 24 })];
     await otworz();
     expect(pole(ODLICZENIE)!.value).toBe('24');
@@ -236,7 +241,6 @@ describe('formularz kosztu', () => {
     await otworz();
     await wpisz('expense-seller-name', 'Drukarnia Testowa');
     expect(pole(ODLICZENIE)!.value).toBe('0');
-    expect(host.textContent).toContain(ZDANIE_SPRAWDZ_ZERO);
     await wpisz(ODLICZENIE, '30');
     await zapisz();
     expect(wBazie().vat_deductible_amount).toBe(30);

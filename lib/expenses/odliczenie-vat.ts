@@ -4,6 +4,7 @@
  */
 import { odliczenieNowegoKosztu, uslugaBezOdliczenia, type DokumentDoRozpoznania } from '@/lib/categorization/bez-odliczenia-vat';
 import { deductibleAfterVatChange } from '@/lib/categorization/vat-deduction';
+import { monthLabel } from '@/lib/expenses/month';
 import { formatPlMoney } from '@/lib/format/pl';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
 
@@ -11,9 +12,16 @@ import { roundToCents } from '@/lib/xml/invoice-calculator';
 export const ZDANIE_BEZ_ODLICZENIA =
   'Jest 0,00 zł, bo VAT z noclegów i gastronomii się nie odlicza (art. 88 ust. 1 pkt 4 ustawy o VAT); kwotę zmienia się, ' +
   'gdy na dokumencie są też inne pozycje, np. parking, albo nocleg kupiono do odsprzedaży.';
-/** Zero po dawnym rozpoznaniu, które już nie pasuje: poprawiona nazwa sprzedawcy albo pozycje z pliku odczytanego później. */
-export const ZDANIE_SPRAWDZ_ZERO = 'Zapisane jest 0,00 zł. Nazwa sprzedawcy i pozycje nie wskazują już na nocleg ani gastronomię, więc gdy VAT można odliczyć, kwotę wpisuje się tutaj.';
 export const ZDANIE_OBCA_WALUTA = 'Jest 0,00 zł, bo VAT z dokumentu w obcej walucie nie odlicza się sam; kwotę w złotych wpisuje się po sprawdzeniu dokumentu.';
+
+/**
+ * Zdanie przy polu, gdy zmiana dotyczy kosztu z miesiąca, który się już skończył: plik JPK_V7M mógł już pójść. Bez dodatkowych
+ * odczytów i bez blokady, decyduje sama data kosztu.
+ */
+export function zdanieMinionyMiesiac(dataKosztu: string, dzis: string): string | null {
+  const miesiac = dataKosztu.slice(0, 7);
+  return miesiac < dzis.slice(0, 7) ? `Ta zmiana zmieni VAT za ${monthLabel(miesiac).toLowerCase()}. Gdy plik JPK_V7M za ten miesiąc już wysłano, potrzebna jest jego korekta.` : null;
+}
 
 /** Komunikat przy polu albo `null`. Kwota ma znak VAT z dokumentu (korekta na minus) i nie jest od niego większa. */
 export function bladOdliczenia(kwota: unknown, vat: number): string | null {
@@ -48,8 +56,8 @@ export interface PoleOdliczenia {
 
 /**
  * Kwota, którą pokazuje pole, dopóki nikt niczego nie wpisał. Bez decyzji człowieka nocleg i gastronomia mają
- * 0,00 zł, także koszt sprzed Z-156 i po poprawieniu nazwy sprzedawcy. W drugą stronę program kwoty nie podnosi: zero mogło wynikać
- * np. ze zwolnienia z VAT w dniu zakupu, więc jest tylko zdanie (`czyZeroDoSprawdzenia`), a kwotę wpisuje człowiek.
+ * 0,00 zł, także koszt sprzed Z-156 i po poprawieniu nazwy sprzedawcy. Propozycja nigdy nie jest większa od zapisanej kwoty: zero
+ * mogło wynikać np. ze zwolnienia z VAT w dniu zakupu, więc w górę zmienia ją tylko człowiek.
  */
 export function proponowaneOdliczenie(
   koszt: { vat: number; deductible: number },
@@ -60,11 +68,6 @@ export function proponowaneOdliczenie(
   const dokument = { sprzedawca: form.sprzedawca, pozycje };
   if (!obcaWaluta && !ustalone && uslugaBezOdliczenia(dokument) !== null) return 0;
   return odliczeniePoZmianieVat(koszt, form.vat, { obcaWaluta, dokument });
-}
-
-/** Zapisane 0,00 zł, które pasowało do dawnej nazwy sprzedawcy, a do obecnej nazwy i pozycji już nie pasuje. */
-export function czyZeroDoSprawdzenia(sprzedawcaPrzed: string, sprzedawca: string, { pozycje, ustalone }: PoleOdliczenia): boolean {
-  return !ustalone && uslugaBezOdliczenia({ sprzedawca, pozycje }) === null && uslugaBezOdliczenia({ sprzedawca: sprzedawcaPrzed }) !== null;
 }
 
 /** Nazwy pozycji z odczytu zdjęcia (`ocr_extracted_data.line_items`); koszt z KSeF i ręczny ich tam nie ma. */
