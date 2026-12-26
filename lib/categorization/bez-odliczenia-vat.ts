@@ -9,6 +9,9 @@
  * to nie nocleg), a przy wątpliwości wynik to `null`. Nazw „Cafe” i „Pub” świadomie nie ma: tak samo nazywają się
  * dostawcy kawy i przedsiębiorstwa usług budowlanych.
  *
+ * Wynik jest jeden dla całego dokumentu i to jest decyzja z zadania Z-156: gdy obok noclegu stoi np. parking, program też wpisuje
+ * 0,00 zł, a część do odliczenia podaje człowiek w polu „VAT do odliczenia”. Kwot z pozycji program nie dzieli.
+ *
  * Moduł czysty: czytają go zadania w tle, serwer i formularze.
  */
 import { toNocleg, ujednolic } from './heuristics';
@@ -41,8 +44,9 @@ const WOKOL = [
   'szkoleni', 'doradz', 'konsult',
 ];
 /** „noclegi-testowe.pl” to domena, a „Nocleg, rezerwacja z booking.com” dalej nocleg. */
-const WOKOL_NOCLEGU = new RegExp(`${gdziekolwiek(WOKOL).source}|^nocleg[\\p{L}-]*\\.\\p{L}`, 'u');
-/** Pozycja, która nie jest noclegiem ani posiłkiem na miejscu, choć sprzedaje ją hotel albo restauracja. */
+const WOKOL_POSILKU = gdziekolwiek(WOKOL);
+const WOKOL_NOCLEGU = new RegExp(`${WOKOL_POSILKU.source}|^nocleg[\\p{L}-]*\\.\\p{L}`, 'u');
+/** Pozycja, która nie jest noclegiem, choć sprzedaje ją hotel albo ma „pokój” w nazwie. */
 const INNA_POZYCJA = gdziekolwiek([
   ...WOKOL,
   // Jedzenie, które wychodzi z lokalu, i towar.
@@ -55,6 +59,23 @@ const INNA_POZYCJA = gdziekolwiek([
   'najem', 'najmu', 'wynaj', 'dzierżaw', 'czynsz', 'lokal', 'energi', 'prąd', 'gaz!', 'ściek', 'refaktur', 'paliw', 'benzyn', 'olej', 'diesel', 'montaż', 'malowani',
   'remont', 'napraw', 'projekt', 'naczyni', 'zastaw[aęy]!', 'porcelan', 'sprzęt', 'urządze', 'ekspres', 'używan', 'krzes', 'klimatyz', 'instalac', 'wymian', 'ochron',
 ]);
+
+/**
+ * To samo dla rachunku z lokalu, ale węziej: „Kotlet mielony”, „Obiad w lokalu” i „Kolacja, spotkanie z klientem” to posiłki.
+ * Sala, spotkanie i konferencja liczą się tylko na początku pozycji.
+ */
+const NIE_POSILEK = new RegExp([
+  gdziekolwiek([
+    ...WOKOL, '[ck]atering', '(?:na )?wynos', 'odbi[oó]r', 'box', 'pudełk', 'opakowa', 'mrożon', 'słoik', 'ziarn', '\\d+(?:[.,]\\d+)? ?(?:kg|dag)!',
+    '(?:kaw|herbat)\\p{L}* (?:.* )?(?:mielon|\\d+ ?g(?!\\p{L}))', 'prezentow', 'upomink', 'voucher', 'bon!', 'kart[ay] podarunk', 'parking', 'bilet', 'przejazd', 'transport',
+    'najem', 'najmu', 'wynaj', 'dzierżaw', 'czynsz', 'energi', 'prąd', 'gaz!', 'ściek', 'refaktur', 'paliw', 'benzyn', 'olej\\p{L}* napęd', 'diesel', 'montaż', 'remont',
+    'napraw', 'projekt', 'naczyni', 'porcelan', 'sprzęt', 'urządze', 'ekspres\\p{L}* do', 'używan', 'krzes', 'klimatyz', 'instalac', 'wymian', 'ochron',
+  ]).source,
+  // „Usługa DJ” albo „Sprzedaż środka trwałego” od restauracji to nie posiłek.
+  '^(?:usług|sprzedaż|sal[aięe](?!\\p{L})|rezerwacja sali|konferencj|spotkani|warsztat)',
+].join('|'), 'u');
+/** Opakowanie albo dowóz na rachunku z lokalu znaczy jedzenie na wynos, także przy zwykłych nazwach dań obok. */
+const NA_WYNOS = gdziekolwiek(['(?:na )?wynos', 'opakowa', 'dow[oó]z', 'dostaw', 'odbi[oó]r osob']);
 
 const ILE = '(?:\\d+ ?(?:x|szt\\.?)? ?)?';
 const ZA = '(?:(?:opłata|zaliczka|korekta|rezerwacja|refaktura)(?: za| na)?:? )?';
@@ -100,14 +121,12 @@ function rodzajSprzedawcy(nazwa: string): UslugaBezOdliczenia | null {
 
 function rodzajPozycji(pozycja: string, rodzaj: UslugaBezOdliczenia | null): UslugaBezOdliczenia | null {
   if (NOCLEG.test(pozycja)) return WOKOL_NOCLEGU.test(pozycja) ? null : 'nocleg';
-  if (GASTRONOMIA.test(pozycja)) return /[ck]atering|wynos/u.test(pozycja) || gdziekolwiek(WOKOL).test(pozycja) ? null : 'gastronomia';
+  if (GASTRONOMIA.test(pozycja)) return /[ck]atering|wynos/u.test(pozycja) || WOKOL_POSILKU.test(pozycja) ? null : 'gastronomia';
   if (CALA_POZYCJA.test(pozycja)) return 'gastronomia';
   if (rodzaj === 'nocleg' && W_HOTELU.test(pozycja) && !INNA_POZYCJA.test(bezDodatkow(pozycja))) return 'nocleg';
-  // „Usługa DJ” albo „Sprzedaż środka trwałego” od restauracji to nie posiłek.
-  if (INNA_POZYCJA.test(pozycja) || /^(?:usług|sprzedaż)/u.test(pozycja)) return null;
-  if (POKOJ_ALBO_HOTEL.test(pozycja) && toNocleg(pozycja)) return 'nocleg';
   // Sam „obiad” od sprzedawcy, który nie jest hotelem ani lokalem, bywa dietą pudełkową albo zakupem w sklepie.
-  return rodzaj === 'gastronomia' || (rodzaj === 'nocleg' && POSILEK.test(pozycja)) ? 'gastronomia' : null;
+  if (rodzaj === 'gastronomia' || (rodzaj === 'nocleg' && POSILEK.test(pozycja))) return NIE_POSILEK.test(pozycja) ? null : 'gastronomia';
+  return POKOJ_ALBO_HOTEL.test(pozycja) && toNocleg(pozycja) && !INNA_POZYCJA.test(pozycja) ? 'nocleg' : null;
 }
 
 /** Nocleg albo gastronomia na dokumencie; `null`, gdy ich nie ma albo nie wiadomo. Wystarcza jedna taka pozycja. */
@@ -117,8 +136,9 @@ export function uslugaBezOdliczenia({ sprzedawca, pozycje }: DokumentDoRozpoznan
   const nazwy = (pozycje ?? []).map(ujednolic).filter((p) => p !== '' && !NIC_NIE_MOWI.test(p));
   if (nazwy.length === 0) return rodzaj;
   if (NIE_DLA_LUDZI.test(nazwa)) return null;
+  const wynos = rodzaj === 'gastronomia' && nazwy.some((p) => NA_WYNOS.test(p));
   for (const p of nazwy) {
-    const wynik = NIE_DLA_LUDZI.test(p) ? null : rodzajPozycji(p, rodzaj);
+    const wynik = NIE_DLA_LUDZI.test(p) ? null : rodzajPozycji(p, wynos ? null : rodzaj);
     if (wynik) return wynik;
   }
   return null;
