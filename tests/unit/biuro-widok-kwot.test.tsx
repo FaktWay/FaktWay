@@ -398,7 +398,9 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     ['czerwiec 2026, ostatni miesiąc ulgi', PO_CZERWCU, ulga(), false],
     ['etat obok', PO_LIPCU, { zusEtap: 'etat_obok', zusOd: null }, false],
     ['ulga od 15.07.2026, zaczęta w rozliczanym miesiącu', PO_LIPCU, ulga('2026-07-15'), false],
-    ['ulga od 15.01.2026 kończy się w trakcie lipca', PO_LIPCU, ulga('2026-01-15'), true],
+    // Z-155: ulga od 15.01 trwa do 31.07 (R-0047-v2); wcześniej lipiec miał składki społeczne.
+    ['ulga od 15.01.2026, lipiec to jej ostatni miesiąc', PO_LIPCU, ulga('2026-01-15'), false],
+    ['ulga od 15.12.2025 skończona 30.06.2026', PO_LIPCU, ulga('2025-12-15'), true],
     ['ulga bez daty początku: składek nie da się policzyć', PO_LIPCU, ulga(null), true],
     ['skala (księgi to KPiR), po uldze', PO_LIPCU, { ...ulga(), forma: 'skala', stawkaDomyslna: null }, true],
     ['skala, w trakcie ulgi', PO_CZERWCU, { ...ulga(), forma: 'skala', stawkaDomyslna: null }, false],
@@ -469,8 +471,8 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     ['pełny ZUS do 9.07, potem etat obok (Z-113)', { zusEtap: 'pelny', zusOd: null }, ETAT, true],
     ['składki preferencyjne do 9.07, potem etat obok', { zusEtap: 'preferencyjny', zusOd: '2026-01-01' }, ETAT, true],
     ['ulga od 1.01 skończona 30.06, od 10.07 etat obok', ulga('2026-01-01'), ETAT, true],
-    // Czy ulga zaczęta w trakcie miesiąca obejmuje cały lipiec, jest pytaniem otwartym (RP-ZUS-ULGA-01): składek za 5-9.07 nie da się wykluczyć.
-    ['ulga od 5.01, od 10.07 etat obok: tak jak przy jednej wersji ustawień', ulga('2026-01-05'), ETAT, true],
+    // Z-155: ulga zaczęta w trakcie stycznia obejmuje cały lipiec (R-0047-v2); wcześniej składek za 5-9.07 nie dało się wykluczyć.
+    ['ulga od 5.01, od 10.07 etat obok: tak jak przy jednej wersji ustawień', ulga('2026-01-05'), ETAT, false],
     ['data ulgi poprawiona z 1.01 na 1.02: ulga trwa', ulga('2026-01-01'), ulga('2026-02-01'), false],
     ['po uldze od 1.01 nowa ulga od 10.07: 1-9.07 są po pierwszej', ulga('2026-01-01'), ulga('2026-07-10'), true],
     ['ulga bez odpowiedzi, potem etat z odpowiedzią: pytanie o wyłączenie ulgi zostaje otwarte', { ...ulga('2026-06-01'), inneOsoby: null, wylaczenieUlg: null }, { ...ETAT, inneOsoby: 'nie', wylaczenieUlg: null }, true],
@@ -488,8 +490,9 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     ['po uldze, etat obok od 1.08.2026: nie zmienia lipca', ulga(), ETAT, '2026-08-01', true],
     ['po uldze, etat obok od 31.07.2026: składki za 1-30.07 zostają (Z-113)', ulga(), ETAT, '2026-07-31', true],
     ['ulga od 15.01.2026, etat obok od 15.07.2026: wszystkie dni przed etatem są w uldze', ulga('2026-01-15'), ETAT, '2026-07-15', false],
-    ['ulga od 15.01.2026, etat obok od 16.07.2026: 15.07 nie da się wykluczyć', ulga('2026-01-15'), ETAT, '2026-07-16', true],
-    ['ulga od 15.01.2026, etat obok od 31.07.2026: 15-30.07 nie da się wykluczyć', ulga('2026-01-15'), ETAT, '2026-07-31', true],
+    // Z-155: 15-30.07 to też dni ulgi od 15.01.2026 (R-0047-v2); wcześniej nie dało się ich wykluczyć.
+    ['ulga od 15.01.2026, etat obok od 16.07.2026: 15.07 jest w uldze', ulga('2026-01-15'), ETAT, '2026-07-16', false],
+    ['ulga od 15.01.2026, etat obok od 31.07.2026: 15-30.07 są w uldze', ulga('2026-01-15'), ETAT, '2026-07-31', false],
     ['w trakcie ulgi, pełne składki od 1.08.2026: nie zmieniają lipca', ulga('2026-06-01'), PELNE, '2026-08-01', false],
     ['w trakcie ulgi, pełne składki od 31.07.2026, ostatniego dnia miesiąca', ulga('2026-06-01'), PELNE, '2026-07-31', true],
     ['pełne składki do 30.06.2026: w lipcu już ich nie ma', PELNE, ETAT, '2026-07-01', false],
@@ -499,6 +502,33 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
     m.kolejneWersje = [{ id: 'p2', validFrom, ...po }];
     expect(await przypomnij(PO_LIPCU)).toBe('wyslane');
     for (const [, tresc] of kanaly) zeSkladkami(tresc(), sa);
+  });
+
+  // Z-155 (R-0047-v2): ulga od 5.05.2026 trwa do 30.11.2026.
+  const PO_LISTOPADZIE = '2026-12-16'; // 5 dni przed terminem 21.12.2026
+  const PO_GRUDNIU = '2027-01-15'; // 5 dni przed terminem 20.01.2027
+  it.each([['bez VAT', false], ['z VAT', true]])('Z-155: ulga od 5.05.2026, firma %s: za listopad sama zdrowotna, za grudzień obie', async (_n, zVat) => {
+    if (zVat) m.vat = vatZKwota();
+    m.profil = ulga('2026-05-05');
+    for (const [dzis, miesiac, sa] of [[PO_LISTOPADZIE, 'listopad 2026', false], [PO_GRUDNIU, 'grudzień 2026', true]] as const) {
+      wyczyscWysylki();
+      expect(await przypomnij(dzis)).toBe('wyslane');
+      for (const [, tresc] of kanaly) {
+        expect(tresc()).toContain(miesiac);
+        zeSkladkami(tresc(), sa);
+      }
+    }
+  });
+
+  it.each([['bez VAT', false], ['z VAT', true]])('Z-155: ulgę od 5.05.2026 zastąpił 10.11.2026 etat obok, firma %s: za listopad sama zdrowotna', async (_n, zVat) => {
+    if (zVat) m.vat = vatZKwota();
+    m.profil = ulga('2026-05-05');
+    m.kolejneWersje = [{ id: 'p2', validFrom: '2026-11-10', ...ETAT }];
+    expect(await przypomnij(PO_LISTOPADZIE)).toBe('wyslane');
+    for (const [, tresc] of kanaly) {
+      expect(tresc()).toContain('listopad 2026');
+      zeSkladkami(tresc(), false);
+    }
   });
 
   it('Z-113: pełne składki do 9.07.2026, potem etat obok: za sierpień sama zdrowotna, a zapłacone za lipiec nie wracają', async () => {
@@ -553,7 +583,7 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
   it.each([
     ['ulga, potem etat obok: żadna wersja ich nie ma', ulga('2026-06-01'), ETAT, false],
     ['pełne składki do 9.07, potem etat obok', PELNE, ETAT, true],
-    ['ulga od 5.01, potem etat obok', ulga('2026-01-05'), ETAT, true],
+    ['ulga od 5.01, potem etat obok: cały lipiec w uldze (Z-155)', ulga('2026-01-05'), ETAT, false],
     ['po uldze od 1.01 nowa ulga od 10.07', ulga('2026-01-01'), ulga('2026-07-10'), true],
   ])('Z-113: firma z VAT, zmiana w trakcie miesiąca: %s', async (_n, przed, po, sa) => {
     m.vat = vatZKwota();
@@ -619,7 +649,8 @@ describe('Z-071: składki społeczne po końcu ulgi na start, firma bez VAT', ()
   it.each([
     ['ulga od 1.10.2026 trwa', ulga('2026-10-01'), false],
     ['ulga od 1.03.2026 minęła', ulga('2026-03-01'), true],
-    ['ulga od 15.07.2026 kończy się w styczniu', ulga('2026-07-15'), true],
+    // Z-155: ostatni dzień tej ulgi to 31.01.2027 (R-0047-v2).
+    ['ulga od 15.07.2026, styczeń to jej ostatni miesiąc', ulga('2026-07-15'), false],
     ['ulga bez daty początku', ulga(null), true],
     ['etat obok', { zusEtap: 'etat_obok', zusOd: null }, false],
   ])('rok bez parametrów, %s', async (_n, profil, sa) => {
@@ -1421,6 +1452,8 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
   const PIEC_DNI_PRZED_28_12 = '2026-12-23'; // VAT za listopad: termin 28.12.2026
   const POCZATEK = 'Za 5 dni, 21.12.2026, mija termin za listopad 2026.';
   const BRAK_ZAPLATY = 'Bez oznaczonej zapłaty';
+  /** Z-161: klient zapłacił poprzednią kwotę, więc przypomnienie nie wzywa do zapłaty nowej. */
+  const ZMIANA_PO_ZAPLACIE = 'Biuro zmieniło kwotę po zapłacie: składka zdrowotna. O dopłatę albo zwrot można zapytać biuro.';
   const ZAPLACONO = '2026-12-12T10:00:00Z';
   type Kwota = { gr?: number; zaplacono?: string | null; wyslano?: string | null };
   /** Wersja kwot biura w kształcie `biuro_kwoty` (00245); domyślnie wysłana i niezapłacona. */
@@ -1521,12 +1554,12 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     expect(await tresc()).toBe(`${POCZATEK} Bez oznaczonej zapłaty: składka zdrowotna. Kwotę podaje biuro: ryczałt.`);
   });
 
-  it('nowa kwota po zapłaconej poprzedniej jest wymieniona, ale dopiero po wysłaniu', async () => {
+  it('nowa kwota po zapłaconej poprzedniej ma zdanie o zmianie (Z-161), ale dopiero po wysłaniu', async () => {
     wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { zaplacono: ZAPLACONO } });
     wersjaKwot(2, { zus_spoleczne: { zaplacono: ZAPLACONO, wyslano: null }, zdrowotna: { gr: 90_000, wyslano: null } });
     expect(await tresc()).not.toContain(BRAK_ZAPLATY);
     for (const k of m.tabele.biuro_kwoty) k.wyslano_o ??= '2026-12-14T10:00:00Z';
-    expect(await tresc()).toContain(`${BRAK_ZAPLATY}: składka zdrowotna. `);
+    expect(await tresc()).toBe(`${POCZATEK} ${ZMIANA_PO_ZAPLACIE} Kwotę podaje biuro: ryczałt.`);
   });
 
   it('o składkach decyduje wersja wysłana przez biuro, także gdy moduł w tym etapie ZUS by ich nie wymienił', async () => {
@@ -1542,7 +1575,8 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     wersjaKwot(1, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: {} });
     expect(await tresc()).toBe(`${POCZATEK} Kwotę podaje biuro: ryczałt.`);
     wersjaKwot(2, { zus_spoleczne: { zaplacono: ZAPLACONO }, zdrowotna: { gr: 83_059 } });
-    expect(await tresc()).toContain(`${BRAK_ZAPLATY}: składka zdrowotna. `);
+    // Zapłata ręczna pokryła pierwszą kwotę, a druga jest o grosz wyższa (Z-161).
+    expect(await tresc()).toBe(`${POCZATEK} ${ZMIANA_PO_ZAPLACIE} Kwotę podaje biuro: ryczałt.`);
   });
 
   it('dawna zapłata składki wyliczonej w module nie zastępuje zapłaty kwoty od biura, bo klient jej nie widzi (Z-065)', async () => {

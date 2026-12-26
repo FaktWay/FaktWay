@@ -546,6 +546,17 @@ describe('kreator', () => {
       poleWieku()!.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
+  // Z-155 (R-0047-v2): opis mówi to samo co liczenie, więc klient wpisze dobrą datę następnego rodzaju składek.
+  it('ulga na start: opis długości ulgi i pierwszy dzień składek przy polu z datą', () => {
+    pokaz();
+    expect(radio('Ulga na start')!.closest('label')!.textContent).toBe(
+      'Ulga na startBez składek społecznych: przy starcie 1. dnia miesiąca przez 6 miesięcy razem z nim, ' +
+        'a w innym dniu przez resztę tego miesiąca i 6 następnych. Składka zdrowotna jest płatna.',
+    );
+    const pole = kontener.querySelector('#profil-zus-od')!.closest('[data-slot="field"]')!;
+    expect(pole.textContent).toContain('Po uldze na start składki społeczne zaczynają się 1. dnia miesiąca.');
+  });
+
   it.each([
     ['Ulga na start', 'ulga_na_start', ['inneOsoby', 'wylaczenieUlg']],
     ['Składki preferencyjne', 'preferencyjny', ['inneOsoby', 'wylaczenieUlg', 'wyzszaPodstawa', 'inneTytuly']],
