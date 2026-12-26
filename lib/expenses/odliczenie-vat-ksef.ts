@@ -24,6 +24,7 @@ export async function poprawOdliczeniePoPliku(
   const { data: koszt, error } = await supabase
     .from('expenses').select('id, seller_name, vat_amount, vat_deductible_amount, updated_at')
     .eq('tenant_id', tenantId).eq('ksef_invoice_id', invoiceId).eq('is_reviewed', false).is('payment_terms', null).maybeSingle();
+  // Najwyżej jeden wiersz: jedna faktura ma jeden koszt z KSeF (indeks z 00121), a jej kopia nie ma `ksef_invoice_id`.
   if (error) throw new Error(`Nie można sprawdzić odliczenia VAT kosztu: ${error.message}`);
   if (!koszt) return bezZmian;
 
@@ -42,7 +43,8 @@ export async function poprawOdliczeniePoPliku(
   if (faktura.data?.currency?.trim().toUpperCase() !== 'PLN' || (decyzje.data ?? []).length > 0 || (akceptacje.data ?? []).length > 0) return bezZmian;
   if (isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId))) return bezZmian;
 
-  // `updated_at` i `is_reviewed`: zapis człowieka między odczytem a tym zapisem wygrywa. Wpis dopiero po udanej zmianie.
+  // `updated_at` i `is_reviewed`: zapis człowieka między odczytem a tym zapisem wygrywa. Wpis dopiero po udanej zmianie;
+  // `logAuditSystem` nie rzuca, więc krok nie wraca po to, żeby nie znaleźć już nic do zmiany.
   const { data, error: zapis } = await supabase
     .from('expenses').update({ vat_deductible_amount: zPliku })
     .eq('id', koszt.id).eq('tenant_id', tenantId).eq('is_reviewed', false).eq('updated_at', koszt.updated_at).select('id');

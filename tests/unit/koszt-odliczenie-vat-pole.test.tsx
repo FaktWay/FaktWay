@@ -10,12 +10,13 @@ import type { MemoryTables, Row } from './helpers/baza-w-pamieci';
  * Z-156 (R-0108-v1): pole „VAT do odliczenia” w formularzu kosztu i przy wpisie ręcznym.
  * Prawdziwe: formularz, `wczytajPoleOdliczenia`, `reviewExpense`, eksport i deklaracja. Atrapy: baza w pamięci, funkcje bazy, magazyn, sesja.
  */
-const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: '', bezDziennika: false, wyslane: [] as Record<string, unknown>[], recznie: vi.fn(), toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
+const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: '', bezDziennika: false, dziennikUkryty: false, wyslane: [] as Record<string, unknown>[], recznie: vi.fn(), toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
 async function klient() {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
   return {
-    ...memoryClient(m.tables),
+    // Klient z sesji: baza może nie pokazać dziennika, wtedy zwraca pustą listę bez błędu.
+    ...memoryClient(m.dziennikUkryty ? { ...m.tables, audit_logs: [] } : m.tables),
     rpc: async (nazwa: string, args: { p_patch?: Row }) => {
       if (nazwa === 'pojazd_z_ue_stan') return { data: [{ stan: 'zwykly', ma_biuro: false, moze_zmienic: true, moze_zamknac: true }], error: null };
       if (nazwa === 'review_ksef_expense') Object.assign(m.tables.expenses![0]!, args.p_patch, { updated_at: 'po-zapisie' });
@@ -72,7 +73,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
-  Object.assign(m, { xml: '', wyslane: [], bezDziennika: false });
+  Object.assign(m, { xml: '', wyslane: [], bezDziennika: false, dziennikUkryty: false });
   m.recznie.mockReset().mockResolvedValue({ success: true, expenseId: 'k-9', duplicate: false });
   m.tables = {
     expenses: [koszt()], tenants: [{ id: T, vat_exemption_basis: null }], audit_logs: [], zakupy_z_zagranicy: [], flo_proposals: [],
@@ -167,9 +168,16 @@ describe('formularz kosztu', () => {
     expect(wBazie().vat_deductible_amount).toBe(24);
   });
 
-  it('ślad decyzji czyta każdy członek firmy: polityka dziennika zależy tylko od firmy', () => {
-    const sql = readFileSync('supabase/migrations/00008_audit_logs_refinements.sql', 'utf8');
-    expect(sql).toMatch(/CREATE POLICY "audit_logs_select_own_tenant"\s+ON public\.audit_logs\s+FOR SELECT\s+TO authenticated\s+USING \(tenant_id = public\.get_current_tenant_id\(\)\);/);
+  it('osoba, która nie widzi dziennika (np. biuro przy koszcie klienta): decyzja człowieka zostaje, a zapis innego pola jej nie rusza', async () => {
+    m.tables.expenses = [koszt({ vat_deductible_amount: 24 })];
+    m.tables.audit_logs = [{ id: 'w-1', tenant_id: T, entity_type: 'expense', entity_id: 'k-1', action: 'expense.vat_deduction_set', metadata: { vatDeductibleAmount: 24 } }];
+    m.dziennikUkryty = true;
+    expect((await (await klient()).from('audit_logs').select('id')).data).toEqual([]);
+    await otworz();
+    expect(pole(ODLICZENIE)!.value).toBe('24');
+    await wpisz('expense-category', 'Delegacje');
+    await zapisz();
+    expect(wBazie()).toMatchObject({ category_label: 'Delegacje', vat_deductible_amount: 24 });
   });
 
   it.each([
