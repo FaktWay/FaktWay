@@ -32,7 +32,7 @@ vi.mock('../../mobile/src/stan/dane', () => ({ useKontoFirmy: () => ({ firma: m.
 vi.mock('../../mobile/src/stan/faktury', () => ({ useStanFaktur: () => ({ koszty: m.koszty, dane: m.dane, doczytajKoszt: m.doczytaj }) }));
 
 /** Po nazwie: kontrola typów strony nie wciąga ekranów aplikacji (wzór `mobile-ten-miesiac-odswiezanie.test.tsx`). */
-const { useKoszt } = (await import(/* @vite-ignore */ `../../mobile/src/${'stan/koszt'}`)) as { useKoszt: (id: string) => WidokKosztu & { odNowa: () => void } };
+const { useKoszt } = (await import(/* @vite-ignore */ `../../mobile/src/${'stan/koszt'}`)) as { useKoszt: (id: string | null) => WidokKosztu & { odNowa: () => void } };
 
 const plik = (sciezka: string) => readFileSync(join(__dirname, '../../mobile/src', sciezka), 'utf8');
 
@@ -250,6 +250,32 @@ describe('koszt spoza 200 najnowszych', () => {
       expect(wynik.teraz).toMatchObject({ rodzaj: 'blad', bezSieci: true, zdanie: 'Nie możemy się połączyć.' });
       await act(async () => wynik.teraz.odNowa());
       expect([ponowione, odpowiedzi.length]).toEqual([1, 0]);
+    });
+
+    it('w trakcie pierwszego wczytywania listy nie pyta o koszt, który może z nią przyjść', async () => {
+      m.dane = { ...m.dane, stan: 'ladowanie' };
+      const { wynik, odNowa } = await rysuj(() => useKoszt('k1'));
+      expect([wynik.teraz.rodzaj, odpowiedzi.length]).toEqual(['ladowanie', 0]);
+      m.dane = { ...m.dane, stan: 'gotowe' };
+      m.koszty = [NA_LISCIE];
+      await odNowa();
+      expect([wynik.teraz.rodzaj, odpowiedzi.length]).toEqual(['koszt', 0]);
+    });
+
+    it('lista wczytywana od nowa nie zamyka otwartego formularza doczytanego kosztu', async () => {
+      const { wynik, odNowa } = await rysuj(() => useKoszt('k1'));
+      await odpowiedzi[0]!.oddaj({ rodzaj: 'koszt', koszt: DOCZYTANY });
+      m.dane = { ...m.dane, stan: 'ladowanie' };
+      await odNowa();
+      expect(wynik.teraz).toMatchObject({ rodzaj: 'koszt', koszt: DOCZYTANY });
+    });
+
+    it('nowy wydatek: bez pytania do bazy, a formularz dostaje zdjęcie z trasy', async () => {
+      await rysuj(() => useKoszt(null));
+      expect(odpowiedzi).toEqual([]);
+      const ekran = plik('app/(zakladki)/koszty/[id].tsx');
+      expect(ekran).toContain('useKoszt(id === NOWY_WYDATEK ? null : id)');
+      expect(ekran.match(/<FormularzKosztu key=[^\n]* zdjecie=\{zdjecie\} /g)).toHaveLength(2);
     });
 
     it('dane przykładowe: bez pytania do bazy', async () => {

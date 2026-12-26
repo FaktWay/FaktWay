@@ -46,8 +46,8 @@ export default function EkranWydatku() {
   const { id, zdjecie } = useLocalSearchParams<{ id: string; zdjecie?: string }>();
   const router = useRouter();
   // Wydatek spoza 200 najnowszych doczytuje się po id (Z-153), np. starszy koszt, o który pyta biuro.
-  const widok = useKoszt(id);
-  if (id === NOWY_WYDATEK) return <FormularzKosztu k={PUSTY_WYDATEK} poZapisie={() => undefined} />;
+  const widok = useKoszt(id === NOWY_WYDATEK ? null : id);
+  if (id === NOWY_WYDATEK) return <FormularzKosztu key={NOWY_WYDATEK} k={PUSTY_WYDATEK} zdjecie={zdjecie} poZapisie={() => undefined} />;
   if (widok.rodzaj === 'ladowanie') {
     return (
       <EkranListy>
