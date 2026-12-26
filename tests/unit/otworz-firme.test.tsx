@@ -18,6 +18,8 @@ const DRUGA = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const h = vi.hoisted(() => ({
   ciasteczka: new Map<string, string>(),
   mfa: 'verified' as 'verified' | 'challenge_required' | 'unauthenticated',
+  /** Czy serwer widzi sesję, gdy renderuje stronę. */
+  sesja: true,
   /** Aktywne członkostwa zalogowanej osoby. */
   firmy: [] as { organization_id: string; role: string; tenants: { name: string; nip: string } }[],
   zapisy: [] as unknown[],
@@ -48,7 +50,7 @@ vi.mock('@/lib/auth/verified-mfa', () => ({ getVerifiedMfaState: async () => ({ 
 
 function klient() {
   return {
-    auth: { getUser: async () => ({ data: { user: { id: JA, factors: [] } }, error: null }) },
+    auth: { getUser: async () => ({ data: { user: h.sesja ? { id: JA, factors: [] } : null }, error: null }) },
     from(tabela: string) {
       const filtry = new Map<string, unknown>();
       const wiersze = () => (tabela === 'memberships' && filtry.get('user_id') === JA && filtry.get('status') === 'active' ? h.firmy : []);
@@ -102,6 +104,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   h.ciasteczka = new Map([['ksef.active_org', DRUGA]]);
   h.mfa = 'verified';
+  h.sesja = true;
   h.firmy = [firma(PIERWSZA, 'Alfa Usługi'), firma(DRUGA, 'Beta Handel')];
   h.zapisy = [];
   h.replace.mockReset();
@@ -157,6 +160,19 @@ describe('Z-154: kto nie przełącza firmy', () => {
     expect(html).toContain('href="/dashboard"');
     expect(html).not.toContain('Alfa');
     expect([wybrana(), h.zapisy]).toEqual([DRUGA, []]);
+  });
+
+  it('brak sesji przy renderowaniu strony: logowanie dostaje cały adres, więc cel i firma zostają', async () => {
+    h.sesja = false;
+    const adres = adresWFirmie('/reports/ten-miesiac?month=11&year=2026', PIERWSZA, true);
+    const logowanie = new URL((await otworz(adres)).replace('→ ', ''), 'https://app.example.test');
+    expect(logowanie.pathname).toBe('/login');
+    expect(logowanie.searchParams.get('redirect')).toBe(adres);
+    expect([wybrana(), h.zapisy]).toEqual([DRUGA, []]);
+    // Po zalogowaniu ten sam adres przełącza firmę i otwiera cel.
+    h.sesja = true;
+    await otworz(logowanie.searchParams.get('redirect')!);
+    expect([wybrana(), h.replace.mock.calls]).toEqual([PIERWSZA, [['/reports/ten-miesiac?month=11&year=2026']]]);
   });
 
   it('adres z firmą, która nie jest UUID: to samo zdanie, bez błędu; adres bez firmy otwiera Pulpit', async () => {

@@ -5,7 +5,7 @@ import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { safeRedirectPath } from '@/lib/auth/safe-redirect';
 import { getCachedMembershipRowsWithTenants, getDashboardSessionUser, mapMembershipRowsToOrgSwitcher } from '@/lib/dashboard-shell-data';
-import { OTWORZ_FIRME } from '@/lib/push/odbiorcy';
+import { adresWFirmie, OTWORZ_FIRME } from '@/lib/push/odbiorcy';
 import { getActiveOrgIdFromCookies } from '@/lib/supabase/active-org';
 
 import { PrzelaczFirme } from './_components/przelacz-firme';
@@ -32,9 +32,10 @@ export default async function OtworzFirmePage({ searchParams }: {
 }) {
   const { firma, cel: podanyCel } = await searchParams;
   // Adres bez firmy (ucięty albo wpisany ręcznie) o niczyim dostępie nie mówi.
-  if (!firma) redirect(PULPIT);
+  if (typeof firma !== 'string' || !firma) redirect(PULPIT);
   const user = await getDashboardSessionUser();
-  if (!user) redirect('/login');
+  // Zwykle odsyła już proxy. Gdy sesja zniknie dopiero tutaj, cel też zostaje.
+  if (!user) redirect(`/login?${new URLSearchParams({ redirect: adresWFirmie(bezpiecznyCel(podanyCel), firma, true) })}`);
 
   const [wybrana, wiersze] = await Promise.all([getActiveOrgIdFromCookies(), getCachedMembershipRowsWithTenants(user.id)]);
   const dostepna = mapMembershipRowsToOrgSwitcher(wiersze, wybrana).find((f) => f.organizationId === firma);

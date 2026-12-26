@@ -93,6 +93,7 @@ export async function wlasciciel(
   tenantId: string,
   { ostatniaProba = false }: { ostatniaProba?: boolean } = {},
 ): Promise<OdbiorcaMaila | null> {
+  // Strony idą po `id`, a sortowanie w JS jest stabilne, więc przy równej dacie wygrywa niższe `id`. `joined_at` jest NOT NULL (00036).
   const osoby = (
     await readAllById<{ id: string; user_id: string; role: string; joined_at: string }>('właściciele i administratorzy firmy', (afterId, limit) => {
       let q = admin
