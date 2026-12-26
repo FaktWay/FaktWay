@@ -36,6 +36,7 @@ import { costInPln, documentCurrency, HOME_CURRENCY } from '@/lib/ocr/currency';
 import { sendPushToUser } from '@/lib/push/sender';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { czyPojazdZUe, ZNAK_POJAZDU } from '@/lib/expenses/pojazd-z-ue';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { downloadExpensePhoto } from '@/lib/storage/expenses';
 import type { Database, Json } from '@/types/database';
@@ -132,6 +133,7 @@ function reviewSourceFromSaved(expense: SavedExpense): ExpenseReviewSource {
       vatAmount: expense.vat_amount,
       grossAmount: expense.gross_amount,
       issueDate: expense.issue_date,
+      readOn: todayInWarsaw(),
       // Nieczytelny ślad (nie powinien się zdarzyć): pewność 0 daje kartę-pytanie,
       // nie meldunek „zaksięgowałem”.
       confidence: trace.success ? (trace.data.ocr_confidence ?? null) : 0,
@@ -714,6 +716,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
           vatAmount: plnOrDocument.vat,
           grossAmount: plnOrDocument.gross,
           issueDate: extractedData.issue_date,
+          readOn: todayInWarsaw(),
           confidence: extractedData.ocr_confidence,
           categoryLabel: categorization.category_label,
           // Waluta KWOT, nie dokumentu: po przeliczeniu kursem są już w złotych.

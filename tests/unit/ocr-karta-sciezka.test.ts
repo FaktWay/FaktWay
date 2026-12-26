@@ -863,3 +863,23 @@ describe('koszt opisany, zanim powstała karta (Z-151)', () => {
     expect(onlyCard()).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
   });
 });
+
+describe('uwagi do odczytu z prawdziwego zadania', () => {
+  it.each<[string, Row, string]>([
+    ['data sprzed dziesięciu lat', { issue_date: '2016-09-28' }, 'unusual_date'],
+    ['data z przyszłości', { issue_date: '2062-09-28' }, 'unusual_date'],
+    ['pusta nazwa sprzedawcy, która dotąd wywracała układanie karty', { seller_name: '' }, 'missing_field'],
+  ])('%s: karta pyta, zamiast pisać „Zaksięgowałem”', async (_opis, odczyt, uwaga) => {
+    h.extract.mockImplementation(async () => receipt(odczyt));
+    expect(await runProcessOcr(event, ctx)).toMatchObject({ success: true });
+    expect(onlyCard()).toMatchObject({ status: 'open', payload: { issues: [uwaga] } });
+    expect(onlyCard().body).not.toContain('Zaksięgowałem');
+  });
+
+  it('zakupy spożywcze z reguły firmy: ta sama karta, ale pyta; koszt dalej jest na liście „Do opisania”', async () => {
+    h.tables.categorization_rules = [{ id: 'r-1', tenant_id: TENANT, match_type: 'keyword', match_value: 'Figma', kpir_column: 'col_13', category_label: 'Artykuły spożywcze' }];
+    await runProcessOcr(event, ctx);
+    expect(h.tables.expenses![0]).toMatchObject({ category_label: 'Artykuły spożywcze', is_reviewed: false });
+    expect(onlyCard()).toMatchObject({ status: 'open', topic_key: 'expense.review:exp-1', expires_at: '2026-11-02T12:00:00.000Z', priority: 40, payload: { issues: ['sensitive_category'] } });
+  });
+});
