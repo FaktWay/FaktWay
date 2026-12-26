@@ -63,7 +63,51 @@ describe('składki społeczne', () => {
   it('ulga na start: zero przez 6 miesięcy, także w miesiącu startu w trakcie miesiąca', () => {
     const ulga = profil({ zusEtap: 'ulga_na_start', zusOd: '2026-03-15' });
     for (const m of ['2026-03', '2026-04', '2026-08']) expect(skladkiSpoleczne(m, ulga, ZUS)).toMatchObject({ ok: true, skladki: { razemGr: 0, funduszPracyGr: 0 } });
-    expect(skladkiSpoleczne('2026-09', ulga, ZUS)).toMatchObject({ ok: false, brak: expect.stringContaining('proporcjonalnej do dni') });
+    // Z-155, zmiana zachowania: wrzesień jest cały w uldze (R-0047-v2), wcześniej był „brakiem” z proporcją do dni.
+    expect(skladkiSpoleczne('2026-09', ulga, ZUS)).toMatchObject({ ok: true, skladki: { razemGr: 0, funduszPracyGr: 0 } });
+    expect(skladkiSpoleczne('2026-10', ulga, ZUS)).toMatchObject({ ok: false, brak: expect.stringContaining('trwał do 30.09.2026') });
+  });
+
+  /**
+   * Z-155, reguła R-0047-v2 (art. 18 ust. 1 Prawa przedsiębiorców): ulga trwa do końca miesiąca. Start 1. dnia miesiąca:
+   * sześć miesięcy razem z nim. Start w każdym innym dniu: reszta tego miesiąca i sześć następnych.
+   */
+  it.each([
+    // start, miesiące z 0,00 zł, ostatni dzień ulgi, pierwszy miesiąc „braku”, pierwszy dzień składek
+    ['2026-05-05', ['2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'], '2026-11-30', '2026-12', '01.12.2026'],
+    ['2026-05-02', ['2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'], '2026-11-30', '2026-12', '01.12.2026'],
+    ['2026-07-05', ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01'], '2027-01-31', '2027-02', '01.02.2027'],
+    ['2026-01-01', ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06'], '2026-06-30', '2026-07', '01.07.2026'],
+    ['2026-06-01', ['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'], '2026-11-30', '2026-12', '01.12.2026'],
+    ['2026-08-31', ['2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02'], '2027-02-28', '2027-03', '01.03.2027'],
+  ])('Z-155: ulga od %s trwa do końca miesiąca', (zusOd, wUldze, ostatni, poUldze, skladkiOd) => {
+    const ulga = profil({ zusEtap: 'ulga_na_start', zusOd });
+    const liczby = (m: string) => parametryRoku(Number(m.slice(0, 4)))!.zus.liczby;
+    for (const m of wUldze) {
+      const w = skladkiSpoleczne(m, ulga, liczby(m));
+      expect(w.ok ? w.skladki : w.brak, m).toEqual({ podstawaGr: 0, emerytalnaGr: 0, rentoweGr: 0, chorobowaGr: 0, wypadkowaGr: 0, razemGr: 0, funduszPracyGr: 0 });
+    }
+    const po = skladkiSpoleczne(poUldze, ulga, liczby(poUldze));
+    if (po.ok) throw new Error('po uldze ma być brak, nie kwota');
+    expect(po.brak).toContain(`trwał do ${ostatni.split('-').reverse().join('.')}`);
+    expect(po.brak).toContain(`Następny rodzaj składek zaczyna się ${skladkiOd}.`);
+  });
+
+  it('Z-155: data z „braku” po uldze wpisana jako początek składek preferencyjnych daje kwotę od pierwszego miesiąca', () => {
+    const kwota = (miesiac: string, zusOd: string, chorobowe: boolean) => {
+      const w = skladkiSpoleczne(miesiac, profil({ zusEtap: 'preferencyjny', zusOd, chorobowe }), parametryRoku(Number(miesiac.slice(0, 4)))!.zus.liczby);
+      return w.ok ? w.skladki.razemGr + w.skladki.funduszPracyGr : w.brak;
+    };
+    // Ulga od 5.05.2026: składki od 1.12.2026. Ulga od 5.07.2026: składki od 1.02.2027.
+    expect([kwota('2026-12', '2026-12-01', false), kwota('2026-12', '2026-12-01', true)]).toEqual([42_086, 45_618]);
+    expect(kwota('2027-02', '2027-02-01', false)).toBe(43_347);
+    // 24 miesiące od 1. dnia: ostatni pełny miesiąc to listopad 2028, a nie październik (stopy z 2026 r., liczy się sam etap).
+    const liczby = ZUS;
+    expect(skladkiSpoleczne('2028-11', profil({ zusEtap: 'preferencyjny', zusOd: '2026-12-01' }), liczby).ok).toBe(true);
+    // Zaczęte w środku miesiąca zostają z „brakiem”: ta reguła ich nie rozstrzyga.
+    for (const m of ['2026-11', '2028-11']) {
+      expect(skladkiSpoleczne(m, profil({ zusEtap: 'preferencyjny', zusOd: '2026-11-05' }), liczby)).toMatchObject({ ok: false, brak: expect.stringContaining('proporcjonalnej do dni') });
+    }
   });
 
   it('koniec etapu: po ulgi i po 24 miesiącach preferencyjnych brak z drogą do ustawień', () => {
