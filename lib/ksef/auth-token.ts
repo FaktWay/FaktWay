@@ -1,4 +1,4 @@
-import { KsefAuthRejectedError } from './auth-errors';
+import { KsefTokenRejectedError } from './auth-errors';
 import { ksefFetch } from './client';
 import { ksefNumericStatusCode } from './normalize-status-code';
 import { encryptKsefToken } from './encryption';
@@ -76,7 +76,7 @@ async function pollAuthStatus(
     const code = ksefNumericStatusCode(status.status?.code);
     if (code === 200) return status;
     if (Number.isFinite(code) && code >= 400) {
-      throw new KsefAuthRejectedError(code, status.status.description, status.status.details ?? []);
+      throw new KsefTokenRejectedError(code, status.status.description, status.status.details ?? []);
     }
 
     await new Promise((resolve) => setTimeout(resolve, intervalMs));

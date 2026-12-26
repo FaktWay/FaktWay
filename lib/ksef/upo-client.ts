@@ -10,7 +10,7 @@ import type { KsefEnvironment } from '@/types/ksef';
 import { bodyWithinTimeout } from '@/lib/http/body-within-timeout';
 import { WZORZEC_NUMERU_KSEF } from '@/lib/invoices/tytul-przelewu';
 import { getTenantKsefCredentials, type KsefCredentialsError } from '@/lib/supabase/admin-queries';
-import { KsefAuthRejectedError } from './auth-errors';
+import { KsefAuthRejectedError, KsefTokenRejectedError } from './auth-errors';
 import { requireMatchingKsefEnvironment } from './claim-environment';
 
 import { getKsefBaseUrl, isKsefLocalPause, KsefApiError, ksefErrorCodes, parseRetryAfterMs } from './client';
@@ -89,10 +89,14 @@ const CLIENT_AUTH_DETAILS: Readonly<Record<number, RegExp>> = {
  * nieznany szczegół, status od 500 i sam błąd HTTP przy logowaniu dalej alarmują.
  */
 function credentialsRejected(error: unknown): boolean {
-  if (!(error instanceof KsefAuthRejectedError)) return false;
-  if (CLIENT_AUTH_STATUSES.includes(error.code)) return true;
-  const detail = CLIENT_AUTH_DETAILS[error.code];
-  return detail !== undefined && error.details.length > 0 && error.details.every((text) => detail.test(text.trim()));
+  let status: number;
+  let details: readonly string[];
+  if (error instanceof KsefAuthRejectedError) ({ code: status, details } = error);
+  else if (error instanceof KsefTokenRejectedError) ({ authStatus: status, authDetails: details } = error);
+  else return false;
+  if (CLIENT_AUTH_STATUSES.includes(status)) return true;
+  const known = CLIENT_AUTH_DETAILS[status];
+  return known !== undefined && details.length > 0 && details.every((text) => known.test(text.trim()));
 }
 
 function resolveEnv(env?: KsefEnvironment): KsefEnvironment {

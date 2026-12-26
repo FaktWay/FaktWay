@@ -48,11 +48,15 @@ import { memoryDb, type Row } from './helpers/ponowienie-specjalne-baza';
 
 const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const INVOICE = '11111111-1111-4111-8111-111111111111';
+const OTHER_TENANT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const OTHER_NIP = '1111111111';
 const OTHER_INVOICE = '22222222-2222-4222-8222-222222222222';
 const NIP = '1234567890';
 const KSEF_NUMBER = '1234567890-20261001-0100A0B0C0D0-1A';
 const VALID_UNTIL = '2099-01-01T00:00:00Z';
 const material = makeSelfSignedCertificate({ kind: 'ec', nip: NIP });
+/** Klucz KSeF do szyfrowania tokena. */
+const ksefKey = makeSelfSignedCertificate({ kind: 'rsa', nip: NIP });
 
 const event = { invoiceId: INVOICE, tenantId: TENANT, ksefNumber: KSEF_NUMBER, nip: NIP, environment: 'test' as const };
 const context: JobContext = { attempt: 0,
@@ -74,6 +78,10 @@ const receipt = () => m.db!.tables.upo_receipts![0]!;
 const tenant = () => m.db!.tables.tenants![0]!;
 const uploadCertificate = () => {
   const blob = encryptCredentials({ type: 'xades', nip: NIP, certificatePem: material.certPem, privateKeyPem: material.keyPem }, TENANT);
+  Object.assign(tenant(), { ksef_credentials_encrypted: `\\x${blob.toString('hex')}` });
+};
+const uploadToken = () => {
+  const blob = encryptCredentials({ type: 'token', nip: NIP, token: 'token-testowy' }, TENANT);
   Object.assign(tenant(), { ksef_credentials_encrypted: `\\x${blob.toString('hex')}` });
 };
 const removeCertificate = () => { tenant().ksef_credentials_encrypted = null; };
@@ -110,7 +118,10 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const path = new URL(url).pathname.replace('/v2', '');
     if (path === '/auth/challenge') return Response.json({ challenge: 'c', timestamp: '', timestampMs: 1, clientIp: '127.0.0.1' });
-    if (path === '/auth/xades-signature') return login();
+    if (path === '/auth/xades-signature' || path === '/auth/ksef-token') return login();
+    if (path === '/security/public-key-certificates') {
+      return Response.json([{ certificate: ksefKey.certDer.toString('base64'), usage: ['KsefTokenEncryption'] }]);
+    }
     if (path.startsWith('/auth/rev2/')) return Response.json({ status: loginStatus });
     if (path === '/auth/token/redeem') {
       return Response.json({ accessToken: { token: 'access', validUntil: VALID_UNTIL }, refreshToken: { token: 'refresh', validUntil: VALID_UNTIL } });
@@ -133,7 +144,7 @@ describe('Z-163: UPO czeka na certyfikat klienta', () => {
     ['brak uprawnień', refused(415), UPO_CREDENTIALS_REJECTED],
     ['blokada podmiotu', refused(480), UPO_CREDENTIALS_REJECTED],
     ['logowanie unieważnione przez użytkownika', refused(425), UPO_CREDENTIALS_REJECTED],
-    ['token unieważniony', refused(450, 'Token unieważniony'), UPO_CREDENTIALS_REJECTED],
+    ['token unieważniony', () => { uploadToken(); refused(450, 'Token unieważniony')(); }, UPO_CREDENTIALS_REJECTED],
     ['token po terminie', refused(450, 'Token poza okresem ważności'), UPO_CREDENTIALS_REJECTED],
     ['token innej firmy', refused(450, 'Token nie może być użyty w kontekście 1234567890'), UPO_CREDENTIALS_REJECTED],
     ['certyfikat osoby zmarłej', refused(470, 'Próba wykorzystania metod autoryzacyjnych osoby zmarłej'), UPO_CREDENTIALS_REJECTED],
@@ -159,7 +170,7 @@ describe('Z-163: UPO czeka na certyfikat klienta', () => {
     ['status 400: nieprawidłowy podpis', refused(400, 'Nieprawidłowy podpis')],
     ['status 470: nieprawidłowe wyzwanie', refused(470, 'Nieprawidłowe wyzwanie autoryzacyjne')],
     ['status 450: nieprawidłowe wyzwanie', refused(450, 'Nieprawidłowe wyzwanie autoryzacyjne')],
-    ['status 450: nieprawidłowe szyfrowanie tokena', refused(450, 'Nieprawidłowe szyfrowanie tokena')],
+    ['status 450: nieprawidłowe szyfrowanie tokena', () => { uploadToken(); refused(450, 'Nieprawidłowe szyfrowanie tokena')(); }],
     ['status 450: nieprawidłowe kodowanie tokena', refused(450, 'Nieprawidłowe kodowanie tokena')],
     ['status 450: nieprawidłowy czas tokena', refused(450, 'Nieprawidłowy czas tokena')],
     ['status 450 bez szczegółów', refused(450)],
@@ -177,11 +188,34 @@ describe('Z-163: UPO czeka na certyfikat klienta', () => {
     expect(await alarmFires()).toBe(true);
   });
 
-  it('dwie faktury, jedna bez certyfikatu: alarm jest i liczy jedną', async () => {
+  it('stary wpis bez kodu obok wpisu z kodem: alarm jest i liczy jeden', async () => {
     removeCertificate();
     await attempts(UPO_MAX_DOWNLOAD_ATTEMPTS);
     // Wpis sprzed Z-163: limit bez kodu przyczyny.
     m.db!.tables.upo_receipts!.push({ ...receipt(), id: 'r-2', invoice_id: OTHER_INVOICE, last_error: `${UPO_RETRY_EXHAUSTED}: Brak aktywnej sesji KSeF — sprawdź certyfikat` });
+    expect(await alarmFires()).toBe(true);
+    expect(m.alertCritical).toHaveBeenCalledWith(expect.anything(), expect.anything(),
+      expect.objectContaining({ fields: [{ label: 'I3X', value: '1' }] }));
+  });
+
+  it('dwie firmy, jedna bez certyfikatu: cisza jednej nie obejmuje drugiej', async () => {
+    const { invoices, tenants, upo_receipts: receipts } = m.db!.tables;
+    const number = KSEF_NUMBER.replace(NIP, OTHER_NIP);
+    tenants!.push({ ...tenant(), id: OTHER_TENANT, nip: OTHER_NIP, ksef_credentials_encrypted: null });
+    Object.assign(invoices![1]!, { tenant_id: OTHER_TENANT, ksef_number: number, seller_nip: OTHER_NIP,
+      tenants: { id: OTHER_TENANT, name: 'Druga firma', nip: OTHER_NIP } });
+    receipts!.push({ ...receipt(), id: '44444444-4444-4444-8444-444444444444', tenant_id: OTHER_TENANT, invoice_id: OTHER_INVOICE, ksef_number: number });
+    // Druga firma nie ma certyfikatu, a pierwszej (z certyfikatem) KSeF nie oddaje UPO.
+    upo = () => new Response('{}', { status: 503 });
+    const other = receipts![1]!;
+    for (let i = 0; i < UPO_MAX_DOWNLOAD_ATTEMPTS; i++) {
+      await attempts(1);
+      await runDownloadUpo({ ...event, invoiceId: OTHER_INVOICE, tenantId: OTHER_TENANT, ksefNumber: number, nip: OTHER_NIP,
+        attemptsBefore: Number(other.download_attempts) } as typeof event, context).catch(() => undefined);
+    }
+    expect(receipt().last_error).toBe(`${UPO_RETRY_EXHAUSTED}: KSeF zwrócił HTTP 503 kody:-`);
+    expect(String(other.last_error).startsWith(`${UPO_RETRY_EXHAUSTED} ${UPO_NO_CREDENTIALS}: `)).toBe(true);
+    expect((await listLifecycleViolations()).map((v) => [v.tenantId, v.note])).toEqual([[TENANT, null], [OTHER_TENANT, UPO_AWAITS_CERTIFICATE_NOTE]]);
     expect(await alarmFires()).toBe(true);
     expect(m.alertCritical).toHaveBeenCalledWith(expect.anything(), expect.anything(),
       expect.objectContaining({ fields: [{ label: 'I3X', value: '1' }] }));

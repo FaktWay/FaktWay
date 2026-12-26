@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authenticateWithXades } from '@/lib/ksef/auth';
-import { KsefAuthRejectedError } from '@/lib/ksef/auth-errors';
+import { KsefAuthRejectedError, KsefTokenRejectedError } from '@/lib/ksef/auth-errors';
 import { authenticateWithToken } from '@/lib/ksef/auth-token';
+import { classifyKsefAuthFailure } from '@/lib/ksef/connect-messages';
+import { classifyHistoryError } from '@/lib/ksef/history-sync/errors';
+import { classifyInboxPollError } from '@/lib/ksef/inbox-poll-errors';
+import { classifySendError } from '@/lib/ksef/send-error-codes';
 import { makeSelfSignedCertificate } from '../helpers/self-signed-cert';
 
 /**
@@ -119,13 +123,25 @@ describe('odmowa logowania w odpowiedzi rev2', () => {
     );
   });
 
-  it('token: ten sam błąd co dotąd', async () => {
-    statuses = [{ code: 450, description: 'Błędny token', details: ['Token unieważniony'] }];
+  it.each([
+    [450, 'Token unieważniony'],
+    [450, 'Nieprawidłowe wyzwanie autoryzacyjne'],
+    [400, 'Nieprawidłowy podpis'],
+  ])('token, status %i „%s”: dla wysyłki, historii i skrzynki ten sam błąd co dotąd', async (code, detail) => {
+    statuses = [{ code, description: 'Błędny token', details: [detail] }];
+    // Tak wyglądał błąd przed Z-163.
+    const before = new Error('KSeF auth failed: Błędny token');
 
     const error = await settle(byToken);
-    expect(error).toMatchObject({ message: 'KSeF auth failed: Błędny token' });
-    // Z-163: ta sama klasa co przy certyfikacie, więc UPO wie, że token odrzucił KSeF.
-    expect(error).toEqual(new KsefAuthRejectedError(450, 'Błędny token', ['Token unieważniony']));
-    expect(error).toBeInstanceOf(KsefAuthRejectedError);
+    expect(error).toMatchObject({ message: before.message, name: 'Error' });
+    expect(error).not.toBeInstanceOf(KsefAuthRejectedError);
+    expect(classifyKsefAuthFailure(error)).toBe(classifyKsefAuthFailure(before));
+    expect(classifySendError(error)).toEqual(classifySendError(before));
+    expect(classifyInboxPollError(error)).toEqual(classifyInboxPollError(before));
+    const history = { phase: 'session' as const, certificateExpiry: null, now: new Date('2027-06-16T12:00:00Z') };
+    expect(classifyHistoryError(error, history)).toEqual(classifyHistoryError(before, history));
+    // Tylko UPO czyta kod i szczegóły.
+    expect(error).toBeInstanceOf(KsefTokenRejectedError);
+    expect(error).toMatchObject({ authStatus: code, authDetails: [detail] });
   });
 });
