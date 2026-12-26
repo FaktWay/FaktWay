@@ -1,7 +1,7 @@
 /**
  * Usługi, od których VAT się nie odlicza (Z-156, R-0108-v1): art. 88 ust. 1 pkt 4 ustawy o VAT (Dz.U. 2026 poz. 1263)
- * wyłącza „usługi noclegowe i gastronomiczne”. Wyjątkiem jest m.in. nocleg kupiony do odsprzedaży, więc kwotę może
- * zmienić człowiek w formularzu kosztu.
+ * wyłącza „usługi noclegowe i gastronomiczne”. Wyjątki, np. nocleg kupiony do odsprzedaży, zależą od działalności
+ * nabywcy, której program z dokumentu nie zna, więc kwotę zmienia wtedy człowiek w polu „VAT do odliczenia”.
  *
  * Przepis wymienia tylko usługi noclegowe i gastronomiczne. Catering to osobny rodzaj usługi, którego w nim nie ma, i zadanie
  * Z-156 (`docs/budowa/zadania.json`, reguły zatwierdzone) wprost każe zostawić mu odliczenie, tak samo jak zakupom
@@ -84,7 +84,7 @@ const NA_WYNOS = gdziekolwiek(['(?:na )?wynos', 'opakowa', 'dow[oó]z', 'dostaw'
 
 const ILE = '(?:\\d+ ?(?:x|szt\\.?)? ?)?';
 const ZA = '(?:(?:opłata|zaliczka|korekta|rezerwacja|refaktura)(?: za| na)?:? )?';
-const NOCLEG = naPoczatku(ILE + ZA, ['nocleg(?:i|u|ów)?', '(?:usługa|usługi|usług|usługę|usł\\.|doba|doby|dób) (?:noclegow\\p{L}*|hotelow\\p{L}*|hotelarsk\\p{L}*)']);
+const NOCLEG = naPoczatku(ILE + ZA, ['nocleg(?:i|u|ów)?', 'zakwaterowani[ea]', '(?:usługa|usługi|usług|usługę|usł\\.|doba|doby|dób) (?:noclegow\\p{L}*|hotelow\\p{L}*|hotelarsk\\p{L}*)']);
 /** Poza hotelem „pokój” i „hotel” potrzebują doby, nocy albo liczby osób (`toNocleg`). */
 const POKOJ_ALBO_HOTEL = naPoczatku(ILE + ZA, ['pokój', 'pokoje', 'pokoju', 'pokoi', 'hotel', 'pensjonat', 'pobyt', 'pobytu', '(?:jedno|dwu|trzy|cztero)osobow\\p{L}* pok\\p{L}*']);
 const W_HOTELU = naPoczatku(ILE + ZA, ['pokój', 'pokoje', 'pokoju', 'pokoi', 'pobyt', 'pobytu', 'apartament', 'zakwaterowanie', 'doba', 'room', '(?:single|double|twin) room', 'accommodation', '(?:wynajem|najem) poko(?:ju|i)']);
@@ -107,7 +107,7 @@ const LOKAL = naPoczatku(FIRMA, [
 const INNA_BRANZA = gdziekolwiek([
   'mebl', 'wyposaż', 'sprzęt', 'akcesor', 'urządze', 'maszyn', 'narzędz', 'serwis', 'service', 'supply', 'supplies', 'equipment', 'management', 'consult',
   'solution', 'software', 'soft!', 'tech!', 'technolog', 'oprogramow', 'informaty', 'internet', 'online', 'media!', 'portal', 'design', 'invest', 'system', 'szkole', 'konsult', 'doradz', 'marketing', 'reklam', 'projekt',
-  'budow', 'instalac', 'remont', 'renowac', 'konserwac', 'zabytk', 'antyk', 'obraz[óuy]', 'dzieł', 'zegar', 'kamieni', 'pianin', 'fortepian', 'instrument', 'rzeźb', 'książ', 'aut!', 'motocykl', 'witraż', 'dach[óuy]', 'drzwi', 'parkiet', 'karoser', 'silnik', 'pojazd', 'samoch',
+  'budow', 'instalac', 'remont', 'renowac', 'konserwac', 'zabytk', 'antyk', 'obraz[óuy]', 'dzieł', 'zegar', 'kamieni[ae]!', 'pianin', 'fortepian', 'instrument', 'rzeźb', 'książ', 'aut!', 'motocykl', 'witraż', 'dach[óuy]', 'drzwi', 'parkiet', 'karoser', 'silnik', 'pojazd', 'samoch',
   'nieruchomo', 'biurow', 'hurt', 'dystrybuc', 'produc', 'produk', 'składnik', 'sklep', 'delikates', 'spożyw', 'supermarket', 'minimarket', 'piekarni', 'cukierni',
   'wędlin', 'palarni', '[ck]atering', 'chemi', 'kosmety', 'linen', 'textil', 'tekstyl', 'pralni', 'sprząta', 'ochron', 'parking', 'paliw', 'wulkaniz', 'warsztat', 'taxi', 'przew[oó]z',
   'transport', 'booking',

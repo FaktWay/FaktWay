@@ -38,6 +38,8 @@ describe('bez odliczenia', () => {
     ['Willa Testowa', ['Nocleg z dowozem z lotniska'], 'nocleg'],
     ['Hotel Testowy', ['Room 101, 2 nights'], 'nocleg'],
     ['Hotel Testowy', ['Accommodation'], 'nocleg'],
+    ['Hotel Kamienica Testowa', [], 'nocleg'],
+    ['Apartamenty Testowe', ['Zakwaterowanie, 2 doby'], 'nocleg'],
     ['Willa Testowa', ['Nocleg, paragon nr 5'], 'nocleg'],
     ['Willa Testowa', ['Nocleg - pokój ze zwierzęciem'], 'nocleg'],
     ['Willa Testowa', ['Pokój 2-osobowy + pies'], 'nocleg'],
@@ -223,6 +225,7 @@ it('brak pozycji i pozycje puste to ta sama odpowiedź', () => {
 it.each([
   ['nocleg', 'Hotel Testowy', ['Nocleg'], 24, 0],
   ['nocleg i parking na jednym dokumencie', 'Hotel Testowy', ['Nocleg', 'Parking'], 47, 0],
+  // Według kryterium zadania korekta na minus też ma 0,00 zł. Gdy pierwotny VAT odliczono, człowiek wpisuje kwotę korekty.
   ['korekta noclegu na minus', 'Hotel Testowy', ['Nocleg'], -24, 0],
   ['catering', 'Catering Testowy', ['Catering na spotkanie'], 24, 24],
   ['nierozpoznany dokument', 'Firma Testowa', ['Room service'], 24, 24],
