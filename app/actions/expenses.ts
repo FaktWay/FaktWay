@@ -163,7 +163,7 @@ export async function createManualExpenseAction(
   // Z zapisanego wiersza, a nie z pól formularza: ta sama reguła co na stronie kosztu.
   const { row } = result;
   const pytanie = row === null || czyPytacOSprzedawce({
-    source: row.source, ksef_invoice_id: null, seller_nip: row.seller_nip ?? null, vat_amount: row.vat_amount, vat_rate: null, ocr_extracted_data: null,
+    source: row.source, ksef_invoice_id: null, seller_nip: row.seller_nip ?? null, vat_amount: row.vat_amount ?? 0, vat_rate: null, ocr_extracted_data: null,
   });
   return {
     success: true, expenseId: result.expenseId, duplicate: result.duplicate,
