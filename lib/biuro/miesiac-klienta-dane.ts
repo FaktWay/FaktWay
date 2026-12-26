@@ -25,12 +25,14 @@ import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { miesiacPytania, opisPytania, trescPytania, type KosztTresci, type OpisPytania } from '@/lib/biuro/tresc-pytania';
 import { kluczDokumentu, kluczKosztu, kluczPytania, PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
+import { hasCategory } from '@/lib/categorization';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
+import { bezUwag, uwagiKosztu } from '@/lib/expenses/uwagi-odczytu';
 import type { StanZakupu } from '@/lib/expenses/srodek-trwaly';
 import { srodkiTrwale } from '@/lib/expenses/srodek-trwaly-dane';
 import { outgoingRowToPln } from '@/lib/exports/currency-guard';
@@ -73,6 +75,8 @@ export interface KosztKlienta {
   /** `PLN` także po przeliczeniu kursem; inny kod to kwota bez kursu, `null` to waluta nieznana. */
   waluta: string | null;
   opisany: boolean;
+  /** Czytelne zdjęcie z kategorią, do którego program nie ma uwag (Z-162): nieopisane, ale nikt nie musi na nie odpowiadać. Brak pola: są uwagi albo nie wiadomo. */
+  bezUwag?: true;
   /** Zakup powyżej 10 000 zł (Z-106): czeka na decyzję albo już ją ma. Bez pola: próg go nie dotyczy. */
   srodekTrwaly?: { stan: StanZakupu; korekta: boolean };
   utworzono: string;
@@ -551,8 +555,13 @@ interface WierszKosztu extends WierszKwoty {
   kpir_column: string | null;
   category_label: string | null;
   categorization_method: string | null;
+  categorization_confidence: number | string | null;
   created_at: string;
 }
+
+/** Kwotę sprawdzamy drugi raz: ocena jest z chwili odczytu, a koszt, którego kwoty w złotych nie znamy teraz, ma obejrzeć człowiek. */
+const czytelneZdjecie = (w: WierszKosztu): boolean =>
+  !w.is_reviewed && bezUwag(uwagiKosztu(w.ocr_extracted_data)) && hasCategory(w) && walutaKwoty(w) === 'PLN' && groszeZBazy(w.gross_amount) !== null;
 
 /** Bez względu na środowisko KSeF, tak jak liczy koszty `biuro_stan_miesiaca` (00244, decyzja w Z-060). */
 async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie) {
@@ -561,7 +570,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
     let q = client
       .from('expenses')
       .select(
-        `id, seller_name, seller_nip, net_amount, vat_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, is_reviewed, is_deductible, created_at, ${KOLUMNY_KWOTY}`,
+        `id, seller_name, seller_nip, net_amount, vat_amount, vat_deductible_amount, document_type, kpir_column, category_label, categorization_method, categorization_confidence, is_reviewed, is_deductible, created_at, ${KOLUMNY_KWOTY}`,
       )
       .eq('tenant_id', tenantId)
       .gte('issue_date', od)
@@ -589,6 +598,7 @@ async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: s
         dostawca: w.seller_name?.trim() || 'dostawca bez nazwy',
         nip: nip10(w.seller_nip),
         opisany: w.is_reviewed,
+        ...(czytelneZdjecie(w) ? { bezUwag: true as const } : {}),
         ...(srodki.has(w.id) && !pojazdy.has(w.id) ? { srodekTrwaly: srodki.get(w.id) } : {}),
         kopie: kopieKosztu.get(w.id) ?? [],
       }),

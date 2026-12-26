@@ -117,6 +117,12 @@ describe('wyjatki', () => {
     expect(wynik([koszt(1)])).toEqual({ otwarte: [], bledy: [] });
   });
 
+  it('czytelne zdjęcie bez uwag nie jest „do opisania”, a „Nowy dostawca” i „Nietypowa kwota” działają przy nim jak dotąd (Z-162)', () => {
+    const zdjecie = { opisany: false, bezUwag: true } as const;
+    const koszty = [koszt(1, zdjecie), koszt(2, { ...zdjecie, nip: '1234567890' }), koszt(3, { ...zdjecie, bruttoGr: 200_000 })];
+    expect(wynik(koszty).otwarte.map((w) => w.tytul.split(':')[0])).toEqual(['Nowy dostawca', 'Nietypowa kwota']);
+  });
+
   it('koszt do opisania', () => {
     expect(wynik([koszt(1, { opisany: false })]).otwarte).toEqual([
       {

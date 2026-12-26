@@ -26,7 +26,9 @@ import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { createMobileDbClient } from '@/lib/api/mobile/db';
 import type { PytaniaOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
 import { czytajPytania, officeQuestionsForMobile } from '@/lib/api/mobile/pytania';
-import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { czytajDaneKlientow, czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
+import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { wyjatki } from '@/lib/biuro/wyjatki';
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/functions/expense-review';
@@ -197,6 +199,43 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     const o = await lista('klient', FIRMA);
     expect(o.pytania.map((p) => p.id).sort()).toEqual([...pytania].sort());
     expect(o.pytania).toHaveLength(await licznikBiura(FIRMA));
+  });
+
+  it('czytelne zdjęcie nie jest pytaniem: aplikacja, powiadomienie, strona klienta i „Dziś” liczą to samo (Z-162)', async () => {
+    m.biuro = (org) => baza('pracownik', org);
+    const zdjecie = async (uwagi: string[] | null, pola: Record<string, unknown> = {}) => {
+      const kosztId = await koszt(FIRMA, {
+        kpir_column: 'col_13', category_label: 'Paliwo', categorization_method: 'ml_heuristic', categorization_confidence: 0.6,
+        ocr_extracted_data: { currency: 'PLN', ...(uwagi ? { uwagi_odczytu: uwagi } : {}) }, ...pola,
+      });
+      return { kosztId, kartaId: await karta(FIRMA, { kind: 'expense.review', payload: { expenseId: kosztId, ...(uwagi ? { issues: uwagi } : {}) } }) };
+    };
+    const pytania: string[] = [];
+    for (const uwaga of ['eu_vehicle', 'missing_rate', 'low_confidence', 'missing_field', 'arithmetic', 'magnitude', 'unknown_seller', 'sensitive_category']) {
+      pytania.push((await zdjecie([uwaga])).kartaId);
+    }
+    pytania.push((await zdjecie(null)).kartaId);
+    const bezUwag = await zdjecie([]);
+    const bezKategorii = await zdjecie([], { category_label: null });
+    // Pewność z NUMERIC wraca z PostgREST jako liczba albo napis: podpis kategorii domyślnej ma działać z obiema.
+    const domyslna = await zdjecie([], { category_label: 'Pozostałe wydatki', categorization_method: 'manual', categorization_confidence: 0.3 });
+
+    const klient = (await lista('klient', FIRMA)).pytania.map((p) => p.id).sort();
+    expect(klient).toEqual([...pytania].sort());
+    expect((await otwartePytania(FIRMA, new Date())).map((k) => k.id).sort()).toEqual(klient);
+    const odpowiedzi = await czytajOdpowiedziKlienta(FIRMA, MIESIAC);
+    expect(odpowiedzi.ok && odpowiedzi.dane.czekaja.map((p) => p.id).sort()).toEqual(klient);
+    const miesiac = await czytajMiesiacKlienta(FIRMA, MIESIAC);
+    if (!miesiac.ok || !miesiac.dane.pytania.ok || !miesiac.dane.koszty.ok) throw new Error('odczyt miesiąca');
+    expect(miesiac.dane.pytania.dane.map((p) => p.id).sort()).toEqual(klient);
+    expect(miesiac.dane.koszty.dane.miesiac.flatMap((k) => (k.bezUwag ? [k.id] : []))).toEqual([bezUwag.kosztId]);
+    expect(wyjatki(miesiac.dane).otwarte.flatMap((w) => (w.klucz.startsWith('koszt:') ? [w.link] : [])).sort()).toEqual([bezKategorii, domyslna].map((z) => `/expenses/${z.kosztId}`).sort());
+
+    // „Dziś” za grudzień: starsze sprawy to te same pytania, bez kart o koszty bez uwag.
+    const pracownik = await baza('pracownik', FIRMA);
+    const wiersz = { tenant_id: FIRMA, nazwa: 'Pytania 1', ksef_podlaczony: true, ksef_certyfikat_wygasl_o: null } as BiuroStanMiesiacaRow;
+    const [grudzien] = await czytajDaneKlientow(pracownik, [wiersz], '2026-12', new Date());
+    expect(grudzien!.starsze).toEqual({ sprawy: pytania.map(() => ({ miesiac: MIESIAC, klucz: null })), niepelne: false });
   });
 
   it('zgoda, której wykonanie się nie udało (Z-124): token telefonu czyta ją z bazy i oddaje tylko odpowiedź, którą domknie', async () => {
