@@ -34,6 +34,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import { ANSWER_NOT_SAVED_MESSAGE } from '@/lib/flo/execute';
 import {
+  brakOdpowiedzi,
   czyPytanieDoKlienta,
   NIE_WIEM,
   RODZAJE_PYTAN_DO_KLIENTA,
@@ -555,4 +556,13 @@ describe('czyPytanieDoKlienta', () => {
       'expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle',
     ]);
   });
+});
+
+it.each([
+  ['questions_off', null, 'wylaczone'],
+  ['questions_off', '2026-11-20T10:00:00Z', 'niezapisana'],
+  ['auto_expired', null, 'termin'],
+  ['stale', null, null],
+] as const)('karta wygasła z powodem „%s” (odpowiadał: %s) to dla biura brak odpowiedzi „%s” (Z-152)', (dismissed_reason, approved_at, brak) => {
+  expect(brakOdpowiedzi({ status: 'expired', expires_at: '2099-01-01T00:00:00Z', dismissed_reason, approved_at }, new Date('2026-12-01T10:00:00Z'))).toBe(brak);
 });

@@ -113,7 +113,10 @@ const ZDANIE_O_FLAGACH: Record<StanFlagBiura, string> = {
 };
 
 /** Klient dostaje pytania dopiero przy obu flagach (`czyPytaniaWlaczone`, lib/api/mobile/pytania.ts). */
-function opisPytan(pytania: FirmaBiura['pytania'], flagi: StanFlagBiura): string {
+function opisPytan({ pytania, czekajacePytania: ile }: FirmaBiura, flagi: StanFlagBiura): string {
+  // Przerwane wyłączenie albo odpowiedź, której zapis się nie udał: karta wróciła do klienta (Z-152).
+  if (pytania === 'wylaczone' && ile) return `wyłączone, ale nie są zamknięte zadane wcześniej pytania: ${ile}`;
+  if (pytania === 'wylaczone' && ile === null) return 'wyłączone, ale nie udało się sprawdzić, czy zadane wcześniej pytania są zamknięte';
   if (pytania !== 'wlaczone' || flagi === 'wlaczone') return OPIS_PYTAN[pytania];
   return flagi === 'nieznane'
     ? 'włączone, ale nie udało się sprawdzić, czy klient je dostaje'
@@ -153,7 +156,7 @@ function ListaFirm({ biuroId, demo, firmy, flagi }: { biuroId: string; demo: boo
                   {demo || f.usunieta || f.rodzaj === 'spolka' ? null : <PrzelacznikModulu biuroId={biuroId} firma={f} />}
                 </td>
                 <td className="px-4 py-3">
-                  {opisPytan(f.pytania, flagi)}
+                  {opisPytan(f, flagi)}
                   {demo || f.usunieta ? null : <PrzelacznikPytan biuroId={biuroId} firma={f} />}
                 </td>
                 {demo ? null : (
@@ -180,8 +183,8 @@ function ListaFirm({ biuroId, demo, firmy, flagi }: { biuroId: string; demo: boo
         </p>
         {demo ? null : (
           <p>
-            Pytania do klienta też zostają po odpięciu. Wyłącz je wcześniej, bo przełącznik jest tylko przy podpiętej firmie.
-            Żadna firma nie zobaczy ich w aplikacji, dopóki wyłączona jest globalna flaga pytaniaKlientaEnabled, a przy
+            Odpięcie wyłącza włączone pytania do klienta i zamyka te, które czekają. Po ponownym podpięciu włącz je jeszcze raz;
+            zamknięte nie wracają. Żadna firma nie zobaczy ich w aplikacji, dopóki wyłączona jest globalna flaga pytaniaKlientaEnabled, a przy
             włączonej fladze killFloAgent nowe pytania nie powstają.
           </p>
         )}

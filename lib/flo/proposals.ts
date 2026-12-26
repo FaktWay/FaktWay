@@ -340,6 +340,19 @@ export function toProposalView(row: FloProposalRow): FloProposalView | null {
   };
 }
 
+/**
+ * Po tylu minutach propozycja w stanie „wykonuję” jest uznana za porzuconą.
+ *
+ * Wykonawca zwalnia ją sam, gdy coś pójdzie nie tak — ale jeśli worker
+ * zginie w połowie (restart kontenera, OOM), nie ma kto tego zrobić.
+ * Bez tego strażnika karta zostałaby zablokowana na zawsze, a klient
+ * patrzyłby na „wykonuję” do końca świata. Cisza jest stanem zabronionym,
+ * więc i wieczne „w toku” też.
+ *
+ * Używa tego `flo.tick` i odpięcie firmy od biura, które takie karty zamyka (Z-152).
+ */
+export const STUCK_AFTER_MS = 15 * 60_000;
+
 /** Rodzaje, na które klient odpowiada wyborem z listy w ładunku (Z-020). */
 export const RODZAJE_Z_WYBOREM = ['payment.unknown', 'expense.vehicle'] as const satisfies readonly FloProposalKind[];
 

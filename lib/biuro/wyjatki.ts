@@ -395,5 +395,6 @@ function zdanieNieWiem(n: NieWiem): string {
   const pytanie = `pytanie „${n.pytanie}”${n.szczegoly ? ` (${n.szczegoly})` : ''}`;
   if (n.brak === 'niezapisana') return `Klient odpowiedział na ${pytanie}, ale zapis się nie udał i odpowiedzi nie znamy. ${WYJASNIJ}`;
   if (n.brak === 'odlozone') return `Klient zamknął ${pytanie} bez odpowiedzi. ${WYJASNIJ}`;
+  if (n.brak === 'wylaczone') return `${wielka(pytanie)} zamknęło się bez odpowiedzi, bo pytania do klienta zostały wyłączone. ${WYJASNIJ}`;
   return n.brak ? `Na ${pytanie} klient nie odpowiedział w terminie. ${WYJASNIJ}` : `Na ${pytanie} klient odpowiedział „Nie wiem, zapytaj biuro”.`;
 }
