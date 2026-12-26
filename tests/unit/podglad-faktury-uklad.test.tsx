@@ -57,7 +57,7 @@ vi.mock('@/components/invoices/failed-invoice-actions', () => ({
   FailedInvoiceActions: () => <button type="button" data-testid="akcje-bledu">Wyślij ponownie</button>,
 }));
 vi.mock('@/components/invoices/upo-download', () => ({
-  UpoDownload: () => <div data-testid="upo">UPO</div>,
+  UpoDownload: ({ acceptedAt }: { acceptedAt: string | null }) => <div data-testid="upo" data-od={acceptedAt}>UPO</div>,
 }));
 vi.mock('@/components/invoices/error-display', () => ({
   InvoiceErrorDisplay: ({ errorMessage }: { errorMessage: string }) => <div data-testid="karta-bledu">{errorMessage}</div>,
@@ -127,6 +127,8 @@ const base: InvoiceDetailInitial = {
   can_correct: false,
   qr: null,
   upo_status: null,
+  upo_expected: true,
+  rendered_at: '2026-10-02T10:00:00.000Z',
   can_manage_send: true,
   ksef_duplicate_original: null,
   ksef_resend_facts: STORED,
@@ -634,5 +636,16 @@ describe('Krok 1.4: tytuł przelewu w sekcji „Płatność”', () => {
     const wiersze = platnosc(mount({ ...base, payment_data: PRZELEW, split_payment: true }));
     expect(etykiety(wiersze)).toEqual(['Do zapłaty:', 'Forma płatności:', 'Rachunek:', 'MPP:', 'Tytuł przelewu:']);
     expect(wiersze[wiersze.length - 1]).toEqual(['Tytuł przelewu:', KSEF_NR]);
+  });
+});
+
+describe('Z-163: od kiedy klient czeka na UPO', () => {
+  const od = (patch: Partial<InvoiceDetailInitial>) =>
+    mount({ ...base, submitted_to_ksef_at: '2026-10-02T05:11:00Z', ...patch }).querySelector('[data-testid="upo"]')!.getAttribute('data-od');
+
+  it('od przyjęcia, a gdy KSeF nie podał jego daty, od wysyłki', () => {
+    expect(od({})).toBe(base.ksef_accepted_at);
+    act(() => root?.unmount());
+    expect(od({ ksef_accepted_at: null })).toBe('2026-10-02T05:11:00Z');
   });
 });
