@@ -2,7 +2,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { act, useSyncExternalStore, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
@@ -70,14 +70,10 @@ let host: HTMLDivElement;
 let root: Root;
 
 /** Zapytania do bazy od ostatniego wyczyszczenia: wspólne (klient sesji) i firm (klient z firmą w nagłówku). */
-const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string; ms: number }[] = [];
-const liczace = (czyje: 'wspolne' | 'firmy'): typeof fetch => async (adres, opcje) => {
-  const od = performance.now();
-  try {
-    return await fetch(adres, opcje);
-  } finally {
-    zapytania.push({ czyje, adres: String(adres instanceof Request ? adres.url : adres), ms: performance.now() - od });
-  }
+const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string }[] = [];
+const liczace = (czyje: 'wspolne' | 'firmy'): typeof fetch => (adres, opcje) => {
+  zapytania.push({ czyje, adres: adres instanceof Request ? adres.url : String(adres) });
+  return fetch(adres, opcje);
 };
 
 async function pokaz(element: ReactElement) {
@@ -207,47 +203,87 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
     expect((await strona(GOTOWA.id, MIESIAC)).powody).toEqual(['Miesiąc zatwierdza się po jego zakończeniu, gdy są już wszystkie przychody.']);
   });
 
-  it('starsze miesiące 5 stycznia: pytania z listopada bez odpowiedzi, „Sprawdzone” i liczba zapytań (Z-168)', async () => {
-    vi.setSystemTime(new Date('2027-01-05T12:00:00Z'));
+  describe('starsze miesiące 5 stycznia (Z-168)', () => {
+    const WIERSZ = (tekst: string) => [`Starsze miesiące: ${tekst} z listopada 2026`, `/biuro?miesiac=${MIESIAC}`];
+    /**
+     * Odczyty firmy, które mogą dojść przez starsze sprawy: zgody zamkniętych kart, koszty do przelewów i koszt z KSeF zamiast kopii.
+     * Dane pokazowe nie mają takich kart, więc żadna firma nie ma ich wcale.
+     */
+    const DODATKOWE = [/\/flo_approvals\?/, /\/expenses\?.*gross_amount=in\./, /\/expenses\?select=id,issue_date,gross_amount&/];
+    let admin: SupabaseClient;
+    let wazne: string;
+    const karty = async (zmiana: { expires_at?: string; dismissed_reason?: string | null }) => {
+      const { error } = await admin.from('flo_proposals').update(zmiana).in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('status', 'open');
+      if (error) throw error;
+    };
     const dzis = async (miesiac: string) => {
       zapytania.length = 0;
-      const { grupy } = await grupyDzis(miesiac);
+      const od = performance.now();
+      await pokaz((await Dzis(adres(miesiac))) as ReactElement);
+      const ms = performance.now() - od;
       const link = [...host.querySelectorAll('a')].find((a) => a.textContent!.startsWith('Starsze miesiące'));
+      const firmowe = zapytania.filter((z) => z.czyje === 'firmy').map((z) => decodeURIComponent(z.adres));
       return {
-        grupy,
+        ms,
         wiersz: link ? [link.textContent, link.getAttribute('href')] : null,
-        firmowe: zapytania.filter((z) => z.czyje === 'firmy').length,
-        sprawdzone: zapytania.filter((z) => z.czyje === 'wspolne' && z.adres.includes('/biuro_miesiace?')),
+        firmowe: firmowe.length,
+        dodatkowe: firmowe.filter((a) => DODATKOWE.some((wzor) => wzor.test(a))),
+        sprawdzone: zapytania.filter((z) => z.czyje === 'wspolne' && z.adres.includes('/biuro_miesiace?')).length,
       };
     };
-    // Dane pokazowe mają pytania tylko z listopada, więc za listopad nie ma ani wiersza, ani dodatkowego zapytania.
-    expect(await dzis(MIESIAC)).toMatchObject({ wiersz: null, sprawdzone: [] });
-    // Za grudzień, póki klienci mogą odpowiedzieć: 10 pytań o przelew i auto, 2 o koszt ze zdjęcia i dalej żadnego dodatkowego zapytania.
-    // Karta „Zawsze tak?” nie ma miesiąca, więc liczy się do miesiąca utworzenia (najwcześniej grudzień 2026), a nie do listopada.
-    const otwarte = await dzis('2026-12');
-    expect(otwarte).toMatchObject({ wiersz: ['Starsze miesiące: 12 pytań u 9 klientów, najstarsze z listopada 2026', `/biuro?miesiac=${MIESIAC}`], sprawdzone: [] });
 
-    // Termin minął 4 stycznia: zostaje 10 pytań o przelew i auto, a opis kosztu robi biuro.
-    const admin = createClient(environment!.url, environment!.serviceRoleKey, { auth: { persistSession: false } });
-    const termin = await admin.from('flo_proposals').update({ expires_at: '2027-01-04T10:00:00Z' }).in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('status', 'open');
-    expect(termin.error).toBeNull();
-    const poTerminie = await dzis('2026-12');
-    expect(poTerminie.wiersz).toEqual(['Starsze miesiące: 10 spraw u 9 klientów, najstarsza z listopada 2026', `/biuro?miesiac=${MIESIAC}`]);
-    // Firma nie dostaje dodatkowych zapytań, a „Sprawdzone” wszystkich firm to jeden odczyt (strona i pusta strona na końcu), krótszy niż 0,3 s.
-    expect(poTerminie.firmowe).toBeLessThanOrEqual(otwarte.firmowe);
-    expect(poTerminie.sprawdzone.length).toBeGreaterThan(0);
-    expect(poTerminie.sprawdzone.length).toBeLessThanOrEqual(2);
-    expect(poTerminie.sprawdzone.reduce((suma, z) => suma + z.ms, 0)).toBeLessThan(300);
+    beforeAll(async () => {
+      admin = createClient(environment!.url, environment!.serviceRoleKey, { auth: { persistSession: false } });
+      const { data, error } = await admin.from('flo_proposals').select('expires_at').in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('status', 'open').limit(1).single();
+      if (error) throw error;
+      wazne = (data as { expires_at: string }).expires_at;
+    });
+    beforeEach(() => void vi.setSystemTime(new Date('2027-01-05T12:00:00Z')));
+    afterEach(() => karty({ expires_at: wazne, dismissed_reason: null }));
 
-    // Po kliknięciu: w listopadzie ta firma jest do decyzji. „Sprawdzone” zdejmuje jej sprawę z grudnia, a pozostałe zostają.
-    const firma = FIRMY_DEMO[1]!;
-    expect((await dzis(MIESIAC)).grupy.get(firma.nazwa)).toBe('Do decyzji');
-    const listopad = await czytajMiesiacKlienta(firma.id, MIESIAC, new Date());
-    if (!listopad.ok) throw new Error(listopad.powod);
-    const pozycje = wyjatki(listopad.dane).otwarte;
-    expect(pozycje).toHaveLength(1);
-    const klik = await (m.sesja as SupabaseClient).rpc('biuro_sprawdz_wyjatek', { p_tenant: firma.id, p_miesiac: `${MIESIAC}-01`, p_klucz: pozycje[0]!.klucz });
-    expect(klik.error).toBeNull();
-    expect((await dzis('2026-12')).wiersz).toEqual(['Starsze miesiące: 9 spraw u 8 klientów, najstarsza z listopada 2026', `/biuro?miesiac=${MIESIAC}`]);
+    it('pytania, na które klienci mogą jeszcze odpowiedzieć: bez żadnego dodatkowego zapytania', async () => {
+      expect(await dzis(MIESIAC)).toMatchObject({ wiersz: null, dodatkowe: [], sprawdzone: 0 });
+      // 10 pytań o przelew i auto i 2 o koszt ze zdjęcia. Karta „Zawsze tak?” nie ma miesiąca, więc liczy się do miesiąca utworzenia
+      // (najwcześniej grudzień 2026), a nie do listopada.
+      expect(await dzis('2026-12')).toMatchObject({ wiersz: WIERSZ('12 pytań u 9 klientów, najstarsze'), dodatkowe: [], sprawdzone: 0 });
+    });
+
+    it('10 spraw bez odpowiedzi: tyle samo zapytań na firmę co bez nich, a całe „Dziś” dłuższe najwyżej o 0,3 s', async () => {
+      await karty({ expires_at: '2027-01-04T10:00:00Z' });
+      const bez: Awaited<ReturnType<typeof dzis>>[] = [];
+      const ze: Awaited<ReturnType<typeof dzis>>[] = [];
+      // Na przemian, żeby chwilowe obciążenie nie trafiło tylko w jeden z pomiarów. `stale`: te same karty, ale sprawy zniknęły.
+      for (let i = 0; i < 3; i += 1) {
+        await karty({ dismissed_reason: 'stale' });
+        bez.push(await dzis('2026-12'));
+        await karty({ dismissed_reason: null });
+        ze.push(await dzis('2026-12'));
+      }
+      for (const b of bez) expect(b).toMatchObject({ wiersz: null, dodatkowe: [], sprawdzone: 0 });
+      for (const z of ze) {
+        expect(z).toMatchObject({ wiersz: WIERSZ('10 spraw u 9 klientów, najstarsza'), dodatkowe: [], firmowe: bez[0]!.firmowe });
+        // „Sprawdzone” wszystkich firm to jeden odczyt: strona z wierszami i pusta strona, która kończy listę.
+        expect([1, 2]).toContain(z.sprawdzone);
+      }
+      const najkrocej = (pomiary: typeof bez) => Math.round(Math.min(...pomiary.map((p) => p.ms)));
+      console.info(`[Z-168] „Dziś” za grudzień, 45 działalności i 15 spółek: ${najkrocej(bez)} ms bez starszych spraw, ${najkrocej(ze)} ms z 10 sprawami, ${bez[0]!.firmowe} zapytań firm.`);
+      expect(najkrocej(ze) - najkrocej(bez)).toBeLessThan(300);
+    });
+
+    it('po kliknięciu listopad ma tę samą sprawę, a „Sprawdzone” zdejmuje ją z grudnia', async () => {
+      await karty({ expires_at: '2027-01-04T10:00:00Z' });
+      const firma = FIRMY_DEMO[1]!;
+      expect((await grupyDzis(MIESIAC)).grupy.get(firma.nazwa)).toBe('Do decyzji');
+      const listopad = await czytajMiesiacKlienta(firma.id, MIESIAC, new Date());
+      if (!listopad.ok) throw new Error(listopad.powod);
+      const pozycje = wyjatki(listopad.dane).otwarte;
+      expect(pozycje).toHaveLength(1);
+      const { klucz } = pozycje[0]!;
+      const sesja = m.sesja as SupabaseClient;
+      expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: firma.id, p_miesiac: `${MIESIAC}-01`, p_klucz: klucz })).error).toBeNull();
+      expect((await dzis('2026-12')).wiersz).toEqual(WIERSZ('9 spraw u 8 klientów, najstarsza'));
+      expect((await sesja.rpc('biuro_cofnij_wyjatek', { p_tenant: firma.id, p_miesiac: `${MIESIAC}-01`, p_klucze: [klucz] })).error).toBeNull();
+      expect((await dzis('2026-12')).wiersz).toEqual(WIERSZ('10 spraw u 9 klientów, najstarsza'));
+    });
   });
 });

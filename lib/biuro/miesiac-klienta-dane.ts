@@ -858,7 +858,8 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
     }));
   const starsze = dlaBiura.flatMap(({ karta, koszt, zMiesiaca }) => (zMiesiaca < miesiac ? [{ kartaId: karta.id, koszt, miesiac: zMiesiaca }] : []));
 
-  const przelewy = zamkniete.flatMap(({ karta, zMiesiaca }) => przelewyZDokumentem([karta], zgody).map((p) => ({ ...p, miesiac: zMiesiaca })));
+  const miesiacKarty = new Map(zamkniete.map(({ karta, zMiesiaca }) => [karta.id, zMiesiaca]));
+  const przelewy = przelewyZDokumentem(zamkniete.map(({ karta }) => karta), zgody).map((p) => ({ ...p, miesiac: miesiacKarty.get(p.kartaId)! }));
   // Koszt zamyka jeden przelew, także z innego miesiąca, więc o koszt na tę samą kwotę ubiegają się wszystkie takie przelewy firmy.
   const zMiesiaca = (m: string): PrzelewyMiesiaca => {
     const wMiesiacu = przelewy.filter((p) => p.miesiac === m);
