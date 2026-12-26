@@ -155,11 +155,12 @@ it('firma zwolniona z VAT ma 0,00 zł przy każdym koszcie', async () => {
 });
 
 describe('pliku z KSeF nie dało się odczytać przy pierwszym przebiegu', () => {
-  const ponowienie = async (sprzedawca: string, pozycja: string) => {
+  const ponowienie = async (sprzedawca: string, pozycja: string, miedzy: Row = {}, ustaw: () => void = () => {}) => {
     m.xml = plikKsef(pozycja);
     m.awaria = true;
     const pierwszy = (await zeSkrzynki(zakup(sprzedawca))).vat_deductible_amount;
-    Object.assign(m.tables.expenses![0]!, { payment_terms: null });
+    Object.assign(m.tables.expenses![0]!, { payment_terms: null }, miedzy);
+    ustaw();
     m.tables.invoices![0]!.expenses = [{ id: m.tables.expenses![0]!.id }];
     m.awaria = false;
     await runAutoCategorizeInbox({ invoiceId: F, tenantId: T, environment: 'test' }, ctx);
@@ -168,12 +169,28 @@ describe('pliku z KSeF nie dało się odczytać przy pierwszym przebiegu', () =>
   };
 
   it.each([
-    ['Hotel Testowy', 'Wynajem sali', 0],
-    ['Willa Testowa', 'Nocleg', 24],
-  ])('%s, „%s”: ponowienie nie zmienia zapisanej kwoty, właściwą proponuje formularz', async (sprzedawca, pozycja, zapisana) => {
-    expect(await ponowienie(sprzedawca, pozycja)).toEqual([zapisana, zapisana]);
-    const koszt = { vat: 24, deductible: zapisana, sprzedawca };
-    expect(proponowaneOdliczenie(koszt, koszt, { pozycje: [pozycja], ustalone: false }, false)).toBe(24 - zapisana);
-    expect(proponowaneOdliczenie(koszt, koszt, { pozycje: [pozycja], ustalone: true }, false)).toBe(zapisana);
+    ['Hotel Testowy', 'Wynajem sali', 0, 24],
+    ['Willa Testowa', 'Nocleg', 24, 0],
+  ])('%s, „%s”: ponowienie z plikiem poprawia kwotę raz, z wpisem w dzienniku', async (sprzedawca, pozycja, zNazwy, zPliku) => {
+    expect(await ponowienie(sprzedawca, pozycja)).toEqual([zNazwy, zPliku]);
+    expect(m.tables.audit_logs).toMatchObject([{ action: 'expense.vat_deduction_corrected', tenant_id: T, metadata: { vatDeductibleAmount: zPliku, before: zNazwy } }]);
+    Object.assign(m.tables.expenses![0]!, { vat_deductible_amount: zNazwy });
+    await runAutoCategorizeInbox({ invoiceId: F, tenantId: T, environment: 'test' }, ctx);
+    expect(m.tables.expenses![0]!.vat_deductible_amount).toBe(zNazwy); // plik był już odczytany
+  });
+
+  it.each([
+    ['koszt opisany', { is_reviewed: true }, () => {}],
+    ['opisany, z pewną kategorią', { is_reviewed: true, categorization_confidence: 0.95 }, () => {}],
+    ['kwota od człowieka', { vat_deductible_amount: 10 }, () => {}],
+    ['decyzja w dzienniku', { id: 'k-1' }, () => { m.tables.audit_logs = [{ id: 'a', tenant_id: T, entity_type: 'expense', entity_id: 'k-1', action: 'expense.vat_deduction_set' }]; }],
+    ['koszt zaakceptowany przez księgową', { id: 'k-1' }, () => { m.tables.expense_acceptances = [{ expense_id: 'k-1', tenant_id: T, decision: 'accepted' }]; }],
+    ['firma zwolniona z VAT', {}, () => { m.tables.tenants = [{ id: T, vat_exemption_basis: 'art. 113 ust. 1 ustawy o VAT' }]; }],
+    ['faktura w euro', {}, () => { m.tables.invoices![0]!.currency = 'EUR'; }],
+  ])('ponowienie nie zmienia: %s', async (_opis, zmiana, ustaw) => {
+    const [przed, po] = await ponowienie('Hotel Testowy', 'Wynajem sali', zmiana, ustaw);
+    expect(po).toBe((zmiana as Row).vat_deductible_amount ?? przed);
+    // Właściwą kwotę proponuje wtedy formularz, dopóki nie ustalił jej człowiek.
+    expect(proponowaneOdliczenie({ vat: 24, deductible: 0, sprzedawca: 'Hotel Testowy' }, { vat: 24, sprzedawca: 'Hotel Testowy' }, { pozycje: ['Wynajem sali'], ustalone: false }, false)).toBe(24);
   });
 });

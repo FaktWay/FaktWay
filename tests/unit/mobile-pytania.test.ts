@@ -419,7 +419,8 @@ describe('po odpowiedzi o przelewie, do którego trzeba dokumentu (Z-165)', () =
   it('ekran: krok i przerwa ustawiają się razem z zapisem, a każdy przycisk idzie przez te same dotknięcia', () => {
     const ekran = plik('app/(zakladki)/(pulpit)/pytania.tsx');
     expect(ekran).toMatch(/const nowyKrok = poPrzelewie\(p, id\);\n\s*setKrok\(nowyKrok\);[^]*?dotykanie\.nowaTresc\(\);\n\s*pytania\.usun\(pytanieId\);/);
-    expect(ekran).toContain("zdjecie: () => router.push('/koszty/dodaj')");
+    // Aparat i formularz otwarte z pytania wracają do niego: `mobile-koszt-z-pytania.test.ts` (Z-153).
+    expect(ekran).toContain("zdjecie: () => router.push(trasaZdjecia({ ekran: 'pytania', pytanie: p.id }))");
     expect(ekran).toContain('dalej: () => setKrok(null)');
     expect(ekran).toContain('onPress={() => dotkniecie(krok.p, x)}');
     expect(ekran).toContain('onPress={() => (trwa ? undefined : dotkniecie(p, x))}');
@@ -589,10 +590,11 @@ describe('ekrany', () => {
   it('ekran trzyma wysyłane pytanie, a po „Zgadza się” odświeża listę kosztów', () => {
     const ekran = plik('app/(zakladki)/(pulpit)/pytania.tsx');
     expect(ekran).toContain('const ponow = ponowienie(klopot, p);');
-    expect(ekran).toContain('pytania.dane && !wysylana ? zgraj(zapamietany, lista) : zapamietany');
+    expect(ekran).toContain('wstrzymaj: wysylana !== undefined');
+    expect(plik('stan/przebieg-pytan.ts')).toContain('pytania.dane && !wstrzymaj ? zgraj(zapamietany, pytaniaDoPokazania(pytania.dane)) : zapamietany');
     expect(ekran).toContain("if (p.rodzaj === 'expense.review') void odswiezWydatki()");
-    // Koszt, którego nie ma na liście, doczytuje formularz (`mobile-starszy-koszt.test.ts`), więc „Popraw” otwiera go od razu.
-    expect(ekran).toContain("koszt: (id) => router.push({ pathname: '/koszty/[id]', params: { id } })");
+    // Koszt, którego nie ma na liście, doczytuje formularz (Z-153), więc „Popraw” otwiera go od razu.
+    expect(ekran).toContain("koszt: (id) => router.push(trasaKosztu({ ekran: 'pytania', pytanie: p.id }, id))");
   });
 
   it('bez zdań asystenta i bez długich myślników (D13)', () => {

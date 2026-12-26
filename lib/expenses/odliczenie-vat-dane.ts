@@ -11,6 +11,7 @@ import { czytajStanPojazdu, type StanPrzyKoszcie } from '@/lib/expenses/pojazd-z
 import { costDocumentType, documentAllowsVatDeduction, type CostDocumentRow } from '@/lib/expenses/vat-deduction-document';
 import { czytajZapisZakupu, type ZapisZakupu } from '@/lib/expenses/zakup-z-zagranicy';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 /** Wpis w dzienniku zmian, że kwotę odliczenia przy koszcie ustalił człowiek. */
 export const AKCJA_ODLICZENIA = 'expense.vat_deduction_set';
@@ -49,14 +50,16 @@ async function czyOdlicza(supabase: SupabaseClient, tenantId: string, pojazd: St
 }
 
 /**
- * Czy kwotę ustalił człowiek. Kwotę zapisują tylko: zadania zdjęcia i skrzynki (program), wpis ręczny i `reviewExpense`; listy tych
+ * Czy kwotę ustalił człowiek. Kwotę zapisują tylko: zadania zdjęcia i skrzynki razem z poprawką po odczycie pliku (program), wpis ręczny i `reviewExpense`; listy tych
  * miejsc pilnuje `tests/unit/koszt-odliczenie-vat-pole.test.tsx`. `reviewExpense` bez wpisu odmawia, a wpis ręczny niesie decyzję
  * także w `expense.created_manually`. Ręczny koszt bez żadnego wpisu znaczy, że dziennik wtedy zawiódł: nie wiadomo, więc `true`.
- * Klient z sesji wystarcza: dziennik swojej firmy czyta każdy jej członek (`audit_logs_select_own_tenant`, 00008).
+ *
+ * Klucz serwisowy, bo pusty wynik z sesji mógłby znaczyć „tej osobie nie wolno czytać dziennika”, a nie „nikt nie ustalił”, i formularz
+ * nadpisałby decyzję. Koszt pokazała tej osobie baza (RLS), a zapytanie dotyczy tylko jego i jego firmy; na ekran idzie samo tak albo nie.
  */
-async function czyUstalone(supabase: SupabaseClient, koszt: Koszt, teraz: Date): Promise<boolean> {
+async function czyUstalone(koszt: Koszt, teraz: Date): Promise<boolean> {
   if (!dziennikPamietaDecyzje(koszt.created_at, teraz)) return true;
-  const { data, error } = await supabase.from('audit_logs').select('action, metadata')
+  const { data, error } = await createAdminClient().from('audit_logs').select('action, metadata')
     .eq('tenant_id', koszt.tenant_id).eq('entity_type', 'expense').eq('entity_id', koszt.id).in('action', [AKCJA_ODLICZENIA, 'expense.created_manually']).limit(50);
   if (error) {
     console.error('[koszty] VAT do odliczenia: nie można odczytać dziennika zmian');
@@ -71,7 +74,7 @@ export async function wczytajPoleOdliczenia(
   supabase: SupabaseClient, koszt: Koszt, pojazd: StanPrzyKoszcie | 'blad' | null, zapis: ZapisZakupu | null | 'blad', teraz = new Date(),
 ): Promise<PoleOdliczenia | null> {
   if (!(await czyOdlicza(supabase, koszt.tenant_id, pojazd, zapis))) return null;
-  const [pozycje, ustalone] = await Promise.all([pozycjeKosztu(supabase, koszt.tenant_id, koszt), czyUstalone(supabase, koszt, teraz)]);
+  const [pozycje, ustalone] = await Promise.all([pozycjeKosztu(supabase, koszt.tenant_id, koszt), czyUstalone(koszt, teraz)]);
   return { pozycje, ustalone: ustalone || pozycje === null };
 }
 

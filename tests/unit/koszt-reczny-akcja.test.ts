@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -13,7 +15,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 type Row = Record<string, unknown>;
 const tables: Record<string, Row[]> = { expenses: [] };
 const insertFail: { on: boolean; code?: string } = { on: false };
-const updateFail = { on: false };
 const ilikeCalls: Array<[string, string]> = [];
 const rpcCalls: Array<{ name: string; args: Row }> = [];
 
@@ -22,12 +23,18 @@ const rpcCalls: Array<{ name: string; args: Row }> = [];
  * więc zapis idzie przez funkcję expense_create_manual (00212). Atrapa odtwarza jej skutek:
  * źródło `manual` na sztywno, firma i osoba z sesji, pola odczytu puste.
  */
+/** Warunek kwoty z najnowszej definicji funkcji w migracjach: 00212 przyjmowała tylko 0,00 zł albo cały VAT, 00295 każdą kwotę do VAT. */
+const DEFINICJA = readdirSync('supabase/migrations').sort().map((p) => readFileSync(`supabase/migrations/${p}`, 'utf8'))
+  .filter((sql) => sql.includes('CREATE OR REPLACE FUNCTION public.expense_create_manual(')).at(-1)!;
+const TYLKO_ZERO_ALBO_CALY_VAT = DEFINICJA.includes('p_vat_deductible_amount NOT IN (0, p_vat_amount)');
+
 async function rpc(name: string, args: Row) {
   rpcCalls.push({ name, args });
   if (name !== 'expense_create_manual') return { data: null, error: { message: `nieznana funkcja ${name}` } };
   if (insertFail.on) return { data: null, error: { message: 'boom', ...(insertFail.code ? { code: insertFail.code } : {}) } };
-  // Warunek z 00212: funkcja przyjmuje tylko 0,00 zł albo cały VAT.
-  if (args.p_vat_deductible_amount !== 0 && args.p_vat_deductible_amount !== args.p_vat_amount) return { data: null, error: { message: 'Invalid manual expense amounts', code: '23514' } };
+  const odliczenie = Number(args.p_vat_deductible_amount);
+  const zaDuzo = TYLKO_ZERO_ALBO_CALY_VAT ? ![0, Number(args.p_vat_amount)].includes(odliczenie) : odliczenie > Number(args.p_vat_amount);
+  if (odliczenie < 0 || zaDuzo || (args.p_document_type !== 'invoice' && odliczenie !== 0)) return { data: null, error: { message: 'Invalid manual expense amounts', code: '23514' } };
   const row: Row = {
     id: `exp-${(tables.expenses ??= []).length + 1}`,
     created_at: new Date().toISOString(),
@@ -56,7 +63,6 @@ async function rpc(name: string, args: Row) {
 
 function from(name: string) {
   const filters: Array<(r: Row) => boolean> = [];
-  let patch: Row | null = null;
   let wantCount = false;
   let rangeArr: [number, number] | null = null;
   let lim: number | null = null;
@@ -65,13 +71,6 @@ function from(name: string) {
     insert: (row: Row) => {
       // 00127: REVOKE INSERT ON public.expenses FROM authenticated. Akcja nie ma prawa tu zapisywać.
       throw Object.assign(new Error('permission denied for table expenses'), { code: '42501', row });
-    },
-    update: (zmiana: Row) => ((patch = zmiana), q),
-    maybeSingle: async () => {
-      if (updateFail.on) return { data: null, error: { message: 'boom' } };
-      const wiersz = (tables[name] ?? []).find((r) => filters.every((f) => f(r)));
-      if (wiersz && patch) Object.assign(wiersz, patch);
-      return { data: wiersz ?? null, error: null };
     },
     eq: (k: string, v: unknown) => (filters.push((r) => r[k] === v), q),
     is: (k: string, v: unknown) => (filters.push((r) => (r[k] ?? null) === v), q),
@@ -167,7 +166,6 @@ beforeEach(() => {
   ilikeCalls.length = 0;
   rpcCalls.length = 0;
   insertFail.on = false;
-  updateFail.on = false;
   insertFail.code = undefined;
   m.exempt = null;
   m.exemptError = false;
@@ -226,7 +224,7 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(kpirCostAmount(wiersze()[0] as never)).toBe(314); // 300,00 zł netto i 14,00 zł VAT bez odliczenia
     expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', entityId: 'exp-1', metadata: { vatDeductibleAmount: 10 } }));
     m.audit.mockClear();
-    await createManualExpenseAction({ ...HOTEL, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 24 }, TENANT);
+    await createManualExpenseAction({ ...HOTEL, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 10 }, TENANT);
     m.exempt = 'art. 113 ust. 1 ustawy o VAT';
     await createManualExpenseAction({ ...HOTEL, documentNumber: 'FV/4', vatDeductibleAmount: 24 }, TENANT);
     expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
@@ -234,12 +232,10 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually', 'expense.created_manually']);
   });
 
-  it('część VAT, której nie udało się dopisać: koszt ma 0,00 zł, człowiek o tym wie, a w dzienniku nie ma decyzji', async () => {
-    updateFail.on = true;
-    expect(await createManualExpenseAction({ ...HOTEL, sellerName: 'Drukarnia Testowa', vatDeductibleAmount: 10 }, TENANT))
-      .toMatchObject({ success: true, uwaga: expect.stringContaining('0,00 zł VAT do odliczenia') });
-    expect(wiersze()[0]!.vat_deductible_amount).toBe(0);
-    expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually']);
+  it('funkcja w bazie pilnuje zakresu sama: od 0,00 zł do VAT, w groszach, poza fakturą 0,00 zł', () => {
+    for (const warunek of ['p_vat_deductible_amount < 0', 'p_vat_deductible_amount > p_vat_amount', 'p_vat_deductible_amount <> pg_catalog.round(p_vat_deductible_amount, 2)', "p_document_type <> 'invoice' AND p_vat_deductible_amount <> 0"]) {
+      expect(DEFINICJA).toContain(warunek);
+    }
   });
 
   it('kwota równa całemu VAT to nie osobna decyzja, a nieudany wpis w dzienniku nie ginie po cichu', async () => {

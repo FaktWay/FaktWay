@@ -1,6 +1,6 @@
 import { Stack } from 'expo-router';
 
-import { useOpcjeGradientu, useOpcjeStosu, useOpcjeSzczegoluNaGradiencie } from '@/wyglad/naglowki';
+import { OPCJE_DODAJ_WYDATEK, useOpcjeGradientu, useOpcjeStosu, useOpcjeSzczegoluNaGradiencie } from '@/wyglad/naglowki';
 
 /** Lista zakładki zawsze leży pod spodem: arkusze i ekrany otwarte linkiem mają „wstecz” i prezentują się jako arkusze. */
 export const unstable_settings = { anchor: 'index' };
@@ -15,10 +15,7 @@ export default function UkladKosztow() {
       <Stack.Screen name="index" options={{ title: 'Koszty', ...gradient }} />
       <Stack.Screen name="[id]" options={{ title: '', ...szczegol }} />
       <Stack.Screen name="ksef/[id]" options={{ title: '', ...szczegol }} />
-      <Stack.Screen
-        name="dodaj"
-        options={{ presentation: 'formSheet', sheetAllowedDetents: [0.55, 1], sheetGrabberVisible: true, title: 'Dodaj wydatek' }}
-      />
+      <Stack.Screen name="dodaj" options={OPCJE_DODAJ_WYDATEK} />
     </Stack>
   );
 }
