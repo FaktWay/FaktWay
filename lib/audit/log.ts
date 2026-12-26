@@ -65,6 +65,8 @@ export type AuditAction =
   | 'expense.created_manually'
   // Z-156: VAT do odliczenia ustalony w formularzu kosztu; metadane niosą kwotę, a przy poprawce kosztu też poprzednią (`before`).
   | 'expense.vat_deduction_set'
+  // Poprawka programu po odczytaniu pliku z KSeF, tylko przy koszcie, którego nikt jeszcze nie opisał.
+  | 'expense.vat_deduction_corrected'
   | 'expense.document_requested'
   | 'expense.document_request_resolved'
   // Akceptacja kosztu przez księgową (00214): rola, odcisk treści i liczba wpisów w dzwonku, bez

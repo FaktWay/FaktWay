@@ -239,7 +239,7 @@ describe('formularz kosztu', () => {
       .flatMap((k) => readdirSync(k, { recursive: true, encoding: 'utf8' }).filter((p) => /\.(tsx?|sql)$/.test(p)).map((p) => `${k}/${p}`))
       .filter((p) => wzor.test(readFileSync(p, 'utf8'))).sort();
     const zapis = pliki(['app', 'lib'], /from\(\s*['"]expenses['"][^;]{0,60}?\)\s*\.(insert|update|upsert)\(/).filter((p) => readFileSync(p, 'utf8').includes('vat_deductible_amount'));
-    expect(zapis).toEqual(['lib/expenses/review.ts', 'lib/jobs/runners/auto-categorize-inbox.ts', 'lib/jobs/runners/process-ocr.ts']);
+    expect(zapis).toEqual(['lib/expenses/odliczenie-vat-ksef.ts', 'lib/expenses/review.ts', 'lib/jobs/runners/auto-categorize-inbox.ts', 'lib/jobs/runners/process-ocr.ts']);
     const baza = pliki(['supabase/migrations'], /(?:UPDATE\s+public\.expenses(?:(?!;)[\s\S])*?vat_deductible_amount\s*=|INSERT INTO public\.expenses(?:(?!;)[\s\S])*?vat_deductible_amount)/i);
     expect(baza.map((p) => p.split('/').pop()!.slice(0, 5))).toEqual(['00127', '00212', '00295']); // 00212 i 00295 to `expense_create_manual` (wpis ręczny)
   });

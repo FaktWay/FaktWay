@@ -938,6 +938,19 @@ describe('czytelne zdjęcie kosztu nie jest pytaniem (Z-162)', () => {
       expect(await starsze(u(zdjecie([], DOMYSLNA), kartaKosztu([]), auto({ status: 'dismissed', dismissed_reason: 'not_now' })))).toBe(SPRAWA);
     });
 
+    it('zdjęcie z 10 grudnia 2026 r. z rokiem 2023: pytanie jest w „Starszych miesiącach”, a po poprawieniu daty koszt stoi w grudniu bez pytania (Z-175, punkt 1)', async () => {
+      const naDzis = async (ustawienia: Ustawienia) => {
+        await starsze(ustawienia);
+        return [...host.querySelectorAll('a[href^="/biuro?miesiac="]')].map((a) => a.textContent).filter((t) => t!.startsWith('Starsze'));
+      };
+      expect(await naDzis(u(zdjecie(['unusual_date'], { issue_date: '2023-12-03' }), kartaKosztu(['unusual_date'])))).toEqual(['Starsze miesiące: 1 pytanie u 1 klienta, z grudnia 2023']);
+      // Zapis poprawki w formularzu oznacza koszt jako opisany i gasi kartę (`reviewExpense`).
+      const poprawiony = u(zdjecie(['unusual_date'], { issue_date: '2026-12-03', is_reviewed: true }), kartaKosztu(['unusual_date'], { status: 'expired', dismissed_reason: 'stale' }));
+      expect(await naDzis(poprawiony)).toEqual([]);
+      await ekrany(poprawiony, '2026-12');
+      expect(wierszKosztow()).toContain('1 koszt na 80,00 zł brutto, wszystkie opisane.');
+    });
+
     it('koszt usunięty, połączony z KSeF albo z kartą po terminie nie jest sprawą, tak jak dotąd', async () => {
       expect(await starsze({ tabele: { flo_proposals: [kartaKosztu([])] } })).toBeNull();
       expect(await starsze(u(zdjecie([], { ...DOMYSLNA, ksef_invoice_id: id(510) }), kartaKosztu([])))).toBeNull();

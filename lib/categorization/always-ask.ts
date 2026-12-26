@@ -6,9 +6,10 @@
  */
 const ALWAYS_ASK_CATEGORIES = new RegExp(
   [
-    'spozyw|zywnos|jedzeni',
+    'spozyw|zywnos|wyzywieni|jedzeni',
     'odziez|(?<!\\p{L})(?:ubran|obuwi|buty(?!\\p{L}))',
-    'elektronik|laptop|(?:sprzet|akcesori)\\p{L}* komputerow|(?<!\\p{L})(?:rtv|agd)(?!\\p{L})',
+    'elektronik|laptop|smartfon|telefony? komorkow|(?<!\\p{L})(?:rtv|agd|komputer(?:y|a|ow)?)(?!\\p{L})',
+    '(?:sprzet|akcesori|urzadzeni|podzespol|czesci|artykul)\\p{L}* (?:komputerow|it(?!\\p{L}))',
     // „Elektroniczne” bywają też usługi i dokumenty: to nie zakup sprzętu. Nazwa spoza tej listy daje zbędne pytanie, a nie ciszę.
     '(?<!(?:uslug|podpis|faktur|dokument|komunikacj|platnos|publikacj|obieg|poczt|ksiaz|prenumerat|bilet|przesyl|bankowos)\\p{L}* )elektroniczn',
   ].join('|'),
@@ -17,8 +18,8 @@ const ALWAYS_ASK_CATEGORIES = new RegExp(
 
 /**
  * Kategorię nazywa po polsku model albo reguła firmy („Artykuły spożywcze”, „Odzież robocza”), a stałej listy nazw nie ma,
- * więc szukamy rdzeni słów, bez polskich znaków i wielkości liter. Pyta o to ocena odczytu i, z bieżącą nazwą, ekran biura.
+ * więc szukamy rdzeni słów, bez polskich znaków i wielkości liter.
  */
 export function isAlwaysAskCategory(label: string): boolean {
-  return ALWAYS_ASK_CATEGORIES.test(label.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/\p{M}/gu, ''));
+  return ALWAYS_ASK_CATEGORIES.test(label.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' '));
 }
