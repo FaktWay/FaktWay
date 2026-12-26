@@ -43,14 +43,14 @@ export interface BiuroStanMiesiacaRow
   nazwa: string;
   nip: string;
   rodzaj: BiuroKlientRow['rodzaj'];
-  /** Otwarte pytania do klienta, które dotyczą tego miesiąca. */
+  /** Otwarte pytania do klienta, które dotyczą tego miesiąca. Panel tego nie używa: baza nie wie, że koszt bez uwag nie jest pytaniem (Z-162). */
   pytania_otwarte: number;
   najstarsze_pytanie_o: string | null;
   /** Otwarte pytania z miesięcy przed wybranym. Panel tego nie używa: „Starsze miesiące” liczy kod (`StarszeSprawy`, Z-168), bo baza nie zna pytań bez odpowiedzi. */
   starsze_pytania: number;
   /** `RRRR-MM-01`; null, gdy starszych pytań nie ma. Panel tego nie używa, tak jak `starsze_pytania`. */
   najstarszy_miesiac_pytan: string | null;
-  /** Bez kosztów, o które biuro pyta klienta, i bez kopii połączonych z kosztem z KSeF. */
+  /** Bez kosztów, o które biuro pyta klienta, i bez kopii połączonych z kosztem z KSeF. Panel tego nie używa, tak jak `pytania_otwarte`. */
   koszty_do_opisania: number;
   /** Przyjęta sprzedaż i koszty z datą wystawienia w miesiącu; sprzedaż tylko ze środowiska KSeF z argumentu. */
   dokumenty: number;

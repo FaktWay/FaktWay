@@ -26,6 +26,7 @@ import { miesiacPytania, opisPytania, trescPytania, type KosztTresci, type OpisP
 import { kluczDokumentu, kluczKosztu, kluczPytania, PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { hasCategory } from '@/lib/categorization';
+import { isAlwaysAskCategory } from '@/lib/categorization/always-ask';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
@@ -560,11 +561,11 @@ interface WierszKosztu extends WierszKwoty {
 }
 
 /**
- * Czytelne zdjęcie z kategorią (Z-162): jedna reguła dla kosztów miesiąca i dla kosztu z karty. Kwotę sprawdzamy drugi raz, bo ocena
- * jest z chwili odczytu, a koszt, którego kwoty w złotych nie znamy teraz, ma obejrzeć człowiek.
+ * Czytelne zdjęcie z kategorią (Z-162): jedna reguła dla kosztów miesiąca i dla kosztu z karty. Ocena jest z chwili odczytu, więc kategorię
+ * i kwotę sprawdzamy drugi raz, takie jak są teraz. Zmiana kosztu w formularzu oznacza go jako opisany (`buildExpenseUpdatePatch`).
  */
 const czytelneZdjecie = (w: Parameters<typeof hasCategory>[0] & Pick<WierszKwoty, 'gross_amount'>, uwagi: unknown, wZlotych: boolean): boolean =>
-  bezUwag(uwagi) && hasCategory(w) && wZlotych && groszeZBazy(w.gross_amount) !== null;
+  bezUwag(uwagi) && hasCategory(w) && !isAlwaysAskCategory(w.category_label ?? '') && wZlotych && groszeZBazy(w.gross_amount) !== null;
 
 /** Bez względu na środowisko KSeF, tak jak liczy koszty `biuro_stan_miesiaca` (00244, decyzja w Z-060). */
 async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie) {

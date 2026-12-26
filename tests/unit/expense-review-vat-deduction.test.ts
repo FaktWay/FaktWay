@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   existing: null as Record<string, unknown> | null,
@@ -271,6 +271,17 @@ describe('ręczne zatwierdzenie walutowej faktury KSeF', () => {
       error: expect.stringContaining('Wydatek zmienił się'),
     });
     expect(mocks.patches).toEqual([]);
+  });
+});
+
+describe('zapis kosztu ze zdjęcia, do którego program nie miał uwag (Z-162)', () => {
+  afterEach(() => void vi.mocked(learnFromCorrection).mockClear());
+  it.each([
+    { gross_amount: 1230 }, { net_amount: 1000 }, { vat_amount: 230 }, { category_label: 'Artykuły spożywcze' }, { kpir_column: 'col_10' }, { seller_name: 'Inny' }, { issue_date: '2026-10-01' },
+  ])('zmiana %j zawsze oznacza koszt jako opisany, więc dawna ocena odczytu już o niczym nie decyduje', async (zmiana) => {
+    mocks.existing = { ...wydatek(23, 23), is_reviewed: false, source: 'ocr_photo', ksef_invoice_id: null, ocr_extracted_data: { currency: 'PLN', uwagi_odczytu: [] } };
+    expect(await reviewExpenseAction('exp-1', zmiana)).toEqual({ success: true });
+    expect(mocks.patches[0]).toMatchObject({ ...zmiana, is_reviewed: true });
   });
 });
 

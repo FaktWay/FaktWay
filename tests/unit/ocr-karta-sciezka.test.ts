@@ -933,6 +933,20 @@ describe('ocena odczytu zostaje przy koszcie (Z-162)', () => {
     expect(onlyCard().payload.issues).toEqual([]);
   });
 
+  it('przegrany wyścig: karta bierze ocenę zapisaną przez drugi przebieg, a własna przepada', async () => {
+    const zWyscigiem: JobContext = { ...ctx, step: { ...ctx.step, run: async (nazwa, fn) => {
+      const wynik = await fn();
+      if (nazwa === 'assess-read') h.tables.expenses!.push({
+        id: 'exp-drugi', tenant_id: TENANT, ocr_job_id: OCR_JOB, is_deductible: true, is_reviewed: false, seller_name: 'Figma Inc.', seller_nip: null, net_amount: 100, vat_amount: 0,
+        gross_amount: 100, issue_date: '2026-09-28', kpir_column: 'col_13', category_label: 'Paliwo', ocr_extracted_data: { currency: 'PLN', ocr_confidence: 0.4, uwagi_odczytu: ['low_confidence'] },
+      });
+      return wynik;
+    } } };
+    expect(await runProcessOcr(event, zWyscigiem)).toEqual({ success: true, expenseId: 'exp-drugi' });
+    expect(h.tables.expenses).toHaveLength(1);
+    expect(onlyCard().payload).toMatchObject({ expenseId: 'exp-drugi', issues: ['low_confidence'] });
+  });
+
   it.each([['brak oceny', undefined], ['zepsuta', 'tak'], ['nieznana uwaga', ['cos_nowego']]])('koszt z oceną: %s, karta ocenia go od nowa, a zapis się nie zmienia', async (_opis, uwagi_odczytu) => {
     await runProcessOcr(event, ctx);
     h.tables.flo_proposals = [];
