@@ -119,7 +119,7 @@ const ksefReviewSchema = z.strictObject({
   net_amount: moneySchema.optional(),
   vat_amount: moneySchema.optional(),
   gross_amount: moneySchema.optional(),
-  vat_deductible_amount: z.number().optional(),
+  vat_deductible_amount: moneySchema.optional(),
   confirmForeignCurrencyReview: z.boolean().optional(),
 });
 

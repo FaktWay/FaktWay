@@ -195,6 +195,7 @@ describe('koszt wpisany ręcznie: zapis', () => {
     const FAKTURA = { ...OK, documentType: 'invoice', documentNumber: 'FV/2', netAmount: 300, vatAmount: 24, grossAmount: 324 } as const;
     await createManualExpenseAction({ ...FAKTURA, vatDeductibleAmount: 10 }, TENANT);
     expect(wiersze()[0]!.vat_deductible_amount).toBe(10);
+    expect(kpirCostAmount(wiersze()[0] as never)).toBe(314); // 300,00 zł netto i 14,00 zł VAT bez odliczenia
     expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'expense.vat_deduction_set', entityId: 'exp-1', metadata: { vatDeductibleAmount: 10 } }));
     m.audit.mockClear();
     await createManualExpenseAction({ ...FAKTURA, documentType: 'receipt', documentNumber: 'P/3', vatDeductibleAmount: 10 }, TENANT);

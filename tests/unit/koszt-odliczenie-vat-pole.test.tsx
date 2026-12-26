@@ -48,6 +48,8 @@ vi.mock('@/app/actions/expenses', () => ({
 
 import { ExpenseEditForm } from '@/components/expenses/expense-edit-form';
 import { ManualExpenseForm } from '@/components/expenses/manual-expense-form';
+import { kpirCostAmount } from '@/lib/categorization/kpir-cost';
+import { getCosts } from '@/lib/dashboard/costs';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
 import { manualExpenseSchema } from '@/lib/expenses/manual-expense';
@@ -159,6 +161,19 @@ describe('formularz kosztu', () => {
       expect(wBazie().vat_deductible_amount).toBe(pokazane);
     }
     expect(m.tables.audit_logs).toEqual([]);
+  });
+
+  it.each([
+    ['z KSeF', koszt(), 10, 314],
+    ['ze zdjęcia', zeZdjecia(), 10, 314],
+    ['ze zdjęcia, cały VAT', zeZdjecia(), 24, 300],
+    ['ze zdjęcia, bez odliczenia', zeZdjecia({ vat_deductible_amount: 24 }), 0, 324],
+  ])('koszt %s: VAT, którego się nie odlicza, wchodzi do kosztu w KPiR', async (_opis, wiersz, kwota, wKpir) => {
+    m.tables.expenses = [{ ...wiersz }];
+    expect(await zmien({ vat_deductible_amount: kwota })).toEqual({ success: true });
+    expect(kpirCostAmount(wBazie() as never)).toBe(wKpir);
+    const [wpis] = await getCosts((await klient()) as never, T, { from: '2026-11-01', toExclusive: '2026-12-01' });
+    expect(wpis).toMatchObject({ cost: wKpir, outflow: 324, vatDeductible: kwota });
   });
 
   it('dokument w obcej walucie ma 0,00 zł ze zdaniem, dopóki ktoś nie wpisze kwoty', async () => {
