@@ -9,6 +9,7 @@
 
 import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 
+import { ID_ODPOWIEDZI } from '@/lib/api/mobile/kontrakt-pytania';
 import { dziennikPamietaOd } from '@/lib/audit/retencja';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { czytajZapisaneDokumenty, type ZapisaneDokumenty } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
@@ -27,7 +28,6 @@ import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
-import { ID_ODPOWIEDZI } from '@/lib/api/mobile/kontrakt-pytania';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
 import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
@@ -827,9 +827,23 @@ async function czytajBezKosztu(client: SupabaseClient, tenantId: string, { przel
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit).returns<WierszKwoty[]>();
   });
-  const koszty = wiersze.filter((w) => !kopie.has(w.id) && walutaKwoty(w) === 'PLN').map((w) => ({ wystawiony: w.issue_date, bruttoGr: groszeZBazy(w.gross_amount) }));
+  // Paragon i faktura do niego (00175) to jeden zakup. Paragon odpada tylko obok swojej faktury: wystawiona później bywa poza okresem.
+  const faktury = await czytajFakturyDoParagonow(client, tenantId, wiersze.map((w) => w.id));
+  const odczytane = new Set(wiersze.map((w) => w.id));
+  const drugiDokument = (id: string) => kopie.has(id) || odczytane.has(faktury.get(id) ?? '');
+  const koszty = wiersze.filter((w) => !drugiDokument(w.id) && walutaKwoty(w) === 'PLN').map((w) => ({ wystawiony: w.issue_date, bruttoGr: groszeZBazy(w.gross_amount) }));
   const bez = new Set(przelewyBezKosztu(kandydaci, koszty).map((p) => p.id));
   return przelewy.filter((p) => p.okres === null || bez.has(p.kartaId));
+}
+
+/** Id kosztu z paragonu → id kosztu z połączonej z nim faktury. */
+async function czytajFakturyDoParagonow(client: SupabaseClient, tenantId: string, paragony: string[]): Promise<ReadonlyMap<string, string>> {
+  const pary = await readAllByIdInList<{ id: string; invoice_expense_id: string; receipt_expense_id: string }>('faktury do paragonów', paragony, (ids, afterId, limit) => {
+    let q = client.from('expense_receipt_matches').select('id, invoice_expense_id, receipt_expense_id').eq('tenant_id', tenantId).eq('status', 'linked').in('receipt_expense_id', ids);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+  return new Map(pary.map((p) => [p.receipt_expense_id, p.invoice_expense_id]));
 }
 
 /** `payment_imports` jest zamknięta dla sesji (00074), więc czyta funkcja ekranu „Bank” (00180) dla firmy z nagłówka;

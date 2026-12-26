@@ -368,7 +368,7 @@ function wyjatekBezKosztu(p: PrzelewBezKosztu): Wyjatek {
       `${przelew}. ` +
       (p.okres === null
         ? WYJASNIJ
-        : `Pozycja zniknie sama, gdy w kosztach będzie dokument na tę kwotę w złotych, wystawiony od ${formatIsoDatePl(p.okres.od)} do ${formatIsoDatePl(p.okres.do)}. Gdy dokument jest na inną kwotę albo go nie będzie, wyjaśnij to z klientem i oznacz jako sprawdzone.`),
+        : `Pozycja zniknie sama, gdy w kosztach będzie dokument na tę kwotę w złotych, wystawiony od ${formatIsoDatePl(p.okres.od)} do ${formatIsoDatePl(p.okres.do)} (jeden dokument na jeden przelew). Gdy dokument jest na inną kwotę albo go nie będzie, wyjaśnij to z klientem i oznacz jako sprawdzone.`),
     link: null,
   };
 }

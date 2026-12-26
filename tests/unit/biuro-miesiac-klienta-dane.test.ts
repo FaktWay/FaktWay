@@ -330,6 +330,21 @@ describe('przelew, do którego klient ma dokument (Z-165)', () => {
     expect(klucze(await czytaj(zPrzelewami(dwa)))).toEqual([pozycja(20), pozycja(21)]);
   });
 
+  it('paragon połączony z fakturą do paragonu to jeden zakup, więc zamyka jedną pozycję', async () => {
+    const dwa = [przelew(20, 'podwykonawca'), przelew(21, 'inne', { data: '2026-11-20' })];
+    const para = (status: string) => ({ expense_receipt_matches: [{ id: id(31), tenant_id: T, invoice_expense_id: id(10), receipt_expense_id: id(11), status }] });
+    const oba = [rachunek(10, '2026-11-18'), rachunek(11, '2026-11-14')];
+    expect(klucze(await czytaj(zPrzelewami(dwa, oba, para('linked'))))).toEqual([pozycja(21)]);
+    expect(klucze(await czytaj(zPrzelewami(dwa, oba, para('candidate'))))).toEqual([]);
+    // Faktura do paragonu bywa wystawiona dużo później: dokumentem przelewu jest wtedy sam paragon.
+    expect(klucze(await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [rachunek(10, '2027-01-20'), rachunek(11, '2026-11-14')], para('linked'))))).toEqual([]);
+  });
+
+  it('zdjęcie rachunku w euro bez kursu nie zamyka przelewu w złotych', async () => {
+    const zdjecie = rachunek(10, '2026-11-14', 1850, { source: 'ocr_photo', ocr_extracted_data: { currency: 'EUR' } });
+    expect(klucze(await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [zdjecie])))).toEqual([pozycja(20)]);
+  });
+
   it('koszty rozdziela się tak, żeby zamknąć jak najwięcej pozycji', async () => {
     // Koszt z 16 września pasuje tylko do pierwszego przelewu, a z 14 grudnia do obu.
     const dwa = [przelew(20, 'podwykonawca', { data: '2026-11-15' }), przelew(21, 'podwykonawca', { data: '2026-11-28' })];

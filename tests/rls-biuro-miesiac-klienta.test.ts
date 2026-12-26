@@ -268,6 +268,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     const [oPrzelewie, poprawiona] = [await przelew(), await przelew()];
     for (const proposal_id of [oKoszcie, oPrzelewie]) await zgoda(proposal_id, 'nie_wiem', ODPOWIEDZ);
     await zgoda(poprawiona, 'nie_wiem', '2026-12-01T09:00:00.000Z');
+    // „Inne” bez kosztu daje od Z-165 własną pozycję, więc wyjątek zdejmuje tu „Prywatne”.
     await zgoda(poprawiona, 'prywatne', ODPOWIEDZ);
     const dziennik = await admin.from('audit_logs').select('id').in('entity_id', [oKoszcie, oPrzelewie, poprawiona]);
     expect([dziennik.error, dziennik.data]).toEqual([null, []]);
@@ -303,8 +304,14 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     expect(await otwarte()).toEqual(klucze);
     await rachunek('2026-09-15');
     expect(await otwarte()).toHaveLength(1);
-    await rachunek('2026-12-15');
+    const paragon = await rachunek('2026-12-15');
     expect(await otwarte()).toEqual([]);
+    // Paragon i faktura do niego to jeden zakup.
+    const fakturaDoParagonu = await rachunek('2026-12-15');
+    await admin.from('expenses').delete().eq('tenant_id', A1).eq('issue_date', '2026-09-15');
+    expect(await otwarte()).toEqual([]);
+    await zapisz('expense_receipt_matches', { tenant_id: A1, invoice_expense_id: fakturaDoParagonu, receipt_expense_id: paragon, status: 'linked', receipt_was_deductible: true });
+    expect(await otwarte()).toHaveLength(1);
   });
 
   it('korekta bez przyczyny z bazy nie jest wyjątkiem (Z-076), a odrzucona faktura jest i baza przyjmuje jej klucz (Z-035)', async () => {
