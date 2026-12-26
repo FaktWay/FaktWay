@@ -13,7 +13,7 @@ import { monthLabel, monthRange } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 
 import { kwotaSlownie } from './dokumenty-po-zatwierdzeniu';
-import type { DaneKlienta, DaneStanu, FakturaBezPrzyjecia, KosztKlienta, NieWiem } from './miesiac-klienta-dane';
+import type { DaneKlienta, DaneStanu, FakturaBezPrzyjecia, KosztKlienta, NieWiem, PrzelewBezKosztu } from './miesiac-klienta-dane';
 
 /** Wszystkie progi listy kontrolnej i wyjątków. */
 export const PROGI = {
@@ -70,8 +70,9 @@ type Powod = { etykieta: string; zdanie: string };
 
 export function wyjatki(dane: DaneStanu): WynikWyjatkow {
   const sprzedaz = sprzedazDoObejrzenia(dane);
-  const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
-  return { otwarte: bezSprawdzonych(wszystkie(dane), dane.zapis), bledy };
+  const bledy = [dane.koszty, dane.pytania, dane.nieWiem, dane.bezKosztu, dane.zapis, ...(sprzedaz ? [sprzedaz] : [])].flatMap((o) => (o.ok ? [] : [o.komunikat]));
+  // Odpowiedzi czyta jeden odczyt dla dwóch części, więc jego awaria daje dwa razy to samo zdanie.
+  return { otwarte: bezSprawdzonych(wszystkie(dane), dane.zapis), bledy: [...new Set(bledy)] };
 }
 
 /** Pozycja, którą biuro oznaczyło jako sprawdzoną w tym miesiącu. */
@@ -159,6 +160,7 @@ function wszystkie(dane: DaneStanu): Wyjatek[] {
       link: n.kosztId ? `/expenses/${n.kosztId}` : null,
     });
   }
+  if (dane.bezKosztu.ok) lista.push(...dane.bezKosztu.dane.map(wyjatekBezKosztu));
 
   if (zdrowotnaZProgramu(dane)) lista.push(...wyjatkiSprzedazy(dane), ...wyjatekPrzychodu(dane), ...wyjatkiZaliczek(dane));
   return lista;
@@ -346,6 +348,29 @@ function obejmuje(zapisany: string, klucz: string): boolean {
   const [typ, id, kwota, ...odpowiedzi] = klucz.split(':');
   const [zTyp, zId, zKwota, ...zOdpowiedzi] = zapisany.split(':');
   return typ === 'koszt' && zTyp === typ && zId === id && zKwota === kwota && odpowiedzi.every((o) => zOdpowiedzi.includes(o));
+}
+
+/** Znika sam po dodaniu kosztu. Klucz to karta pytania, jak przy „nie wiem”, więc „Sprawdzone” zamyka pozycję na stałe. */
+function wyjatekBezKosztu(p: PrzelewBezKosztu): Wyjatek {
+  const kwota = p.kwota && kwotaSlownie(p.kwota);
+  const przelew = [
+    p.data === null ? 'Nie znamy dnia przelewu' : `Przelew z ${formatIsoDatePl(p.data)}`,
+    ...(p.kwota === null ? ['nie znamy jego kwoty'] : []),
+    p.odbiorca === null ? 'wyciąg nie podał odbiorcy' : `odbiorca: ${p.odbiorca}`,
+  ].join(', ');
+  return {
+    klucz: `pytanie:${p.kartaId}`,
+    tytul:
+      p.odpowiedz === 'mamRachunek'
+        ? `Klient ma rachunek${kwota === null ? '' : ` na ${kwota}`}, jeszcze go nie dodał`
+        : `Przelew${kwota === null ? '' : ` ${kwota}`} bez dokumentu, klient odpowiedział „Inne”`,
+    powod:
+      `${przelew}. ` +
+      (p.okres === null
+        ? WYJASNIJ
+        : `Pozycja zniknie sama, gdy w kosztach będzie dokument na tę kwotę w złotych, wystawiony od ${formatIsoDatePl(p.okres.od)} do ${formatIsoDatePl(p.okres.do)}. Gdy dokument jest na inną kwotę albo go nie będzie, wyjaśnij to z klientem i oznacz jako sprawdzone.`),
+    link: null,
+  };
 }
 
 const wielka = (tekst: string) => `${tekst[0]!.toUpperCase()}${tekst.slice(1)}`;

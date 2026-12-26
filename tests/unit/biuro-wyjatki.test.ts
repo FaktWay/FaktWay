@@ -248,7 +248,7 @@ describe('wyjatki', () => {
     expect(wynik([k], PIEC, { nieWiem: wiele, zapis: ok(zapis({ sprawdzone_wyjatki: [klucz] })) }).otwarte).toEqual([]);
   });
 
-  it.each(['koszty', 'pytania', 'nieWiem', 'zapis'] as const)('błąd części „%s” jest w wyniku, więc pusta lista nie wygląda na czystą', (czesc) => {
+  it.each(['koszty', 'pytania', 'nieWiem', 'bezKosztu', 'zapis'] as const)('błąd części „%s” jest w wyniku, więc pusta lista nie wygląda na czystą', (czesc) => {
     expect(wyjatki(dane({ [czesc]: blad('Awaria.') })).bledy).toEqual(['Awaria.']);
   });
 });

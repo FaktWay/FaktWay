@@ -260,6 +260,28 @@ describe('sprawy, o których wiedziała tylko strona klienta', () => {
     expect(tablica).toBe('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
   });
 
+  it.each([
+    ['podwykonawca', 'Klient ma rachunek na 1 850,00 zł, jeszcze go nie dodał'],
+    ['inne', 'Przelew 1 850,00 zł bez dokumentu, klient odpowiedział „Inne”'],
+  ])('odpowiedź „%s” bez kosztu to „Do decyzji” wszędzie, dopóki klient nie doda dokumentu (Z-165)', async (value, tytul) => {
+    const zgoda = { id: id(30), tenant_id: T, proposal_id: id(20), user_id: id(6), consumed_at: CZAS, snapshot: { input: { value }, payload: { odpowiedzi: ['podwykonawca', 'inne'].map((o) => ({ id: o, label: o })) } } };
+    const przelew = { month: MIESIAC, data: '2026-11-14', kwotaGr: 185_000, waluta: 'PLN', kontrahent: 'Jan Testowy' };
+    const u = (expenses: Row[] = []): Ustawienia => ({
+      tabele: { invoices: [faktura()], expenses, flo_proposals: [karta('payment.unknown', przelew, { status: 'done', executed_at: CZAS })], flo_approvals: [zgoda] },
+    });
+    const { dzis, tablica, strona } = await ekrany(u());
+    expect(strona.doObejrzenia).toHaveLength(1);
+    for (const tekst of [tytul, 'Przelew z 14.11.2026, odbiorca: Jan Testowy.', 'Sprawdzone']) expect(strona.doObejrzenia[0]).toContain(tekst);
+    expect(strona.przeszkody).toEqual(['1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.']);
+    expect(dzis.grupa).toBe('Do decyzji');
+    expect(tablica).toBe(strona.przeszkody[0]);
+
+    // Rachunek wystawiony w grudniu: nie ma go w kosztach listopada, a pozycję zamyka.
+    const dodany = await ekrany(u([koszt({ issue_date: '2026-12-03', gross_amount: 1850, is_reviewed: true })]));
+    expect(dodany.strona).toMatchObject({ doObejrzenia: [], przeszkody: [] });
+    expect(dodany.tablica).toBe('Niczego nie brakuje, miesiąc czeka na zatwierdzenie.');
+  });
+
   it('koszt „Sprawdzone” nie liczy się nigdzie, a po zmianie kwoty wraca wszędzie', async () => {
     const z = (kwota: string): Ustawienia => ({
       tabele: { invoices: [faktura()], expenses: [koszt({ gross_amount: kwota })], biuro_miesiace: [zapisMiesiaca(T, { sprawdzone_wyjatki: [`koszt:${id(10)}:12300`] })] },

@@ -233,7 +233,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     expect(klient.liczby).toMatchObject({ tejSamejKwoty: klient.liczby.razem, doSprawdzenia: 0, wierszeDoSprawdzenia: 0 });
   });
 
-  it('po dwóch odpowiedziach zostają dwa wyjątki, a po ich sprawdzeniu miesiąc da się zatwierdzić, wysłać i klient widzi kwoty', async () => {
+  it('po dwóch odpowiedziach zostają dwa wyjątki i rachunek, którego klient nie dodał (Z-165), a po ich sprawdzeniu miesiąc da się zatwierdzić, wysłać i klient widzi kwoty', async () => {
     const parametry = PARAMETRY[2026]!;
     const podpisy = [parametry.zus.sprawdzila, parametry.zdrowotna.sprawdzila];
     parametry.zus.sprawdzila = parametry.zdrowotna.sprawdzila = { kto: 'test', data: '2026-12-01' };
@@ -248,7 +248,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
 
       const { otwarte: doObejrzenia, bledy } = wyjatki(dane);
       expect(bledy).toEqual([]);
-      expect(doObejrzenia.map((w) => w.tytul.split(':')[0])).toEqual(['Nowy dostawca', 'Nietypowa kwota']);
+      expect(doObejrzenia.map((w) => w.tytul.split(':')[0])).toEqual(['Nowy dostawca', 'Nietypowa kwota', 'Klient ma rachunek na 2 300,00 zł, jeszcze go nie dodał']);
       const pracownik = await biuro(KLIENT);
       for (const w of doObejrzenia) {
         const { error } = await pracownik.rpc('biuro_sprawdz_wyjatek', { p_tenant: KLIENT, p_miesiac: `${MIESIAC}-01`, p_klucz: w.klucz });

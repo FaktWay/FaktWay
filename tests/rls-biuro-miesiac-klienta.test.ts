@@ -124,7 +124,7 @@ const ODPOWIEDZ = '2026-12-02T10:00:00.000Z';
 const zgoda = (proposal_id: string, value: string, consumed_at: string) =>
   zapisz('flo_approvals', {
     tenant_id: A1, proposal_id, user_id: id.wlasciciel, consumed_at,
-    snapshot: { input: { value }, payload: { odpowiedzi: ['inne', 'nie_wiem'].map((o) => ({ id: o, label: o })) } },
+    snapshot: { input: { value }, payload: { odpowiedzi: ['podwykonawca', 'prywatne', 'nie_wiem'].map((o) => ({ id: o, label: o })) } },
   });
 
 const wplyw = (tenant: string) =>
@@ -180,7 +180,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
 
   it('każda część czyta się z bazy bez błędu, także w firmie bez danych', async () => {
     const d = await czytaj();
-    const czesci = [d.firma, d.koszty, d.sprzedaz, d.pytania, d.nieWiem, d.bank, d.wyliczenie, d.zapis, d.zatwierdzone];
+    const czesci = [d.firma, d.koszty, d.sprzedaz, d.pytania, d.nieWiem, d.bezKosztu, d.bank, d.wyliczenie, d.zapis, d.zatwierdzone];
     expect(czesci.map((c) => c.ok)).toEqual(czesci.map(() => true));
     expect(wyjatki(d)).toEqual({ otwarte: [], bledy: [] });
     // Dawne potwierdzenie bez zapisanego certyfikatu to nie połączenie.
@@ -268,7 +268,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     const [oPrzelewie, poprawiona] = [await przelew(), await przelew()];
     for (const proposal_id of [oKoszcie, oPrzelewie]) await zgoda(proposal_id, 'nie_wiem', ODPOWIEDZ);
     await zgoda(poprawiona, 'nie_wiem', '2026-12-01T09:00:00.000Z');
-    await zgoda(poprawiona, 'inne', ODPOWIEDZ);
+    await zgoda(poprawiona, 'prywatne', ODPOWIEDZ);
     const dziennik = await admin.from('audit_logs').select('id').in('entity_id', [oKoszcie, oPrzelewie, poprawiona]);
     expect([dziennik.error, dziennik.data]).toEqual([null, []]);
     const otwarty = await czytaj();
@@ -284,6 +284,27 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     expect(wpisy.data?.map((w) => w.metadata)).toEqual(expect.arrayContaining(klucze.map((klucz) => ({ miesiac: '2026-11-01', klucz }))));
     expect(wpisy.data).toHaveLength(klucze.length);
     expect(wyjatki(await czytaj())).toEqual({ otwarte: [], bledy: [] });
+  });
+
+  it('„mam rachunek” bez kosztu: pozycję zamyka koszt w złotych na tę kwotę z okresu przelewu, jeden na przelew (Z-165)', async () => {
+    const przelew = async () => {
+      const nowa = await karta('payment.unknown', { month: '2026-11', data: '2026-11-14', kwotaGr: 185_001, waluta: 'PLN', kontrahent: 'Jan Testowy' }, { status: 'done', executed_at: ODPOWIEDZ });
+      await zgoda(nowa, 'podwykonawca', ODPOWIEDZ);
+      return `pytanie:${nowa}`;
+    };
+    const klucze = [await przelew(), await przelew()].sort();
+    const otwarte = async () => wyjatki(await czytaj()).otwarte.map((w) => w.klucz).filter((k) => k.startsWith('pytanie:')).sort();
+    const rachunek = (issue_date: string, pola: Record<string, unknown> = {}) => koszt({ issue_date, gross_amount: 1850.01, is_reviewed: true, ...pola });
+    const wEuro = await faktura({ direction: 'incoming', origin: 'ksef_inbox', currency: 'EUR' });
+    await rachunek('2026-09-14');
+    await rachunek('2026-12-16');
+    await rachunek('2026-11-14', { gross_amount: 1850 });
+    await rachunek('2026-11-14', { source: 'ksef_inbox', ksef_invoice_id: wEuro });
+    expect(await otwarte()).toEqual(klucze);
+    await rachunek('2026-09-15');
+    expect(await otwarte()).toHaveLength(1);
+    await rachunek('2026-12-15');
+    expect(await otwarte()).toEqual([]);
   });
 
   it('korekta bez przyczyny z bazy nie jest wyjątkiem (Z-076), a odrzucona faktura jest i baza przyjmuje jej klucz (Z-035)', async () => {

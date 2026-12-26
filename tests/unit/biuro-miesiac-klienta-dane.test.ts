@@ -5,10 +5,10 @@ import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { miesiacPytania } from '@/lib/biuro/tresc-pytania';
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
-import { wyjatki } from '@/lib/biuro/wyjatki';
+import { sprawdzoneWyjatki, wyjatki } from '@/lib/biuro/wyjatki';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
-import { id, powiazanie, wyliczenie } from './helpers/miesiac-klienta';
+import { id, powiazanie, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
 /**
  * Z-029: odczyt miesiąca jednej firmy na bazie w pamięci. Zapytania i RLS
@@ -44,7 +44,7 @@ const karta = (n: number, kind: string, payload: Row = {}, o: Row = {}): Row => 
 });
 /** Chwila odpowiedzi: `executeProposal` zużywa zgodę i zamyka kartę z tym samym czasem. */
 const ODPOWIEDZ = '2026-12-06T10:00:00Z';
-const ODPOWIEDZI = ['inne', 'prywatne', 'nie_wiem'].map((o) => ({ id: o, label: o }));
+const ODPOWIEDZI = ['podwykonawca', 'inne', 'prywatne', 'nie_wiem'].map((o) => ({ id: o, label: o }));
 const zgoda = (n: number, kartaNr: number, value: string, consumed_at: string | null): Row => ({
   id: id(n), tenant_id: T, proposal_id: id(kartaNr), user_id: KTO, consumed_at, snapshot: { input: { value }, payload: { odpowiedzi: ODPOWIEDZI } },
 });
@@ -277,6 +277,95 @@ describe('koszty i pytania', () => {
       ],
     });
     expect(d.nieWiem.ok && d.nieWiem.dane.map((n) => n.kartaId)).toEqual([id(20)]);
+  });
+});
+
+describe('przelew, do którego klient ma dokument (Z-165)', () => {
+  /** Karta i zgoda jak po odpowiedzi z telefonu: przelew 1 850,00 zł z 14 listopada, chyba że test mówi inaczej. */
+  const przelew = (n: number, value: string, o: Row = {}) => {
+    const payload = { month: '2026-11', data: '2026-11-14', kwotaGr: 185_000, waluta: 'PLN', kontrahent: 'Jan Testowy', ...o };
+    return { flo_proposals: karta(n, 'payment.unknown', payload, { status: 'done', executed_at: ODPOWIEDZ }), flo_approvals: zgoda(n + 100, n, value, ODPOWIEDZ) };
+  };
+  const zPrzelewami = (przelewy: ReturnType<typeof przelew>[], expenses: Row[] = [], reszta: MemoryTables = {}): MemoryTables => ({
+    flo_proposals: przelewy.map((p) => p.flo_proposals), flo_approvals: przelewy.map((p) => p.flo_approvals), expenses, ...reszta,
+  });
+  // Baza oddaje `gross_amount` jako liczbę.
+  const rachunek = (n: number, issue_date: string, gross_amount = 1850, o: Row = {}) => koszt(n, { issue_date, gross_amount, is_reviewed: true, ...o });
+  const klucze = (d: DaneKlienta) => wyjatki(d).otwarte.map((w) => w.klucz);
+  const pozycja = (n: number) => `pytanie:${id(n)}`;
+
+  it('„mam rachunek” i „Inne” bez kosztu: po jednej pozycji z kwotą, dniem i odbiorcą, „Prywatne” żadnej, a „Nie wiem” ma dzisiejszą', async () => {
+    const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca'), przelew(21, 'inne', { kwotaGr: 230_000, kontrahent: null }), przelew(22, 'prywatne', { kwotaGr: 1 }), przelew(23, 'nie_wiem', { kwotaGr: 2 })]));
+    const [nieWiem, rachunekKlienta, inne, ...reszta] = wyjatki(d).otwarte;
+    expect(reszta).toEqual([]);
+    expect(nieWiem).toMatchObject({ klucz: pozycja(23), tytul: 'Klient nie zna odpowiedzi' });
+    expect(rachunekKlienta).toEqual({
+      klucz: pozycja(20), link: null, tytul: 'Klient ma rachunek na 1 850,00 zł, jeszcze go nie dodał',
+      powod: expect.stringMatching(/^Przelew z 14\.11\.2026, odbiorca: Jan Testowy\. .*od 15\.09\.2026 do 15\.12\.2026/),
+    });
+    expect(inne).toMatchObject({ klucz: pozycja(21), tytul: 'Przelew 2 300,00 zł bez dokumentu, klient odpowiedział „Inne”', powod: expect.stringMatching(/^Przelew z 14\.11\.2026, wyciąg nie podał odbiorcy\./) });
+  });
+
+  it.each<[string, string, Row, boolean]>([
+    ['60 dni przed przelewem', '2026-09-15', {}, true],
+    ['dzień wcześniej', '2026-09-14', {}, false],
+    ['w dniu przelewu', '2026-11-14', {}, true],
+    ['15. dnia następnego miesiąca', '2026-12-15', {}, true],
+    ['16. dnia następnego miesiąca', '2026-12-16', {}, false],
+    ['o grosz więcej', '2026-11-14', { gross_amount: 1850.01 }, false],
+    ['w euro bez kursu', '2026-11-14', { source: 'ksef_inbox', ksef_invoice_id: id(510), faktura: { currency: 'EUR' } }, false],
+    ['ze skrzynki KSeF w złotych', '2026-11-14', { source: 'ksef_inbox', ksef_invoice_id: id(510), faktura: { currency: 'PLN' } }, true],
+  ])('koszt %s (%s): czy zamyka pozycję', async (_opis, dzien, o, zamyka) => {
+    for (const odpowiedz of ['podwykonawca', 'inne']) {
+      const d = await czytaj(zPrzelewami([przelew(20, odpowiedz)], [rachunek(10, dzien, 1850, o)]));
+      expect(klucze(d).filter((k) => k.startsWith('pytanie:'))).toEqual(zamyka ? [] : [pozycja(20)]);
+    }
+  });
+
+  it('jeden koszt zamyka jedną pozycję, a połączona kopia nie jest drugim kosztem; po usunięciu kosztu wraca druga', async () => {
+    const dwa = [przelew(20, 'podwykonawca'), przelew(21, 'inne', { data: '2026-11-20' })];
+    const zKopia = { expense_ksef_copies: [{ id: id(30), tenant_id: T, ksef_expense_id: id(10), copy_expense_id: id(11), status: 'linked' }] };
+    expect(klucze(await czytaj(zPrzelewami(dwa, [rachunek(10, '2026-11-14'), rachunek(11, '2026-11-14')], zKopia)))).toEqual([pozycja(21)]);
+    expect(klucze(await czytaj(zPrzelewami(dwa, [rachunek(10, '2026-11-14'), rachunek(11, '2026-11-14')])))).toEqual([]);
+    expect(klucze(await czytaj(zPrzelewami(dwa)))).toEqual([pozycja(20), pozycja(21)]);
+  });
+
+  it('koszty rozdziela się tak, żeby zamknąć jak najwięcej pozycji', async () => {
+    // Koszt z 16 września pasuje tylko do pierwszego przelewu, a z 14 grudnia do obu.
+    const dwa = [przelew(20, 'podwykonawca', { data: '2026-11-15' }), przelew(21, 'podwykonawca', { data: '2026-11-28' })];
+    expect(klucze(await czytaj(zPrzelewami(dwa, [rachunek(10, '2026-12-14'), rachunek(11, '2026-09-16')])))).toEqual([]);
+  });
+
+  it('koszt, który zamknął przelew z października, nie zamyka drugi raz przelewu z listopada', async () => {
+    const pazdziernik = { month: '2026-10', data: '2026-10-20' };
+    const koszty = [rachunek(10, '2026-11-05')];
+    expect(klucze(await czytaj(zPrzelewami([przelew(20, 'podwykonawca'), przelew(21, 'inne', pazdziernik)], koszty)))).toEqual([pozycja(20)]);
+    // „Prywatne” i inna kwota z października kosztu nie zajmują.
+    for (const inny of [przelew(21, 'prywatne', pazdziernik), przelew(21, 'inne', { ...pazdziernik, kwotaGr: 185_001 })]) {
+      expect(klucze(await czytaj(zPrzelewami([przelew(20, 'podwykonawca'), inny], koszty)))).toEqual([]);
+    }
+  });
+
+  it('przelew w euro albo z nieczytelnym ładunkiem zostaje na liście, dopóki biuro go nie sprawdzi', async () => {
+    const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca', { waluta: 'EUR' }), przelew(21, 'inne', { kwotaGr: null, data: 'wczoraj' })], [rachunek(10, '2026-11-14')]));
+    expect(wyjatki(d).otwarte.map((w) => [w.tytul, w.powod])).toEqual([
+      ['Klient ma rachunek na 1 850,00 EUR, jeszcze go nie dodał', 'Przelew z 14.11.2026, odbiorca: Jan Testowy. Wyjaśnij to z klientem i oznacz jako sprawdzone.'],
+      ['Przelew bez dokumentu, klient odpowiedział „Inne”', 'Nie znamy dnia przelewu, nie znamy jego kwoty, odbiorca: Jan Testowy. Wyjaśnij to z klientem i oznacz jako sprawdzone.'],
+    ]);
+  });
+
+  it('„Sprawdzone” zamyka pozycję na stałe', async () => {
+    const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca')], [], { biuro_miesiace: [{ ...zapis(), tenant_id: T, sprawdzone_wyjatki: [pozycja(20)] }] }));
+    expect(klucze(d)).toEqual([]);
+    expect(sprawdzoneWyjatki(d).map((w) => w.zapisane)).toEqual([[pozycja(20)]]);
+  });
+
+  it('nieudany odczyt kosztów do przelewu: komunikat zamiast pustej listy, a awaria odpowiedzi ma jeden komunikat', async () => {
+    const d = await czytaj(zPrzelewami([przelew(20, 'podwykonawca')]), { padaTabela: 'expenses' });
+    expect(d.bezKosztu).toEqual({ ok: false, awaria: true, komunikat: 'Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.' });
+    expect(wyjatki(d).bledy).toContain('Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.');
+    const bezZgod = await czytaj(zPrzelewami([przelew(20, 'podwykonawca')]), { padaTabela: 'flo_approvals' });
+    expect(wyjatki(bezZgod).bledy).toEqual(['Nie udało się odczytać odpowiedzi klienta.']);
   });
 });
 
