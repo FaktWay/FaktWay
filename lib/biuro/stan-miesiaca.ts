@@ -79,11 +79,28 @@ export interface StanFirmy {
   etapy: EtapyFirmy | null;
 }
 
-/** Stan według `tenant_id`; firma bez wpisu to `NIEZNANY`. */
-export type StanyKlientow = Readonly<Record<string, StanFirmy>>;
+/** Sprawy z pytań do klienta z miesięcy przed wybranym (Z-168). Stanu firmy nie zmieniają. */
+export interface StarszeSprawy {
+  /** Klient może jeszcze odpowiedzieć. */
+  pytania: number;
+  /** Bez odpowiedzi albo z „Nie wiem”: w swoim miesiącu to pozycje „Do obejrzenia”, których biuro nie oznaczyło jako sprawdzone. */
+  doObejrzenia: number;
+  /** RRRR-MM; `null`: nie ma żadnej. */
+  najstarszyMiesiac: string | null;
+  /** Czegoś nie udało się odczytać, więc spraw może być więcej. */
+  niepelne: boolean;
+}
 
-export const NIEZNANY: StanFirmy = {
+export interface StanNaLiscie extends StanFirmy {
+  starsze: StarszeSprawy;
+}
+
+/** Stan według `tenant_id`; firma bez wpisu to `NIEZNANY`. */
+export type StanyKlientow = Readonly<Record<string, StanNaLiscie>>;
+
+export const NIEZNANY: StanNaLiscie = {
   stan: 'nieznany', powod: null, pozostale: 0, pytania: 0, najstarszePytanie: null, zatwierdzony: false, komplet: null, bezDokumentow: false, etapy: null,
+  starsze: { pytania: 0, doObejrzenia: 0, najstarszyMiesiac: null, niepelne: true },
 };
 
 /** Bez oznaczonego kompletu spółka czeka na dokumenty zawsze, a działalność tylko bez KSeF: biuro nie widzi wtedy jej faktur. */
