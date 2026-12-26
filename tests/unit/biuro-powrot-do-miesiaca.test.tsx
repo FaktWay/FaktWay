@@ -329,12 +329,12 @@ describe('faktura i bank', () => {
 });
 
 describe('zwykły ekran', () => {
-  /** Odczyty strony kosztu sprzed Z-116, spisane z kodu na `main`. */
+  /** Odczyty strony kosztu sprzed Z-116, spisane z kodu na `main`; od Z-156 dochodzi zwolnienie z VAT (`tenants`) dla pola „VAT do odliczenia”. */
   const ODCZYTY_KOSZTU = [
-    'expenses', 'expense_receipt_matches', 'expense_receipt_matches', 'expense_ksef_copies', 'expense_ksef_copies', 'pojazd_z_ue_stan', 'zakupy_z_zagranicy',
+    'expenses', 'expense_receipt_matches', 'expense_receipt_matches', 'expense_ksef_copies', 'expense_ksef_copies', 'pojazd_z_ue_stan', 'zakupy_z_zagranicy', 'tenants',
   ];
 
-  it('koszt z listy „Wydatki”: powrót, przejście po zapisie i odczyty bazy jak przed Z-116', async () => {
+  it('koszt z listy „Wydatki”: powrót, przejście po zapisie i odczyty bazy bez miesiąca klienta', async () => {
     await otworz(KOSZT);
     expect(m.zapytania).toEqual(ODCZYTY_KOSZTU);
     await toZwyklyEkranKosztu();
