@@ -31,12 +31,14 @@ const gdziekolwiek = (rdzenie: readonly string[]) =>
   new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${rdzenie.map((r) => (r.endsWith('!') ? `${r.slice(0, -1)}(?![\\p{L}\\p{M}\\p{N}])` : r)).join('|')})`, 'u');
 
 /** „Usługa” albo „Sprzedaż wg paragonu” nic nie mówi, więc rozstrzyga sprzedawca, jak bez pozycji. */
-const NIC_NIE_MOWI = /^(?:pozycja|usług[ai]|sprzedaż|towar)$|(?<!\p{L})paragon/u;
+const NIC_NIE_MOWI = /^(?:pozycja|usług[ai]|sprzedaż|towar)$|^(?:(?:sprzedaż|faktura|usług[ai]|towar|zakup) )?(?:(?:do|wg|według|z|nr) )?paragon/u;
 
 /** Zwierzę, opony i rośliny też mają swoje „hotele”. */
 const NIE_DLA_LUDZI = gdziekolwiek([
   'zwierz', 'psa!', 'psów!', 'psy!', 'psi!', 'kota!', 'kotów!', 'koty!', 'koci!', 'koń!', 'koni[ae]?!', 'końsk', 'jeździec', 'stajni', 'czworonog', 'pupil', 'roślin', 'opon', 'weteryn', 'zoolog',
 ]);
+/** W pozycji liczy się tylko, dla kogo jest nocleg: „Pokój 2-osobowy + pies” to dalej nocleg człowieka. */
+const POZYCJA_NIE_DLA_LUDZI = /(?<!\p{L})(?:dla (?:\p{L}+ (?:i )?)?(?:zwierz|ps[aóy]|kot[aóy]|ko(?:ń|ni)|czworonog|pupil|roślin|opon)|(?:psi|koci|koński|zwierzęcy) )/u;
 /** Rzecz albo usługa wokół noclegu i posiłku, także gdy pozycja od nich się zaczyna. */
 const WOKOL = [
   'prowizj', 'pośredni', 'reklam', 'promocj', 'abonament', 'subskrypcj', 'licencj', 'oprogramow', 'ogłosz', 'portal', 'moduł', 'domen',
@@ -119,9 +121,11 @@ function rodzajSprzedawcy(nazwa: string): UslugaBezOdliczenia | null {
   return LOKAL.test(nazwa) ? 'gastronomia' : null;
 }
 
-function rodzajPozycji(pozycja: string, rodzaj: UslugaBezOdliczenia | null): UslugaBezOdliczenia | null {
+function rodzajPozycji(pozycja: string, rodzaj: UslugaBezOdliczenia | null, innaBranza: boolean): UslugaBezOdliczenia | null {
   if (NOCLEG.test(pozycja)) return WOKOL_NOCLEGU.test(pozycja) ? null : 'nocleg';
   if (GASTRONOMIA.test(pozycja)) return /[ck]atering|wynos/u.test(pozycja) || WOKOL_POSILKU.test(pozycja) ? null : 'gastronomia';
+  // Dalej liczą się słowa, które od zakładu renowacji, drukarni albo biurowca znaczą co innego.
+  if (innaBranza) return null;
   if (CALA_POZYCJA.test(pozycja)) return 'gastronomia';
   if (rodzaj === 'nocleg' && W_HOTELU.test(pozycja) && !INNA_POZYCJA.test(bezDodatkow(pozycja))) return 'nocleg';
   // Sam „obiad” od sprzedawcy, który nie jest hotelem ani lokalem, bywa dietą pudełkową albo zakupem w sklepie.
@@ -138,7 +142,7 @@ export function uslugaBezOdliczenia({ sprzedawca, pozycje }: DokumentDoRozpoznan
   if (NIE_DLA_LUDZI.test(nazwa)) return null;
   const wynos = rodzaj === 'gastronomia' && nazwy.some((p) => NA_WYNOS.test(p));
   for (const p of nazwy) {
-    const wynik = NIE_DLA_LUDZI.test(p) ? null : rodzajPozycji(p, wynos ? null : rodzaj);
+    const wynik = POZYCJA_NIE_DLA_LUDZI.test(p) ? null : rodzajPozycji(p, wynos ? null : rodzaj, INNA_BRANZA.test(nazwa));
     if (wynik) return wynik;
   }
   return null;
