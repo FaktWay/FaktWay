@@ -10,19 +10,25 @@ import { utworzKlienta, type Wynik } from '../../mobile/src/lib/api/rdzen';
 import { kluczOdczytu, pobierzOdczyt, wpisOdczytu, wpiszOdczyt } from '../../mobile/src/lib/odczyty';
 import {
   bezPytania,
+  koniecPytan,
+  krokPoPrzelewie,
   licznik,
   listaFirmy,
   nastepne,
   poOdpowiedzi,
+  poPrzelewie,
   POCZATEK,
   ponowienie,
   przyciskiPytania,
   SCIEZKA_PYTAN,
+  utworzDotykanie,
   utworzWysylanie,
   wierszeSprzedawcow,
   wierszPytan,
   zdanieKlopotu,
   zgraj,
+  type PoPrzelewie,
+  type Przebieg,
 } from '../../mobile/src/lib/pytania';
 import { wyczyscMagazyny } from '../../mobile/src/stan/czyszczenie';
 
@@ -307,6 +313,116 @@ describe('wysłanie odpowiedzi', () => {
     const z = zestaw(zapytaj);
     await expect(z.wyslij()).rejects.toThrow('x');
     expect(await z.wyslij()).toEqual({ rodzaj: 'zapisana' });
+  });
+});
+
+describe('po odpowiedzi o przelewie, do którego trzeba dokumentu (Z-165)', () => {
+  const przelew = (id: string) => pytanie(id, {
+    rodzaj: 'payment.unknown', pytanie: 'Za co był ten przelew?', kwotaGr: 185_000, kontrahent: 'Jan Testowy', data: '2026-11-14', kosztId: null,
+    odpowiedzi: [
+      { id: ID_ODPOWIEDZI.mamRachunek, etykieta: 'Podwykonawca, mam rachunek' }, { id: 'prywatne', etykieta: 'Prywatne' },
+      { id: ID_ODPOWIEDZI.inne, etykieta: 'Inne' }, { id: ID_ODPOWIEDZI.nieWiem, etykieta: 'Nie wiem, zapytaj biuro' },
+    ],
+  });
+  const Q1 = przelew('q1');
+  const Q2 = przelew('q2');
+
+  /** Jak na ekranie: krok powstaje tylko w `usun`, które wysyłka woła po zapisie. */
+  async function odpowiedzNa(p: PytanieOdBiura, id: string, lista: PytanieOdBiura[], wynik: Wynik<OdpowiedzNaPytanieOdpowiedz> = { ok: true, status: 200, dane: { zapisana: true, juzBylo: false } }) {
+    let stan: Przebieg = zgraj(POCZATEK, lista);
+    let krok: PoPrzelewie | null = null;
+    await utworzWysylanie(() => 0)(
+      { start: () => undefined, zapytaj: async () => wynik, odNowa: () => undefined, usun: () => { stan = poOdpowiedzi(stan, p.id); krok = poPrzelewie(p, id); } },
+      p, id, FIRMA_A,
+    );
+    return { stan, krok: krok as PoPrzelewie | null };
+  }
+  const przyciski = ({ stan, krok }: Awaited<ReturnType<typeof odpowiedzNa>>) => krok && krokPoPrzelewie(krok, stan).przyciski.map((x) => [x.tytul, x.wyglad, x.akcja.rodzaj]);
+
+  it('„mam rachunek”: zdjęcie jako główny przycisk i „Następne pytanie”, a po ostatnim „Gotowe”', async () => {
+    const pierwsze = await odpowiedzNa(Q1, ID_ODPOWIEDZI.mamRachunek, [Q1, Q2]);
+    expect(przyciski(pierwsze)).toEqual([['Dodaj zdjęcie rachunku', 'glowny', 'zdjecie'], ['Następne pytanie', 'drugorzedny', 'dalej']]);
+    expect(krokPoPrzelewie(pierwsze.krok!, pierwsze.stan)).toMatchObject({ tytul: 'Odpowiedź zapisana', opis: expect.stringContaining('rachunku') });
+    expect(pierwsze.stan.biezace).toBe('q2');
+    expect(przyciski(await odpowiedzNa(Q1, ID_ODPOWIEDZI.mamRachunek, [Q1]))).toEqual([['Dodaj zdjęcie rachunku', 'glowny', 'zdjecie'], ['Gotowe', 'drugorzedny', 'dalej']]);
+  });
+
+  it('„Inne”: zdjęcie jest drugorzędne, bo dokumentu może nie być', async () => {
+    expect(przyciski(await odpowiedzNa(Q1, ID_ODPOWIEDZI.inne, [Q1, Q2]))).toEqual([['Następne pytanie', 'glowny', 'dalej'], ['Dodaj zdjęcie rachunku', 'drugorzedny', 'zdjecie']]);
+    expect(przyciski(await odpowiedzNa(Q1, ID_ODPOWIEDZI.inne, [Q1]))?.[0]).toEqual(['Gotowe', 'glowny', 'dalej']);
+  });
+
+  it('pytanie, które doszło w tym czasie, zmienia „Gotowe” w „Następne pytanie”', async () => {
+    const { stan, krok } = await odpowiedzNa(Q1, ID_ODPOWIEDZI.mamRachunek, [Q1]);
+    expect(krokPoPrzelewie(krok!, zgraj(stan, [Q2])).przyciski[1]?.tytul).toBe('Następne pytanie');
+  });
+
+  it.each(['prywatne', ID_ODPOWIEDZI.nieWiem])('„%s”: od razu następne pytanie, jak dotąd', async (id) => {
+    const wynik = await odpowiedzNa(Q1, id, [Q1, Q2]);
+    expect([wynik.krok, wynik.stan.biezace]).toEqual([null, 'q2']);
+  });
+
+  it('„Inne” przy innym rodzaju pytania nie prosi o rachunek', () => {
+    expect(poPrzelewie({ ...Q1, rodzaj: 'expense.vehicle' }, ID_ODPOWIEDZI.inne)).toBeNull();
+  });
+
+  it.each<[string, Wynik<OdpowiedzNaPytanieOdpowiedz>]>([
+    ['brak internetu', { ok: false, blad: { rodzaj: 'polaczenie', status: 0, komunikat: 'Brak internetu.' } }],
+    ['nieudany zapis', { ok: false, blad: { rodzaj: 'serwer', status: 503, komunikat: 'Spróbuj ponownie.' } }],
+  ])('%s: pytanie zostaje, a prośby o rachunek nie ma', async (_opis, wynik) => {
+    const po = await odpowiedzNa(Q1, ID_ODPOWIEDZI.mamRachunek, [Q1, Q2], wynik);
+    expect([po.krok, po.stan.biezace]).toEqual([null, 'q1']);
+  });
+
+  describe('dotknięcia', () => {
+    const ODPOWIEDZ = { rodzaj: 'odpowiedz', id: 'zgadza_sie' } as const;
+    const akcje = [ODPOWIEDZ, { rodzaj: 'koszt', id: 'k1' }, { rodzaj: 'zdjecie' }, { rodzaj: 'dalej' }] as const;
+    const ekran = () => {
+      let teraz = 0;
+      const zrobione: string[] = [];
+      const d = utworzDotykanie(() => teraz);
+      const co = { odpowiedz: (id: string) => zrobione.push(`odpowiedz ${id}`), koszt: (id: string) => zrobione.push(`koszt ${id}`), zdjecie: () => zrobione.push('zdjecie'), dalej: () => zrobione.push('dalej') };
+      return { zrobione, zapis: d.nowaTresc, dotknij: (chwila: number, akcja: (typeof akcje)[number]) => { teraz = chwila; d.dotknij(akcja, co); } };
+    };
+
+    it('każdy przycisk robi swoje: „Następne pytanie” nie otwiera aparatu', () => {
+      const e = ekran();
+      akcje.forEach((a, i) => e.dotknij(i * 1_000, a));
+      expect(e.zrobione).toEqual(['odpowiedz zgadza_sie', 'koszt k1', 'zdjecie', 'dalej']);
+    });
+
+    it('podwójne stuknięcie odpowiedzi nie otwiera aparatu ani nie pomija prośby', () => {
+      const e = ekran();
+      e.zapis();
+      for (const a of akcje) e.dotknij(599, a);
+      expect(e.zrobione).toEqual([]);
+      e.dotknij(600, { rodzaj: 'zdjecie' });
+      expect(e.zrobione).toEqual(['zdjecie']);
+    });
+
+    it('podwójne stuknięcie „Następne pytanie” nie rusza pytania, które właśnie weszło pod palec', () => {
+      const e = ekran();
+      e.zapis();
+      e.dotknij(5_000, { rodzaj: 'dalej' });
+      for (const a of akcje) e.dotknij(5_200, a);
+      expect(e.zrobione).toEqual(['dalej']);
+      e.dotknij(5_700, ODPOWIEDZ);
+      expect(e.zrobione).toEqual(['dalej', 'odpowiedz zgadza_sie']);
+    });
+  });
+
+  it('koniec po „mam rachunek” nie mówi, że to wszystko, bo dokumentu może jeszcze nie być', () => {
+    expect(koniecPytan(false)).toEqual({ tytul: 'Dziękujemy, to wszystko', opis: 'Twoje odpowiedzi są zapisane.' });
+    expect(koniecPytan(true)).toEqual({ tytul: 'Odpowiedzi zapisane', opis: expect.stringContaining('zakładce Koszty') });
+  });
+
+  it('ekran: krok i przerwa ustawiają się razem z zapisem, a każdy przycisk idzie przez te same dotknięcia', () => {
+    const ekran = plik('app/(zakladki)/(pulpit)/pytania.tsx');
+    expect(ekran).toMatch(/const nowyKrok = poPrzelewie\(p, id\);\n\s*setKrok\(nowyKrok\);[^]*?dotykanie\.nowaTresc\(\);\n\s*pytania\.usun\(pytanieId\);/);
+    expect(ekran).toContain("zdjecie: () => router.push('/koszty/dodaj')");
+    expect(ekran).toContain('dalej: () => setKrok(null)');
+    expect(ekran).toContain('onPress={() => dotkniecie(krok.p, x)}');
+    expect(ekran).toContain('onPress={() => (trwa ? undefined : dotkniecie(p, x))}');
   });
 });
 
