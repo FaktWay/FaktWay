@@ -52,7 +52,7 @@ const uuid = (n: number) => `00340034-0000-4000-8000-${String(n).padStart(12, '0
 const [BIURO, A1, A2] = [uuid(901), uuid(1), uuid(2)] as const;
 const FIRMY = [A1, A2];
 const PASS = 'RlsBiuroOdpowiedzi2026Aa!';
-const OSOBY = ['pracownik', 'wlasciciel'] as const;
+const OSOBY = ['pracownik', 'wlasciciel', 'kolega'] as const;
 const id = {} as Record<(typeof OSOBY)[number], string>;
 const email = (o: string) => `rls-biuro-odpowiedzi-${o}@ksef-saas.test`;
 const POJAZDY = ['Skoda WA 12345', 'Bus WB 54321'];
@@ -122,11 +122,11 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
       { id: A2, nip: '9480000132', name: 'Klient A2' },
     ]);
     if (firmy.error) throw firmy.error;
-    for (const [firma, osoba, role] of [[A1, 'wlasciciel', 'owner'], [A2, 'wlasciciel', 'owner'], [A1, 'pracownik', 'accountant']] as const) {
+    for (const [firma, osoba, role] of [[A1, 'wlasciciel', 'owner'], [A2, 'wlasciciel', 'owner'], [A1, 'pracownik', 'accountant'], [A1, 'kolega', 'accountant']] as const) {
       await zapisz('memberships', { organization_id: firma, user_id: id[osoba], role, status: 'active' });
     }
     await zapisz('biura', { id: BIURO, nazwa: 'Biuro testowe' });
-    await zapisz('biuro_pracownicy', { biuro_id: BIURO, user_id: id.pracownik, rola: 'pracownik' });
+    for (const user_id of [id.pracownik, id.kolega]) await zapisz('biuro_pracownicy', { biuro_id: BIURO, user_id, rola: 'pracownik' });
     for (const tenant_id of FIRMY) await zapisz('biuro_klienci', { biuro_id: BIURO, tenant_id, rodzaj: 'dzialalnosc', created_at: '2026-10-01T10:00:00Z' });
     const flagi = await admin.from('flo_kind_flags').upsert(FIRMY.flatMap((tenant_id) => ['expense.vehicle', 'payment.unknown'].map((kind) => ({ tenant_id, kind, enabled: true, reason: 'test' }))));
     if (flagi.error) throw flagi.error;
@@ -246,15 +246,18 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
     expect(await wpisy()).toEqual(przed);
   }, 30_000);
 
-  it('odpowiedź osoby z biura ma o tym znak, a klienta nie (Z-161)', async () => {
+  it('odpowiedź osoby z biura ma o tym znak, także gdy listę czyta inny pracownik, a klienta nie (Z-161)', async () => {
     const klienta = await zapytaj(A1, '2026-11-12');
     const zBiura = await zapytaj(A1, '2026-11-13');
+    const kolegi = await zapytaj(A1, '2026-11-14');
     expect(await odpowiedz(A1, klienta, 'pojazd_1')).toEqual({ ok: true });
     expect(await approveFloProposal({ tenantId: A1, userId: id.pracownik, role: 'owner' }, zBiura.id, zBiura.approvalVersion!, { value: 'pojazd_2' })).toEqual({ ok: true });
+    expect(await approveFloProposal({ tenantId: A1, userId: id.kolega, role: 'owner' }, kolegi.id, kolegi.approvalVersion!, { value: 'pojazd_1' })).toEqual({ ok: true });
+    // Listę czyta sesja `pracownik`: RLS musi jej pokazać także wiersz kolegi w `biuro_pracownicy`.
     const wynik = await czytajOdpowiedziKlienta(A1, '2026-11');
     if (!wynik.ok) throw new Error(wynik.powod);
     const znak = new Map(wynik.dane.odpowiedzi.map((o) => [o.id, [o.kto, o.zBiura]]));
-    expect(znak).toEqual(new Map([[klienta.id, ['Osoba wlasciciel', undefined]], [zBiura.id, ['Osoba pracownik', true]]]));
+    expect(znak).toEqual(new Map([[klienta.id, ['Osoba wlasciciel', undefined]], [zBiura.id, ['Osoba pracownik', true]], [kolegi.id, ['Osoba kolega', true]]]));
   }, 30_000);
 
   it('pracownik biura bez membership w firmie nie odczyta pytań ani odpowiedzi', async () => {

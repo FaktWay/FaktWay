@@ -24,7 +24,9 @@ import { isFloProposalKind } from '@/types/flo';
  * Odpowiedź klienta na pytanie od biura (Z-052). Przyjmuje tylko to, co klient widzi
  * na liście z Z-007 (`czytajPytania`): to samo pytanie, ta sama wersja, id z listy.
  *
- * Osoba z biura firmy nie odpowiada za klienta, także jako właściciel tej firmy (Z-161, `mozeOdpowiadac`).
+ * Osoba z biura firmy nie odpowiada tu za klienta, także jako właściciel tej firmy (Z-161, `mozeOdpowiadac`).
+ * Reguła dotyczy tylko aplikacji. Karty agenta na stronie celowo zostają bez niej: to ekran prowadzącego firmę, a nie
+ * pytania od biura. Odpowiedź osoby z biura na stronie ma w panelu znak `zBiura`, więc nie udaje odpowiedzi klienta.
  *
  * Odczyt tokenem telefonu (RLS). Zapis tą samą drogą co na stronie: zgoda przez
  * `approveFloProposal`, a „Nie mam dokumentów” i „Pytaj za każdym razem” przez

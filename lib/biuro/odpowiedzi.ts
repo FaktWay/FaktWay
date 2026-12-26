@@ -108,7 +108,10 @@ const ODRZUCENIA: Partial<Record<FloDismissedReason, { przycisk: Przycisk; slowa
   silence_subject: { przycisk: (a) => a.intent === 'dismiss', slowa: 'Pytaj za każdym razem' },
 };
 
-/** Które z podanych osób pracują w tym biurze. Sesja pracownika widzi w RLS wiersze swojego biura (00243). Błąd odczytu rzuca. */
+/**
+ * Które z podanych osób pracują w tym biurze. Sesja pracownika widzi w RLS wszystkie osoby swojego biura, nie tylko siebie
+ * (`biuro_pracownicy_select`, 00243: `biuro_id IN (SELECT moje_biura())`; test na bazie w `rls-biuro-odpowiedzi`). Błąd odczytu rzuca.
+ */
 async function osobyZBiura(client: SupabaseClient, biuroId: string, osoby: string[]): Promise<ReadonlySet<string>> {
   if (osoby.length === 0) return new Set();
   const wiersze = await readAllByIdInList<{ id: string; user_id: string }>('osoby z biura', osoby, (ids, afterId, limit) => {

@@ -146,6 +146,13 @@ describe('odpowiedź zapisana przez klienta', () => {
     expect((await biuro('2026-11')).odpowiedzi.map((o) => [o.id, o.zBiura])).toEqual([[id(20), true], [id(21), true], [id(22), undefined], [id(23), undefined]]);
   });
 
+  it('karta na stronie zostaje jak dotąd: osoba z biura może na nią odpowiedzieć, ale biuro widzi, że to nie klient (Z-161)', async () => {
+    pracownicy.push({ id: 'p2', biuro_id: 'biuro-A', user_id: 'klient' });
+    const pytanie = await zapytajOAuto(KOSZT_LISTOPADA);
+    expect(await approveProposal(pytanie.id, pytanie.approvalVersion!, { value: 'pojazd_2' })).toEqual({ ok: true });
+    expect((await biuro('2026-11')).odpowiedzi).toMatchObject([{ id: pytanie.id, odpowiedz: 'Bus WB 54321', zBiura: true }]);
+  });
+
   it('liczy się zgoda, która zamknęła kartę, a nie wcześniejsza zużyta z inną odpowiedzią', async () => {
     const pytanie = await zapytajOAuto(KOSZT_LISTOPADA);
     db.tables.flo_approvals.push({
