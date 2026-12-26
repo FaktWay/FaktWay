@@ -329,3 +329,9 @@ describe('zakup powyżej 10 000 zł (Z-106)', () => {
     expect(wynik([drogi({ nip: '1234567890' })]).otwarte.map((w) => w.tytul)).toEqual(['Czeka na decyzję, nowy dostawca: Hurtownia Testowa']);
   });
 });
+
+it('pytanie zamknięte przez operatora (Z-152): biuro czyta, że pytania wyłączono, a nie że klient nie odpowiedział w terminie', () => {
+  const [w] = wynik([koszt(1)], PIEC, { nieWiem: ok([nieWiem({ brak: 'wylaczone' })]) }).otwarte;
+  expect(w!.powod).toBe('Pytanie „Za co był ten przelew?” (200,00 zł, odbiorca: Jan Testowy, 03.11.2026) zamknęło się bez odpowiedzi, bo pytania do klienta zostały wyłączone. Wyjaśnij to z klientem i oznacz jako sprawdzone.');
+  expect(w!.powod).not.toContain('w terminie');
+});

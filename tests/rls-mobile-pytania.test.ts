@@ -287,7 +287,7 @@ describe.skipIf(!hasDatabase)('Z-152: wyłączenie pytań i odpięcie firmy zamy
     return {
       czekaja: wynik.dane.pytania.dane.map((p) => p.id),
       bezOdpowiedzi: wynik.dane.nieWiem.dane.map((n) => n.kartaId),
-      doObejrzenia: wyjatki(wynik.dane).otwarte.map((w) => w.klucz).join(' '),
+      doObejrzenia: wyjatki(wynik.dane).otwarte.map((w) => `${w.klucz} ${w.powod}`).join(' '),
     };
   }
   async function karty(tenant: string): Promise<Map<string, Record<string, unknown>>> {
@@ -329,6 +329,8 @@ describe.skipIf(!hasDatabase)('Z-152: wyłączenie pytań i odpięcie firmy zamy
     expect(po.doObejrzenia).toContain(idKosztu);
     // Przelew nie znika biuru z oczu: powód nie jest `stale`.
     expect(po.bezOdpowiedzi).toEqual([oPrzelew]);
+    expect(po.doObejrzenia).toContain('bo pytania do klienta zostały wyłączone');
+    expect(po.doObejrzenia).not.toContain('w terminie');
     expect(wynik).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
   });
 
