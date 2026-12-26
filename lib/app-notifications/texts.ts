@@ -162,7 +162,7 @@ export function taxDeadlineNotification(input: {
 }
 
 /** „Biuro <nazwa>”; słowa „Biuro” nie powtarza, gdy nazwa sama się od niego zaczyna. */
-function biuroLabel(nazwaBiura: string): string {
+export function biuroLabel(nazwaBiura: string): string {
   const nazwa = nazwaBiura.trim();
   return /^biuro(\s|$)/i.test(nazwa) ? nazwa : `Biuro ${nazwa}`;
 }

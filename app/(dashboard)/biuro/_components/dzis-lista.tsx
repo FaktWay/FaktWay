@@ -65,7 +65,7 @@ function PustaLista({ firmy, miesiac, trwa, inneSprawy }: Omit<DzisListaProps, '
   // Ukrywa się tylko „Nie ma nic do zrobienia”: trwający miesiąc i czekające działalności to dalej prawda.
   if (inneSprawy && !trwa && doZatwierdzenia === 0) return null;
   // Nad listą stoi wtedy wiersz „Starsze miesiące” (`DzisStarszePytania`), więc „nic” dotyczy tylko wybranego miesiąca.
-  let tytul = firmy.some((w) => w.starsze_pytania > 0) ? `Za ${monthLabel(miesiac)} nie ma nic do zrobienia` : 'Nie ma nic do zrobienia';
+  let tytul = firmy.some(({ s }) => s.starsze.najstarszyMiesiac !== null || s.starsze.niepelne) ? `Za ${monthLabel(miesiac)} nie ma nic do zrobienia` : 'Nie ma nic do zrobienia';
   // Poza listą są tylko „gotowy”, „trwa” i „zatwierdzony”, więc tutaj każda działalność ma aktualne i wysłane kwoty.
   let opis: ReactNode = dzialalnosci.length > 0 ? 'Każda działalność ma aktualne i wysłane kwoty.' : 'Każda spółka ma komplet dokumentów.';
   if (trwa) {

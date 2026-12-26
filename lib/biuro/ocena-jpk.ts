@@ -27,6 +27,7 @@ import { shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { plural, type PluralForms } from '@/lib/i18n/plural';
 import type { RejestrJpkV7m } from '@/lib/import/jpk-v7m-parser';
+import { dekodujOdwolaniaXml } from '@/lib/xml/odwolania-znakow';
 
 // ─── Potwierdzenia biura ────────────────────────────────────────
 
@@ -120,6 +121,8 @@ export interface PozycjaOceny {
   plik: KwotyGr | null;
   /** Netto albo VAT różni się choćby o grosz: widać to od razu, bez potwierdzeń. */
   inneKwoty: boolean;
+  /** Numer faktury w pliku jest inny niż na fakturze (Z-158): też widać to od razu, bez potwierdzeń. */
+  innyNumer: boolean;
   wiersze: { rejestr: RejestrJpkV7m; lp: number }[];
 }
 
@@ -245,6 +248,29 @@ function powodyWierszy({ faktura: f, wiersze, tenSamDokument, tenSamKontrahent }
   if (tenSamDokument) powody.push(`w pliku jest wiersz bez numeru KSeF z tym samym numerem dokumentu (Lp ${tenSamDokument.lp})`);
   else if (tenSamKontrahent) powody.push(`w pliku jest wiersz bez numeru KSeF z NIP tego kontrahenta (Lp ${tenSamKontrahent.lp})`);
   return [...new Set(powody)];
+}
+
+/** Wielkość liter i zbędne spacje nie zmieniają numeru, każdy inny znak tak. */
+const zapisNumeru = (numer: string) => numer.replace(/\s+/g, ' ').trim().toUpperCase();
+
+/**
+ * Z-158 (§ 10 ust. 2 pkt 1 lit. c i § 11 ust. 4 pkt 3 rozporządzenia o JPK_VAT): numer faktury z pliku inny niż na fakturze.
+ * Wiersz łączy się z fakturą po numerze KSeF, więc sam numer faktury trzeba porównać osobno. Numeru, którego program nie zna, nie porównuje.
+ * Dawny import zapisał „/” jako „&#47;” (`numer-z-importu.ts`), więc oba zapisy takiego numeru są dobre.
+ */
+function powodyNumeru(f: FakturaKsef, wlasne: readonly WierszPliku[]): string[] {
+  const numer = f.numerDokumentu?.trim();
+  if (!numer) return [];
+  const dobre = new Set([zapisNumeru(numer), zapisNumeru(dekodujOdwolaniaXml(numer))]);
+  const inne = new Map<string, string>();
+  for (const { numerDokumentu } of wlasne) {
+    const zapis = zapisNumeru(numerDokumentu);
+    if (!dobre.has(zapis) && !inne.has(zapis)) inne.set(zapis, numerDokumentu);
+  }
+  // Art. 109 ust. 3e pkt 1 ustawy o VAT (Dz.U. 2024 poz. 361, tekst z api.sejm.gov.pl): korektę ewidencji przesyła się w 14 dni od dnia
+  // „stwierdzenia przez podatnika, że przesłana ewidencja zawiera błędy”. Termin od doręczenia wezwania urzędu to osobny ust. 3g.
+  return [...inne.values()].map((wPliku) =>
+    `numer faktury w pliku to „${wPliku}”, a na fakturze „${numer}”: przed wysłaniem pliku popraw go w programie biura, a po wysłaniu popraw samą ewidencję, w 14 dni od stwierdzenia błędu`);
 }
 
 const cyfry = (nip: string | null) => (nip ?? '').replace(/\D/g, '');
@@ -482,6 +508,7 @@ export function ocenJpk(d: DopasowanieJpk, potwierdzenia: Potwierdzenia = BRAK_P
       }
     }
 
+    const innyNumer = powodyNumeru(f, wlasne);
     let czekaNa: GrupaPotwierdzen[] = [];
     let w: Werdykt;
     if (spolka) {
@@ -494,6 +521,12 @@ export function ocenJpk(d: DopasowanieJpk, potwierdzenia: Potwierdzenia = BRAK_P
       w = czekaNa.length === 0
         ? pelny
         : doSprawdzenia(wPliku, [`czeka na potwierdzenie biura: ${czekaNa.map((g) => POTWIERDZENIA[g].tytul).join(' i ')}`], inneKwoty);
+      // Sam numer nie jest powodem, żeby nie pytać o potwierdzenia: po nich może wyjść zły miesiąc, a ten wynik zostaje.
+      if (innyNumer.length > 0) {
+        w = w.wynik === 'zgodne' || w.wynik === 'informacja'
+          ? doSprawdzenia(wPliku, [...w.powody, ...innyNumer], inneKwoty)
+          : { ...w, powody: [...w.powody, ...innyNumer] };
+      }
     } else {
       const powody = [
         ...(wPliku === null && wiersze.length === 0 ? ['nie ma jej w pliku'] : []),
@@ -501,13 +534,14 @@ export function ocenJpk(d: DopasowanieJpk, potwierdzenia: Potwierdzenia = BRAK_P
         ...(wPliku !== null && (nieznane(f) || nieznane(wPliku)) ? ['tej kwoty nie da się porównać automatycznie'] : []),
         // Samo dopasowanie: oznaczenia wierszy reguły nie dotyczą, a powtórzony numer i drugi rejestr tak.
         ...(wiersze.length === 1 && wPliku !== null ? [] : powodyWierszy(pozycja)),
+        ...innyNumer,
       ];
       w = powody.length > 0 ? doSprawdzenia(wPliku, powody, inneKwoty) : { wynik: null, kod: 'ta_sama_kwota', tytul: 'ta sama kwota', powody: [] };
     }
     faktury.push({
       wynik: w.wynik, kod: w.kod, tytul: w.tytul, powody: w.powody, czekaNa, miesiac: w.miesiac ?? null,
       rejestr: f.kierunek, numerKsef: f.numerKsef, numerDokumentu: f.numerDokumentu, kontrahent: f.kontrahent, nipKontrahenta: f.nipKontrahenta,
-      dataWystawienia: f.dataWystawienia, ksef: { nettoGr: f.nettoGr, vatGr: f.vatGr }, plik: wPliku, inneKwoty, wiersze: miejsca(wiersze),
+      dataWystawienia: f.dataWystawienia, ksef: { nettoGr: f.nettoGr, vatGr: f.vatGr }, plik: wPliku, inneKwoty, innyNumer: innyNumer.length > 0, wiersze: miejsca(wiersze),
     });
   }
   faktury.sort((a, b) => KOLEJNOSC.indexOf(a.wynik) - KOLEJNOSC.indexOf(b.wynik));
@@ -567,7 +601,7 @@ function ocenaWiersza(wiersze: readonly WierszPliku[], numerKsef: string | null,
   return {
     wynik: 'do_sprawdzenia', kod: 'do_sprawdzenia', tytul: 'do sprawdzenia', powody: [powod], czekaNa: [], miesiac: null, rejestr: w.rejestr, numerKsef,
     numerDokumentu: w.numerDokumentu, kontrahent: null, nipKontrahenta: w.nipKontrahenta, dataWystawienia: w.dataWystawienia,
-    ksef: null, plik: sumaWierszy(wiersze), inneKwoty: false, wiersze: miejsca(wiersze),
+    ksef: null, plik: sumaWierszy(wiersze), inneKwoty: false, innyNumer: false, wiersze: miejsca(wiersze),
   };
 }
 
@@ -576,7 +610,7 @@ function ocenaWiersza(wiersze: readonly WierszPliku[], numerKsef: string | null,
 export function zdanieOceny(l: LiczbyOceny): string {
   const czesci: string[] = [];
   if (l.razem === 0) czesci.push('Nie ma faktur z KSeF do porównania');
-  else czesci.push(l.tejSamejKwoty === undefined ? `${l.zgodne} z ${l.razem} zgodne` : `W pliku z tą samą kwotą: ${l.tejSamejKwoty} z ${l.razem}`);
+  else czesci.push(l.tejSamejKwoty === undefined ? `${l.zgodne} z ${l.razem} zgodne` : `Bez różnic: ${l.tejSamejKwoty} z ${l.razem}`);
   const dodaj = (n: number, jeden: string, formy: PluralForms) => {
     if (n > 0) czesci.push(n === 1 ? `${jeden} ${formy[0]}` : `${n} ${plural(n, formy)}`);
   };

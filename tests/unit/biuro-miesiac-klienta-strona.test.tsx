@@ -941,7 +941,7 @@ describe('spółka', () => {
         kontrola({ id: id(922), kiedy: '2026-12-05T10:00:00Z', miesiac: '2026-10-01', faktur: 1, zgodnych: 1 }),
       ] as unknown as Row[];
       await otworz({ rodzaj, tabele: { biuro_kontrole_jpk, tenants: [{ id: T, nip: '1234567890' }], biuro_klienci: [{ tenant_id: T, rodzaj }] } });
-      expect(wiersz().textContent).toContain(`${rodzaj === 'spolka' ? '87 z 87 zgodne' : 'W pliku z tą samą kwotą: 87 z 87'}, sprawdzono 2 grudnia 2026.`);
+      expect(wiersz().textContent).toContain(`${rodzaj === 'spolka' ? '87 z 87 zgodne' : 'Bez różnic: 87 z 87'}, sprawdzono 2 grudnia 2026.`);
       expect(wiersz().textContent).toContain('w porządku');
     });
 

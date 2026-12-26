@@ -28,8 +28,8 @@ const m = vi.hoisted(() => ({
   tabele: {} as Record<string, Record<string, unknown>[]>,
   opcjeEwidencji: [] as unknown[],
   bledy: new Set<string>(),
-  /** Tabele, których pierwszy odczyt od wyzerowania `odczyty` się udaje, a każdy następny pada. */
-  bledyOdDrugiego: new Set<string>(),
+  /** Tabela i ile jej odczytów od wyzerowania `odczyty` się udaje; każdy następny pada. */
+  bledyPo: new Map<string, number>(),
   odczyty: [] as string[],
   /** Tabele czytane klientem z `createAdminClient`, a nie klientem podanym przez wołającego. */
   odczytySerwisowe: [] as string[],
@@ -182,8 +182,8 @@ function zapytanie(tabela: string) {
   let zmiana: Wiersz | null = null;
   const wynik = () => {
     m.odczyty.push(tabela);
-    const kolejny = m.odczyty.filter((t) => t === tabela).length > 1;
-    if (m.bledy.has(tabela) || (kolejny && m.bledyOdDrugiego.has(tabela))) return { data: null, count: null, error: { code: 'XX000', message: `awaria ${tabela}` } };
+    const kolejny = m.odczyty.filter((t) => t === tabela).length > (m.bledyPo.get(tabela) ?? Infinity);
+    if (m.bledy.has(tabela) || kolejny) return { data: null, count: null, error: { code: 'XX000', message: `awaria ${tabela}` } };
     const data = (m.tabele[tabela] ?? []).filter((w) => filtry.every((f) => f(w)));
     for (const [pole, rosnaco] of [...kolejnosc].reverse()) {
       data.sort((a, b) => (a[pole] === b[pole] ? 0 : (a[pole] as string) < (b[pole] as string) === rosnaco ? -1 : 1));
@@ -214,9 +214,20 @@ function zapytanie(tabela: string) {
   l.then = (ok: (v: unknown) => unknown) => Promise.resolve(wynik()).then(ok);
   return l;
 }
+/** Funkcje bazy, z których strona bierze kwoty od biura (Z-166): 00246, 00273, 00250 i 00288. Kwoty i ich zmiany sprawdza `ksiegowosc-ten-miesiac-biuro`. */
+const zKlientow = (args: Wiersz, kolumna: (w: Wiersz) => unknown) =>
+  m.bledy.has('biuro_klienci')
+    ? { data: null, error: { code: 'XX000', message: 'awaria biuro_klienci' } }
+    : { data: kolumna((m.tabele.biuro_klienci ?? []).find((w) => w.tenant_id === args.p_tenant) ?? {}), error: null };
+const FUNKCJE_BIURA: Record<string, (args: Wiersz) => unknown> = {
+  biuro_klienta: (args) => zKlientow(args, (w) => (w.biuro_id ? [{ biuro_id: w.biuro_id, nazwa: 'Biuro testowe', logo_storage_key: null }] : [])),
+  biuro_rodzaj_klienta: (args) => zKlientow(args, (w) => w.rodzaj ?? 'dzialalnosc'),
+  moje_poprzednio_zaplacone: () => ({ data: [], error: null }),
+  moje_wczesniej_wyslane: () => ({ data: [], error: null }),
+};
 const baza = {
   from: zapytanie,
-  rpc: async (_fn: string, args: unknown) => (m.dzwonki.push(args), { data: 1, error: null }),
+  rpc: async (fn: string, args: unknown) => (FUNKCJE_BIURA[fn] ? FUNKCJE_BIURA[fn](args as Wiersz) : (m.dzwonki.push(args), { data: 1, error: null })),
   auth: { admin: { getUserById: async () => ({ data: { user: { email: 'wlasciciel@faktway.test' } }, error: null }) } },
 } as unknown as SupabaseClient;
 const klientSerwisowy = { ...baza, from: (tabela: string) => (m.odczytySerwisowe.push(tabela), zapytanie(tabela)) };
@@ -292,7 +303,7 @@ beforeEach(() => {
   };
   firmaZBiurem();
   m.bledy = new Set();
-  m.bledyOdDrugiego = new Set();
+  m.bledyPo = new Map();
   m.odczyty = [];
   m.opcjeEwidencji = [];
   m.bezPodpisu = new Set();
@@ -698,8 +709,15 @@ describe('sekcje z podpisem: właściciel nie dostaje kwot podatku i składek', 
     expect(html).toContain('nie pokazujemy');
     expect(html).not.toContain('nie liczymy');
     const odpowiedz = await telefon();
+    // Z-166: w firmie z biurem strona mówi, że kwot jeszcze nie wysłało, a przy błędzie, że składek nie odczytano.
+    const zeSkladkami = html.includes('Kwot z tej części (składki ZUS)');
+    expect(zeSkladkami).toBe(!zdanieOBiurze && m.bledy.size === 0);
+    expect(html.split('Biuro jeszcze nie wysłało kwot za październik 2026.')).toHaveLength(zdanieOBiurze ? 3 : 1);
+    expect(html.split('Nie udało się odczytać kwoty tej składki')).toHaveLength(m.bledy.size > 0 ? 3 : 1);
+    expect(html.includes('Podatek dochodowy policzy biuro')).toBe(zdanieOBiurze);
     for (const tresc of [html, JSON.stringify(odpowiedz)]) {
-      for (const sekcja of ['ryczałt', 'składki ZUS', 'składka zdrowotna']) {
+      const sekcje = tresc !== html || zeSkladkami ? ['ryczałt', 'składki ZUS', 'składka zdrowotna'] : zdanieOBiurze ? [] : ['ryczałt'];
+      for (const sekcja of sekcje) {
         expect(tresc).toContain(zdanieOBiurze
           ? `Kwoty z tej części (${sekcja}) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.`
           : `Kwot z tej części (${sekcja}) tutaj nie pokazujemy.`);
@@ -866,6 +884,8 @@ describe('odbiorca „biuro”', () => {
     const powody = kwotyKlienta(zeStanemPrzychodu(await dlaBiura())).flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
     expect(powody).toEqual(nazwy.map((nazwa) => expect.stringContaining(`${nazwa} sprawdza jeszcze FaktWay`)));
     expect(powody.join()).not.toMatch(/księgow/i);
+    // Klient firmy z biurem czyta od Z-166, że biuro nie wysłało jeszcze kwot; zdanie o stawkach ma firma bez biura.
+    firmaBezBiura();
     expect(await strona()).toContain('(składki ZUS) czekają na sprawdzenie przez księgową');
   });
 
@@ -1218,6 +1238,8 @@ describe('VAT klienta w firmie z biurem', () => {
     expect(teksty).toHaveLength(4);
     m.bezPodpisu = new Set(['ryczalt', 'zus', 'zdrowotna']);
     m.vat = { ok: false, komunikat: BLAD_ODCZYTU_VAT };
+    // Firmę z biurem przy tym samym błędzie sprawdza `ksiegowosc-ten-miesiac-biuro` (Z-166).
+    firmaBezBiura();
     const html = await strona();
     for (const sekcja of ['ryczałt', 'składki ZUS', 'składka zdrowotna']) expect(html).toContain(`(${sekcja}) czekają na sprawdzenie przez księgową`);
     expect(html).toContain('Nie udało się odczytać faktur, kosztów albo rozliczeń miesiąca');
@@ -1376,7 +1398,8 @@ describe('Z-065: dawne kwoty z modułu w miesiącu, który prowadzi biuro', () =
       expect(wzor.stronaPozycje).toContain('Zapłacono 04.12.2026');
       for (const ekran of [strona, telefon]) {
         m.odczyty = [];
-        m.bledyOdDrugiego = new Set([tabela]);
+        // Na stronie dwa pierwsze odczyty flagi należą do kwot od biura (Z-166), a dopiero trzeci do pozycji VAT.
+        m.bledyPo = new Map([[tabela, ekran === strona && tabela === 'global_feature_flags' ? 3 : 1]]);
         const wynik = await ekran(MIESIAC);
         const tresc = typeof wynik === 'string' ? wynik : JSON.stringify(wynik);
         // Kwota VAT stoi na ekranie, więc obok musi stać też zapłata.
@@ -1745,7 +1768,7 @@ describe('Z-112: przypomnienie o terminie w miesiącu, który prowadzi biuro', (
     vi.stubEnv('JPK_MF_ENV', 'test');
     firmaBezBiura();
     m.vat = vatZKwota(0);
-    m.bledyOdDrugiego.add('biuro_klienci');
+    m.bledyPo.set('biuro_klienci', 1);
     // Bez pliku wychodzi sam termin, bez kwoty 0 zł.
     m.odczyty = [];
     expect(await tresc(PIEC_DNI_PRZED_28_12, { ostatniaProba: true })).toContain('Rozliczenia z tym terminem: VAT.');

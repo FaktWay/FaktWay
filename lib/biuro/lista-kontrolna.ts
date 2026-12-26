@@ -177,7 +177,7 @@ function kontrolaJpk(d: DaneKlienta): Ocena {
   if (d.kontrolaJpk.dane === null) return ['brak', 'Pliku JPK_V7M za ten miesiąc nikt jeszcze nie sprawdzał.'];
   const { wynik: w, doszlo } = d.kontrolaJpk.dane;
   const kiedy = `sprawdzono ${dzienSlownie(w.kiedy)}`;
-  const zgodne = w.tryb === 'ocena' ? `${w.zgodnych} z ${w.faktur} zgodne` : `W pliku z tą samą kwotą: ${w.zgodnych} z ${w.faktur}`;
+  const zgodne = w.tryb === 'ocena' ? `${w.zgodnych} z ${w.faktur} zgodne` : `Bez różnic: ${w.zgodnych} z ${w.faktur}`;
   const zdania = [`${w.faktur === 0 ? 'Nie było faktur z KSeF do porównania' : zgodne}, ${kiedy}.`];
   const szczegoly = ([['błędy', w.bledow], ['niezgodne kwoty', w.niezgodnych_kwot], ['do sprawdzenia', w.do_sprawdzenia], ['wiersze pliku do sprawdzenia', w.wierszy_do_sprawdzenia], ['informacje', w.informacji]] as const)
     .flatMap(([co, ile]) => (ile > 0 ? [`${co}: ${ile}`] : []))

@@ -132,9 +132,11 @@ async function kosztyDoZapytania(firma: FirmaZAutami, now: Date): Promise<Koszt[
   if (koszty.length === 0) return [];
 
   const [karty, kopie] = await Promise.all([
-    // Karta w każdym stanie, także wygasła i odrzucona.
-    readAllById<{ id: string; topic_key: string }>('pytania o auto', (afterId, limit) => {
-      let q = floDb().from('flo_proposals').select('id, topic_key').eq('tenant_id', tenantId).eq('kind', KIND);
+    // Karta w każdym stanie, także wygasła i odrzucona. Bez `stale`: takiego pytania biuro nie widzi (odpięcie firmy, Z-152,
+    // albo kwota zmieniona po pytaniu), więc bez nowego nikt by się o tym aucie nie dowiedział.
+    // Kwotę porównuje dopiero odpowiedź klienta, a nowe pytanie ma już nową, więc pytania nie wracają co rano.
+    readAllById<{ id: string; topic_key: string; dismissed_reason: string | null }>('pytania o auto', (afterId, limit) => {
+      let q = floDb().from('flo_proposals').select('id, topic_key, dismissed_reason').eq('tenant_id', tenantId).eq('kind', KIND);
       if (afterId) q = q.gt('id', afterId);
       return q.order('id', { ascending: true }).limit(limit);
     }),
@@ -145,7 +147,7 @@ async function kosztyDoZapytania(firma: FirmaZAutami, now: Date): Promise<Koszt[
       return q.order('id', { ascending: true }).limit(limit);
     }),
   ]);
-  const tematy = new Set(karty.map((k) => k.topic_key));
+  const tematy = new Set(karty.filter((k) => k.dismissed_reason !== 'stale').map((k) => k.topic_key));
   const pomin = new Set(kopie.map((k) => k.copy_expense_id));
   // O fakturę połączoną ze zdjęciem, o które klient był już pytany, nie pyta drugi raz.
   for (const k of kopie) if (tematy.has(tematAuta(k.copy_expense_id))) pomin.add(k.ksef_expense_id);
