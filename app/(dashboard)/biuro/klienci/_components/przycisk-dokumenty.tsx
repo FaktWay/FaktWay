@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -16,23 +16,31 @@ export function PrzyciskDokumenty({ tenantId, nazwa, miesiac, komplet, onStart, 
   miesiac: string;
   komplet: boolean;
   /** Przed wysłaniem: nowe dane z serwera potrafią przyjść przed odpowiedzią akcji. */
-  onStart: () => void;
-  onZapisane: (komplet: boolean) => void;
+  onStart?: () => void;
+  /** Strona klienta obu nie potrzebuje: po zapisie odświeża się cała (Z-167). */
+  onZapisane?: (komplet: boolean) => void;
 }) {
   // Nie `useTransition`: trwająca akcja wstrzymałaby wtedy filtry i przejście do klienta.
   const [pending, setPending] = useState(false);
   const zapisanoO = useRef<number | null>(null);
+  // Na stronie klienta przycisk zmienia się dopiero z nowymi danymi, długo po odpowiedzi akcji, więc przerwa liczy się także od tej zmiany.
+  const poprzedni = useRef(komplet);
+  useEffect(() => {
+    if (poprzedni.current === komplet) return;
+    poprzedni.current = komplet;
+    zapisanoO.current = Date.now();
+  }, [komplet]);
   const tekst = komplet ? 'Cofnij komplet' : 'Dokumenty kompletne';
 
   const zapisz = async () => {
     if (zapisanoO.current !== null && Math.abs(Date.now() - zapisanoO.current) < PO_ZAPISIE) return;
     setPending(true);
-    onStart();
+    onStart?.();
     try {
       const wynik = await oznaczDokumentyAction({ tenantId, miesiac, komplet: !komplet });
       if (wynik.success) {
         zapisanoO.current = Date.now();
-        onZapisane(!komplet);
+        onZapisane?.(!komplet);
         toast.success(komplet ? `Cofnięto komplet dokumentów: ${nazwa}` : `Dokumenty kompletne: ${nazwa}`);
       } else toast.error(wynik.error);
     } catch {

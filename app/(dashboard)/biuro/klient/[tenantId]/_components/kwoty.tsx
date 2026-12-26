@@ -2,7 +2,7 @@ import { BEZ_KONTA, zdanieOKwocieKlienta, zdanieOWczesniejszejZaplacie } from '@
 import { dzienSlownie } from '@/app/(dashboard)/biuro/_components/dzien-slownie';
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import type { SkladkaMiesiaca } from '@/lib/biuro/kwota-biura';
-import { LICZY_PROGRAM, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
+import { BEZ_WYLICZENIA, LICZY_PROGRAM, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
 import type { BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import type { DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { adresEwidencji } from '@/lib/biuro/powrot';
@@ -30,7 +30,7 @@ export function Kwoty({ tenantId, nazwa, dane }: { tenantId: string; nazwa: stri
   const { wyslane, wczesniejZaplacone, klientMaKonto } = dane;
   const oKoncie = !klientMaKonto.ok ? klientMaKonto.komunikat : klientMaKonto.dane ? null : BEZ_KONTA;
   const dzis = todayInWarsaw();
-  const tresc = (s: SkladkaMiesiaca) => (
+  const tresc = (s: SkladkaMiesiaca) => (samoPole(s, wyslane) ? null : (
     <div className="flex flex-col gap-1">
       <Skladka skladka={s} stan={stanKwotyBiura(s.doZatwierdzenia, dane)} />
       {s.doZatwierdzenia.stan === 'brak' && s.doZatwierdzenia.miesiacBraku ? (
@@ -51,7 +51,7 @@ export function Kwoty({ tenantId, nazwa, dane }: { tenantId: string; nazwa: stri
           : wyslane.komunikat}
       </p>
     </div>
-  );
+  ));
   return (
     <section aria-labelledby="kwoty" className="flex flex-col gap-2">
       <h2 id="kwoty" className="text-sm font-medium">Kwoty</h2>
@@ -86,6 +86,12 @@ export function Kwoty({ tenantId, nazwa, dane }: { tenantId: string; nazwa: stri
   );
 }
 
+const nieLiczymy = (p: PozycjaSkladki) => p.stan === 'brak' && p.powod === BEZ_WYLICZENIA;
+
+/** Przy wyłączonym module kwotę zawsze wpisuje biuro, więc wystarczy puste pole (Z-169). Zdanie o tym, co klient już ma, zostaje. */
+const samoPole = (s: SkladkaMiesiaca, wyslane: DaneKlienta['wyslane']) =>
+  nieLiczymy(s.doZatwierdzenia) && wyslane.ok && !wyslane.dane.some((k) => k.rodzaj === s.rodzaj);
+
 /** Składka po „tak” na pytanie o wakacje składkowe albo zasiłek (Z-150): zmienia się tylko kwota programu, wpisana przez biuro zostaje. */
 function poZasilku(s: SkladkaMiesiaca): SkladkaMiesiaca {
   if (s.rodzaj !== 'zus_spoleczne' || s.biuro !== null || s.doZatwierdzenia.stan !== 'kwota') return s;
@@ -104,6 +110,7 @@ function stanKwotyBiura(p: PozycjaSkladki, { biuroId, zatwierdzone, wyslane }: P
 }
 
 function Skladka({ skladka: { program, biuro, doZatwierdzenia: p }, stan }: { skladka: SkladkaMiesiaca; stan: string | null }) {
+  if (nieLiczymy(p)) return null;
   if (p.stan === 'brak') return <p>Brak kwoty. {p.powod}{biuro ? ` Z programu biura wpisano ${zl(biuro.kwotaGr)}.` : null}</p>;
   const inna = program.stan === 'kwota' && program.kwotaGr !== p.kwotaGr;
   return (

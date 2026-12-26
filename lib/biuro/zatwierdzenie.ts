@@ -7,8 +7,8 @@
  */
 
 import { powodZeZmian, zmianyDokumentow, type ZmianaDokumentu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
-import { zKwotamiBiura, type SkladkaMiesiaca } from '@/lib/biuro/kwota-biura';
-import { kwotyKlienta, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
+import { terminKwotyBiura, zKwotamiBiura, type SkladkaMiesiaca } from '@/lib/biuro/kwota-biura';
+import { BEZ_TERMINU, kwotyKlienta, type PozycjaSkladki } from '@/lib/biuro/kwoty-miesiaca';
 import { kluczKwot, RODZAJE_KWOT, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import type { DaneKlienta, DaneStanu, ZatwierdzoneKwoty, ZatwierdzonyMiesiac } from '@/lib/biuro/miesiac-klienta-dane';
 import { wyjatki } from '@/lib/biuro/wyjatki';
@@ -78,12 +78,23 @@ export function skrotMiesiaca(dane: DaneKlienta): string | null {
 // ─── Przeszkody ─────────────────────────────────────────────────
 
 export const SPOLKA = 'Miesiąca spółki nie zatwierdza się w FaktWay, bo składek właściciela dla spółki nie liczymy.';
-const WPISZ_KWOTE = 'Możesz wpisać kwotę z programu biura w części „Kwoty”.';
-const OZNACZ_KOMPLET = 'Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.';
+/** Jedna pozycja na obie składki (Z-169). Powód braku stoi raz, w „Kwotach”, przy polu tej składki. */
+const wpiszKwoty = (rodzaje: readonly RodzajKwoty[]) =>
+  `${rodzaje.length > 1 ? 'Wpisz kwoty' : 'Wpisz kwotę'}: ${rodzaje.map((r) => `${NAZWY_SKLADEK[r][0]!.toLowerCase()}${NAZWY_SKLADEK[r].slice(1)}`).join(' i ')}.`;
+/** Prawdziwe wszędzie, gdzie stoi ten powód: przycisk „Dokumenty kompletne” jest na stronie klienta i na liście (Z-167). */
+const OZNACZ_KOMPLET = 'Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.';
 
 export const pytaniaCzekaja = (n: number) => `${countLabel(n, ['pytanie', 'pytania', 'pytań'])} do klienta ${plural(n, ['czeka', 'czekają', 'czeka'])} na odpowiedź.`;
 export const doObejrzeniaCzeka = (n: number) =>
   `${countLabel(n, ['pozycja', 'pozycje', 'pozycji'])} z listy „Do obejrzenia” ${plural(n, ['czeka', 'czekają', 'czeka'])} na sprawdzenie.`;
+
+/**
+ * Komplet dokumentów, gdy faktury klienta nie spływają z KSeF; `null`: spływają albo nie wiadomo. Jeden warunek dla powodu w `przeszkody`
+ * i przycisku na stronie klienta (Z-167), więc zawsze stoją razem. Przy wygasłym certyfikacie baza też oddaje `ksef_podlaczony = false` (00254).
+ */
+export function kompletBezKsef({ firma, zapis }: Pick<DaneStanu, 'firma' | 'zapis'>): boolean | null {
+  return firma.ok && !firma.dane.ksefPodlaczony && zapis.ok ? Boolean(zapis.dane?.dokumenty_komplet_o) : null;
+}
 
 /** Powody, dla których miesiąca nie można teraz zatwierdzić, każdy z tym, co zrobić. Nieodczytana część też blokuje. */
 export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] {
@@ -101,15 +112,19 @@ export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] 
   // Nieudany odczyt wyliczenia, a nie wyłączony moduł: nie ma wtedy skrótu, więc obie wpisane kwoty nie wystarczą,
   // a „braków” z tym powodem już nie widać.
   if (!dane.wyliczenie.ok && skladki.some((p) => p.stan === 'kwota')) lista.push(dane.wyliczenie.komunikat);
-  const poleDziala = dane.wyliczenie.ok && dane.kwotyBiura.ok && skladki.length > 0;
-  for (const rodzaj of RODZAJE_KWOT) {
-    const pozycja = skladki.find((p) => p.rodzaj === rodzaj);
-    if (pozycja?.stan !== 'kwota') {
-      lista.push(`${NAZWY_SKLADEK[rodzaj]}: brak kwoty. ${pozycja?.powod ?? 'Nie udało się jej policzyć.'}${poleDziala && pozycja ? ` ${WPISZ_KWOTE}` : ''}`);
+  const bezKwoty = RODZAJE_KWOT.filter((rodzaj) => skladki.find((p) => p.rodzaj === rodzaj)?.stan !== 'kwota');
+  // Wpisana kwota usuwa każdy „brak” programu, ale nie nieudany odczyt ani brak terminu: te zostają ze swoim zdaniem.
+  const odczytane = dane.wyliczenie.ok && dane.kwotyBiura.ok && skladki.length > 0;
+  if (odczytane && terminKwotyBiura(dane.miesiac) !== undefined) {
+    if (bezKwoty.length > 0) lista.push(wpiszKwoty(bezKwoty));
+  } else {
+    for (const rodzaj of bezKwoty) {
+      const pozycja = skladki.find((p) => p.rodzaj === rodzaj);
+      lista.push(`${NAZWY_SKLADEK[rodzaj]}: brak kwoty. ${odczytane ? BEZ_TERMINU : pozycja?.stan === 'brak' ? pozycja.powod : 'Nie udało się jej policzyć.'}`);
     }
   }
 
-  if (dane.firma.ok && !dane.firma.dane.ksefPodlaczony && dane.zapis.ok && !dane.zapis.dane?.dokumenty_komplet_o) {
+  if (dane.firma.ok && kompletBezKsef(dane) === false) {
     const wygaslO = dane.firma.dane.certyfikatWygaslO;
     lista.push(
       wygaslO === null

@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { adresKontroliJpk, adresListy, adresNastepnego, filtryZAdresu, type ParametryAdresu } from '@/lib/biuro/adresy';
 import { czytajAutaKlienta } from '@/lib/biuro/auta-dane';
 import { granicaPorownania } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
@@ -12,9 +13,9 @@ import { czytajMiesiacKlienta, type DaneKlienta, type ZatwierdzoneKwoty } from '
 import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
 import { adresWydatkow } from '@/lib/biuro/powrot';
-import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
+import { miesiacBiura, miesiacTrwa } from '@/lib/biuro/stan-miesiaca';
 import { sprawdzoneWyjatki, wyjatki } from '@/lib/biuro/wyjatki';
-import { BEZ_ODPOWIEDZI, ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
+import { BEZ_ODPOWIEDZI, kompletBezKsef, ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
 import { monthLabel } from '@/lib/expenses/month';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
 
@@ -24,6 +25,7 @@ import { AutaForm } from './_components/auta';
 import { Certyfikat } from './_components/certyfikat';
 import { Kwoty } from './_components/kwoty';
 import { ListaKontrolna } from './_components/lista-kontrolna';
+import { LinkNastepnego } from './_components/link-nastepnego';
 import { NiezapisaneKwoty } from './_components/niezapisane-kwoty';
 import { Odpowiedzi } from './_components/odpowiedzi';
 import { PojazdyZUe } from './_components/pojazdy-z-ue';
@@ -64,11 +66,12 @@ function coMaPrzedWyslaniem({ kwoty }: ZatwierdzoneKwoty, wyslane: DaneKlienta['
  */
 export default async function MiesiacKlientaPage({ params, searchParams }: {
   params: Promise<{ tenantId: string }>;
-  searchParams: Promise<{ miesiac?: string | string[] }>;
+  searchParams: Promise<ParametryAdresu>;
 }) {
   await wymagajDostepuDoBiura();
-  const [{ tenantId }, { miesiac: zAdresu }] = await Promise.all([params, searchParams]);
-  const miesiac = miesiacBiura(zAdresu);
+  const [{ tenantId }, parametry] = await Promise.all([params, searchParams]);
+  const miesiac = miesiacBiura(parametry.miesiac);
+  const filtry = filtryZAdresu(parametry);
   const [wynik, odpowiedzi, pojazdy, auta] = await Promise.all([
     czytajMiesiacKlienta(tenantId, miesiac),
     czytajOdpowiedziKlienta(tenantId, miesiac),
@@ -79,7 +82,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
 
   const powrot = (
     <Link
-      href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}`}
+      href={adresListy(miesiac, filtry)}
       prefetch={false}
       className="text-muted-foreground hover:text-foreground w-fit text-sm underline underline-offset-4"
     >
@@ -109,17 +112,22 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   const zatwierdzone = dane.zatwierdzone.ok ? dane.zatwierdzone.dane : null;
 
   const linki = {
-    kontrola_jpk: { href: `/biuro/klient/${tenantId}/kontrola-jpk?${PARAMETR_MIESIACA}=${miesiac}`, tekst: 'Porównaj plik JPK_V7M z fakturami z KSeF' },
+    kontrola_jpk: { href: adresKontroliJpk(tenantId, miesiac, filtry), tekst: 'Porównaj plik JPK_V7M z fakturami z KSeF' },
   };
 
   const doObejrzenia = wyjatki(dane);
   const sprawdzone = sprawdzoneWyjatki(dane);
   const wyslano = zatwierdzone?.kwoty.find((k) => k.wyslano_o !== null)?.wyslano_o ?? null;
   const doPonowienia = spolka ? null : ponowienie(dane);
+  // Sam adres: gotowego klienta szuka dopiero strona po kliknięciu (Z-173). W miesiącu, który trwa, nikt nie jest gotowy.
+  const nastepny = spolka || miesiacTrwa(miesiac) ? null : adresNastepnego(tenantId, miesiac, filtry);
 
   return (
     <div className="flex flex-col gap-6">
-      {powrot}
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+        {powrot}
+        {nastepny ? <LinkNastepnego href={nastepny} /> : null}
+      </div>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold [overflow-wrap:anywhere]">{nazwa}</h1>
@@ -178,8 +186,10 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
             nazwa={nazwa}
             skrot={skrot}
             przeszkody={przeszkody(dane)}
+            dokumentyKompletne={kompletBezKsef(dane)}
             pytania={pytaniaDoBiura(dane)}
             bezOdpowiedzi={BEZ_ODPOWIEDZI}
+            nastepny={nastepny}
             zatwierdzony={zatwierdzone && {
               kto: zatwierdzone.kto,
               kiedy: dzienSlownie(zatwierdzone.kiedy),

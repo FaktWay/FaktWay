@@ -5,8 +5,8 @@
  * „brak” to brak danych albo błąd odczytu, nigdy zero ani „ok”.
  */
 
-import { powodyBrakow } from '@/lib/biuro/kwoty-miesiaca';
 import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { prosbaOPlik } from '@/lib/biuro/powod-kontroli-jpk';
 import { kosztyDoOpisania, PROGI } from '@/lib/biuro/wyjatki';
 import { powodPonowienia, skladkiMiesiaca, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
 import { shiftMonth } from '@/lib/expenses/month';
@@ -183,26 +183,25 @@ function kontrolaJpk(d: DaneKlienta): Ocena {
     .flatMap(([co, ile]) => (ile > 0 ? [`${co}: ${ile}`] : []))
     .join(', ');
   if (szczegoly) zdania.push(`${szczegoly[0]!.toUpperCase()}${szczegoly.slice(1)}.`);
-  // Spółkę i działalność sprawdza inna reguła i inaczej liczy faktury miesiąca, więc `doszlo` też nic by nie znaczyło.
-  const innaRegula = (d.rodzaj === 'spolka') !== (w.tryb === 'ocena');
-  if (innaRegula) zdania.push('Od tej kontroli zmienił się rodzaj klienta, wgraj plik jeszcze raz.');
+  const prosba = prosbaOPlik(d.rodzaj, d.kontrolaJpk.dane);
+  if (prosba !== null) zdania.push(prosba);
   else if (doszlo === null) zdania.push('Nie udało się sprawdzić, czy po kontroli doszły faktury.');
-  else if (doszlo > 0) zdania.push(`Po kontroli ${plural(doszlo, ['doszła', 'doszły', 'doszło'])} ${countLabel(doszlo, FAKTURY)}, wgraj plik jeszcze raz.`);
-  else if (doszlo < 0) zdania.push('Po kontroli zmieniła się lista faktur tego miesiąca, wgraj plik jeszcze raz.');
   // Każda faktura musi być zgodna albo, w ocenie spółki, mieć samą informację. Zerowe liczby różnic to za mało.
   const bezRoznic = w.faktur > 0 && w.zgodnych + (w.tryb === 'ocena' ? w.informacji : 0) === w.faktur && w.wierszy_do_sprawdzenia === 0;
-  return [bezRoznic && doszlo === 0 && !innaRegula ? 'ok' : 'uwaga', zdania.join(' ')];
+  return [bezRoznic && doszlo === 0 && prosba === null ? 'ok' : 'uwaga', zdania.join(' ')];
 }
 
 function wyliczenie(d: DaneKlienta): Ocena {
   if (!d.wyliczenie.ok) return ['brak', d.wyliczenie.komunikat];
   if (d.wyliczenie.dane === null) return ['brak', 'Składek właściciela nie liczymy dla spółki.'];
+  // Nieudany odczyt to nie „0 z 2”.
+  if (!d.kwotyBiura.ok) return ['brak', d.kwotyBiura.komunikat];
   const skladki = skladkiMiesiaca(d);
   const policzone = skladki.filter((p) => p.stan === 'kwota').length;
   const zBiura = skladkiZBiurem(d).filter((s) => s.biuro !== null).length;
   const ile = `Policzone składki: ${policzone} z ${skladki.length}${zBiura > 0 ? `, w tym ${zBiura} z programu biura` : ''}.`;
-  if (policzone === skladki.length) return ['ok', ile];
-  return [policzone > 0 ? 'uwaga' : 'brak', `${ile} ${powodyBrakow(skladki).join(' ')}`];
+  // Same liczby (Z-169): powód braku stoi raz, w „Kwotach”, przy polu tej składki.
+  return [policzone === skladki.length ? 'ok' : policzone > 0 ? 'uwaga' : 'brak', ile];
 }
 
 function zatwierdzenie(d: DaneKlienta): Ocena {

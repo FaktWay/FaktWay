@@ -117,12 +117,12 @@ afterEach(() => {
 });
 
 describe('zaliczka 40 000 zł z maja na całą cenę, przy 50 000 zł sprzedaży', () => {
-  it('bez dnia wykonania: „brak” składki zdrowotnej z numerem faktury na liście kontrolnej, w przeszkodach i na liście „Do obejrzenia”', async () => {
+  it('bez dnia wykonania: „brak” składki zdrowotnej z numerem faktury, krótka przeszkoda i pozycja na liście „Do obejrzenia”', async () => {
     const d = await czytaj('2026-10');
     const powod = expect.stringMatching(/ZAL\/1 z 10\.05\.2026 na 40 000,00 zł netto.*dnia wykonania/);
     expect(zdrowotna(d)).toMatchObject({ stan: 'brak', powod });
-    expect(listaKontrolna(d).find((w) => w.id === 'wyliczenie')).toMatchObject({ stan: 'uwaga', zdanie: powod });
-    expect(przeszkody(d, new Date())).toEqual(expect.arrayContaining([powod, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.']));
+    expect(listaKontrolna(d).find((w) => w.id === 'wyliczenie')).toMatchObject({ stan: 'uwaga', zdanie: 'Policzone składki: 1 z 2.' });
+    expect(przeszkody(d, new Date())).toEqual(expect.arrayContaining(['Wpisz kwotę: składka zdrowotna.', '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.']));
     expect(wyjatkiZaliczek(d)).toEqual([
       {
         klucz: expect.stringContaining(ZALICZKA), tytul: 'Zaliczka bez dnia wykonania: ZAL/1', link: `/invoices/${ZALICZKA}`,

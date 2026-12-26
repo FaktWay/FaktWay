@@ -15,9 +15,13 @@ export const PARAMETR_MIESIACA = 'miesiac' as const;
 /** Miesiąc powrotu z „Ewidencji” i „Wydatków” (Z-148): te listy mają w adresie własny miesiąc. */
 export const PARAMETR_POWROTU = 'powrot';
 
+const zMiesiacem = (sciezka: string, miesiacPowrotu?: string) => (miesiacPowrotu ? `${sciezka}?${PARAMETR_MIESIACA}=${miesiacPowrotu}` : sciezka);
+
 /** Adres kosztu z listy; z miesiącem powrotu strona kosztu prowadzi do „Miesiąca klienta” (Z-166), bez niego adres jest zwykły. */
-export const adresKosztu = (id: string, miesiacPowrotu?: string): string =>
-  miesiacPowrotu ? `/expenses/${id}?${PARAMETR_MIESIACA}=${miesiacPowrotu}` : `/expenses/${id}`;
+export const adresKosztu = (id: string, miesiacPowrotu?: string): string => zMiesiacem(`/expenses/${id}`, miesiacPowrotu);
+
+/** Formularz kosztu wpisywanego ręcznie, z tym samym powrotem. */
+export const adresNowegoKosztu = (miesiacPowrotu?: string): string => zMiesiacem('/expenses/new', miesiacPowrotu);
 
 const MIESIAC = /^20\d{2}-(0[1-9]|1[0-2])$/;
 
@@ -63,8 +67,10 @@ export type EtapyFirmy = Record<'dokumenty' | 'pytania' | 'przeglad', StanEtapu>
 /** Wynik dla przeglądarki, liczy go tylko serwer. Poza zdaniem w `powod`, które stoi też na stronie klienta, nie ma w nim danych firmy. */
 export interface StanFirmy {
   stan: StanKlienta;
-  /** Pierwszy powód, słowo w słowo jak na stronie klienta. */
+  /** Pierwszy powód, słowo w słowo jak na stronie klienta. Wynik kontroli JPK ma tam, w liście kontrolnej, dłuższe zdanie. */
   powod: string | null;
+  /** `powod` to wynik kontroli JPK, więc przy zdaniu stoi link do niej (Z-167). */
+  doKontroliJpk: boolean;
   /** Ile powodów jest poza nim. Przy „czeka” poza pytaniami. */
   pozostale: number;
   pytania: number;
@@ -99,7 +105,7 @@ export interface StanNaLiscie extends StanFirmy {
 export type StanyKlientow = Readonly<Record<string, StanNaLiscie>>;
 
 export const NIEZNANY: StanNaLiscie = {
-  stan: 'nieznany', powod: null, pozostale: 0, pytania: 0, najstarszePytanie: null, zatwierdzony: false, komplet: null, bezDokumentow: false, etapy: null,
+  stan: 'nieznany', powod: null, doKontroliJpk: false, pozostale: 0, pytania: 0, najstarszePytanie: null, zatwierdzony: false, komplet: null, bezDokumentow: false, etapy: null,
   starsze: { pytania: 0, doObejrzenia: 0, najstarszyMiesiac: null, niepelne: true },
 };
 

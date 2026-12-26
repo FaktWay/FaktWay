@@ -31,6 +31,8 @@ const m = vi.hoisted(() => ({
   flaga: true,
   /** `null`: odczyt wyłącznika się nie udał. `prawdziwy`: `czyKsiegowoscWlaczona` bez atrapy, z obiema flagami z bazy. */
   modul: true as boolean | null | 'prawdziwy',
+  /** Odpowiedź akcji zapisu aut nie wraca do przeglądarki. */
+  brakOdpowiedzi: false,
   baza: null as unknown,
   naglowki: [] as (string | undefined)[],
   ustawCiasteczko: vi.fn(),
@@ -65,6 +67,13 @@ vi.mock('@supabase/ssr', () => ({
 }));
 // Drogę wysłania od bazy do wyniku sprawdza `biuro-wysylka.test.ts`; tu chodzi o okno na tej stronie.
 vi.mock('@/app/actions/biuro-wysylka', () => ({ podsumujWysylkeAction: m.podsumuj, wyslijKwotyAction: m.wyslij }));
+vi.mock('@/app/actions/biuro-miesiac', async (orig) => {
+  const prawdziwe = await orig<typeof import('@/app/actions/biuro-miesiac')>();
+  return { ...prawdziwe, zapiszAutaAction: async (...a: Parameters<typeof prawdziwe.zapiszAutaAction>) => {
+    if (m.brakOdpowiedzi) throw new TypeError('Failed to fetch');
+    return prawdziwe.zapiszAutaAction(...a);
+  } };
+});
 vi.mock('sonner', () => ({ toast: { error: m.blad, success: () => {} } }));
 vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: m.przelacz }));
 vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({ ...(await orig<object>()), getGlobalFlag: async () => m.flaga }));
@@ -185,6 +194,7 @@ beforeEach(() => {
   for (const atrapa of [m.ustawCiasteczko, m.przelacz, m.zapisz, m.push, m.blad, m.revalidate, m.sentry]) atrapa.mockReset();
   m.flaga = true;
   m.modul = true;
+  m.brakOdpowiedzi = false;
   m.naglowki = [];
   m.przelacz.mockResolvedValue({ success: true });
   m.dziennik.mockReset().mockResolvedValue(true);
@@ -259,13 +269,13 @@ describe('nagłówek', () => {
   });
 });
 
-it('wyłączony moduł księgowości: „Działalność” zamiast formy opodatkowania (Z-144), bez kwot, z powodem', async () => {
+it('wyłączony moduł księgowości: „Działalność” zamiast formy opodatkowania (Z-144), bez kwot', async () => {
   m.modul = false;
   await otworz();
   expect(host.querySelector('h1 + p')!.textContent).toBe('Działalność, listopad 2026');
   expect(tekst()).not.toContain('moduł księgowości');
   expect(tekst()).not.toContain('Podatek liniowy');
-  expect(sekcja('Kwoty')?.textContent).toContain('Brak kwoty. FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.');
+  expect(sekcja('Kwoty')!.textContent).not.toMatch(/\d,\d\d\s?zł/);
   expect(m.tenMiesiac).not.toHaveBeenCalled();
 });
 
@@ -706,6 +716,18 @@ describe('kwoty', () => {
     expect(wiersze[1]).not.toMatch(/\d,\d\d zł/);
   });
 
+  it('powód braku stoi raz, przy swojej składce, a nie na liście kontrolnej ani nad przyciskiem (Z-169)', async () => {
+    const ile = (zdanie: string) => tekst().split(zdanie).length - 1;
+    m.tenMiesiac.mockResolvedValue(wyliczenie([{ ok: false, rodzaj: 'zus_spoleczne', brak: 'Firma zgłasza do ZUS inne osoby.' }, { ok: false, rodzaj: 'zdrowotna', brak: 'Brakuje dochodu za październik.' }]));
+    await otworz();
+    const wiersze = [...sekcja('Kwoty')!.querySelectorAll('li')].map((w) => w.textContent!);
+    expect(wiersze[0]).toContain('Brak kwoty. Firma zgłasza do ZUS inne osoby.');
+    expect(wiersze[1]).toContain('Brak kwoty. Brakuje dochodu za październik.');
+    expect([ile('Firma zgłasza do ZUS inne osoby.'), ile('Brakuje dochodu za październik.')]).toEqual([1, 1]);
+    expect(sekcja('Lista kontrolna')!.querySelector('[data-wiersz="wyliczenie"]')!.textContent).toBe('WyliczeniePoliczone składki: 0 z 2.brak danych');
+    expect(sekcja('Zatwierdzenie miesiąca')!.textContent).toContain('Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.');
+  });
+
   it('awaria wyliczenia: powód przy obu składkach, podatki dalej „liczy Twój program”', async () => {
     m.tenMiesiac.mockRejectedValue(new Error('awaria'));
     await otworz();
@@ -1069,6 +1091,123 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     });
   });
 
+  it('błąd kontroli JPK nie wstrzymuje zatwierdzenia (Z-167)', async () => {
+    const biuro_kontrole_jpk = [kontrola({ tryb: 'dopasowanie', zgodnych: 2, bledow: 1, faktur_miesiaca: 0 })] as unknown as Row[];
+    ustawBaze({ tabele: gotowy({ biuro_kontrole_jpk }) });
+    expect(await zatwierdz()).toEqual({ success: true });
+    expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
+  });
+
+  describe('„Dokumenty kompletne” na stronie klienta bez KSeF (Z-167)', () => {
+    const POWOD = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.';
+    const KOMPLETNE = 'Dokumenty tego miesiąca są oznaczone jako kompletne.';
+    const oznacz = () => przycisk('Dokumenty kompletne', sekcjaZatwierdzenia());
+    const cofnij = () => przycisk('Cofnij komplet', sekcjaZatwierdzenia());
+    /** Baza z prawdziwym skutkiem `biuro_oznacz_dokumenty`: wiersz miesiąca pamięta komplet. Zwraca odświeżenie strony, które po akcji robi Next. */
+    const otworzBezKsef = async (miesiac: Row = zapisMiesiaca(), o: MemoryTables = {}) => {
+      const tabele = gotowy({ biuro_miesiace: [miesiac], ...o });
+      m.zapisz.mockImplementation(async (nazwa: string, a: Row) => {
+        if (nazwa === 'biuro_oznacz_dokumenty') miesiac.dokumenty_komplet_o = a.p_komplet ? '2026-12-10T12:00:00Z' : null;
+        return { data: 1, error: null };
+      });
+      await otworz({ tabele, ksef: false });
+      return async () => {
+        const element = await strona();
+        await act(async () => root.render(element));
+      };
+    };
+
+    it('po kliknięciu powód znika i miesiąc da się zatwierdzić, a cofnięcie przywraca powód', async () => {
+      const odswiez = await otworzBezKsef();
+      expect(sekcjaZatwierdzenia().textContent).toContain(POWOD);
+      expect(sekcjaZatwierdzenia().textContent).not.toContain('na liście klientów');
+      for (const nr of [0, 1, 2]) await zaznacz('Nie', nr);
+      expect(zatwierdzPrzycisk()!.disabled).toBe(true);
+
+      await kliknij(oznacz());
+      expect(m.zapisz).toHaveBeenCalledWith('biuro_oznacz_dokumenty', { p_tenant: T, p_miesiac: '2026-11-01', p_komplet: true });
+      expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
+      expect(m.revalidate).toHaveBeenCalledWith('/biuro/klienci');
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).not.toContain(POWOD);
+      expect(sekcjaZatwierdzenia().textContent).toContain(KOMPLETNE);
+      expect(oznacz()).toBeNull();
+      // Odpowiedzi biura zostały, więc nie ma drugiego klikania.
+      expect(zatwierdzPrzycisk()!.disabled).toBe(false);
+
+      vi.setSystemTime(new Date('2026-12-10T12:01:00Z'));
+      await kliknij(cofnij());
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).toContain(POWOD);
+      expect(zatwierdzPrzycisk()!.disabled).toBe(true);
+
+      vi.setSystemTime(new Date('2026-12-10T12:02:00Z'));
+      await kliknij(oznacz());
+      await odswiez();
+      await kliknij(zatwierdzPrzycisk());
+      expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
+    });
+
+    it('po zatwierdzeniu komplet dalej da się cofnąć i oznaczyć, jak na liście', async () => {
+      const kwota = (rodzaj: string, kwota_gr: number, n: number): Row => ({
+        id: id(n), biuro_id: id(3), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr, termin: '2026-12-21',
+        zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: null, zaplacono_o: null, zaplacil: null,
+      });
+      const miesiac = zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4), dokumenty_komplet_o: '2026-12-04T10:00:00Z' });
+      const odswiez = await otworzBezKsef(miesiac, { biuro_kwoty: [kwota('zus_spoleczne', 42_086, 70), kwota('zdrowotna', 49_835, 71)] });
+      expect(sekcjaZatwierdzenia().textContent).not.toContain('Po zatwierdzeniu doszło:');
+      await kliknij(cofnij());
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).toContain(`Po zatwierdzeniu doszło:${POWOD}`);
+      expect(oznacz()).not.toBeNull();
+      expect(zatwierdzPrzycisk()).toBeNull();
+    });
+
+    it('kliknięcie tuż po odświeżeniu strony nie cofa kompletu, choć odpowiedź akcji przyszła dawno', async () => {
+      const odswiez = await otworzBezKsef();
+      await kliknij(oznacz());
+      vi.setSystemTime(new Date('2026-12-10T12:00:05Z'));
+      await odswiez();
+      await kliknij(cofnij());
+      expect(m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_oznacz_dokumenty')).toHaveLength(1);
+      vi.setSystemTime(new Date('2026-12-10T12:00:06Z'));
+      await kliknij(cofnij());
+      expect(m.zapisz).toHaveBeenLastCalledWith('biuro_oznacz_dokumenty', { p_tenant: T, p_miesiac: '2026-11-01', p_komplet: false });
+    });
+
+    it('przy wygasłym certyfikacie powód i przycisk stoją razem', async () => {
+      await otworz({ tabele: gotowy(), wygaslO: WYGASL_O });
+      expect(sekcjaZatwierdzenia().textContent).toMatch(/wygasł certyfikat klienta\..*oznacz je jako kompletne\./);
+      expect(oznacz()).not.toBeNull();
+    });
+
+    it('przycisk jest też przy „Zatwierdź ponownie”', async () => {
+      const kwoty = ['zus_spoleczne', 'zdrowotna'].map((rodzaj, i) => ({
+        id: id(70 + i), biuro_id: id(9), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr: 40_000, termin: '2026-12-21',
+        zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: null, zaplacono_o: null, zaplacil: null,
+      }));
+      await otworzBezKsef(zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4) }), { biuro_kwoty: kwoty });
+      expect(zatwierdzPrzycisk()!.textContent).toBe('Zatwierdź ponownie');
+      expect(oznacz()).not.toBeNull();
+    });
+
+    it('odmowa bazy zostawia powód i przycisk z komunikatem', async () => {
+      await otworz({ tabele: gotowy(), ksef: false });
+      m.zapisz.mockResolvedValue({ data: null, error: { message: 'insufficient_role', code: '42501' } });
+      await kliknij(oznacz());
+      expect(m.blad).toHaveBeenCalledWith('Nie masz już dostępu do tej firmy. Odśwież stronę.');
+      expect(sekcjaZatwierdzenia().textContent).toContain(POWOD);
+      expect((oznacz() as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('przycisku nie ma przy firmie z KSeF ani wtedy, gdy nie wiadomo, czy jest komplet', async () => {
+      await otworz({ tabele: gotowy() });
+      expect([oznacz(), cofnij()]).toEqual([null, null]);
+      await otworz({ tabele: gotowy(), ksef: false, pada: ['biuro_miesiace'] });
+      expect([oznacz(), cofnij()]).toEqual([null, null]);
+    });
+  });
+
   describe('przeszkody, także przy wywołaniu akcji wprost', () => {
     const przeszkoda = async (u: Ustawienia, powod: string, miesiac = '2026-11') => {
       ustawBaze(u);
@@ -1085,8 +1224,8 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       ['otwarte pytanie do klienta', { tabele: gotowy({ flo_proposals: [karta('payment.unknown', { month: '2026-11' })] }) }, '1 pytanie do klienta czeka na odpowiedź.'],
       ['nieopisany koszt z KSeF', { tabele: gotowy({ expenses: [koszt(10, { source: 'ksef_inbox', ksef_invoice_id: id(510), faktura: { currency: 'PLN' } })] }) }, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
       ['odrzucona faktura sprzedaży z marca', { tabele: gotowy({ invoices: [odrzucona] }) }, '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
-      ['wygasły certyfikat', { tabele: gotowy(), wygaslO: WYGASL_O }, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.'],
-      ['firma niepołączona z KSeF', { tabele: gotowy(), ksef: false }, 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.'],
+      ['wygasły certyfikat', { tabele: gotowy(), wygaslO: WYGASL_O }, 'Od 10.11.2026 faktury z KSeF nie spływają, bo tego dnia wygasł certyfikat klienta. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.'],
+      ['firma niepołączona z KSeF', { tabele: gotowy(), ksef: false }, 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.'],
       ['nieodczytane koszty', { tabele: gotowy(), pada: ['expenses'] }, 'Nie udało się odczytać kosztów.'],
       ['nieodczytana sprzedaż', { tabele: gotowy(), pada: ['invoices'] }, 'Nie udało się odczytać faktur sprzedaży.'],
       ['nieodczytane pytania', { tabele: gotowy(), pada: ['flo_proposals'] }, 'Nie udało się odczytać pytań do klienta.'],
@@ -1099,16 +1238,16 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     });
 
     it.each([
-      ['składek społecznych', [brak('zus_spoleczne', 'Brakuje profilu.'), SKLADKI[1]], 'Składki społeczne ZUS: brak kwoty. Brakuje profilu.'],
-      ['składki zdrowotnej', [SKLADKI[0], brak('zdrowotna', 'Brakuje przychodu.')], 'Składka zdrowotna: brak kwoty. Brakuje przychodu.'],
+      ['składek społecznych', [brak('zus_spoleczne', 'Brakuje profilu.'), SKLADKI[1]], 'Wpisz kwotę: składki społeczne ZUS.'],
+      ['składki zdrowotnej', [SKLADKI[0], brak('zdrowotna', 'Brakuje przychodu.')], 'Wpisz kwotę: składka zdrowotna.'],
     ])('brak kwoty %s', async (_opis, pozycje, powod) => {
       m.tenMiesiac.mockResolvedValue(wyliczenie(pozycje));
       expect((await przeszkoda({ tabele: gotowy() }, powod))!.disabled).toBe(true);
     });
 
     it.each<[string, () => void, string]>([
-      ['tylko jedna składka w wyliczeniu', () => m.tenMiesiac.mockResolvedValue(wyliczenie([SKLADKI[0]])), 'Składka zdrowotna: brak kwoty.'],
-      ['wyliczenie bez żadnych danych', () => m.tenMiesiac.mockResolvedValue(null), 'Składki społeczne ZUS: brak kwoty.'],
+      ['tylko jedna składka w wyliczeniu', () => m.tenMiesiac.mockResolvedValue(wyliczenie([SKLADKI[0]])), 'Wpisz kwotę: składka zdrowotna.'],
+      ['wyliczenie bez żadnych danych', () => m.tenMiesiac.mockResolvedValue(null), 'Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.'],
     ])('%s: nie zapisuje się ani jedna kwota', async (_opis, ustaw, powod) => {
       ustaw();
       expect((await przeszkoda({ tabele: gotowy() }, powod))!.disabled).toBe(true);
@@ -1146,12 +1285,13 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     const POWOD =
       'Kwoty składki zdrowotnej nie pokazujemy, bo jej próg zależy od przychodu od 1 stycznia 2026, a biuro prowadzi firmę w FaktWay od rozliczenia za listopad 2026 i nie wiemy, czy jest tu cały wcześniejszy przychód.';
 
-    it('„brak” z powodem przy kwocie, na liście kontrolnej i w przeszkodach, a „Sprawdzone” zapisuje potwierdzenie', async () => {
+    it('„brak” z powodem przy kwocie, a na liście kontrolnej i w przeszkodach krótko, a „Sprawdzone” zapisuje potwierdzenie', async () => {
       await otworz({ tabele: nowy() });
       expect(zdrowotna()).toContain(`Brak kwoty. ${POWOD}`);
       expect(zdrowotna()).not.toContain('498,35');
-      expect(sekcja('Lista kontrolna')!.textContent).toContain(`Policzone składki: 1 z 2. ${POWOD}`);
-      expect(sekcjaZatwierdzenia().textContent).toContain(`Składka zdrowotna: brak kwoty. ${POWOD}`);
+      expect(sekcja('Lista kontrolna')!.textContent).toContain('Policzone składki: 1 z 2.uwaga');
+      expect(sekcjaZatwierdzenia().textContent).toContain('Wpisz kwotę: składka zdrowotna.');
+      expect(tekst().split(POWOD)).toHaveLength(2);
       expect(sekcjaZatwierdzenia().textContent).toContain('1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
       expect((await zatwierdz()).success).toBe(false);
 
@@ -1359,7 +1499,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     it('sprawa, która doszła po zatwierdzeniu, stoi na stronie z powodem, bez przycisku i bez „nie można zatwierdzić” (Z-117)', async () => {
       await otworz({ tabele: zatwierdzony(), ksef: false });
       expect([...sekcjaZatwierdzenia().querySelectorAll('li')].map((li) => li.textContent)).toEqual([
-        'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz komplet na liście klientów.',
+        'Firma nie jest połączona z KSeF, więc jej faktury nie spływają. Gdy masz już wszystkie dokumenty tego miesiąca, oznacz je jako kompletne.',
       ]);
       expect(sekcjaZatwierdzenia().textContent).toContain('Po zatwierdzeniu doszło:');
       expect(sekcjaZatwierdzenia().textContent).not.toContain('Nie można jeszcze zatwierdzić');
@@ -1428,7 +1568,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     it('skala: „brak” zdrowotnej blokuje, a po wpisaniu 858,94 zł idzie ona do zatwierdzenia z terminem z kalendarza', async () => {
       m.tenMiesiac.mockResolvedValue(skala());
       ustawBaze({ tabele: gotowy() });
-      expect(await wynikAkcji()).toContain('Składka zdrowotna: brak kwoty.');
+      expect(await wynikAkcji()).toBe('Wpisz kwotę: składka zdrowotna.');
       ustawBaze({ tabele: zWpisana(wpisana('zdrowotna', 85_894)) });
       expect(await wynikAkcji()).toBe('zatwierdzone');
       expect(zapisaneKwoty()).toEqual([doZapisu([42_086, 'program'], [85_894, 'biuro'])]);
@@ -1443,8 +1583,9 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     // 20.12.2026 to niedziela, więc termin to poniedziałek 21.12.
     it.each(['Firma zgłasza do ZUS inne osoby.', 'Mały ZUS plus ma podstawę z dochodu.'])('ZUS z „brakiem” (%s): kwota biura go zastępuje', async (powod) => {
       m.tenMiesiac.mockResolvedValue(wyliczenie([brak('zus_spoleczne', powod), SKLADKI[1]]));
-      ustawBaze({ tabele: gotowy() });
-      expect(await wynikAkcji()).toContain(powod);
+      await otworz({ tabele: gotowy() });
+      expect(wierszeKwot()[0]).toContain(`Brak kwoty. ${powod}`);
+      expect(await wynikAkcji()).toBe('Wpisz kwotę: składki społeczne ZUS.');
       ustawBaze({ tabele: zWpisana(wpisana('zus_spoleczne', 0)) });
       expect(await wynikAkcji()).toBe('zatwierdzone');
       expect(zapisaneKwoty()).toEqual([doZapisu([0, 'biuro'], [49_835, 'program'])]);
@@ -1453,9 +1594,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     it('firma bez ustawień podatkowych: potrzebne są obie kwoty, jedna nie odblokowuje drugiej ani innych przeszkód', async () => {
       m.tenMiesiac.mockResolvedValue(bezUstawien());
       ustawBaze({ tabele: zWpisana(wpisana('zdrowotna', 85_894)) });
-      const powod = await wynikAkcji();
-      expect(powod).toContain('Składki społeczne ZUS: brak kwoty.');
-      expect(powod).not.toContain('Składka zdrowotna: brak kwoty.');
+      expect(await wynikAkcji()).toBe('Wpisz kwotę: składki społeczne ZUS.');
       const obie = [wpisana('zus_spoleczne', 120_000), wpisana('zdrowotna', 85_894)];
       ustawBaze({ tabele: { ...zWpisana(...obie), flo_proposals: [karta('payment.unknown', { month: '2026-11' })] } });
       expect(await wynikAkcji()).toBe('1 pytanie do klienta czeka na odpowiedź.');
@@ -1523,21 +1662,34 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     });
 
     describe('firma z wyłączonym modułem: FaktWay nie liczy jej składek (Z-133)', () => {
-      const NIE_LICZY = 'FaktWay nie liczy składek tej firmy, kwotę wpisuje biuro.';
       // 20.12.2026 to niedziela, więc termin z kalendarza to poniedziałek 21.12.
       const obie = [wpisana('zus_spoleczne', 120_000), wpisana('zdrowotna', 49_835)];
       const zapisaneObie = doZapisu([120_000, 'biuro'], [49_835, 'biuro']);
       const pytanBiura = () => sekcjaZatwierdzenia().querySelectorAll('[role="radiogroup"]').length;
       beforeEach(() => { m.modul = false; });
 
-      it('z ekranu: „brak” z powodem i pole przy obu składkach, a z obiema kwotami zatwierdza się bez żadnego pytania', async () => {
+      const powody = () => [...sekcjaZatwierdzenia().querySelectorAll('li')].map((li) => li.textContent);
+      const wyliczenieNaLiscie = () => sekcja('Lista kontrolna')!.querySelector('[data-wiersz="wyliczenie"]')!.textContent;
+
+      it('z ekranu: puste pole przy obu składkach bez zdania o braku, jedna pozycja nad przyciskiem, a z obiema kwotami zatwierdza się bez żadnego pytania', async () => {
         await otworz({ tabele: gotowy() });
-        for (const nr of [0, 1]) expect(wierszeKwot()[nr]).toContain(`Brak kwoty. ${NIE_LICZY}`);
-        expect(sekcja('Kwoty')!.querySelectorAll('input')).toHaveLength(2);
-        expect(sekcja('Lista kontrolna')!.querySelector('[data-wiersz="wyliczenie"]')!.textContent).toContain(`Policzone składki: 0 z 2. ${NIE_LICZY}`);
+        // Do Z-169 to zdanie stało na stronie pięć razy.
+        expect(tekst()).not.toContain('FaktWay nie liczy składek');
+        expect(tekst()).not.toContain('Brak kwoty');
+        expect(wierszeKwot().slice(0, 2).map((w) => w.split('Kwota z programu biura')[0])).toEqual(['Składki społeczne ZUS', 'Składka zdrowotna']);
+        expect([...sekcja('Kwoty')!.querySelectorAll('input')].map((p) => p.value)).toEqual(['', '']);
+        expect(wyliczenieNaLiscie()).toBe('WyliczeniePoliczone składki: 0 z 2.brak danych');
+        expect(powody()).toEqual(['Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.']);
+        expect(opisPrzycisku()).toContain('Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.');
         expect([pytanBiura(), zatwierdzPrzycisk()!.disabled]).toEqual([0, true]);
 
+        await otworz({ tabele: zWpisana(obie[0]!) });
+        expect(powody()).toEqual(['Wpisz kwotę: składka zdrowotna.']);
+        await otworz({ tabele: zWpisana(obie[1]!) });
+        expect(powody()).toEqual(['Wpisz kwotę: składki społeczne ZUS.']);
+
         await otworz({ tabele: zWpisana(...obie) });
+        expect(powody()).toEqual([]);
         expect(wierszeKwot()[0]).toContain('1 200,00 zł, termin 21.12.2026. Z programu biura, ta kwota idzie do zatwierdzenia.');
         expect(pytanBiura()).toBe(0);
         await kliknij(zatwierdzPrzycisk());
@@ -1548,9 +1700,17 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         expect(m.tenMiesiac).not.toHaveBeenCalled();
       });
 
+      it('po wycofaniu kwoty, którą klient już dostał, zdanie o tym zostaje przy pustym polu', async () => {
+        const wyslana = { id: id(70), tenant_id: T, miesiac: '2026-11-01', biuro_id: id(3), wersja: 1, rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21', zrodlo: 'biuro', zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: '2026-12-06T10:00:00Z', zaplacono_o: null, zaplacil: null };
+        await otworz({ tabele: gotowy({ biuro_kwoty: [wyslana] }) });
+        expect(wierszeKwot()[1]).toContain('U klienta jest kwota: 498,35 zł');
+        expect(wierszeKwot()[1]).not.toContain('Brak kwoty');
+        expect(wierszeKwot()[0]).not.toContain('klient');
+      });
+
       it.each<[string, () => MemoryTables, string, string?]>([
-        ['tylko zdrowotna', () => zWpisana(obie[1]!), `Składki społeczne ZUS: brak kwoty. ${NIE_LICZY} Możesz wpisać kwotę z programu biura w części „Kwoty”.`],
-        ['tylko ZUS', () => zWpisana(obie[0]!), `Składka zdrowotna: brak kwoty. ${NIE_LICZY} Możesz wpisać kwotę z programu biura w części „Kwoty”.`],
+        ['tylko zdrowotna', () => zWpisana(obie[1]!), 'Wpisz kwotę: składki społeczne ZUS.'],
+        ['tylko ZUS', () => zWpisana(obie[0]!), 'Wpisz kwotę: składka zdrowotna.'],
         ['otwarte pytanie do klienta', () => ({ ...zWpisana(...obie), flo_proposals: [karta('payment.unknown', { month: '2026-11' })] }), '1 pytanie do klienta czeka na odpowiedź.'],
         // Do Z-136 stała tu korekta bez przyczyny; przy zdrowotnej z programu biura miesiąca już nie wstrzymuje (test niżej).
         ['pozycja „Do obejrzenia”', () => ({ ...zWpisana(...obie), expenses: [koszt(10)] }), '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.'],
@@ -2056,27 +2216,121 @@ describe('„Auta klienta” (Z-137)', () => {
   const wyslij = () => act(async () => sekcja('Auta klienta')!.querySelector('form')!.requestSubmit());
   const zapisane = () => m.zapisz.mock.calls.filter(([f]) => f === 'biuro_zapisz_auta').map(([, a]) => a);
 
-  it('pięć pól z etykietami i przycisk formularza, więc działają z klawiatury; są też u spółki', async () => {
+  const auta = () => sekcja('Auta klienta')!;
+  const otworzFormularz = () => kliknij(przycisk('Wpisz auta klienta', auta()) ?? przycisk('Zmień auta klienta', auta()));
+
+  it.each<Rodzaj>(['dzialalnosc', 'spolka'])('%s: na co dzień jeden wiersz z nazwami i ani jednego pola (Z-169)', async (rodzaj) => {
+    await otworz({ ...zAutami([]), rodzaj });
+    expect(auta().textContent).toBe('Auta klientaNie wpisano autWpisz');
+    expect([pola().length, auta().querySelector('form'), przycisk('Wpisz auta klienta', auta())!.getAttribute('aria-expanded')]).toEqual([0, null, 'false']);
+    await act(async () => root.render(null));
+    await otworz({ ...zAutami(['Bus dostawczy', 'Auto osobowe']), rodzaj });
+    expect(auta().textContent).toBe('Auta klientaBus dostawczy, Auto osoboweZmień');
+    expect([pola().length, przycisk('Zmień auta klienta', auta())!.textContent]).toEqual([0, 'Zmień']);
+  });
+
+  it('formularz: pięć pól z etykietami, kursor w pierwszym i przycisk formularza, więc działa z klawiatury; jest też u spółki', async () => {
     for (const rodzaj of ['dzialalnosc', 'spolka'] as const) {
+      await act(async () => root.render(null));
       await otworz({ ...zAutami(['Bus dostawczy', 'Auto osobowe']), rodzaj });
+      await otworzFormularz();
       expect(pola().map((p) => [p.labels![0]!.textContent, p.value, p.tabIndex])).toEqual([
         ['Auto 1', 'Bus dostawczy', 0], ['Auto 2', 'Auto osobowe', 0], ['Auto 3', '', 0], ['Auto 4', '', 0], ['Auto 5', '', 0],
       ]);
+      expect(document.activeElement).toBe(pola()[0]);
       expect(przycisk('Zapisz auta')!.getAttribute('type')).toBe('submit');
+      // Czytnik ekranu: nazwa z sekcją, stan otwarcia i formularz, którego dotyczy.
+      const zmien = przycisk('Zmień auta klienta', auta())!;
+      expect(zmien.getAttribute('aria-expanded')).toBe('true');
+      expect(document.getElementById(zmien.getAttribute('aria-controls')!)).toBe(auta().querySelector('form'));
     }
   });
 
-  it('zapis: do bazy idą same nazwy, bez pustych pól i zbędnych odstępów', async () => {
+  it('zapis: do bazy idą same nazwy, bez pustych pól i zbędnych odstępów, a wiersz pokazuje to, co w bazie', async () => {
     await otworz(zAutami([]));
+    await otworzFormularz();
     await wpisz(0, '  Bus   dostawczy ');
     await wpisz(2, 'Auto osobowe');
-    expect(sekcja('Auta klienta')!.textContent).toContain('Zmiany nie są zapisane.');
+    expect(auta().textContent).toContain('Zmiany nie są zapisane.');
     await wyslij();
     expect(zapisane()).toEqual([{ p_tenant: T, p_auta: ['Bus dostawczy', 'Auto osobowe'] }]);
-    expect(sekcja('Auta klienta')!.querySelector('[role=status]')!.textContent).toBe('Zapisane.');
-    // Na ekranie to, co w bazie, a nie to, co wpisano.
-    expect(pola().map((p) => p.value)).toEqual(['Bus dostawczy', 'Auto osobowe', '', '', '']);
+    // Formularz się zamknął, czytnik słyszy wynik, a kursor wraca na przycisk, który ma już inną nazwę.
+    expect(auta().textContent).toBe('Auta klientaBus dostawczy, Auto osoboweZmieńZapisane.');
+    expect(auta().querySelector('[role=status]')!.textContent).toBe('Zapisane.');
+    expect(document.activeElement).toBe(przycisk('Zmień auta klienta', auta()));
+    expect(przycisk('Zmień auta klienta', auta())!.getAttribute('aria-expanded')).toBe('false');
     expect(m.revalidate).toHaveBeenCalledWith(`/biuro/klient/${T}`);
+    await otworzFormularz();
+    expect(pola().map((p) => p.value)).toEqual(['Bus dostawczy', 'Auto osobowe', '', '', '']);
+    expect(auta().textContent).not.toContain('Zapisane.');
+  });
+
+  it.each(['Anuluj', 'Zmień auta klienta'])('„%s” zamyka bez zapisu i przywraca nazwy, a kursor wraca na przycisk', async (czym) => {
+    await otworz(zAutami(['Bus dostawczy']));
+    await otworzFormularz();
+    await wpisz(0, 'Inna nazwa');
+    await kliknij(przycisk(czym, auta()));
+    expect(auta().textContent).toBe('Auta klientaBus dostawczyZmień');
+    expect(document.activeElement).toBe(przycisk('Zmień auta klienta', auta()));
+    expect(zapisane()).toEqual([]);
+    await otworzFormularz();
+    expect(pola()[0]!.value).toBe('Bus dostawczy');
+  });
+
+  it('powtórzona nazwa zostawia formularz z nazwami i powodem, a „Anuluj” go kasuje', async () => {
+    await otworz(zAutami(['Bus']));
+    await otworzFormularz();
+    await wpisz(1, 'bus');
+    await wyslij();
+    expect(pola().slice(0, 2).map((p) => p.value)).toEqual(['Bus', 'bus']);
+    const powod = auta().querySelector('[role=alert]')!;
+    expect(powod.textContent).toContain('jest wpisana dwa razy');
+    expect(pola()[0]!.getAttribute('aria-describedby')).toBe(powod.id);
+    expect(zapisane()).toEqual([]);
+    await kliknij(przycisk('Anuluj', auta()));
+    await otworzFormularz();
+    expect(auta().querySelector('[role=alert]')).toBeNull();
+  });
+
+  it('kto pisze dalej w trakcie zapisu, nie traci tego: formularz zostaje, a „Anuluj” wraca do zapisanych nazw', async () => {
+    let odpowiedz: (w: unknown) => void = () => {};
+    m.zapisz.mockReturnValue(new Promise((tak) => (odpowiedz = tak)));
+    await otworz(zAutami([]));
+    await otworzFormularz();
+    await wpisz(0, 'Bus');
+    await wyslij();
+    await wpisz(1, 'Auto osobowe');
+    // Przycisk nad formularzem niczego w tym czasie nie zamyka.
+    await kliknij(przycisk('Wpisz auta klienta', auta()));
+    await act(async () => odpowiedz({ data: null, error: null }));
+    expect(pola().slice(0, 2).map((p) => p.value)).toEqual(['Bus', 'Auto osobowe']);
+    expect(auta().textContent).toContain('Zmiany nie są zapisane.');
+    await kliknij(przycisk('Anuluj', auta()));
+    expect(auta().textContent).toBe('Auta klientaBusZmień');
+  });
+
+  it('zapis nie zabiera kursora komuś, kto przeszedł już do pola kwoty', async () => {
+    let odpowiedz: (w: unknown) => void = () => {};
+    m.zapisz.mockReturnValue(new Promise((tak) => (odpowiedz = tak)));
+    await otworz(zAutami([]));
+    await otworzFormularz();
+    await wpisz(0, 'Bus');
+    await wyslij();
+    const kwota = sekcja('Kwoty')!.querySelector('input')!;
+    kwota.focus();
+    await act(async () => odpowiedz({ data: null, error: null }));
+    expect(auta().textContent).toBe('Auta klientaBusZmieńZapisane.');
+    expect(document.activeElement).toBe(kwota);
+  });
+
+  it('nazwy zmienione przez inną osobę: wiersz pokazuje nowe po odświeżeniu, a otwarte pola zostają', async () => {
+    await otworz(zAutami(['Bus']));
+    await otworz(zAutami(['Bus', 'Laweta']));
+    expect(auta().textContent).toBe('Auta klientaBus, LawetaZmień');
+    await otworzFormularz();
+    await wpisz(0, 'Bus dostawczy');
+    await otworz(zAutami(['Laweta']));
+    expect(pola().slice(0, 2).map((p) => p.value)).toEqual(['Bus dostawczy', 'Laweta']);
   });
 
   it.each<[string, () => void, string]>([
@@ -2085,6 +2339,7 @@ describe('„Auta klienta” (Z-137)', () => {
     ['brak sieci', () => m.sesja.mockRejectedValue(new Error('sieć')), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
   ])('nieudany zapis (%s) zostawia nazwy w polach i mówi dlaczego', async (_opis, zepsuj, error) => {
     await otworz(zAutami(['Bus dostawczy']));
+    await otworzFormularz();
     zepsuj();
     await wpisz(1, 'Auto osobowe');
     await wyslij();
@@ -2111,6 +2366,16 @@ describe('„Auta klienta” (Z-137)', () => {
     expect(zapisane().map((a) => a.p_auta)).toEqual([['x'.repeat(60)], []]);
   });
 
+  it('odpowiedź, która nie wróciła z serwera, zostawia formularz otwarty z nazwami', async () => {
+    await otworz(zAutami([]));
+    await otworzFormularz();
+    await wpisz(0, 'Bus');
+    m.brakOdpowiedzi = true;
+    await wyslij();
+    expect(pola()[0]!.value).toBe('Bus');
+    expect(auta().querySelector('[role=alert]')!.textContent).toBe('Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.');
+  });
+
   it('nieudany odczyt mówi to zamiast pustych pól, a przy odświeżeniu nie zabiera wpisanych nazw', async () => {
     await otworz(zAutami(null));
     expect(sekcja('Auta klienta')!.textContent).toContain('Nie udało się odczytać aut klienta');
@@ -2118,6 +2383,7 @@ describe('„Auta klienta” (Z-137)', () => {
     expect(sekcja('Lista kontrolna')).not.toBeNull();
 
     await otworz(zAutami([]));
+    await otworzFormularz();
     await wpisz(0, 'Bus dostawczy');
     await otworz(zAutami(null));
     expect(sekcja('Auta klienta')!.textContent).toContain('Nie udało się odczytać aut klienta');

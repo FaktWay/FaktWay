@@ -222,7 +222,7 @@ test.describe('Scenariusz demo', () => {
     // Ten sam warunek mają dane demo (`kwotyBiuraDemo`); po podpisie program ma swoją kwotę i tej blokady już nie ma.
     if (brakujace(Number(MIESIAC.slice(0, 4)), ['zus']).some((b) => b.powod !== 'brak_liczby')) {
       await expect(spoleczne.getByText(/^Brak kwoty\./)).toBeVisible();
-      await expect(zatwierdzenie().getByText(/^Składki społeczne ZUS: brak kwoty\./)).toBeVisible();
+      await expect(zatwierdzenie().getByText('Wpisz kwotę: składki społeczne ZUS.', { exact: true })).toBeVisible();
       // Została już tylko brakująca kwota: wyjątki są sprawdzone, a na pytania jest „Nie”.
       await expect(zatwierdzenie().getByText(/do obejrzenia/i)).toHaveCount(0);
       await expect(zatwierdzenie().getByRole('radio', { name: 'Nie', exact: true, checked: false })).toHaveCount(0);

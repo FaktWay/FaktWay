@@ -358,12 +358,13 @@ describe('dokumenty, które doszły po zatwierdzeniu i wysłaniu', () => {
   });
 
   // RP-ZDR-DOCHOD-01: przy skali i podatku liniowym liczy się dochód poprzedniego miesiąca, a za styczeń grudnia.
-  it('ekran od razu mówi, że dokumentów z innych miesięcy nie porównuje i którą składkę zdrowotną mogą zmienić', async () => {
+  it('ekran od razu mówi dwoma zdaniami, z którego miesiąca porównuje dokumenty i co może zmienić poprzedni (Z-169)', async () => {
     await zatwierdzIWyslij();
     await otworz();
     expect(sekcja().textContent).toContain(granicaPorownania(MIESIAC));
-    expect(granicaPorownania(MIESIAC)).toContain('z poprzedniego miesiąca (październik 2026) może zmienić tę składkę, a zmiana w dokumentach z tego miesiąca składkę za następny (grudzień 2026).');
-    expect(granicaPorownania('2027-01')).toContain('(grudzień 2026) może zmienić tę składkę, a zmiana w dokumentach z tego miesiąca składkę za następny (luty 2027).');
+    expect(granicaPorownania(MIESIAC)).toBe('O zmianach mówimy tylko w dokumentach z listopada 2026. Zmiana w październiku 2026 może zmienić składkę zdrowotną liczoną od dochodu.');
+    expect(granicaPorownania('2027-01')).toBe('O zmianach mówimy tylko w dokumentach ze stycznia 2027. Zmiana w grudniu 2026 może zmienić składkę zdrowotną liczoną od dochodu.');
+    expect(granicaPorownania('2026-10')).toContain('z października 2026. Zmiana we wrześniu 2026 może');
   });
 
   it('dwanaście nowych kosztów: w zdaniu trzy kwoty, na liście dziesięć, dalej sama liczba', async () => {
@@ -475,11 +476,12 @@ describe('odczyty', () => {
     expect(plan).toMatchObject({ success: true, podsumowanie: { juzWyslane: 0, pominieci: [{ powod: expect.stringContaining(powod) }] } });
   });
 
-  it('stan firmy na „Dziś” czyta tyle samo razy co przed Z-149', async () => {
+  it('stan firmy na „Dziś” ma stałą liczbę odczytów, bez dodatkowych od Z-149', async () => {
     await zatwierdzIWyslij();
     odczyty = [];
     await czytajStanyKlientow(m.baza as never, [wiersz()], MIESIAC, new Date());
     expect(odczyty.length).toBe(ODCZYTOW_NA_FIRME);
+    expect(odczyty.filter((t) => t === 'biuro_kontrole_jpk')).toHaveLength(1);
     // Bez kwot biura dokumentów się nie porównuje, a czyta się je tyle samo razy.
     const dokumentow = () => odczyty.filter((t) => ['expenses', 'invoices', 'expense_ksef_copies'].includes(t)).sort();
     const zPorownaniem = dokumentow();
@@ -489,5 +491,5 @@ describe('odczyty', () => {
   });
 });
 
-/** Zmierzone na kodzie sprzed Z-149 tym samym testem. */
-const ODCZYTOW_NA_FIRME = 16;
+/** 16 zmierzone na kodzie sprzed Z-149 tym samym testem i ostatnia kontrola JPK (Z-167). */
+const ODCZYTOW_NA_FIRME = 17;

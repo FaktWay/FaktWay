@@ -12,6 +12,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { DokumentyDoZapisu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
+import { partiami } from '@/lib/biuro/partiami';
 import { POSTGREST_MAX_ROWS, readAllById } from '@/lib/pagination/keyset';
 
 /** Rodzaje z CHECK w 00245. Podatek dochodowy i VAT liczy biuro w swoim programie. */
@@ -396,6 +397,10 @@ export type WyslanaKwota = Pick<BiuroKwotaRow, 'id' | 'tenant_id' | 'wersja' | '
  * Dla tablicy biura: co ma teraz każdy klient, czyli ostatnia wysłana wersja miesiąca, według firmy.
  * Firmy wybiera RLS (`moi_klienci_biura`). Jedno zapytanie dla wszystkich; następne dopiero, gdy strona jest pełna.
  * Niepełna strona znaczy tu koniec, bo prosimy o najwyżej 500 wierszy, a PostgREST ucina dopiero przy 1000 (`POSTGREST_MAX_ROWS`).
+ * Poprawka wysłana między stronami potrafi dać jedną składkę z dwóch (Z-167). Wersja ma zawsze obie: inną
+ * odrzuca baza (`biuro_zatwierdz_miesiac`, 00271, „jsonb_array_length(p_kwoty) <> 2”; test: `rls-biuro-kwoty.test.ts`, „tablica biura…”), a wysłanie
+ * oznacza obie naraz. Taką firmę czytamy więc jeszcze raz, jednym zapytaniem. Gdy dalej brakuje składki, cały odczyt jest nieudany:
+ * tablica pokazuje klientów, a zamiast zdań o kwotach mówi, że nie udało się ich sprawdzić.
  */
 export async function czytajWyslaneKlientow(client: SupabaseClient, miesiac: string): Promise<{ ok: true; firmy: Map<string, WyslanaKwota[]> } | Odmowa> {
   try {
@@ -418,6 +423,12 @@ export async function czytajWyslaneKlientow(client: SupabaseClient, miesiac: str
       const wersja = dotad[0]?.wersja ?? 0;
       if (w.wersja > wersja) firmy.set(w.tenant_id, [w]);
       else if (w.wersja === wersja) dotad.push(w);
+    }
+    const niepelne = [...firmy].flatMap(([firma, kwoty]) => (kwoty.length < RODZAJE_KWOT.length ? [firma] : []));
+    for (const { firma, wynik } of await partiami(niepelne, async (firma) => ({ firma, wynik: await czytajWyslaneKwoty(client, firma, miesiac) }))) {
+      if (!wynik.ok) return wynik;
+      if (wynik.kwoty.length < RODZAJE_KWOT.length) throw new Error('ostatnia wysłana wersja nie ma obu składek');
+      firmy.set(firma, wynik.kwoty);
     }
     return { ok: true, firmy };
   } catch (e) {

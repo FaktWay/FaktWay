@@ -293,6 +293,23 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect(await zaplac('klient-a1', A1, zus.id)).toEqual({ ok: true });
     expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, true], [1, 43_258, false]] });
     expect(await tablica('pracownik-b')).toEqual({ [B1]: [[1, 700, false], [1, 43_258, false]] });
+    // Z-167: wersji z jedną składką baza nie przyjmie (00271), więc jedna składka to zawsze niepełny odczyt.
+    expect(await zatwierdzMiesiacKlienta(await jako('pracownik-a'), A1, MIESIAC, kwoty(100).slice(1), { koszty: [], sprzedaz: [] })).toMatchObject({ ok: false });
+    // Strona z jedną składką z dwóch, jak po poprawce wysłanej w trakcie odczytu. Doczytanie tej firmy idzie do bazy tą samą sesją biura.
+    const sesja = await jako('pracownik-a');
+    let pierwsze = true;
+    const zPolowa = new Proxy(sesja, {
+      get: (cel, pole) => {
+        if (pole !== 'from' || !pierwsze) return Reflect.get(cel, pole);
+        pierwsze = false;
+        return (tabela: string) => {
+          const q = cel.from(tabela);
+          return { select: (kolumny: string) => q.select(kolumny).neq('id', zus.id) };
+        };
+      },
+    });
+    const doczytane = await czytajWyslaneKlientow(zPolowa, MIESIAC);
+    expect(doczytane.ok && doczytane.firmy.get(A1)?.map((k) => k.kwota_gr).sort((x, y) => x - y)).toEqual([100, 43_258]);
 
     // Biuro nie cofnie ani nie oznaczy zapłaty klienta.
     for (const zaplacone of [false, true]) expect(await zaplac('pracownik-a', A1, zus.id, zaplacone)).toEqual({ ok: false, powod: 'brak_dostepu' });

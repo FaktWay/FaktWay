@@ -1,13 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { describe, expect, it, vi } from 'vitest';
 
+import { porownajZJpk, type FakturaKsef } from '@/lib/biuro/kontrola-jpk';
+import { zapiszKontroleJpk } from '@/lib/biuro/kontrola-jpk-zapis';
 import type { DaneStanu } from '@/lib/biuro/miesiac-klienta-dane';
+import { ocenJpk } from '@/lib/biuro/ocena-jpk';
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import type { StanFirmy, StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
 import { brakDlaKlienta } from '@/lib/biuro/widok-kwot';
 
-import { blad, dane, ok, SKLADKI, wyliczenie, zeStanemPrzychodu } from './helpers/miesiac-klienta';
+import { blad, dane, kontrola, ok, SKLADKI, wyliczenie, zeStanemPrzychodu } from './helpers/miesiac-klienta';
 import { daneZWiersza, kwotyZatwierdzone } from './helpers/stan-klientow';
 
 /**
@@ -149,7 +153,7 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
   it('wyłączony moduł to stan, a nie awaria: bez kwot biuro ma je wpisać, a z obiema miesiąc jest gotowy (Z-133)', () => {
     const bezModulu = { wyliczenie: ok({ ok: false as const, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [] }) };
     const wpisane = ok((['zus_spoleczne', 'zdrowotna'] as const).map((rodzaj) => ({ rodzaj, kwotaGr: 1, kto: 'Osoba Testowa', kiedy: CZAS })));
-    expect(policz({}, '2026-11', bezModulu)).toMatchObject({ stan: 'do_decyzji', powod: expect.stringContaining(BEZ_WYLICZENIA) });
+    expect(policz({}, '2026-11', bezModulu)).toMatchObject({ stan: 'do_decyzji', powod: 'Wpisz kwoty: składki społeczne ZUS i składka zdrowotna.' });
     expect(policz({}, '2026-11', { ...bezModulu, kwotyBiura: wpisane })).toMatchObject({ stan: 'gotowy', powod: null });
   });
 
@@ -205,5 +209,55 @@ describe('etapy: każdy osobno', () => {
     const stany = policz({ ...spolka, ...zmiana }).etapy!;
     expect(stany).toEqual({ ...trzy, ...roznica });
     expect(Object.keys(stany)).toEqual(['dokumenty', 'pytania', 'przeglad']);
+  });
+});
+
+describe('wynik kontroli JPK_V7M (Z-167)', () => {
+  const zKontrola = (o: Parameters<typeof kontrola>[0], doszlo: number | null = 0): Partial<DaneStanu> => ({ kontrolaJpk: ok({ wynik: kontrola(o), doszlo }) });
+
+  it.each<[string, Partial<DaneStanu>, string | null]>([
+    ['błąd', zKontrola({ zgodnych: 2, bledow: 1 }), 'Kontrola JPK_V7M: błędy: 1.'],
+    ['niezgodna kwota', zKontrola({ zgodnych: 2, niezgodnych_kwot: 1 }), 'Kontrola JPK_V7M: niezgodne kwoty: 1.'],
+    ['błędy i niezgodne kwoty', zKontrola({ zgodnych: 0, bledow: 2, niezgodnych_kwot: 1 }), 'Kontrola JPK_V7M: błędy: 2, niezgodne kwoty: 1.'],
+    ['do sprawdzenia', zKontrola({ zgodnych: 1, do_sprawdzenia: 2, wierszy_do_sprawdzenia: 1 }), null],
+    ['sama informacja', zKontrola({ zgodnych: 2, informacji: 1 }), null],
+    ['kontrola zgodna', zKontrola({}), null],
+    ['kontrola zgodna, a po niej doszła faktura', zKontrola({}, 1), null],
+    ['brak kontroli', { kontrolaJpk: ok(null) }, null],
+    ['błąd, a po kontroli doszła faktura', zKontrola({ zgodnych: 2, bledow: 1 }, 1), 'Kontrola JPK_V7M: błędy: 1. Po kontroli doszła 1 faktura, wgraj plik jeszcze raz.'],
+    ['błąd, a po kontroli ubyła faktura', zKontrola({ zgodnych: 2, bledow: 1 }, -1), 'Kontrola JPK_V7M: błędy: 1. Po kontroli zmieniła się lista faktur tego miesiąca, wgraj plik jeszcze raz.'],
+    ['błąd, a faktur nie udało się policzyć', zKontrola({ zgodnych: 2, bledow: 1 }, null), 'Kontrola JPK_V7M: błędy: 1.'],
+    ['błąd z kontroli, gdy firma była działalnością', zKontrola({ zgodnych: 2, bledow: 1, tryb: 'dopasowanie' }), 'Kontrola JPK_V7M: błędy: 1. Od tej kontroli zmienił się rodzaj klienta, wgraj plik jeszcze raz.'],
+  ])('%s', (_opis, zmiany, powod) => {
+    expect(policz({ ...spolka, ...komplet }, '2026-11', zmiany)).toMatchObject({ stan: powod === null ? 'gotowy' : 'do_decyzji', powod, doKontroliJpk: powod !== null });
+  });
+
+  it('nieudany odczyt: „nieznany” zamiast „niczego nie brakuje”, a znany powód zostaje', () => {
+    const zmiany = { kontrolaJpk: awaria };
+    for (const zmiana of [{}, niewyslany, wyslany, spolka, { ...spolka, ...komplet }]) expect(policz(zmiana, '2026-11', zmiany)).toMatchObject({ stan: 'nieznany', powod: null });
+    for (const zmiana of [koszt, pytanie, bezKsef, { ...spolka, ...koszt }]) expect(policz(zmiana, '2026-11', zmiany)).toEqual(policz(zmiana));
+  });
+
+  it('różnica potwierdzona w kontroli nie jest już sprawą: nowy zapis ma ją w „do sprawdzenia”', async () => {
+    const numerKsef = '1234567890-20261110-010000000001-AB';
+    const tresc = { rodzaj: 'VAT', dostawa: { dzien: '2026-11-10' }, stawki: ['23'], waluta: 'PLN', polskieFirmy: true, metodaKasowa: false, marza: false, doParagonu: false };
+    const faktura: FakturaKsef = {
+      kierunek: 'sprzedaz', numerKsef, numerDokumentu: 'FV/1', kontrahent: 'Klient Testowy', nipKontrahenta: '5252241585', dataWystawienia: '2026-11-10', dataSprzedazy: null, nettoGr: 100_000, vatGr: 23_000, tresc,
+    };
+    const naglowek = { kodSystemowy: 'JPK_V7M (3)', nip: '1234567890', rok: 2026, miesiac: 11, cel: 'zlozenie' as const };
+    const porownanie = porownajZJpk({ nip: '1234567890', miesiac: '2026-11', faktury: [faktura], rodzaj: 'spolka' }, { naglowek, sprzedaz: [], zakupy: [] });
+    if (!porownanie.ok) throw new Error(porownanie.komunikat);
+    const { dopasowanie } = porownanie;
+    /** Stan po zapisaniu tej oceny: liczby idą przez prawdziwy zapis, a do bazy trafia to, co dostaje funkcja. */
+    const poZapisie = async (wyjatki: string[]) => {
+      const rpc = vi.fn(async (_nazwa: string, _argumenty: Record<string, unknown>) => ({ error: null }));
+      const ocena = ocenJpk(dopasowanie, { spolka: true, sprzedaz: true, zakupy: true, korekty: true, wyjatki });
+      await zapiszKontroleJpk({ rpc } as unknown as SupabaseClient, 'firma-a', '2026-11', { ocena, fakturMiesiaca: 1, plikSha256: 'a'.repeat(64) });
+      const a = rpc.mock.calls[0]![1] as Record<string, number>;
+      const wynik = { faktur: a.p_faktur, zgodnych: a.p_zgodnych, bledow: a.p_bledow, niezgodnych_kwot: a.p_niezgodnych_kwot, do_sprawdzenia: a.p_do_sprawdzenia, informacji: a.p_informacji };
+      return policz({ ...spolka, ...komplet }, '2026-11', zKontrola(wynik));
+    };
+    expect(await poZapisie([])).toMatchObject({ stan: 'do_decyzji', powod: 'Kontrola JPK_V7M: błędy: 1.' });
+    expect(await poZapisie([numerKsef])).toMatchObject({ stan: 'gotowy', powod: null });
   });
 });
