@@ -3,11 +3,14 @@
  * wyłącza „usługi noclegowe i gastronomiczne”. Wyjątkiem jest m.in. nocleg kupiony do odsprzedaży, więc kwotę może
  * zmienić człowiek w formularzu kosztu.
  *
- * Catering, jedzenie na wynos i zakupy spożywcze to dostawa posiłków albo towaru, a sala, parking i bilet to inne
- * usługi: odliczenie zostaje. Zabrać je komuś, komu się należy, jest gorzej niż nie rozpoznać noclegu. Dlatego słowo
- * „hotel”, „nocleg” czy „restauracja” liczy się tylko na początku nazwy albo pozycji („Baner NOCLEGI” i „Meble Hotel”
- * to nie nocleg), a przy wątpliwości wynik to `null`. Nazw „Cafe” i „Pub” świadomie nie ma: tak samo nazywają się
- * dostawcy kawy i przedsiębiorstwa usług budowlanych.
+ * Przepis wymienia tylko usługi noclegowe i gastronomiczne. Catering to osobny rodzaj usługi, którego w nim nie ma, i zadanie
+ * Z-156 (`docs/budowa/zadania.json`, reguły zatwierdzone) wprost każe zostawić mu odliczenie, tak samo jak zakupom
+ * spożywczym, sali, parkingowi i biletom. Jedzenie na wynos to dostawa towaru.
+ *
+ * Zabrać odliczenie komuś, komu się należy, jest gorzej niż nie rozpoznać noclegu. Dlatego słowo „hotel”, „nocleg” czy
+ * „restauracja” liczy się tylko na początku nazwy albo pozycji („Baner NOCLEGI” i „Meble Hotel” to nie nocleg), a przy
+ * wątpliwości wynik to `null`, czyli odliczenie takie jak przed Z-156 (`odliczenieNowegoKosztu`). Nazw „Cafe” i „Pub”
+ * świadomie nie ma: tak samo nazywają się dostawcy kawy i przedsiębiorstwa usług budowlanych.
  *
  * Wynik jest jeden dla całego dokumentu i to jest decyzja z zadania Z-156: gdy obok noclegu stoi np. parking, program też wpisuje
  * 0,00 zł, a część do odliczenia podaje człowiek w polu „VAT do odliczenia”. Kwot z pozycji program nie dzieli.
@@ -53,7 +56,7 @@ const INNA_POZYCJA = gdziekolwiek([
   ...WOKOL,
   // Jedzenie, które wychodzi z lokalu, i towar.
   '[ck]atering', '(?:na )?wynos', 'odbi[oó]r', 'gotow[aey]!', 'box', 'pudełk', 'opakowa', 'mrożon', 'słoik', 'konserw', 'ziarn', 'mielon', 'prezentow', 'upomink',
-  '\\d+(?:[.,]\\d+)? ?(?:kg|dag)!', '(?:kaw|herbat)\\p{L}* (?:.* )?\\d+ ?g!',
+  '\\d+(?:[.,]\\d+)? ?(?:kg|dag)!', '(?:kaw|herbat)\\p{L}* (?:[^,;]{0,40} )?\\d+ ?g!',
   // Sala, impreza, samochód, bilet.
   'sal[aięe]!', 'przestrze', 'konferenc', 'spotka', 'coworking', 'ładowar', 'warsztat', 'parking', 'parkow', 'postojow', 'garaż', 'bilet', 'przejazd', 'przew[oó]z', 'transport', 'transfer',
   'taxi', 'samoch', 'rower', 'wypożycz', 'voucher', 'bon!', 'kart[ay] podarunk', 'masaż', 'basen', 'siłowni',
@@ -69,7 +72,7 @@ const INNA_POZYCJA = gdziekolwiek([
 const NIE_POSILEK = new RegExp([
   gdziekolwiek([
     ...WOKOL, '[ck]atering', '(?:na )?wynos', 'odbi[oó]r', 'box', 'pudełk', 'opakowa', 'mrożon', 'słoik', 'ziarn', '\\d+(?:[.,]\\d+)? ?(?:kg|dag)!',
-    '(?:kaw|herbat)\\p{L}* (?:.* )?(?:mielon|\\d+ ?g(?!\\p{L}))', 'prezentow', 'upomink', 'voucher', 'bon!', 'kart[ay] podarunk', 'parking', 'bilet', 'przejazd', 'transport',
+    '(?:kaw|herbat)\\p{L}* (?:[^,;]{0,40} )?(?:mielon|\\d+ ?g(?!\\p{L}))', 'prezentow', 'upomink', 'voucher', 'bon!', 'kart[ay] podarunk', 'parking', 'bilet', 'przejazd', 'transport',
     'najem', 'najmu', 'wynaj', 'dzierżaw', 'czynsz', 'energi', 'prąd', 'gaz!', 'ściek', 'refaktur', 'paliw', 'benzyn', 'olej\\p{L}* napęd', 'diesel', 'montaż', 'remont',
     'napraw', 'projekt', 'naczyni', 'porcelan', 'sprzęt', 'urządze', 'ekspres\\p{L}* do', 'używan', 'krzes', 'klimatyz', 'instalac', 'wymian', 'ochron',
   ]).source,
@@ -84,7 +87,7 @@ const ZA = '(?:(?:opłata|zaliczka|korekta|rezerwacja|refaktura)(?: za| na)?:? )
 const NOCLEG = naPoczatku(ILE + ZA, ['nocleg(?:i|u|ów)?', '(?:usługa|usługi|usług|usługę|usł\\.|doba|doby|dób) (?:noclegow\\p{L}*|hotelow\\p{L}*|hotelarsk\\p{L}*)']);
 /** Poza hotelem „pokój” i „hotel” potrzebują doby, nocy albo liczby osób (`toNocleg`). */
 const POKOJ_ALBO_HOTEL = naPoczatku(ILE + ZA, ['pokój', 'pokoje', 'pokoju', 'pokoi', 'hotel', 'pensjonat', 'pobyt', 'pobytu', '(?:jedno|dwu|trzy|cztero)osobow\\p{L}* pok\\p{L}*']);
-const W_HOTELU = naPoczatku(ILE + ZA, ['pokój', 'pokoje', 'pokoju', 'pokoi', 'pobyt', 'pobytu', 'apartament', 'zakwaterowanie', 'doba', '(?:wynajem|najem) poko(?:ju|i)']);
+const W_HOTELU = naPoczatku(ILE + ZA, ['pokój', 'pokoje', 'pokoju', 'pokoi', 'pobyt', 'pobytu', 'apartament', 'zakwaterowanie', 'doba', 'room', '(?:single|double|twin) room', 'accommodation', '(?:wynajem|najem) poko(?:ju|i)']);
 const GASTRONOMIA = naPoczatku(ILE + ZA, ['(?:usługa|usługi|usług|usługę|usł\\.) (?:gastronomiczn\\p{L}*|restauracyjn\\p{L}*)']);
 const CALA_POZYCJA = /^(?:restauracja|kawiarnia|konsumpcja)$/u;
 const POSILEK = naPoczatku(ILE, ['obiad', 'kolacja', 'lunch', 'śniadanie']);
@@ -122,7 +125,7 @@ function rodzajSprzedawcy(nazwa: string): UslugaBezOdliczenia | null {
 }
 
 function rodzajPozycji(pozycja: string, rodzaj: UslugaBezOdliczenia | null, innaBranza: boolean): UslugaBezOdliczenia | null {
-  if (NOCLEG.test(pozycja)) return WOKOL_NOCLEGU.test(pozycja) ? null : 'nocleg';
+  if (NOCLEG.test(pozycja)) return WOKOL_NOCLEGU.test(bezDodatkow(pozycja)) ? null : 'nocleg';
   if (GASTRONOMIA.test(pozycja)) return /[ck]atering|wynos/u.test(pozycja) || WOKOL_POSILKU.test(pozycja) ? null : 'gastronomia';
   // Dalej liczą się słowa, które od zakładu renowacji, drukarni albo biurowca znaczą co innego.
   if (innaBranza) return null;
@@ -147,3 +150,9 @@ export function uslugaBezOdliczenia({ sprzedawca, pozycje }: DokumentDoRozpoznan
   }
   return null;
 }
+
+/**
+ * VAT do odliczenia nowego kosztu czynnego podatnika z dokumentu, który daje odliczenie: 0,00 zł od noclegu i gastronomii,
+ * także na dokumencie mieszanym, a w każdym innym wypadku (`null`) cały VAT, jak przed Z-156. Kwotę zmienia potem człowiek.
+ */
+export const odliczenieNowegoKosztu = (vat: number, dokument: DokumentDoRozpoznania): number => (uslugaBezOdliczenia(dokument) !== null ? 0 : vat);

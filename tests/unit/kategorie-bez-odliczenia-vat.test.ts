@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
+import { odliczenieNowegoKosztu, uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
 
 /**
  * Z-156 (R-0108-v1; art. 88 ust. 1 pkt 4 ustawy o VAT): od noclegu i gastronomii VAT się nie odlicza, od reszty tak.
@@ -35,6 +35,9 @@ describe('bez odliczenia', () => {
     ['Grand Hotel Testowy', [], 'nocleg'],
     ['Restauracja Testowa', ['Lunch biznesowy'], 'gastronomia'],
     ['Restauracja Testowa', ['Kotlet mielony'], 'gastronomia'],
+    ['Willa Testowa', ['Nocleg z dowozem z lotniska'], 'nocleg'],
+    ['Hotel Testowy', ['Room 101, 2 nights'], 'nocleg'],
+    ['Hotel Testowy', ['Accommodation'], 'nocleg'],
     ['Willa Testowa', ['Nocleg, paragon nr 5'], 'nocleg'],
     ['Willa Testowa', ['Nocleg - pokój ze zwierzęciem'], 'nocleg'],
     ['Willa Testowa', ['Pokój 2-osobowy + pies'], 'nocleg'],
@@ -215,4 +218,14 @@ describe('odliczenie zostaje', () => {
 it('brak pozycji i pozycje puste to ta sama odpowiedź', () => {
   expect(uslugaBezOdliczenia({ sprzedawca: 'Hotel Testowy', pozycje: null })).toBe('nocleg');
   expect(uslugaBezOdliczenia({ sprzedawca: 'Hotel Testowy', pozycje: ['', null] })).toBe('nocleg');
+});
+
+it.each([
+  ['nocleg', 'Hotel Testowy', ['Nocleg'], 24, 0],
+  ['nocleg i parking na jednym dokumencie', 'Hotel Testowy', ['Nocleg', 'Parking'], 47, 0],
+  ['korekta noclegu na minus', 'Hotel Testowy', ['Nocleg'], -24, 0],
+  ['catering', 'Catering Testowy', ['Catering na spotkanie'], 24, 24],
+  ['nierozpoznany dokument', 'Firma Testowa', ['Room service'], 24, 24],
+])('VAT do odliczenia: %s', (_opis, sprzedawca, pozycje, vat, oczekiwane) => {
+  expect(odliczenieNowegoKosztu(vat, { sprzedawca, pozycje })).toBe(oczekiwane);
 });
