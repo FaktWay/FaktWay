@@ -584,7 +584,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       const { wpiszKwoteBiuraAction, wycofajKwoteBiuraAction } = await import('@/app/actions/biuro-miesiac');
       const pole = { tenantId: A1, miesiac: '2026-11', rodzaj: 'zdrowotna' as const };
       const zatwierdzEkran = async () => zatwierdz(skrotMiesiaca(await czytaj())!);
-      const brak = { success: false, error: expect.stringContaining('Składka zdrowotna: brak kwoty.') };
+      const brak = { success: false, error: 'Wpisz kwotę: składka zdrowotna' };
       expect(await zatwierdzEkran()).toEqual(brak);
       expect(await wpiszKwoteBiuraAction({ ...pole, kwota: '1,00' })).toEqual({ success: true });
       expect(await wycofajKwoteBiuraAction(pole)).toEqual({ success: true });
@@ -674,7 +674,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
       await modul(false);
       try {
         expect(await wpisz('zus_spoleczne', '1 200,00')).toEqual({ success: true });
-        expect(await zatwierdzEkran()).toEqual({ success: false, error: expect.stringContaining('Składka zdrowotna: brak kwoty. FaktWay nie liczy składek tej firmy') });
+        expect(await zatwierdzEkran()).toEqual({ success: false, error: 'Wpisz kwotę: składka zdrowotna' });
         expect(await wpisz('zdrowotna', '498,35')).toEqual({ success: true });
         expect(await zatwierdzEkran()).toEqual({ success: true });
         // Bez pytań nie ma wpisu o odpowiedziach, a kto zatwierdził, zapisuje sama baza.

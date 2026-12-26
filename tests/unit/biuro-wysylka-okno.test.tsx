@@ -151,6 +151,8 @@ describe('okno „Wyślij klientom”', () => {
     await kliknij('Wyślij kwoty');
     expect(okno()).toContain('Kwoty wysłane, klient dostał powiadomienie: 1Firma 1');
     expect(okno()).toContain(`Kwoty wysłane, ale nikt ich jeszcze nie zobaczy: 2Firma 2, Firma 3${BEZ_KONTA}`);
+    // Z-169: kto kiedy założy konto, biuro nie musi pamiętać.
+    expect(okno()).not.toMatch(/kliknij/i);
     expect(okno()).not.toContain('Kwoty wysłane: 3');
     expect(kropkiKwot()).toEqual(['Kwoty: zrobione', 'Kwoty: zrobione', 'Kwoty: zrobione']);
     // Brak konta to nie błąd powiadomienia: ponawiać nie ma czego.
@@ -291,16 +293,17 @@ describe('„Wyślij klientowi” na stronie klienta (Z-144)', () => {
     expect(przycisk('Wyślij klientowi')).toBeNull();
   });
 
-  it('klient bez konta i brak powiadomienia: wynik mówi, gdzie je ponowić, bo tego przycisku już nie ma', async () => {
+  it('klient bez konta: nic do zapamiętania (Z-169); brak powiadomienia: wynik mówi, gdzie je ponowić, bo tego przycisku już nie ma', async () => {
     for (const [wynik, zdanie] of [
       [{ bezPowiadomienia: [firma(1)] }, 'Kliknij „Wyślij klientom” na liście klientów, żeby ponowić samo powiadomienie.'],
-      [{ bezKonta: [firma(1)] }, 'Wtedy kliknij „Wyślij klientom” na liście klientów, żeby dostał też powiadomienie.'],
+      [{ bezKonta: [firma(1)] }, `nikt ich jeszcze nie zobaczy: 1Firma 1${BEZ_KONTA}`],
     ] as const) {
       m.wyslij.mockResolvedValue(wyslano({ wyslane: [firma(1)], ...wynik, bezKonta: 'bezKonta' in wynik ? [firma(1)] : [], bezPowiadomienia: 'bezPowiadomienia' in wynik ? [firma(1)] : [] }));
       await strona(null);
       await kliknij('Wyślij klientowi');
       await kliknij('Wyślij kwoty');
       expect(okno()).toContain(zdanie);
+      if ('bezKonta' in wynik) expect(okno()).not.toMatch(/kliknij/i);
       await kliknij('Zamknij');
     }
   });

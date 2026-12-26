@@ -112,33 +112,31 @@ describe('stawki roku, których FaktWay jeszcze nie sprawdził (Z-114)', () => {
 
   const ZUS = 'Stawki na 2026 r. (składki ZUS) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
   const ZDROWOTNA = 'Stawki na 2026 r. (składka zdrowotna) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
-  const OBIE = 'Stawki na 2026 r. (składki ZUS i składka zdrowotna) sprawdza jeszcze FaktWay, więc tych kwot na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
   const powody = (d: DaneMiesiaca) => kwotyKlienta(d).flatMap((p) => (p.stan === 'brak' ? [p.powod] : []));
 
   it.each([
     ['obie składki bez podpisu', dane(bezPodpisu('zus_spoleczne', zModulu(2026, 'zus')), bezPodpisu('zdrowotna', zModulu(2026, 'zdrowotna')))],
     ['program nie ma żadnej kwoty', bezKwot(zModulu(2026, 'ryczalt'), zModulu(2026, 'zus'), zModulu(2026, 'zdrowotna'))],
-  ])('%s: każda składka i „Wyliczenie” mówią, że sprawdza FaktWay, a zdanie w „Wyliczenie” jest jedno', (_opis, d) => {
+  ])('%s: każda składka mówi, że sprawdza FaktWay, a „Wyliczenie” podaje same liczby (Z-169)', (_opis, d) => {
     expect(powody(d)).toEqual([ZUS, ZDROWOTNA]);
-    expect(wyliczenie(d)).toBe(`Policzone składki: 0 z 2. ${OBIE}`);
+    expect(wyliczenie(d)).toBe('Policzone składki: 0 z 2.');
     expect(powody(d).join() + wyliczenie(d)).not.toMatch(/księgow|ryczałt/i);
   });
 
   it('powód przy zatwierdzaniu nie przeczy podpowiedzi o kwocie z programu biura (Z-103)', () => {
     const lista = przeszkody(daneKlienta({ wyliczenie: ok(bezKwot(zModulu(2026, 'ryczalt'), zModulu(2026, 'zus'), zModulu(2026, 'zdrowotna'))) }));
-    const podpowiedz = 'Możesz wpisać kwotę z programu biura w części „Kwoty”.';
-    expect(lista).toEqual(expect.arrayContaining([`Składki społeczne ZUS: brak kwoty. ${ZUS} ${podpowiedz}`, `Składka zdrowotna: brak kwoty. ${ZDROWOTNA} ${podpowiedz}`]));
+    expect(lista).toContain('Wpisz kwoty: składki społeczne ZUS i składka zdrowotna');
     expect(lista.join(' ')).not.toMatch(/nic do zrobienia|księgow/i);
   });
 
   it('jedna sekcja bez podpisu: druga składka ma swój powód albo kwotę', () => {
-    expect(wyliczenie(dane(bezPodpisu('zus_spoleczne', zModulu(2026, 'zus')), SKLADKI[1]!))).toBe(`Policzone składki: 1 z 2. ${ZUS}`);
+    expect(wyliczenie(dane(bezPodpisu('zus_spoleczne', zModulu(2026, 'zus')), SKLADKI[1]!))).toBe('Policzone składki: 1 z 2.');
     expect(powody(dane(bezPodpisu('zus_spoleczne', zModulu(2026, 'zus')), bezPodpisu('zdrowotna', 'Brak przychodu.')))).toEqual([ZUS, 'Brak przychodu.']);
   });
 
   it('styczeń przy skali: składki ZUS z nowego roku, zdrowotna z poprzedniego', () => {
     const d = dane(bezPodpisu('zus_spoleczne', zModulu(2027, 'zus')), bezPodpisu('zdrowotna', zModulu(2026, 'zdrowotna')));
-    expect(wyliczenie(d)).toContain('Stawki na 2027 r. (składki ZUS) i na 2026 r. (składka zdrowotna) sprawdza jeszcze FaktWay, więc tych kwot');
+    expect(powody(d)).toEqual([expect.stringContaining('Stawki na 2027 r. (składki ZUS) sprawdza jeszcze FaktWay'), expect.stringContaining('Stawki na 2026 r. (składka zdrowotna) sprawdza jeszcze FaktWay')]);
   });
 
   it('rok, którego w programie nie ma, zostaje ze zdaniem modułu także obok sekcji bez podpisu', () => {
@@ -150,11 +148,11 @@ describe('stawki roku, których FaktWay jeszcze nie sprawdził (Z-114)', () => {
     const d = bezKwot(zModulu(2026, 'ryczalt'));
     const zdanie = 'Stawki na 2026 r. (ryczałt) sprawdza jeszcze FaktWay, więc tej kwoty na razie nie pokazujemy. Biuro nie musi sprawdzać tych stawek.';
     expect(powody(d)).toEqual([zdanie, zdanie]);
-    expect(wyliczenie(d)).toBe(`Policzone składki: 0 z 2. ${zdanie}`);
+    expect(wyliczenie(d)).toBe('Policzone składki: 0 z 2.');
   });
 
   it('treść spełnia NZ-TRESC-04: brak ma nazwę w pierwszym zdaniu i skutek, bez trybu rozkazującego', () => {
-    for (const zdanie of [ZUS, ZDROWOTNA, OBIE]) {
+    for (const zdanie of [ZUS, ZDROWOTNA]) {
       expect(zdanie.split('. ')[0]).toMatch(/Stawki/);
       expect(zdanie).toMatch(/kwot\p{L}* na razie nie pokazujemy/u);
       expect(zdanie).not.toMatch(/(?<!\p{L})(?:sprawdź|uzupełnij|wpisz|podpisz|potwierdź|musisz|należy|trzeba)(?!\p{L})|[–—]/iu);

@@ -153,7 +153,7 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
   it('wyłączony moduł to stan, a nie awaria: bez kwot biuro ma je wpisać, a z obiema miesiąc jest gotowy (Z-133)', () => {
     const bezModulu = { wyliczenie: ok({ ok: false as const, braki: [BEZ_WYLICZENIA], rozliczenia: [], zaplatyReczne: [] }) };
     const wpisane = ok((['zus_spoleczne', 'zdrowotna'] as const).map((rodzaj) => ({ rodzaj, kwotaGr: 1, kto: 'Osoba Testowa', kiedy: CZAS })));
-    expect(policz({}, '2026-11', bezModulu)).toMatchObject({ stan: 'do_decyzji', powod: expect.stringContaining(BEZ_WYLICZENIA) });
+    expect(policz({}, '2026-11', bezModulu)).toMatchObject({ stan: 'do_decyzji', powod: 'Wpisz kwoty: składki społeczne ZUS i składka zdrowotna' });
     expect(policz({}, '2026-11', { ...bezModulu, kwotyBiura: wpisane })).toMatchObject({ stan: 'gotowy', powod: null });
   });
 
