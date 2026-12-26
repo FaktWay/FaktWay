@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({ client: null as unknown, sentry: vi.fn(), rpc: vi.
 vi.mock('@sentry/nextjs', () => ({ captureException: m.sentry, captureMessage: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
+vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({ ...(await oryginal<object>()), getGlobalFlag: async () => false }));
 vi.mock('@/lib/biuro/dostep', () => ({ maDostepDoBiura: async () => true }));
 vi.mock('@/lib/supabase/auth-context', async (oryginal) => ({
   ...(await oryginal<object>()),
@@ -269,6 +270,95 @@ describe('dokument okazał się z innego miesiąca albo go usunięto', () => {
     db.tables.expenses.length = 6;
     await closeFoundDocs(FIRMA, db.client, teraz);
     expect(karty('2026-11').filter((k) => k.status === 'open')).toHaveLength(0);
+  });
+});
+
+describe('powrót pytania ma te same zasady co nowe pytanie', () => {
+  const usun = (id: string) => { db.tables.expenses.splice(db.tables.expenses.findIndex((k) => k.id === id), 1); };
+  const ostatni = () => String(db.tables.expenses.at(-1)!.id);
+  beforeEach(() => coMiesiac('Hosting', '2026-08', '2026-09', '2026-10'));
+  /** Listopadowe pytanie zamknięte przez koszt z błędną datą; zwraca id tego kosztu. */
+  async function zamknieta(): Promise<string> {
+    await rano('2026-11-10');
+    koszt('Hosting', '2026-11-12');
+    await rano('2026-11-12');
+    expect(karta('2026-11').status).toBe('expired');
+    return ostatni();
+  }
+
+  it('druga karta tego samego miesiąca nie zasłania sprzedawcy zdjętego z pierwszej', async () => {
+    coMiesiac('Prąd', '2026-08', '2026-09', '2026-10', '2026-11');
+    const prad = ostatni();
+    const hosting = await zamknieta();
+    usun(prad);
+    expect(await rano('2026-11-14')).toMatchObject({ asked: 1 });
+    expect(sprzedawcy('2026-11')).toEqual(['Prąd']);
+    db.tables.expenses.find((k) => k.id === hosting)!.issue_date = '2026-12-01';
+    await rano('2026-12-03');
+    expect(karty('2026-11')).toHaveLength(2);
+    expect(sprzedawcy('2026-11').sort()).toEqual(['Hosting', 'Prąd']);
+  });
+
+  it('po „Nie mam” z innego miesiąca pytanie o tego sprzedawcę nie wraca', async () => {
+    const id = await zamknieta();
+    db.tables.flo_proposals.push({ ...karta('2026-11'), id: 'nie-mam', topic_key: 'expense.missing:2026-10', status: 'dismissed', dismissed_reason: 'never_subject', payload: { missing: [{ sellerName: 'Hosting' }] } } as never);
+    // Bez późniejszego zakupu: koszt z października cofnąłby tę odpowiedź.
+    db.tables.expenses = db.tables.expenses.filter((k) => k.id !== id && !String(k.issue_date).startsWith('2026-10'));
+    db = createFakeDb(db.tables);
+    m.client = db.client;
+    expect(await rano('2026-12-03')).toEqual({ asked: 0, closed: 0, failed: 0 });
+    expect(karta('2026-11').status).toBe('expired');
+  });
+
+  it('nazwa zmieniona we wszystkich kosztach: dokument jest pod nową, więc pytanie nie wraca', async () => {
+    await zamknieta();
+    db.tables.expenses.forEach((k) => { k.seller_name = 'Hosting sp. z o.o.'; });
+    await rano('2026-12-03');
+    expect(karta('2026-11').status).toBe('expired');
+  });
+
+  it.each<[string, () => unknown]>([
+    ['wyłączonym rodzaju', () => { db.tables.flo_kind_flags[0]!.enabled = false; }],
+    ['wyciszonym rodzaju', () => db.tables.flo_decisions.push({ tenant_id: FIRMA, kind: 'expense.missing', accepted: 0, dismissed: 2, muted_until: '2027-02-01T00:00:00Z' })],
+  ])('przy %s nie wraca, a zamykanie dalej działa', async (_opis, ustaw) => {
+    const id = await zamknieta();
+    ustaw();
+    usun(id);
+    await rano('2026-12-03');
+    expect(karta('2026-11').status).toBe('expired');
+
+    Object.assign(karta('2026-11'), { status: 'open', payload: { missing: [{ sellerName: 'Hosting' }] } });
+    koszt('Hosting', '2026-11-20');
+    expect(await rano('2026-12-04')).toMatchObject({ closed: 1 });
+  });
+
+  it('komplet oznaczony między odczytem a powrotem wygrywa', async () => {
+    const id = await zamknieta();
+    let raz = true;
+    db = createFakeDb({ ...db.tables }, () => {
+      if (raz) karta('2026-11').dismissed_reason = 'auto_expired';
+      raz = false;
+    });
+    m.client = db.client;
+    usun(id);
+    expect(await closeFoundDocs(FIRMA, db.client, new Date('2026-12-03T12:00:00Z'))).toBe(0);
+    expect(karta('2026-11')).toMatchObject({ status: 'expired', dismissed_reason: 'auto_expired' });
+  });
+
+  it('nowa karta postawiona w tej samej chwili (23505): powrót ustępuje i nie rzuca', async () => {
+    const id = await zamknieta();
+    usun(id);
+    const zdrowa = db.client;
+    const kolizja: object = { eq: () => kolizja, select: async () => ({ data: null, error: { code: '23505', message: 'flo_proposals_topic_live' } }) };
+    let raz = true;
+    const zKolizja = { from: (t: 'flo_proposals') => ({ ...zdrowa.from(t), update: (...a: Parameters<ReturnType<typeof zdrowa.from>['update']>) => {
+      if (!raz) return zdrowa.from(t).update(...a);
+      raz = false;
+      db.tables.flo_proposals.push({ ...karta('2026-11'), id: 'nowa', status: 'open', dismissed_reason: null, payload: { missing: [{ sellerName: 'Hosting' }] } } as never);
+      return kolizja;
+    } }) } as unknown as typeof zdrowa;
+    expect(await closeFoundDocs(FIRMA, zKolizja, new Date('2026-12-03T12:00:00Z'))).toBe(0);
+    expect(karty('2026-11').map((k) => k.status)).toEqual(['expired', 'open']);
   });
 });
 

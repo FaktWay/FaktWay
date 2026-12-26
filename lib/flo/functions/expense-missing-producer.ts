@@ -227,9 +227,18 @@ export async function produceMissingDocs(
   // O ten miesiąc już pytaliśmy: klient odmówił albo przemilczał kartę.
   if (!live && thisMonth.some(closesMonth)) return { outcome: 'nothing', closed: 0 };
 
-  // Kogo zdjął z karty dokument, pamięta sama karta, więc odświeżenie tego nie gubi.
+  // Kogo zdjął z karty dokument, pamięta sama karta, więc odświeżenie tego nie gubi. Także tego, którego
+  // dokument doszedł już w trakcie tego przebiegu.
   const asked = new Set(missing.map(({ sellerName }) => sellerKey(sellerName)));
-  const found = live ? sellersFromCard(live.payload, 'found', month).filter(({ sellerName }) => !asked.has(sellerKey(sellerName))) : [];
+  const arrived = new Set(
+    expenses.flatMap((e) => (e.sellerName && e.grossAmount > 0 && e.issueDate.startsWith(month) ? [sellerKey(e.sellerName)] : [])),
+  );
+  const found = live
+    ? [
+        ...sellersFromCard(live.payload, 'found', month),
+        ...sellersFromCard(live.payload, 'missing', month).filter(({ sellerName }) => arrived.has(sellerKey(sellerName))),
+      ].filter(({ sellerName }) => !asked.has(sellerKey(sellerName)))
+    : [];
   const proposal = buildMissingDocsProposal({ tenantId, missing, found, month, zBiurem: biuro !== undefined, now });
   if (!proposal) return { outcome: 'nothing', closed: 0 };
 
@@ -373,7 +382,7 @@ export async function runMissingDocsSweep(
       const biuro = biura.get(tenantId);
       const months = open.get(tenantId) ?? [];
       let cleaned = 0;
-      // Zamykanie nie pyta o wyłączniki agenta: niczego nowego nie mówi klientowi.
+      // Zamykanie nie pyta o wyłączniki agenta: niczego nowego nie mówi klientowi. Powrót pytania sprawdza je sam.
       for (const complete of months.filter((m) => biuro?.kompletne.has(m))) {
         cleaned += await closeCompleteMonth(tenantId, complete, db);
       }

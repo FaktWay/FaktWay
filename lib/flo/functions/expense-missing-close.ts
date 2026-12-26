@@ -9,19 +9,23 @@
  * Karta pamięta, kogo z niej zdjęto (`found`). Zdjęcie bywa odczytane ze złą datą albo nazwą: gdy po poprawce lub
  * usunięciu kosztu dokumentu znowu nie ma, sprzedawca wraca na kartę, a karta zamknięta przez dokument otwiera się
  * do swojego dawnego terminu. Karty po odpowiedzi klienta, po terminie i po „Dokumenty kompletne” nie wracają.
+ * Powrót to pytanie, więc obowiązują go te same zasady co nowe (`mogaWrocic`); samo zamykanie o nic nie pyta.
  *
  * Woła to poranny przebieg. Ponowienie nic nie zmienia.
  */
 
 import { floDb, type FloDbClient, type FloProposalRow } from '@/lib/flo/db-types';
+import { isMuted } from '@/lib/flo/decisions';
 import {
   buildMissingDocsProposal,
   cardEntries,
   monthsBefore,
   sellerKey,
   sellersFromCard,
+  withoutForgotten,
   type MissingDocument,
 } from '@/lib/flo/functions/expense-missing';
+import { isKindEnabledForTenant } from '@/lib/flo/kind-switch';
 import { isUniqueViolation } from '@/lib/flo/proposals';
 import { readAllById } from '@/lib/pagination/keyset';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -76,20 +80,45 @@ export async function closeCompleteMonth(tenantId: string, month: string, db: Fl
   return (otwarte.data ?? []).length;
 }
 
-/** Klucze sprzedawców, od których firma ma zakup z datą wystawienia w tym miesiącu. */
-async function sprzedawcyMiesiaca(tenantId: string, month: string): Promise<Set<string>> {
-  const koszty = await readAllById<{ id: string; seller_name: string | null }>('koszty miesiąca pytania', (afterId, limit) => {
+interface Zakup {
+  sellerName: string;
+  issueDate: string;
+}
+
+/** Zakupy firmy z datą wystawienia od pierwszego dnia `od` do końca miesiąca `do_`; bez `do_` do dziś i dalej. */
+async function zakupy(tenantId: string, od: string, do_?: string): Promise<Zakup[]> {
+  const koszty = await readAllById<{ id: string; seller_name: string | null; issue_date: string }>('koszty do pytania o dokument', (afterId, limit) => {
     let q = createAdminClient()
       .from('expenses')
-      .select('id, seller_name')
+      .select('id, seller_name, issue_date')
       .eq('tenant_id', tenantId)
       .gt('gross_amount', 0)
-      .gte('issue_date', `${month}-01`)
-      .lt('issue_date', `${monthsBefore(month, -1)}-01`);
+      .gte('issue_date', `${od}-01`);
+    if (do_) q = q.lt('issue_date', `${monthsBefore(do_, -1)}-01`);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
-  return new Set(koszty.flatMap((k) => (k.seller_name ? [sellerKey(k.seller_name)] : [])));
+  return koszty.flatMap((k) => (k.seller_name ? [{ sellerName: k.seller_name, issueDate: k.issue_date }] : []));
+}
+
+/** Rok wstecz: tyle samo, ile czyta poranny przebieg. */
+const MIESIACE_HISTORII = 12;
+
+/**
+ * Których zdjętych sprzedawców wolno znowu dopisać do karty. Zasady nowego pytania: rodzaj włączony i niewyciszony,
+ * klient nie powiedział „Nie mam” o tym sprzedawcy, a firma ma od niego jakikolwiek zakup (bez niego to dawna nazwa).
+ */
+async function mogaWrocic(tenantId: string, bezDokumentu: readonly MissingDocument[], month: string, karty: readonly Karta[], db: FloDbClient, teraz: Date): Promise<MissingDocument[]> {
+  if (bezDokumentu.length === 0) return [];
+  if (!(await isKindEnabledForTenant(KIND, tenantId, db)).enabled || (await isMuted(tenantId, KIND, teraz, db))) return [];
+  const historia = await zakupy(tenantId, monthsBefore(month, MIESIACE_HISTORII));
+  const odKogo = new Set(historia.map((z) => sellerKey(z.sellerName)));
+  const nieMam = karty.filter((k) => k.status === 'dismissed' && k.dismissed_reason === 'never_subject');
+  return withoutForgotten(
+    bezDokumentu.filter((s) => odKogo.has(sellerKey(s.sellerName))),
+    nieMam.map((k) => ({ month: monthOfTopic(k.topic_key), payload: k.payload ?? {} })),
+    historia,
+  );
 }
 
 /**
@@ -118,9 +147,10 @@ export async function closeFoundDocs(tenantId: string, db: FloDbClient = floDb()
 
     let przegrane = 0;
     for (const temat of new Set(karty.map((k) => k.topic_key))) {
-      const karta = kartaMiesiaca(karty.filter((k) => k.topic_key === temat), teraz);
+      const miesiac = karty.filter((k) => k.topic_key === temat);
+      const karta = kartaMiesiaca(miesiac, teraz);
       if (!karta) continue;
-      const wynik = await zgodzZKosztami(tenantId, karta, db);
+      const wynik = await zgodzZKosztami(tenantId, karta, miesiac, karty, db, teraz);
       if (wynik === 'zamknieta') zamkniete += 1;
       if (wynik === 'przegrana') przegrane += 1;
     }
@@ -129,22 +159,37 @@ export async function closeFoundDocs(tenantId: string, db: FloDbClient = floDb()
   throw new Error('Pytanie o dokumenty zmieniało się przy każdej próbie zapisu');
 }
 
-async function zgodzZKosztami(tenantId: string, karta: Karta, db: FloDbClient): Promise<'zamknieta' | 'zmieniona' | 'bez_zmian' | 'przegrana'> {
+/** Zdjęci przez dokument ze wszystkich kart miesiąca, każdy raz: druga karta tego miesiąca nie zasłania pamięci pierwszej. */
+function zdjeciWMiesiacu(miesiac: readonly Karta[], month: string, poza: readonly MissingDocument[]): MissingDocument[] {
+  const widziani = new Set(poza.map((s) => sellerKey(s.sellerName)));
+  return miesiac
+    .flatMap((k) => sellersFromCard(k.payload ?? {}, 'found', month))
+    .filter(({ sellerName }) => !widziani.has(sellerKey(sellerName)) && widziani.add(sellerKey(sellerName)));
+}
+
+async function zgodzZKosztami(
+  tenantId: string,
+  karta: Karta,
+  miesiac: readonly Karta[],
+  karty: readonly Karta[],
+  db: FloDbClient,
+  teraz: Date,
+): Promise<'zamknieta' | 'zmieniona' | 'bez_zmian' | 'przegrana'> {
   const month = monthOfTopic(karta.topic_key);
   const otwarta = karta.status === 'open';
   // Na karcie zamkniętej przez dokument `missing` jest puste. Niepuste znaczy, że zamknęło ją coś innego, np. „Nie mam” z innego miesiąca.
   const braki = otwarta ? sellersFromCard(karta.payload ?? {}, 'missing', month) : [];
-  const zdjeci = sellersFromCard(karta.payload ?? {}, 'found', month);
+  const zdjeci = zdjeciWMiesiacu(miesiac, month, braki);
   // Nieczytelna lista nie dowodzi, że dokument jest: pytanie zostaje.
   if (braki.length + zdjeci.length === 0 || (otwarta && braki.length === 0)) return 'bez_zmian';
 
-  const maDokument = await sprzedawcyMiesiaca(tenantId, month);
+  const maDokument = new Set((await zakupy(tenantId, month, month)).map((z) => sellerKey(z.sellerName)));
   const jest = ({ sellerName }: MissingDocument) => maDokument.has(sellerKey(sellerName));
-  if (!braki.some(jest) && zdjeci.every(jest)) return 'bez_zmian';
+  const wracaja = await mogaWrocic(tenantId, zdjeci.filter((s) => !jest(s)), month, karty, db, teraz);
+  if (!braki.some(jest) && wracaja.length === 0) return 'bez_zmian';
 
-  const wszyscy = [...braki, ...zdjeci];
-  const missing = wszyscy.filter((s) => !jest(s));
-  const found = wszyscy.filter(jest);
+  const missing = [...braki.filter((s) => !jest(s)), ...wracaja];
+  const found = [...braki.filter(jest), ...zdjeci.filter((s) => !wracaja.includes(s))];
   const nowa = buildMissingDocsProposal({ tenantId, missing, found, month });
   // Bez `expires_at`: ani krótsza lista, ani powrót nie przedłuża pytania.
   const zmiana = nowa

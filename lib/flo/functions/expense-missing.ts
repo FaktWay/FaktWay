@@ -366,7 +366,7 @@ export interface ForgottenCard {
 export function withoutForgotten(
   missing: readonly MissingDocument[],
   cards: readonly ForgottenCard[],
-  expenses: readonly ExpenseRecord[],
+  expenses: readonly Pick<ExpenseRecord, 'sellerName' | 'issueDate'>[],
 ): MissingDocument[] {
   const askedIn = new Map<string, string>();
   for (const card of cards) {
