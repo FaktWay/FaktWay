@@ -153,6 +153,11 @@ it('firma zwolniona z VAT ma 0,00 zł przy każdym koszcie', async () => {
   expect((await zeSkrzynki(zakup('Drukarnia Testowa'))).vat_deductible_amount).toBe(0);
 });
 
+it('faktura bez pliku w archiwum (nic nie zawiodło) zostaje opisana przy pewnej kategorii', async () => {
+  m.pewnosc = 0.95;
+  expect(await zeSkrzynki(zakup('Drukarnia Testowa'))).toMatchObject({ vat_deductible_amount: 24, is_reviewed: true });
+});
+
 it.each([[true, false], [false, true]])('pewna kategoria, awaria magazynu %s: koszt opisany %s', async (awaria, opisany) => {
   m.pewnosc = 0.95;
   m.xml = plikKsef('Wynajem sali');

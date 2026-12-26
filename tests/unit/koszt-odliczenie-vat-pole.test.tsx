@@ -56,7 +56,7 @@ import { getCosts } from '@/lib/dashboard/costs';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
 import { manualExpenseSchema } from '@/lib/expenses/manual-expense';
-import { bladOdliczenia, zdanieMinionyMiesiac, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA } from '@/lib/expenses/odliczenie-vat';
+import { bladOdliczenia, zdanieMinionyMiesiac, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA, ZDANIE_SPRAWDZ_ZERO } from '@/lib/expenses/odliczenie-vat';
 import { dziennikPamietaDecyzje, wczytajPoleOdliczenia } from '@/lib/expenses/odliczenie-vat-dane';
 import { reviewExpense } from '@/lib/expenses/review';
 
@@ -165,6 +165,7 @@ describe('formularz kosztu', () => {
     m.xml = '<Faktura><Fa><FaWiersz><P_7>Wynajem sali</P_7></FaWiersz></Fa></Faktura>';
     await otworz();
     expect(pole(ODLICZENIE)!.value).toBe('0');
+    expect(host.textContent).toContain(ZDANIE_SPRAWDZ_ZERO);
     await wpisz('expense-category', 'Delegacje');
     await zapisz();
     expect(wBazie()).toMatchObject({ category_label: 'Delegacje', vat_deductible_amount: 0 });
@@ -172,6 +173,14 @@ describe('formularz kosztu', () => {
     await wpisz(ODLICZENIE, '24');
     await zapisz();
     expect(wBazie().vat_deductible_amount).toBe(24);
+  });
+
+  it('koszt niewidoczny w sesji: dziennika nikt nie czyta, wynik to „nie wiadomo”', async () => {
+    m.tables.expenses = [zeZdjecia({ vat_deductible_amount: 24 })];
+    const obcy = { ...wBazie(), tenant_id: 'firma-b' };
+    m.tables.tenants!.push({ id: 'firma-b', vat_exemption_basis: null });
+    expect(await wczytajPoleOdliczenia((await klient()) as never, obcy as never, null, null)).toEqual({ pozycje: [], ustalone: true });
+    expect(await wczytajPoleOdliczenia((await klient()) as never, wBazie() as never, null, null)).toEqual({ pozycje: [], ustalone: false });
   });
 
   it('osoba, która nie widzi dziennika (np. biuro przy koszcie klienta): decyzja człowieka zostaje, a zapis innego pola jej nie rusza', async () => {

@@ -12,10 +12,13 @@ import { roundToCents } from '@/lib/xml/invoice-calculator';
 export const ZDANIE_BEZ_ODLICZENIA =
   'Jest 0,00 zł, bo VAT z noclegów i gastronomii się nie odlicza (art. 88 ust. 1 pkt 4 ustawy o VAT); kwotę zmienia się, ' +
   'gdy na dokumencie są też inne pozycje, np. parking, albo nocleg kupiono do odsprzedaży.';
+/** Zero z samej nazwy sprzedawcy, gdy pozycje albo poprawiona nazwa na nocleg i gastronomię już nie wskazują. */
+export const ZDANIE_SPRAWDZ_ZERO = 'Zapisane jest 0,00 zł, bo nazwa sprzedawcy wskazywała na nocleg albo gastronomię. Pozycje i obecna nazwa na to nie wskazują, więc gdy VAT można odliczyć, kwotę wpisuje się tutaj.';
 export const ZDANIE_OBCA_WALUTA = 'Jest 0,00 zł, bo VAT z dokumentu w obcej walucie nie odlicza się sam; kwotę w złotych wpisuje się po sprawdzeniu dokumentu.';
 
 /**
- * Zdanie przy polu, gdy zmiana dotyczy kosztu z miesiąca, który się już skończył: plik JPK_V7M mógł już pójść. Bez dodatkowych
+ * Zdanie przy polu, gdy zmiana dotyczy kosztu z miesiąca, który się już skończył: plik JPK_V7M mógł już pójść. Miesiąc bierze się
+ * z daty wystawienia, tak jak koszty w tym pliku (`fetchExpensesForExport`). Bez dodatkowych
  * odczytów i bez blokady, decyduje sama data kosztu.
  */
 export function zdanieMinionyMiesiac(dataKosztu: string, dzis: string): string | null {
@@ -69,6 +72,10 @@ export function proponowaneOdliczenie(
   if (!obcaWaluta && !ustalone && uslugaBezOdliczenia(dokument) !== null) return 0;
   return odliczeniePoZmianieVat(koszt, form.vat, { obcaWaluta, dokument });
 }
+
+/** Czy zapisane 0,00 zł wzięło się z samej nazwy sprzedawcy, a obecna nazwa i pozycje już go nie uzasadniają. Tylko do zdania przy polu. */
+export const czyZeroDoSprawdzenia = (sprzedawcaPrzed: string, sprzedawca: string, { pozycje, ustalone }: PoleOdliczenia): boolean =>
+  !ustalone && uslugaBezOdliczenia({ sprzedawca, pozycje }) === null && uslugaBezOdliczenia({ sprzedawca: sprzedawcaPrzed }) !== null;
 
 /** Nazwy pozycji z odczytu zdjęcia (`ocr_extracted_data.line_items`); koszt z KSeF i ręczny ich tam nie ma. */
 export function pozycjeZOdczytu(odczyt: unknown): string[] {

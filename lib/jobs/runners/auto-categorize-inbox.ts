@@ -487,7 +487,8 @@ export async function runAutoCategorizeInbox(data: Parameters<typeof inboxInvoic
       const vatExempt = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
       // Z-156: od noclegu i gastronomii VAT się nie odlicza. Pozycje są w pliku z archiwum, metadane skrzynki ich nie mają.
       // Gdy pliku chwilowo nie da się odczytać, rozstrzyga nazwa sprzedawcy, a koszt zostaje do opisania, choćby kategoria była pewna:
-      // formularz czyta plik jeszcze raz i człowiek widzi kwotę z pozycji.
+      // formularz czyta plik jeszcze raz i mówi człowiekowi, gdy pozycje zera nie uzasadniają (`czyZeroDoSprawdzenia`). `settled` jest
+      // prawdą także wtedy, gdy faktura nie ma pliku w archiwum i nie będzie go miała, więc takiej to nie dotyczy.
       const pozycje = platnosc?.stan === 'odczytano' ? platnosc.pozycje : [];
       const bezPozycji = !settled && platnosc?.stan !== 'odczytano';
       const bezOdliczenia = vatExempt || uslugaBezOdliczenia({
