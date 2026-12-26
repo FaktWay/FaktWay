@@ -665,7 +665,7 @@ describe('korekta bez przyczyny przy prawdziwym wyliczeniu składek (Z-076)', ()
     });
     tabele.tax_profiles = [{
       id: 'p1', tenant_id: A, valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 850, zus_etap: 'preferencyjny', zus_od: '2026-01-01', chorobowe: false, nrs_zus: null, najem: false,
-      zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie',
+      zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie',
     }];
     // Kwoty składek moduł pokazuje tylko pracownikowi biura, które prowadzi firmę.
     tabele.biuro_pracownicy = [{ id: 'bp-1', biuro_id: BIURO, user_id: id(2) }];

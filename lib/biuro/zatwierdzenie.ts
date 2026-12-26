@@ -127,6 +127,10 @@ export const ID_PYTAN = ['sprzedaz_albo_zawieszenie', 'wyzsze_skladki', 'wakacje
 export type IdPytania = (typeof ID_PYTAN)[number];
 export type OdpowiedziBiura = Partial<Record<IdPytania, 'tak' | 'nie'>>;
 
+/** Powód „braku” zamiast kwoty programu po „tak” na `wakacje_albo_zasilek` (Z-150). To samo, po czym odmawia serwer. */
+export const BRAK_PO_ZASILKU =
+  'Wakacje składkowe i zasiłek obniżają składki społeczne, nawet do zera, a FaktWay liczy je za cały miesiąc. Możesz wpisać kwotę z programu biura, także 0,00 zł.';
+
 export interface PytanieDoBiura {
   id: IdPytania;
   tresc: string;

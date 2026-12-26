@@ -4,7 +4,7 @@ import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { UWAGA_ZDROWOTNEJ, UWAGA_ZERO_PRZY_ETACIE, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
+import { BRAK_PRZY_ETACIE, UWAGA_ZDROWOTNEJ, UWAGA_ZUS } from '@/lib/biuro/kwoty-miesiaca';
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { NIE_WIEM } from '@/lib/flo/functions/pytanie-klienta';
@@ -87,7 +87,7 @@ const { BEZ_KONTA } = await import('@/app/(dashboard)/biuro/_components/co-ma-kl
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
 const { cofnijWyjatekAction, sprawdzWyjatekAction, wpiszKwoteBiuraAction, wycofajKwoteBiuraAction, zapiszAutaAction, zatwierdzMiesiacAction } = await import('@/app/actions/biuro-miesiac');
 const { czytajMiesiacKlienta } = await import('@/lib/biuro/miesiac-klienta-dane');
-const { kwotyDoZapisu, przeszkody, skrotMiesiaca } = await import('@/lib/biuro/zatwierdzenie');
+const { BRAK_PO_ZASILKU, kwotyDoZapisu, przeszkody, skrotMiesiaca } = await import('@/lib/biuro/zatwierdzenie');
 const { reviewExpenseAction } = await import('@/app/actions/expenses');
 const { odpowiedziKlientaAction } = await import('@/app/actions/biuro-odpowiedzi');
 
@@ -832,9 +832,8 @@ describe('co ma teraz klient (Z-126)', () => {
 
 describe('zastrzeżenia przy kwocie (Z-126)', () => {
   it.each([
-    ['składki społeczne', 0, 42_086, 'standard', UWAGA_ZUS, 'Składki społeczne ZUS'],
-    ['zero przy etacie', 0, 0, 'etat_obok', UWAGA_ZERO_PRZY_ETACIE, 'Składki społeczne ZUS'],
-    ['zdrowotna', 1, 42_086, 'standard', UWAGA_ZDROWOTNEJ, 'Składka zdrowotna'],
+    ['składki społeczne', 0, 42_086, 'preferencyjny', UWAGA_ZUS, 'Składki społeczne ZUS'],
+    ['zdrowotna', 1, 42_086, 'preferencyjny', UWAGA_ZDROWOTNEJ, 'Składka zdrowotna'],
   ])('%s: jedno zdanie, a po rozwinięciu cała treść słowo w słowo', async (_opis, nr, zusGr, zusEtap, uwaga, nazwa) => {
     const wynik = { ...WYNIK_RYCZALTU, przychodGr: 100_000_000, profil: { validFrom: '2026-01-01', forma: 'ryczalt', zusEtap } };
     m.tenMiesiac.mockResolvedValue(wyliczenie([{ ...SKLADKI[0], kwotaGr: zusGr, spoleczneBezFpGr: zusGr }, SKLADKI[1]], wynik));
@@ -857,6 +856,17 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
     await kliknij(naglowek);
     expect(szczegoly.open).toBe(true);
   });
+});
+
+// Z-150: R-0096-v2 etatu obok nie obejmuje, więc zero z modułu nie idzie do zatwierdzenia.
+it('etat obok: „brak” składek ZUS z powodem i pole na kwotę biura, bez pytania o wakacje składkowe', async () => {
+  m.tenMiesiac.mockResolvedValue(wyliczenie([{ ...SKLADKI[0], kwotaGr: 0, spoleczneBezFpGr: 0 }, SKLADKI[1]], { ...WYNIK_RYCZALTU, przychodGr: 100_000_000, profil: { validFrom: '2026-01-01', forma: 'ryczalt', zusEtap: 'etat_obok', najnizszaPensja: 'nie' } }));
+  await otworz();
+  const [zus, zdrowotna] = [...sekcja('Kwoty')!.querySelectorAll('li')];
+  expect(zus!.textContent).toContain(`Brak kwoty. ${BRAK_PRZY_ETACIE}`);
+  expect(zus!.querySelectorAll('input')).toHaveLength(1);
+  expect(zdrowotna!.textContent).toContain('498,35 zł, termin 21.12.2026');
+  expect(tekst()).not.toContain('korzystał z wakacji składkowych albo dostał zasiłek');
 });
 
 describe('spółka', () => {
@@ -1231,6 +1241,24 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(sekcjaZatwierdzenia().textContent).toContain('Czy od 01.01.2026 do 30.11.2026 klient sprzedał rzecz używaną w firmie');
       // Zawieszenie od listopada poprzedniego roku też zmienia składkę, więc „zawiesił w tym okresie” by nie wystarczyło.
       expect(sekcjaZatwierdzenia().textContent).toContain('miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej?');
+    });
+
+    it('„Tak” o wakacjach składkowych i zasiłku od razu zamienia kwotę programu na „brak” z polem, a „Nie” ją przywraca (Z-150)', async () => {
+      await otworz({ tabele: gotowy() });
+      const wiersze = () => [...sekcja('Kwoty')!.querySelectorAll('li')].slice(0, 2);
+      const przed = wiersze().map((w) => w.textContent);
+      expect(przed[0]).toContain('420,86 zł, termin 21.12.2026');
+      await zaznacz('Tak', 2);
+      expect(wiersze()[0]!.textContent).toContain(`Brak kwoty. ${BRAK_PO_ZASILKU}`);
+      expect(wiersze()[0]!.textContent).not.toContain('420,86');
+      expect(wiersze()[0]!.querySelectorAll('input')).toHaveLength(1);
+      expect(wiersze()[1]!.textContent).toBe(przed[1]);
+      expect(zatwierdzPrzycisk()!.disabled).toBe(true);
+      await zaznacz('Nie', 2);
+      expect(wiersze().map((w) => w.textContent)).toEqual(przed);
+      // „Tak” na inne pytanie nie rusza kwoty.
+      await zaznacz('Tak', 0);
+      expect(wiersze().map((w) => w.textContent)).toEqual(przed);
     });
 
     it('bez odpowiedzi powód stoi przy przycisku i czyta go czytnik ekranu, a po ostatniej odpowiedzi znika (Z-144)', async () => {
