@@ -439,7 +439,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
         await requireTenantMember(job.created_by, tenantId);
         await sendPushToUser(job.created_by, 'invoice_accepted', {
           title: '📸 Wydatek rozpoznany',
-          body: `${source.facts.sellerName} • ${source.amountLabel}`,
+          body: `${source.facts.sellerName?.trim() || 'Nieznany sprzedawca'} • ${source.amountLabel}`,
           url: `/expenses/${expenseId}`,
           tag: `ocr-${ocrJobId}`,
         }, tenantId);

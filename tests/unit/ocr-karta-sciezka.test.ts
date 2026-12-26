@@ -870,7 +870,7 @@ describe('uwagi do odczytu z prawdziwego zadania', () => {
   it('dzień wysłania to `created_at` zadania w Warszawie: ponowienie po trzech miesiącach nie zmienia oceny', async () => {
     // 10 grudnia 2026 r. po północy w Polsce, w UTC jeszcze 9 grudnia.
     jobRow().created_at = '2026-12-09T23:30:00.000Z';
-    h.extract.mockImplementation(async () => receipt({ issue_date: '2026-06-01' }));
+    h.extract.mockImplementation(async () => receipt({ issue_date: '2026-12-10' }));
     vi.setSystemTime(new Date('2027-03-03T12:00:00.000Z'));
     await runProcessOcr(event, ctx);
     expect(onlyCard().payload.issues).toEqual([]);
@@ -894,6 +894,7 @@ describe('uwagi do odczytu z prawdziwego zadania', () => {
     expect(await runProcessOcr(event, ctx)).toMatchObject({ success: true });
     expect(onlyCard()).toMatchObject({ status: 'open', payload: { issues: [uwaga] } });
     expect(onlyCard().body).not.toContain('Zaksięgowałem');
+    expect(pushBodies()).toEqual([`${odczyt.seller_name === '' ? 'Nieznany sprzedawca' : 'Figma Inc.'} • 100.00 PLN`]);
   });
 
   it('zakupy spożywcze z reguły firmy: ta sama karta, ale pyta; koszt dalej jest na liście „Do opisania”', async () => {
