@@ -367,8 +367,8 @@ describe('po odpowiedzi o przelewie, do którego trzeba dokumentu (Z-165)', () =
   });
 
   it.each<[string, Wynik<OdpowiedzNaPytanieOdpowiedz>]>([
-    ['brak internetu', { ok: false, blad: { rodzaj: 'siec', status: 0, komunikat: 'Brak internetu.' } } as Wynik<OdpowiedzNaPytanieOdpowiedz>],
-    ['nieudany zapis', { ok: false, blad: { rodzaj: 'serwer', status: 503, komunikat: 'Spróbuj ponownie.' } } as Wynik<OdpowiedzNaPytanieOdpowiedz>],
+    ['brak internetu', { ok: false, blad: { rodzaj: 'polaczenie', status: 0, komunikat: 'Brak internetu.' } }],
+    ['nieudany zapis', { ok: false, blad: { rodzaj: 'serwer', status: 503, komunikat: 'Spróbuj ponownie.' } }],
   ])('%s: pytanie zostaje, a prośby o rachunek nie ma', async (_opis, wynik) => {
     const po = await odpowiedzNa(Q1, ID_ODPOWIEDZI.mamRachunek, [Q1, Q2], wynik);
     expect([po.krok, po.stan.biezace]).toEqual([null, 'q1']);
