@@ -5,11 +5,13 @@ import type { ComponentType } from 'react';
 import { FirmaKarty } from '@/components/dashboard/firma-karty';
 import MonthSelector from '@/components/expenses/finora/month-selector';
 import { StatCell, StatCellError, StatsCardsFrame } from '@/components/expenses/finora/stats-cards';
+import { SkladkaOdBiura } from '@/components/ksiegowosc/skladka-od-biura';
 import { ZaplaconeRozliczenie, ZaplataReczna, ZatwierdzMiesiac } from '@/components/ksiegowosc/ten-miesiac-akcje';
 import { NadwyzkaPoprzednia } from '@/components/ksiegowosc/vat-akcje';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { kwotyOdBiura, pozycjeZBiurem, prowadziBiuro, type KwotyOdBiura, type PozycjaStrony } from '@/lib/biuro/kwoty-klienta';
 import { brakZasadyBiura, rozliczeniaDlaKlienta } from '@/lib/biuro/widok-kwot';
 import { monthLabel, monthRange, shiftMonth } from '@/lib/expenses/month';
 import { formatIsoDatePl, formatTimestampDatePl } from '@/lib/format/iso-date';
@@ -47,6 +49,9 @@ export const dynamic = 'force-dynamic';
  * Bez parametrów potwierdzonych przez księgową, profilu albo z brakami
  * ewidencji strona pokazuje braki zamiast kwot (sekcja 4, pkt 8); brak jednej
  * pozycji nie zabiera kwot pozostałych.
+ *
+ * Z-166: gdy o miesiącu mówi biuro, przy składkach stoją kwoty, które ono wysłało
+ * (`kwotyOdBiura`), tylko do odczytu, także gdy moduł miesiąca nie liczy.
  */
 
 type DaneOk = Extract<DaneMiesiaca, { ok: true }>;
@@ -68,12 +73,20 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
   const tytul = monthLabel(miesiac);
   const canEdit = ctx.role === 'owner' || ctx.role === 'admin';
 
-  const [odczyt, firma] = await Promise.all([
+  const [odczyt, firma, kwoty] = await Promise.all([
     czytajTenMiesiac(ctx.supabase, ctx.tenantId, miesiac, { nadwyzkaVat }),
     ctx.supabase.from('tenants').select('nip').eq('id', ctx.tenantId).maybeSingle(),
+    kwotyOdBiura(ctx.supabase, ctx.tenantId, miesiac),
   ]);
   // Z-018 i Z-065: bez zatwierdzonych wersji, których kwotę widzi tylko biuro, i bez dawnych kwot modułu w miesiącu biura.
   const dane = { ...odczyt, rozliczenia: await rozliczeniaDlaKlienta(ctx.tenantId, miesiac, odczyt) };
+  const { pozycje, braki } = pozycjeZBiurem(miesiac, dzis, dane, kwoty);
+  // Pozycje z modułu mają stan zatwierdzenia i zapłaty z modułu; składka z kwotą od biura ma własny.
+  const zModulu = pozycje.filter((p) => !p.odBiura);
+  // Najwyższa zapłata wpisana ręcznie, jak w `zaplacono`.
+  const zapisana = (rodzaj: RodzajRozliczenia) =>
+    dane.rozliczenia.filter((r) => r.reczna && r.rodzaj === rodzaj && r.status === 'zaplacone').sort((a, b) => b.kwotaGr - a.kwotaGr)[0];
+  const podpis = podpisStrony(kwoty, dane, miesiac);
   // `null`: NIP-u nie udało się odczytać (inny komunikat niż „brak NIP w ustawieniach”).
   const nip = firma.error ? null : String(firma.data?.nip ?? '').replace(/\D/g, '');
   const mikro = nip ? mikrorachunekZNip(nip) : null;
@@ -95,53 +108,69 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
         </CardContent>
       </Card>
 
-      {!dane.ok ? (
+      {dane.ok ? <Kafle dane={dane} pozycje={pozycje} podpisKwot={podpis} /> : null}
+
+      {pozycje.length > 0 ? (
+        <Card>
+          <CardContent className="flex flex-col gap-4">
+            <div>
+              <h2 className="text-sm font-medium">Do zapłaty</h2>
+              {podpis ? <p className="text-muted-foreground text-xs">{podpis}</p> : null}
+              {dane.ok && dane.wynik.czekajaceZaliczki ? <p className="text-sm">{dane.wynik.czekajaceZaliczki}</p> : null}
+            </div>
+            <ul className="flex flex-col gap-4" aria-label="Rozliczenia do zapłaty">
+              {pozycje.map((p) => (
+                <li key={p.rodzaj} className="flex flex-col gap-1 border-b pb-4 last:border-b-0 last:pb-0">
+                  {p.odBiura ? (
+                    kwoty?.stan === 'wyslane' ? <SkladkaOdBiura skladka={p.odBiura} kwoty={kwoty} dzis={dzis} zapisana={zapisana(p.rodzaj)} /> : null
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <span className="text-sm font-medium">{p.nazwa ?? NAZWY_ROZLICZEN[p.rodzaj]}</span>
+                        {p.ok ? <span className="text-sm font-medium tabular-nums">{zl(p.kwotaGr)}</span> : null}
+                      </div>
+                      {p.ok ? null : <p className="text-xs">{p.brak}</p>}
+                      {p.rodzaj === 'vat' && dane.ok && dane.wynik.vat ? <NadwyzkaVat vat={dane.wynik.vat} miesiac={miesiac} /> : null}
+                      {p.termin ? (
+                        <p className="text-muted-foreground text-xs">
+                          Termin: {formatIsoDatePl(p.termin.faktyczny)}
+                          {p.termin.przesuniety ? ` (ustawowo ${formatIsoDatePl(p.termin.nominalny)}, przesunięty na dzień roboczy)` : ''}.
+                        </p>
+                      ) : null}
+                      {dane.ok ? <p className="text-muted-foreground text-xs">{daneDoPrzelewu(p.rodzaj, miesiac, nip, mikro, dane.wynik.profil.nrsZus, dane.wynik.profil.forma)}</p> : null}
+                      {/* Bez pozycji z modułu kontrolka zostaje w historii, jak przed Z-166. */}
+                      {dane.ok ? <StatusRozliczenia pozycja={p} rozliczenia={dane.rozliczenia} canEdit={canEdit} dzis={dzis} miesiac={miesiac} /> : null}
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {kwoty?.stan === 'wyslane' ? (
+              <p className="text-muted-foreground text-xs">
+                {kwoty.dawne
+                  ? 'Zapłaty tych składek nie da się już oznaczyć, bo firma nie ma teraz tego biura.'
+                  : 'Kwoty od biura są tu tylko do odczytu. Zapłatę oznacza się w aplikacji FaktWay na telefonie.'}
+              </p>
+            ) : null}
+            {dane.ok && !prowadziBiuro(kwoty) ? <Zatwierdzanie dane={{ ...dane, pozycje: zModulu }} miesiac={miesiac} dzis={dzis} canEdit={canEdit} /> : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {braki.length > 0 ? (
         <Alert variant="destructive">
-          <AlertTitle>Kwot za {tytul} nie {dane.braki.every(brakZasadyBiura) ? 'pokazujemy' : 'liczymy'}</AlertTitle>
+          <AlertTitle>
+            {kwoty && kwoty.stan !== 'blad' ? 'Poza składkami kwot' : 'Kwot'} za {tytul} nie {braki.every(brakZasadyBiura) ? 'pokazujemy' : 'liczymy'}
+          </AlertTitle>
           <AlertDescription>
             <ul className="list-disc space-y-1 pl-4">
-              {dane.braki.map((b) => (
+              {braki.map((b) => (
                 <li key={b}>{b}</li>
               ))}
             </ul>
           </AlertDescription>
         </Alert>
-      ) : (
-        <>
-          <Kafle dane={dane} podpisKwot={podpisKwotMiesiaca(miesiac, true, dane.wynik.profil.forma)} />
-
-          <Card>
-            <CardContent className="flex flex-col gap-4">
-              <div>
-                <h2 className="text-sm font-medium">Do zapłaty</h2>
-                <p className="text-muted-foreground text-xs">{podpisKwotMiesiaca(miesiac, true, dane.wynik.profil.forma)}</p>
-                {dane.wynik.czekajaceZaliczki ? <p className="text-sm">{dane.wynik.czekajaceZaliczki}</p> : null}
-              </div>
-              <ul className="flex flex-col gap-4" aria-label="Rozliczenia do zapłaty">
-                {dane.pozycje.map((p) => (
-                  <li key={p.rodzaj} className="flex flex-col gap-1 border-b pb-4 last:border-b-0 last:pb-0">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <span className="text-sm font-medium">{NAZWY_ROZLICZEN[p.rodzaj]}</span>
-                      {p.ok ? <span className="text-sm font-medium tabular-nums">{zl(p.kwotaGr)}</span> : null}
-                    </div>
-                    {p.ok ? null : <p className="text-xs">{p.brak}</p>}
-                    {p.rodzaj === 'vat' && dane.wynik.vat ? <NadwyzkaVat vat={dane.wynik.vat} miesiac={miesiac} /> : null}
-                    {p.termin ? (
-                      <p className="text-muted-foreground text-xs">
-                        Termin: {formatIsoDatePl(p.termin.faktyczny)}
-                        {p.termin.przesuniety ? ` (ustawowo ${formatIsoDatePl(p.termin.nominalny)}, przesunięty na dzień roboczy)` : ''}.
-                      </p>
-                    ) : null}
-                    <p className="text-muted-foreground text-xs">{daneDoPrzelewu(p.rodzaj, miesiac, nip, mikro, dane.wynik.profil.nrsZus, dane.wynik.profil.forma)}</p>
-                    <StatusRozliczenia pozycja={p} rozliczenia={dane.rozliczenia} canEdit={canEdit} dzis={dzis} miesiac={miesiac} />
-                  </li>
-                ))}
-              </ul>
-              <Zatwierdzanie dane={dane} miesiac={miesiac} dzis={dzis} canEdit={canEdit} />
-            </CardContent>
-          </Card>
-        </>
-      )}
+      ) : null}
 
       {canEdit || dane.zaplatyReczne.length > 0 ? <ZaplatySpozaWyliczenia zaplaty={dane.zaplatyReczne} canEdit={canEdit} dzis={dzis} miesiac={miesiac} /> : null}
 
@@ -153,7 +182,7 @@ export default async function TenMiesiacPage({ searchParams }: { searchParams: P
           // FZ-034: kontrolkę wyżej ma najnowsza wersja przy swojej pozycji w „Do zapłaty” i każda zapłata spoza wyliczenia z listy.
           zKontrolkaWyzej={
             new Set([
-              ...(dane.ok ? dane.pozycje.flatMap((p) => aktualne(dane.rozliczenia).get(p.rodzaj)?.id ?? []) : []),
+              ...(dane.ok ? zModulu : []).flatMap((p) => aktualne(dane.rozliczenia).get(p.rodzaj)?.id ?? []),
               ...dane.zaplatyReczne.map((r) => r.id),
             ])
           }
@@ -180,7 +209,15 @@ const ETYKIETY: Readonly<Record<RodzajRozliczenia, string>> = {
   vat: 'VAT do zapłaty',
 };
 
-function Kafle({ dane, podpisKwot }: { dane: DaneOk; podpisKwot: string }) {
+/** Podpis kwot modułu mówi o stawkach roku; kwoty składek od biura z nich nie wynikają. */
+function podpisStrony(kwoty: KwotyOdBiura | null, dane: DaneMiesiaca, miesiac: string): string {
+  if (kwoty?.stan === 'wyslane' && kwoty.dawne) return 'Kwoty składek podało biuro, które prowadziło wtedy firmę.';
+  if (kwoty?.stan === 'wyslane' && !kwoty.odObecnego) return 'Kwoty składek podało poprzednie biuro firmy.';
+  if (prowadziBiuro(kwoty)) return 'Kwoty składek podaje biuro, które prowadzi firmę.';
+  return dane.ok ? podpisKwotMiesiaca(miesiac, true, dane.wynik.profil.forma) : '';
+}
+
+function Kafle({ dane, pozycje, podpisKwot }: { dane: DaneOk; pozycje: readonly PozycjaStrony[]; podpisKwot: string }) {
   const { ryczalt, zdrowotna, przychodGr, kosztyGr, pit, zdrowotnaOdDochodu, vat } = dane.wynik;
   const kpir = dane.wynik.profil.forma !== 'ryczalt';
   const ujemne = ryczalt ? [...ryczalt.ujemneNaKolejneGr.values()].reduce((s, gr) => s - gr, 0) : 0;
@@ -201,11 +238,13 @@ function Kafle({ dane, podpisKwot }: { dane: DaneOk; podpisKwot: string }) {
           />
         ),
         ...(kpir && kosztyGr !== null ? [<StatCell key="koszty" label="Koszty w miesiącu" value={zl(kosztyGr)} icon={RiShoppingBag3Line} />] : []),
-        ...dane.pozycje.map((p) =>
-          p.ok ? (
+        ...pozycje.map((p) =>
+          p.odBiura ? (
+            <StatCell key={p.rodzaj} label={ETYKIETY[p.rodzaj]} value={zl(p.odBiura.kwotaGr)} icon={IKONY[p.rodzaj]} />
+          ) : p.ok ? (
             <StatCell key={p.rodzaj} label={ETYKIETY[p.rodzaj]} value={zl(p.kwotaGr)} icon={IKONY[p.rodzaj]} />
           ) : (
-            <StatCellError key={p.rodzaj} label={ETYKIETY[p.rodzaj]} message={`Kwoty nie ${brakZasadyBiura(p.brak) ? 'pokazujemy' : 'liczymy'}; powód jest niżej, w „Do zapłaty”.`} />
+            <StatCellError key={p.rodzaj} label={ETYKIETY[p.rodzaj]} message={`Kwoty nie ${p.czekaNaBiuro || brakZasadyBiura(p.brak) ? 'pokazujemy' : 'liczymy'}; powód jest niżej, w „Do zapłaty”.`} />
           ),
         ),
       ]}

@@ -5,6 +5,7 @@ import { PgBoss } from 'pg-boss';
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import type { KwotyBiuraWyslane } from '@/lib/api/mobile/kontrakt-kwoty-biura';
 import { officeAmountPaymentFromMobile, officeAmountsForMobile } from '@/lib/api/mobile/kwoty-biura';
+import { kwotyOdBiura } from '@/lib/biuro/kwoty-klienta';
 import {
   czyMozeOznaczycZaplate,
   czytajPoprzednioZaplacone,
@@ -604,6 +605,39 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     } finally {
       await admin.from('biura').delete().eq('id', BIURO_A);
       await zalozBiuroA();
+    }
+  });
+
+  it('strona „Ten miesiąc” ma te same kwoty co aplikacja, a niewysłanej nie pokazuje klientowi ani pracownikowi biura (Z-166)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', environment!.url);
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', environment!.serviceRoleKey);
+    try {
+      const strona = async (osoba: Osoba, org = A1) => kwotyOdBiura(await jako(osoba, org), org, MIESIAC);
+      const aplikacja = async (osoba: Osoba) => {
+        const caller = { db: await jako(osoba, A1), headers: {}, requestId: 'r', org: { tenantId: A1, role: 'owner' } } as unknown as MobileCaller;
+        return (await officeAmountsForMobile(caller, new Request(`https://app.example.test/api/mobile/v1/biuro/kwoty?miesiac=${MIESIAC}`))).json();
+      };
+      // Miesiąc prowadzi biuro, które przyszło w grudniu: samo zatwierdzenie to jeszcze nie wysłanie.
+      expect((await admin.from('biuro_klienci').update({ created_at: '2026-12-02T10:00:00Z' }).eq('tenant_id', A1)).error).toBeNull();
+      await zatwierdz(kwoty(100, 50));
+      expect((await widzi('pracownik-a', A1)).length).toBeGreaterThan(0);
+      for (const osoba of ['klient-a1', 'pracownik-a'] as const) expect(await strona(osoba), osoba).toEqual({ stan: 'czeka' });
+
+      await wyslij();
+      expect(await zaplac('klient-a1', A1, (await wBazie())[0].id)).toEqual({ ok: true });
+      await zatwierdz(kwoty(130, 50));
+      await wyslij();
+      await zatwierdz(kwoty(777, 888));
+      for (const osoba of ['klient-a1', 'pracownik-a'] as const) {
+        const naStronie = await strona(osoba);
+        const zAplikacji = (await aplikacja(osoba)).pozycje.filter((p: { stan: string }) => p.stan === 'kwota').map(({ stan: _s, przelew: _p, ...skladka }: Record<string, unknown>) => skladka);
+        expect(naStronie, osoba).toMatchObject({ stan: 'wyslane', dawne: false, kto: 'Biuro testowe A', skladki: [{ kwotaGr: 130, zaplaconoO: null, poprzednia: { kwotaGr: 100 } }, { kwotaGr: 50 }] });
+        expect(naStronie, osoba).toMatchObject({ skladki: zAplikacji });
+      }
+      // Firma w nagłówku, do której ta osoba nie należy.
+      expect(JSON.stringify(await strona('klient-b1'))).not.toContain('kwotaGr');
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 
