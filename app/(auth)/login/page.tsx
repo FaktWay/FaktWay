@@ -102,7 +102,7 @@ export default async function LoginPage({
       {googleEnabled && (
         <>
           <form action={loginWithGoogle} className='flex flex-wrap gap-4 sm:gap-6'>
-              {poleCelu}
+            {poleCelu}
             <Button type='submit' variant='outline' className='grow'>
               <GoogleIcon />
               Zaloguj przez Google
