@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import iconv from 'iconv-lite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -48,6 +50,7 @@ vi.mock('@/lib/supabase/auth-context', () => {
 
 const { importBankStatementAction, passBankTransfersToOfficeAction, proposeBankQuestionsAction } = await import('@/app/actions/bank-statement');
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
+import { computeFingerprint } from '@/lib/flo/fingerprint';
 import { closeProposal } from '@/lib/flo/decisions';
 import { listOpen } from '@/lib/flo/proposals';
 import {
@@ -381,6 +384,30 @@ describe('drugie wczytanie', () => {
     await przekaz(camt([JANA]));
     expect(pytania().map((k) => k.status)).toEqual(['expired', 'open']);
     expect(await lista(camt([JANA]))).toMatchObject({ przelewy: [], pominiete: { wczesniej: 1 } });
+  });
+
+  /**
+   * Każde miejsce, które nadaje powód `stale`, i czy może nim zgasić kartę przelewu. Nowe miejsce psuje ten test:
+   * trzeba wtedy sprawdzić, czy przelew nie wróciłby na listę, choć biuro o nim wie (`przekazane` w `bez-dokumentu-dane.ts`).
+   */
+  it('powód `stale` przy przelewie znaczy tylko odpięcie firmy albo drugą kartę tej samej sprawy', async () => {
+    const pliki = ['lib', 'app'].flatMap((k) => readdirSync(k, { recursive: true, encoding: 'utf8' }).map((p) => `${k}/${p}`)).filter((p) => /\.tsx?$/.test(p));
+    const nadaja = pliki.filter((p) => /dismissed_reason: 'stale'|\w, 'stale'\)/.test(readFileSync(p, 'utf8').replace(/\.eq\('dismissed_reason', 'stale'\)/g, '')));
+    expect(nadaja.sort()).toEqual([
+      'lib/admin/biuro-pytania.ts', // odpięcie firmy
+      'lib/flo/execute.ts', // re-walidacja: przelewu nie gasi, niżej
+      'lib/flo/functions/expense-missing-close.ts', // tylko expense.missing
+      'lib/flo/functions/expense-review-close.ts', // tylko expense.review
+      'lib/flo/functions/onboarding-producer.ts', // tylko karty startowe
+      'lib/flo/functions/payment-confirm-producer.ts', // tylko payment.confirm
+      'lib/flo/functions/pytanie-klienta.ts', // obok karty z odpowiedzią
+      'lib/flo/tick.ts', // obok żywej karty tej samej sprawy
+      'lib/jobs/runners/process-ocr.ts', // tylko karta nieudanego odczytu
+    ]);
+    // Re-walidacja porównuje odcisk karty z odciskiem dzisiejszego stanu, a ten przy przelewie liczy się z samej karty.
+    await przekaz(camt([JANA]));
+    const karta = pytania()[0]!;
+    expect((await computeFingerprint('payment.unknown', karta.payload as Row, FIRMA)).fingerprint).toBe(karta.fingerprint);
   });
 
   it('karta `stale` obok karty z odpowiedzią na ten sam przelew: przelew nie wraca', async () => {

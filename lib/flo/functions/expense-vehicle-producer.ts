@@ -134,6 +134,7 @@ async function kosztyDoZapytania(firma: FirmaZAutami, now: Date): Promise<Koszt[
   const [karty, kopie] = await Promise.all([
     // Karta w każdym stanie, także wygasła i odrzucona. Bez `stale`: takiego pytania biuro nie widzi (odpięcie firmy, Z-152,
     // albo kwota zmieniona po pytaniu), więc bez nowego nikt by się o tym aucie nie dowiedział.
+    // Kwotę porównuje dopiero odpowiedź klienta, a nowe pytanie ma już nową, więc pytania nie wracają co rano.
     readAllById<{ id: string; topic_key: string; dismissed_reason: string | null }>('pytania o auto', (afterId, limit) => {
       let q = floDb().from('flo_proposals').select('id, topic_key, dismissed_reason').eq('tenant_id', tenantId).eq('kind', KIND);
       if (afterId) q = q.gt('id', afterId);
