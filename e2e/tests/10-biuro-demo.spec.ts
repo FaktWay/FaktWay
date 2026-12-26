@@ -26,7 +26,7 @@ import { czekajNaReact } from '../helpers/hydratacja';
 
 /**
  * Stały miesiąc, a nie ostatni zakończony: kwoty i termin niżej są wpisane wprost.
- * Ten sam miesiąc reset ma ustawiony domyślnie (`MIESIAC_DEMO_DOMYSLNY`).
+ * Reset ma domyślnie ostatni zakończony, więc test wybiera ten z listy.
  */
 const MIESIAC = '2026-11';
 const TERMIN = '2026-12-21';
@@ -310,7 +310,10 @@ test.describe('Scenariusz demo', () => {
   test('reset z ekranu „Dane demo” oddaje klientowi oba pytania i zabiera kwoty', async () => {
     await zMenu('Dane demo', '/biuro/dane-demo');
     const reset = sekcja('Reset danych demo');
-    await expect(reset.getByRole('combobox', { name: 'Miesiąc demo' })).toContainText(monthLabel(MIESIAC));
+    const lista = reset.getByRole('combobox', { name: 'Miesiąc demo' });
+    await kliknij(lista);
+    await page.getByRole('option', { name: monthLabel(MIESIAC), exact: true }).click();
+    await expect(lista).toContainText(monthLabel(MIESIAC));
     await kliknij(reset.getByRole('button', { name: 'Zresetuj dane demo', exact: true }));
     await page.getByRole('alertdialog').getByRole('button', { name: 'Zresetuj', exact: true }).click();
     // Najpierw „trwa”: „Dane przywrócone” mogło zostać na ekranie po resecie z poprzedniego przebiegu.

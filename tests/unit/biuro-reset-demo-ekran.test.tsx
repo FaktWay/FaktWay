@@ -164,6 +164,13 @@ describe('reset danych demo na ekranie', () => {
     expect(m.zadania).toHaveLength(1);
   });
 
+  it('w styczniu 2027 r. domyślny jest grudzień 2026, ten sam miesiąc, na którym otwiera się panel (Z-172)', async () => {
+    vi.setSystemTime(new Date('2027-01-05T13:05:00Z'));
+    await wejdz();
+    await potwierdz();
+    expect(m.zadania).toMatchObject([{ miesiac: '2026-12' }]);
+  });
+
   it('„Anuluj” niczego nie uruchamia', async () => {
     await wejdz();
     await kliknij(przycisk('Zresetuj dane demo'));

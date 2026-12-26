@@ -3,7 +3,7 @@
  * klientów, dokumenty jednego miesiąca (Z-026), a do tego konto jednego klienta,
  * pytania, wpłaty i pliki JPK_V7M do kontroli (Z-038).
  *
- *   pnpm tsx scripts/demo/biuro-demo.ts                      zakłada biuro, dokumenty odtwarza od zera
+ *   pnpm tsx scripts/demo/biuro-demo.ts                      zakłada biuro, dokumenty ostatniego zakończonego miesiąca odtwarza od zera
  *   pnpm tsx scripts/demo/biuro-demo.ts --miesiac 2026-10    to samo dla innego miesiąca
  *   pnpm tsx scripts/demo/biuro-demo.ts --plik-jpk spolka.xml --plik-jpk-klient klient.xml
  *                                                            do tego pliki JPK_V7M spółki i działalności
@@ -31,6 +31,8 @@ import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KONTO_EMAIL, NR_KLIENTA } from '../
 import { miesiacDemo, sprawdz, srodowiskoDemo, zapiszDokumenty } from '../../lib/demo/biuro/dokumenty';
 import { KONTA, kontaZHaslami, wymagana, zalozBiuroDemo } from '../../lib/demo/biuro/zalozenie';
 /* eslint-enable no-restricted-imports */
+import { domyslnyMiesiacBiura } from '../../lib/biuro/stan-miesiaca';
+import { monthLabel } from '../../lib/expenses/month';
 import { prepareLogoUpload, type PreparedLogo } from '../../lib/pdf/logo-obraz';
 import { getR2Client, getR2Config } from '../../lib/storage/r2-client';
 import { uploadRequestOptions } from '../../lib/storage/s3-timeouts';
@@ -155,7 +157,8 @@ export async function usunBiuroDemo(
 
 const UZYCIE = 'Użycie: pnpm tsx scripts/demo/biuro-demo.ts [--miesiac RRRR-MM] [--nazwa "Nazwa"] [--logo plik.png] [--plik-jpk spolka.xml] [--plik-jpk-klient klient.xml] | --reset [--takze-dopisane]';
 
-export async function uruchom(argumenty: string[]): Promise<string> {
+/** `teraz` podaje tylko test: od dnia zależą domyślny miesiąc i dokumenty z bieżącego. */
+export async function uruchom(argumenty: string[], teraz: Date = new Date()): Promise<string> {
   const { values: opcje } = parseArgs({
     args: argumenty,
     options: {
@@ -192,7 +195,7 @@ export async function uruchom(argumenty: string[]): Promise<string> {
   kontaZHaslami();
   // Plik JPK zgadza się tylko z zestawem, który właśnie wpisujemy, więc nie powstaje bez dokumentów.
   const zDokumentami = zPlikiem || opcje.miesiac !== undefined || (opcje.nazwa === undefined && opcje.logo === undefined);
-  const dokumenty = zDokumentami ? { miesiac: miesiacDemo(opcje.miesiac), srodowisko: srodowiskoDemo() } : null;
+  const dokumenty = zDokumentami ? { miesiac: miesiacDemo(opcje.miesiac, teraz), srodowisko: srodowiskoDemo() } : null;
   const logo = opcje.logo === undefined ? null : wczytajLogo(opcje.logo);
   if (logo) await sprawdzMagazyn();
   const zapiszJpk = dokumenty ? await przygotujPlikiJpk(jpk, dokumenty.miesiac, dokumenty.srodowisko) : null;
@@ -202,10 +205,13 @@ export async function uruchom(argumenty: string[]): Promise<string> {
   if (logo) await zmienLogo(admin, logo, biuro.logo_storage_key);
   const gotowe = `Gotowe: „${biuro.nazwa}”, ${FIRMY_DEMO.length} firm, konto biura ${KONTO_EMAIL}, konto klienta ${KLIENT_EMAIL} („${FIRMY_DEMO[NR_KLIENTA]!.nazwa}”).`;
   if (!dokumenty) return `${gotowe} Dokumentów nie zmieniałem.`;
-  const ile = await zapiszDokumenty(admin, dokumenty.miesiac, dokumenty.srodowisko);
+  const ile = await zapiszDokumenty(admin, dokumenty.miesiac, dokumenty.srodowisko, teraz);
   // Dopiero teraz, bo po odmowie z bazy plik nie zgadzałby się z jej dokumentami.
   const pliki = zapiszJpk?.() ?? [];
-  return `${gotowe} Miesiąc ${dokumenty.miesiac}: faktury ${ile.faktury}, koszty ${ile.koszty}, pytania ${ile.pytania}.${pliki.length > 0 ? ` Pliki JPK_V7M: ${pliki.join(', ')}.` : ''}`;
+  const panel = domyslnyMiesiacBiura(teraz);
+  const inny = opcje.miesiac === undefined && dokumenty.miesiac !== panel
+    ? ` Na późniejsze miesiące nie ma kwot składek, a panel otworzy się na innym (${monthLabel(panel)}): wybierz w nim ${monthLabel(dokumenty.miesiac)}.` : '';
+  return `${gotowe} Miesiąc ${dokumenty.miesiac}: faktury ${ile.faktury}, koszty ${ile.koszty}, pytania ${ile.pytania}.${inny}${pliki.length > 0 ? ` Pliki JPK_V7M: ${pliki.join(', ')}.` : ''}`;
 }
 
 if (require.main === module) {
