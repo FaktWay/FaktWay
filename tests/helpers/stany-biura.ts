@@ -9,12 +9,12 @@ import { czytajStanyKlientow } from '@/lib/biuro/stany-klientow';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 
 /** Klient tej samej sesji z firmą w nagłówku, jak `createClientForOrg`, bez drugiego logowania. */
-export async function klientFirmyZSesji(sesja: SupabaseClient, env: { url: string; anonKey: string }): Promise<(firma: string) => Promise<SupabaseClient>> {
+export async function klientFirmyZSesji(sesja: SupabaseClient, env: { url: string; anonKey: string }, zapytaj: typeof fetch = fetch): Promise<(firma: string) => Promise<SupabaseClient>> {
   const token = (await sesja.auth.getSession()).data.session!.access_token;
   return async (firma) =>
     createClient(env.url, env.anonKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      global: { headers: { Authorization: `Bearer ${token}`, 'x-active-org': firma } },
+      global: { headers: { Authorization: `Bearer ${token}`, 'x-active-org': firma }, fetch: zapytaj },
     });
 }
 

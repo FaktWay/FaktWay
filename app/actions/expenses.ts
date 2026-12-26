@@ -152,9 +152,6 @@ export async function createManualExpenseAction(
         uwaga = 'Koszt jest zapisany, ale wpis o kwocie VAT do odliczenia nie trafił do dziennika zmian. Napisz na pomoc@faktway.pl, dopiszemy go.';
       }
     }
-    if (result.odliczenieNiezapisane) {
-      uwaga = 'Koszt jest zapisany z 0,00 zł VAT do odliczenia, bo wpisana kwota się nie zapisała. Otwórz ten koszt i wpisz ją jeszcze raz.';
-    }
     revalidatePath('/expenses');
   }
   return { success: true, expenseId: result.expenseId, duplicate: result.duplicate, ...(uwaga ? { uwaga } : {}) };

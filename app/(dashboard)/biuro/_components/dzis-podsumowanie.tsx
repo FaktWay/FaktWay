@@ -1,9 +1,9 @@
-import type { StanFirmy, StanKlienta } from '@/lib/biuro/stan-miesiaca';
+import type { StanNaLiscie, StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { countLabel, plural } from '@/lib/i18n/plural';
 
 /** Wiersz listy firm z policzonym stanem. */
-export type FirmaZeStanem = BiuroStanMiesiacaRow & { s: StanFirmy };
+export type FirmaZeStanem = BiuroStanMiesiacaRow & { s: StanNaLiscie };
 type Firmy = readonly FirmaZeStanem[];
 
 const ile = (firmy: Firmy, stan: StanKlienta) => firmy.filter((f) => f.s.stan === stan).length;

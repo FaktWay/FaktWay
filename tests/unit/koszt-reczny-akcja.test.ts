@@ -13,7 +13,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 type Row = Record<string, unknown>;
 const tables: Record<string, Row[]> = { expenses: [] };
 const insertFail: { on: boolean; code?: string } = { on: false };
-const updateFail = { on: false };
 const ilikeCalls: Array<[string, string]> = [];
 const rpcCalls: Array<{ name: string; args: Row }> = [];
 
@@ -26,8 +25,9 @@ async function rpc(name: string, args: Row) {
   rpcCalls.push({ name, args });
   if (name !== 'expense_create_manual') return { data: null, error: { message: `nieznana funkcja ${name}` } };
   if (insertFail.on) return { data: null, error: { message: 'boom', ...(insertFail.code ? { code: insertFail.code } : {}) } };
-  // Warunek z 00212: funkcja przyjmuje tylko 0,00 zł albo cały VAT.
-  if (args.p_vat_deductible_amount !== 0 && args.p_vat_deductible_amount !== args.p_vat_amount) return { data: null, error: { message: 'Invalid manual expense amounts', code: '23514' } };
+  // Warunek z 00295: od 0,00 zł do VAT z dokumentu, a poza fakturą tylko 0,00 zł.
+  const odliczenie = Number(args.p_vat_deductible_amount);
+  if (odliczenie < 0 || odliczenie > Number(args.p_vat_amount) || (args.p_document_type !== 'invoice' && odliczenie !== 0)) return { data: null, error: { message: 'Invalid manual expense amounts', code: '23514' } };
   const row: Row = {
     id: `exp-${(tables.expenses ??= []).length + 1}`,
     created_at: new Date().toISOString(),
@@ -56,7 +56,6 @@ async function rpc(name: string, args: Row) {
 
 function from(name: string) {
   const filters: Array<(r: Row) => boolean> = [];
-  let patch: Row | null = null;
   let wantCount = false;
   let rangeArr: [number, number] | null = null;
   let lim: number | null = null;
@@ -65,13 +64,6 @@ function from(name: string) {
     insert: (row: Row) => {
       // 00127: REVOKE INSERT ON public.expenses FROM authenticated. Akcja nie ma prawa tu zapisywać.
       throw Object.assign(new Error('permission denied for table expenses'), { code: '42501', row });
-    },
-    update: (zmiana: Row) => ((patch = zmiana), q),
-    maybeSingle: async () => {
-      if (updateFail.on) return { data: null, error: { message: 'boom' } };
-      const wiersz = (tables[name] ?? []).find((r) => filters.every((f) => f(r)));
-      if (wiersz && patch) Object.assign(wiersz, patch);
-      return { data: wiersz ?? null, error: null };
     },
     eq: (k: string, v: unknown) => (filters.push((r) => r[k] === v), q),
     is: (k: string, v: unknown) => (filters.push((r) => (r[k] ?? null) === v), q),
@@ -167,7 +159,6 @@ beforeEach(() => {
   ilikeCalls.length = 0;
   rpcCalls.length = 0;
   insertFail.on = false;
-  updateFail.on = false;
   insertFail.code = undefined;
   m.exempt = null;
   m.exemptError = false;
@@ -232,14 +223,6 @@ describe('koszt wpisany ręcznie: zapis', () => {
     expect(wiersze().slice(1).map((w) => w.vat_deductible_amount)).toEqual([0, 0]);
     // Kwota nie została użyta, więc w dzienniku jest sam zapis kosztu, bez wpisu o decyzji.
     expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually', 'expense.created_manually']);
-  });
-
-  it('część VAT, której nie udało się dopisać: koszt ma 0,00 zł, człowiek o tym wie, a w dzienniku nie ma decyzji', async () => {
-    updateFail.on = true;
-    expect(await createManualExpenseAction({ ...OK, documentType: 'invoice', documentNumber: 'FV/8', netAmount: 300, vatAmount: 24, grossAmount: 324, vatDeductibleAmount: 10 }, TENANT))
-      .toMatchObject({ success: true, uwaga: expect.stringContaining('0,00 zł VAT do odliczenia') });
-    expect(wiersze()[0]!.vat_deductible_amount).toBe(0);
-    expect(m.audit.mock.calls.map(([wpis]) => (wpis as { action: string }).action)).toEqual(['expense.created_manually']);
   });
 
   it('kwota równa całemu VAT to nie osobna decyzja, a nieudany wpis w dzienniku nie ginie po cichu', async () => {

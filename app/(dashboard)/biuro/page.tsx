@@ -35,6 +35,7 @@ const Lista = ({ miesiac, dzis, inneSprawy, ...p }: Firmy & { miesiac: string; d
   <DzisLista firmy={useFirmyZeStanem(p)} miesiac={miesiac} trwa={p.trwa} dzis={dzis} inneSprawy={inneSprawy} />
 );
 
+const StarszeMiesiace = (p: Firmy) => <DzisStarszePytania firmy={useFirmyZeStanem(p)} />;
 const PrzyTerminie = (p: Firmy) => <KwotyPrzyTerminie firmy={useFirmyZeStanem(p)} />;
 const PoTerminie = ({ miesiac, termin, ...p }: Firmy & { miesiac: string; termin: string }) => (
   <KwotyPoTerminie firmy={useFirmyZeStanem(p)} miesiac={miesiac} termin={termin} />
@@ -82,8 +83,8 @@ export default async function DzisPage({ searchParams }: { searchParams: Promise
             {/* Klucz: inny miesiąc zaczyna od samych firm, a odświeżenie zostawia poprzednie stany do czasu nowych. */}
             <Suspense key={wybrany} fallback={<p role="status">Liczymy stan klientów…</p>}>
               <Podsumowanie {...firmy} />
+              <StarszeMiesiace {...firmy} />
             </Suspense>
-            <DzisStarszePytania wiersze={wiersze} />
           </div>
           {/* Terminy są w kodzie przed listą, a na szerokim ekranie stoją po jej prawej. */}
           <div className="flex flex-col gap-6 xl:flex-row-reverse xl:items-start">

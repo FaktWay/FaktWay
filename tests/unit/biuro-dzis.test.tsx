@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DaneStanu } from '@/lib/biuro/miesiac-klienta-dane';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
+import { memoryClient } from './helpers/baza-w-pamieci';
 import { daneZWiersza, kwotyZatwierdzone } from './helpers/stan-klientow';
 
 /**
@@ -44,7 +45,8 @@ vi.mock('@/lib/biuro/miesiac-klienta-dane', async (orig) => ({
     return wiersze.map((w) => daneZWiersza(w, miesiac, mocks.dane[w.tenant_id]));
   },
 }));
-const klient = { rpc: mocks.rpc };
+/** Żadnego „Sprawdzone” w starszych miesiącach: każdy odczyt tabeli jest pusty. */
+const klient = { rpc: mocks.rpc, from: (tabela: string) => memoryClient({}).from(tabela) };
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => klient }));
 vi.mock('@/lib/supabase/page-context', () => ({ getPageContext: async () => ({ supabase: klient }) }));
 
@@ -289,6 +291,19 @@ describe('starsze miesiące', () => {
   ])('przyimek przed miesiącem %s', async (miesiac, koniec) => {
     await otworz([wiersz(starsze(1, miesiac))]);
     expect(wiersze()).toEqual([[`Starsze miesiące: 1 pytanie u 1 klienta, ${koniec}`, `/biuro?miesiac=${miesiac}`]]);
+  });
+
+  it.each([
+    [1, 0, '1 sprawa u 1 klienta, z października 2026'],
+    [1, 1, '2 sprawy u 1 klienta, najstarsza z października 2026'],
+    [2, 3, '5 spraw u 1 klienta, najstarsza z października 2026'],
+    [21, 1, '22 sprawy u 1 klienta, najstarsza z października 2026'],
+  ])('sprawy, na które klient już nie odpowie (%i), razem z pytaniami (%i): zdanie mówi o sprawach (Z-168)', async (pozycje, pytania, koniec) => {
+    const w = wiersz();
+    const sprawa = (klucz: string | null) => ({ miesiac: '2026-10', klucz });
+    mocks.dane[w.tenant_id] = { starsze: { sprawy: [...Array.from({ length: pozycje }, (_, i) => sprawa(`pytanie:${i}`)), ...Array.from({ length: pytania }, () => sprawa(null))], niepelne: false } };
+    await otworz([w]);
+    expect(wiersze()).toEqual([[`Starsze miesiące: ${koniec}`, '/biuro?miesiac=2026-10']]);
   });
 
   it('przełom roku: w styczniu 2027 najstarsze pytanie jest z grudnia 2026', async () => {
