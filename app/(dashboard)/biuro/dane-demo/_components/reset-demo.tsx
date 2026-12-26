@@ -17,7 +17,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { MIESIAC_DEMO_DOMYSLNY } from '@/lib/biuro/dane-demo';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatWarsawDateTime } from '@/lib/format/warsaw-date';
 import type { StanResetu } from '@/lib/jobs/biuro-demo-reset';
@@ -33,7 +32,7 @@ export function ResetDemo({ poczatkowy, miesiace }: { poczatkowy: StanResetu | n
   const [bladOdczytu, setBladOdczytu] = useState<string | null>(poczatkowy ? null : BRAK_ODPOWIEDZI);
   const [bladStartu, setBladStartu] = useState<string | null>(null);
   const [juzTrwal, setJuzTrwal] = useState(false);
-  const [miesiac, setMiesiac] = useState(MIESIAC_DEMO_DOMYSLNY);
+  const [miesiac, setMiesiac] = useState(miesiace[0] ?? '');
   const [otwarte, setOtwarte] = useState(false);
   const [wysylam, setWysylam] = useState(false);
   /** Rośnie po każdej odpowiedzi i planuje następne pytanie. */

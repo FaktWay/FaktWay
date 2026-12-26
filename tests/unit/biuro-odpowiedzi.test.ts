@@ -11,10 +11,10 @@ vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), addBreadcrumb: vi.
 vi.mock('@/lib/supabase/auth-context', () => ({
   requireUserAndActiveOrg: async () => ({ tenantId: '00340034-0000-4000-8000-000000000001', user: { id: 'klient' }, role: 'owner' }),
 }));
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => zOsobami(m.client as FloDbClient, { biuro_klienci: klienci, biuro_pracownicy: pracownicy, memberships: [] }) }));
 vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: async () => m.sesja }));
 vi.mock('@/lib/audit/log-system', () => ({ logAuditSystem: async () => {} }));
-vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => false, getGlobalFlagForExecution: async () => false }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => false, getGlobalFlagForExecution: async (nazwa: string) => nazwa === 'biuroEnabled' }));
 
 import { approveProposal, dismissProposal } from '@/app/actions/flo';
 import { czytajOdpowiedziKlienta, type OdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
@@ -23,7 +23,10 @@ import { formatMoneyPlain } from '@/lib/flo/money';
 import { NIE_WIEM, zapytajKlienta } from '@/lib/flo/functions/pytanie-klienta';
 import { listOpen } from '@/lib/flo/proposals';
 
+import type { FloDbClient } from '@/lib/flo/db-types';
+
 import { createFakeDb } from './flo-fake-db';
+import { zOsobami } from './helpers/osoby-firmy';
 
 const id = (n: number) => `00340034-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const T = id(1);
@@ -37,6 +40,7 @@ type Row = Record<string, unknown>;
 let db: ReturnType<typeof createFakeDb>;
 let osoby: Row[];
 let klienci: Row[];
+let pracownicy: Row[];
 let padaTabela: string | null;
 
 const koszt = (id: string, issue_date: string, o: Row = {}): Row => ({
@@ -85,7 +89,8 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   padaTabela = null;
   osoby = [{ id: 'klient', name: 'Osoba Testowa' }];
-  klienci = [{ tenant_id: T, rodzaj: 'dzialalnosc' }];
+  klienci = [{ tenant_id: T, biuro_id: 'biuro-A', rodzaj: 'dzialalnosc' }];
+  pracownicy = [{ id: 'p1', biuro_id: 'biuro-A', user_id: 'biuro' }];
   db = createFakeDb({
     flo_kind_flags: ['payment.unknown', 'expense.vehicle', 'expense.review', 'expense.rule'].map((kind) => ({ tenant_id: T, kind, enabled: true, reason: 'test' })),
     expenses: [koszt(KOSZT_PAZDZIERNIKA, '2026-10-14'), koszt(KOSZT_LISTOPADA, '2026-11-12')],
@@ -100,6 +105,7 @@ beforeEach(() => {
       });
       if (tabela === padaTabela) return awaria;
       if (tabela === 'users') return zReturns(createFakeDb({ expenses: osoby }).client.from('expenses' as 'flo_proposals'));
+      if (tabela === 'biuro_pracownicy') return zReturns(createFakeDb({ expenses: pracownicy }).client.from('expenses' as 'flo_proposals'));
       return zReturns(db.client.from(tabela as 'flo_proposals'));
     },
   };
@@ -114,7 +120,7 @@ describe('odpowiedź zapisana przez klienta', () => {
     czas('2026-12-01T09:00:00Z');
     const pytanie = await zapytajOAuto(KOSZT_LISTOPADA);
     expect(await biuro('2026-11')).toEqual({
-      czekaja: [{ id: pytanie.id, ...O_AUTO, miesiac: '2026-11', od: '2026-12-01T09:00:00.000Z' }],
+      czekaja: [{ id: pytanie.id, ...O_AUTO, miesiac: '2026-11', od: '2026-12-01T09:00:00.000Z', zamykaKomplet: false }],
       odpowiedzi: [],
     });
 
@@ -129,6 +135,37 @@ describe('odpowiedź zapisana przez klienta', () => {
         },
       ],
     });
+  });
+
+  it('odpowiedź i odłożenie przez osobę z biura mają o tym znak, a odpowiedź klienta i osoby z innego biura nie (Z-161)', async () => {
+    const zamkniecia: [number, Row][] = [
+      [20, { status: 'done', approved_by: 'biuro', executed_at: '2026-12-04T13:00:00Z' }],
+      [21, { status: 'dismissed', dismissed_reason: 'not_now', dismissed_by: 'biuro', dismissed_at: '2026-12-04T12:00:00Z' }],
+      [22, { status: 'done', approved_by: 'klient', executed_at: '2026-12-04T11:00:00Z' }],
+      [23, { status: 'done', approved_by: 'inne-biuro', executed_at: '2026-12-04T10:00:00Z' }],
+    ];
+    pracownicy.push({ id: 'p2', biuro_id: 'biuro-B', user_id: 'inne-biuro' });
+    db.tables.flo_proposals.push(...zamkniecia.map(([n, z]) => przegladKosztu(n, KOSZT_LISTOPADA, z)));
+    expect((await biuro('2026-11')).odpowiedzi.map((o) => [o.id, o.zBiura])).toEqual([[id(20), true], [id(21), true], [id(22), undefined], [id(23), undefined]]);
+  });
+
+  it('karta na stronie zostaje jak dotąd: osoba z biura może na nią odpowiedzieć, ale biuro widzi, że to nie klient (Z-161)', async () => {
+    pracownicy.push({ id: 'p2', biuro_id: 'biuro-A', user_id: 'klient' });
+    const pytanie = await zapytajOAuto(KOSZT_LISTOPADA);
+    expect(await approveProposal(pytanie.id, pytanie.approvalVersion!, { value: 'pojazd_2' })).toEqual({ ok: true });
+    expect((await biuro('2026-11')).odpowiedzi).toMatchObject([{ id: pytanie.id, odpowiedz: 'Bus WB 54321', zBiura: true }]);
+    // Osoba odchodzi z biura: jej odpowiedź dalej nie jest odpowiedzią klienta.
+    pracownicy.pop();
+    expect((await biuro('2026-11')).odpowiedzi).toMatchObject([{ id: pytanie.id, zBiura: true }]);
+  });
+
+  it('klient, który potem zaczął pracować w biurze, nie dostaje znaku przy dawnej odpowiedzi (Z-161)', async () => {
+    const pytanie = await zapytajOAuto(KOSZT_LISTOPADA);
+    expect(await approveProposal(pytanie.id, pytanie.approvalVersion!, { value: 'pojazd_2' })).toEqual({ ok: true });
+    pracownicy.push({ id: 'p2', biuro_id: 'biuro-A', user_id: 'klient' });
+    const [odpowiedz] = (await biuro('2026-11')).odpowiedzi;
+    expect(odpowiedz).toMatchObject({ id: pytanie.id, kto: 'Osoba Testowa' });
+    expect(odpowiedz!.zBiura).toBeUndefined();
   });
 
   it('liczy się zgoda, która zamknęła kartę, a nie wcześniejsza zużyta z inną odpowiedzią', async () => {
@@ -360,7 +397,7 @@ describe('dostęp i awarie', () => {
     expect(await czytajOdpowiedziKlienta('nie-uuid', '2026-11')).toEqual({ ok: false, powod: 'brak_dostepu' });
   });
 
-  it.each(['flo_proposals', 'flo_approvals', 'users', 'expenses'])('błąd odczytu %s to błąd, a nie pusta albo niepełna lista', async (tabela) => {
+  it.each(['flo_proposals', 'flo_approvals', 'users', 'expenses', 'biuro_pracownicy'])('błąd odczytu %s to błąd, a nie pusta albo niepełna lista', async (tabela) => {
     const pytanie = await zapytajOAuto(KOSZT_LISTOPADA);
     await approveProposal(pytanie.id, pytanie.approvalVersion!, { value: 'pojazd_2' });
     padaTabela = tabela;

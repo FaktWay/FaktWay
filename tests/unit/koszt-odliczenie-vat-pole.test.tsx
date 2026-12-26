@@ -9,7 +9,7 @@ import type { MemoryTables, Row } from './helpers/baza-w-pamieci';
  * Z-156 (R-0108-v1): pole „VAT do odliczenia” w formularzu kosztu i przy wpisie ręcznym.
  * Prawdziwe: formularz, `wczytajPoleOdliczenia`, `reviewExpense`, eksport i deklaracja. Atrapy: baza w pamięci, funkcje bazy, magazyn, sesja.
  */
-const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: '', wyslane: [] as Record<string, unknown>[], recznie: vi.fn() }));
+const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: '', bezDziennika: false, wyslane: [] as Record<string, unknown>[], recznie: vi.fn(), toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
 async function klient() {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
@@ -24,14 +24,14 @@ async function klient() {
 }
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: m.toast }));
 vi.mock('@/lib/supabase/admin', async () => {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
   return { createAdminClient: () => ({ ...memoryClient(m.tables), rpc: async (n: string, a: { p_patch?: Row }) => (await klient()).rpc(n, a) }) };
 });
 vi.mock('@/lib/supabase/server', async () => {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
-  return { createAdminClient: () => memoryClient(m.tables), createClient: klient };
+  return { createAdminClient: () => memoryClient(m.tables, { failInsertInto: m.bezDziennika ? ['audit_logs'] : [] }), createClient: klient };
 });
 vi.mock('@/lib/storage/r2', () => ({ downloadFromR2: async () => Buffer.from(m.xml) }));
 vi.mock('@/lib/categorization', () => ({ learnFromCorrection: vi.fn(), categorizeExpense: vi.fn(), DEFAULT_CATEGORIZATION: {} }));
@@ -71,7 +71,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
-  Object.assign(m, { xml: '', wyslane: [] });
+  Object.assign(m, { xml: '', wyslane: [], bezDziennika: false });
   m.recznie.mockReset().mockResolvedValue({ success: true, expenseId: 'k-9', duplicate: false });
   m.tables = {
     expenses: [koszt()], tenants: [{ id: T, vat_exemption_basis: null }], audit_logs: [], zakupy_z_zagranicy: [], flo_proposals: [],
@@ -250,6 +250,19 @@ describe('formularz kosztu', () => {
     expect(wpis).toMatchObject({ cost: wKpir, outflow: 324, vatDeductible: kwota });
   });
 
+  it.each([
+    ['z KSeF', koszt()],
+    ['ze zdjęcia', zeZdjecia()],
+  ])('korekta na minus %s: część VAT ze znakiem minus idzie z formularza do JPK_V7M i do KPiR', async (_opis, wiersz) => {
+    m.tables.expenses = [{ ...wiersz, net_amount: -300, vat_amount: -24, gross_amount: -324 }];
+    await otworz();
+    await wpisz(ODLICZENIE, '-10');
+    await zapisz();
+    expect(wBazie()).toMatchObject({ is_reviewed: true, vat_deductible_amount: -10 });
+    expect(await zakupyJpk()).toEqual([-10]);
+    expect(kpirCostAmount(wBazie() as never)).toBe(-314);
+  });
+
   it('dokument w obcej walucie ma 0,00 zł ze zdaniem, dopóki ktoś nie wpisze kwoty', async () => {
     m.tables.expenses = [zeZdjecia({ ocr_extracted_data: { currency: 'EUR', fx: { mid: 4.25 } } })];
     await otworz();
@@ -301,6 +314,15 @@ describe('serwer', () => {
     expect(pole(ODLICZENIE)).toBeNull();
     expect(await zmien({ vat_deductible_amount: 24, is_deductible: false })).toMatchObject({ success: false, error: expect.stringContaining('w złotych') });
     expect(wBazie()).toMatchObject({ vat_deductible_amount: 0, is_reviewed: false });
+  });
+
+  it('nieudany wpis w dzienniku: odmowa ze zdaniem, a koszt bez zmian', async () => {
+    m.bezDziennika = true;
+    for (const wiersz of [koszt(), zeZdjecia()]) {
+      m.tables.expenses = [wiersz];
+      expect(await zmien({ vat_deductible_amount: 10 })).toMatchObject({ success: false, reason: 'write_failed', error: expect.stringContaining('VAT do odliczenia') });
+      expect(wBazie()).toMatchObject({ vat_deductible_amount: 0, is_reviewed: false });
+    }
   });
 
   it('korekta na minus przyjmuje kwotę ze swoim znakiem', () => {
@@ -370,6 +392,14 @@ describe('wpis ręczny', () => {
     expect(pole(R)).toBeNull();
     await wyslij();
     expect(m.recznie.mock.calls[0]![0].vatDeductibleAmount).toBeUndefined();
+  });
+
+  it('uwaga z serwera (koszt zapisany, wpisu w dzienniku nie ma) trafia do człowieka', async () => {
+    m.recznie.mockResolvedValue({ success: true, expenseId: 'k-9', duplicate: false, uwaga: 'Koszt jest zapisany, ale wpis nie trafił do dziennika zmian.' });
+    await wypelnij('Drukarnia Testowa');
+    await wpisz(R, '10');
+    await wyslij();
+    expect(m.toast.warning).toHaveBeenCalledWith(expect.stringContaining('dziennika zmian'), expect.anything());
   });
 
   it('firma zwolniona nie ma pola', async () => {

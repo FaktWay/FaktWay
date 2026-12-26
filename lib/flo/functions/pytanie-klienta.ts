@@ -145,8 +145,8 @@ export function czyPytanieDoKlienta(
   );
 }
 
-/** Dlaczego biuro nie ma odpowiedzi: minął termin, klient odłożył pytanie („Nie teraz”) albo odpowiedział, a zapis przepadł. */
-export type BrakOdpowiedzi = 'termin' | 'odlozone' | 'niezapisana';
+/** Dlaczego biuro nie ma odpowiedzi: minął termin, klient odłożył pytanie („Nie teraz”), odpowiedział, a zapis przepadł, albo operator wyłączył pytania (Z-152). */
+export type BrakOdpowiedzi = 'termin' | 'odlozone' | 'niezapisana' | 'wylaczone';
 
 /** Powody, które zapisuje odpowiedź klienta (`FloCardDecision` bez zgody). Inne odrzucenie nie znaczy, że klient odłożył pytanie. */
 const ODLOZONE_PRZEZ_KLIENTA: readonly (FloDismissedReason | null)[] = ['not_now', 'never', 'never_subject', 'silence_subject'];
@@ -166,7 +166,9 @@ export function brakOdpowiedzi(
   if (karta.status === 'dismissed') return ODLOZONE_PRZEZ_KLIENTA.includes(karta.dismissed_reason) ? 'odlozone' : null;
   if (karta.status === 'approved') return 'niezapisana';
   const poTerminie = karta.status === 'expired' || (karta.status === 'open' && !czeka(karta, teraz));
-  return poTerminie ? (karta.approved_at ? 'niezapisana' : 'termin') : null;
+  if (!poTerminie) return null;
+  if (karta.approved_at) return 'niezapisana';
+  return karta.dismissed_reason === 'questions_off' ? 'wylaczone' : 'termin';
 }
 
 /** Zawsze ostatnia: klient ma wyjście, gdy nie zna odpowiedzi. */

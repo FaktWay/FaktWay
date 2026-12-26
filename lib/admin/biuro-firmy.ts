@@ -11,8 +11,8 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 
 import { normalizujNip } from '@/lib/accountant/uprawnienia-ksef';
-import { UUID, awaria, odmowa, przeszkodaZapisu, type KlientAdmina, type Odmowa, type Slad } from '@/lib/admin/biura';
-import { stanPytan, wpisyPytan, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
+import { UUID, awaria, odmowa, przeszkodaZapisu, type KlientAdmina, type Odmowa, type Slad, type WynikZapisu } from '@/lib/admin/biura';
+import { policzPytania, stanPytan, wpisyPytan, zamknijPytaniaPrzyOdpieciu, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { hasConfiguredKsefProof } from '@/lib/ksef/claim-environment';
@@ -67,6 +67,10 @@ export interface FirmaBiura {
   modul: boolean;
   /** Pięć rodzajów pytań do klienta razem (Z-127). */
   pytania: StanPytan;
+  /** Ile pytań do klienta zamknie ich wyłączenie (Z-152). `null`: nie udało się odczytać. */
+  czekajacePytania: number | null;
+  /** Jak wyżej przy odpięciu firmy: razem z odpowiedziami, których zapis się przerwał. */
+  pytaniaPrzyOdpieciu: number | null;
   usunieta: boolean;
 }
 
@@ -90,7 +94,7 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
   if (powiazania.length === 0) return [];
   const ids = powiazania.map((p) => p.tenant_id);
 
-  const [firmy, flagi, pytania, czlonkostwa] = await Promise.all([
+  const [firmy, flagi, pytania, czekajace, czlonkostwa] = await Promise.all([
     porcjami<{ id: string; name: string; nip: string; deleted_at: string | null }>('tenants', ids, (porcja) =>
       klient.from('tenants').select('id, name, nip, deleted_at').in('id', porcja),
     ),
@@ -98,6 +102,7 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
       klient.from('tenant_feature_flags').select('tenant_id, ksiegowosc_enabled').in('tenant_id', porcja),
     ),
     porcjami<WpisRodzaju>('flo_kind_flags', ids, (porcja) => wpisyPytan(klient, porcja)),
+    policzPytania(klient, ids),
     czlonkostwaOsob(klient, osoby.map((o) => o.user_id)),
   ]);
 
@@ -110,6 +115,7 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
 
   return powiazania
     .flatMap((p) => {
+      const ile = czekajace?.get(p.tenant_id);
       // Bez wiersza firmy: usunięto ją na stałe między odczytami, a powiązanie znika razem z nią (kaskada w 00243).
       const firma = dane.get(p.tenant_id);
       if (!firma) return [];
@@ -122,6 +128,8 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
         zDostepem: zDostepem.get(p.tenant_id)?.size ?? 0,
         modul: zModulem.has(p.tenant_id),
         pytania: stanPytan(pytania.filter((w) => w.tenant_id === p.tenant_id)),
+        czekajacePytania: ile ? ile.czekaja : null,
+        pytaniaPrzyOdpieciu: ile ? ile.czekaja + ile.przerwane : null,
         usunieta: firma.deleted_at !== null,
       };
     })
@@ -232,8 +240,12 @@ export async function podepnijFirme(klient: KlientAdmina, biuroId: string, tenan
   return { ok: true, slad };
 }
 
-/** Usuwa sam wiersz powiązania. `biuro_miesiace`, kwoty, członkostwa i flagi modułu zostają. */
-export async function odepnijFirme(klient: KlientAdmina, biuroId: string, tenantId: unknown): Promise<WynikFirmy> {
+/**
+ * Wyłącza pytania do klienta, zamyka te, które czekają, i na końcu usuwa wiersz powiązania: po błędzie firma jest dalej
+ * podpięta, a ponowienie kończy odpięcie (Z-152). `biuro_miesiace`, kwoty, członkostwa i flagi modułu zostają.
+ * `slad` przy odmowie: pytania już się zmieniły, a firma się nie odpięła.
+ */
+export async function odepnijFirme(klient: KlientAdmina, biuroId: string, tenantId: unknown): Promise<WynikZapisu> {
   const przeszkoda = await przeszkodaZapisu(klient, biuroId);
   if (przeszkoda) return przeszkoda;
   if (!jestId(tenantId)) return odmowa('niepodpieta');
@@ -243,15 +255,22 @@ export async function odepnijFirme(klient: KlientAdmina, biuroId: string, tenant
   const wiersz = zastane.data;
   if (!wiersz || wiersz.biuro_id !== biuroId) return odmowa('niepodpieta');
 
+  const pytania = await zamknijPytaniaPrzyOdpieciu(klient, tenantId);
+  const slad = pytania.zmiana ? { slad: { biuroId, firmaId: tenantId, dane: pytania.zmiana } } : {};
+  if (!pytania.ok) return { ...odmowa(pytania.trwaZapis ? 'odpiecieCzeka' : 'odpiecieNiepelne'), ...slad };
+
   const { data, error } = await klient.from('biuro_klienci').delete().eq('id', wiersz.id).eq('biuro_id', biuroId).select('id');
   if (error) {
     // Usunięcie mogło wejść, a zginęła odpowiedź.
     const po = await powiazanieFirmy(klient, tenantId);
-    if (po.error || po.data?.id === wiersz.id) return awaria('odpięcie firmy', error);
+    if (po.error || po.data?.id === wiersz.id) {
+      const nieznane = awaria('odpięcie firmy', error);
+      return { ...(po.error ? nieznane : odmowa('odpiecieNiepelne')), ...slad };
+    }
   } else if (!data?.length) {
-    return odmowa('niepodpieta');
+    return { ...odmowa('niepodpieta'), ...slad };
   }
-  return { ok: true, slad: { biuroId, firmaId: tenantId, dane: { rodzaj: wiersz.rodzaj, podpieta_od: wiersz.created_at } } };
+  return { ok: true, slad: { biuroId, firmaId: tenantId, dane: { rodzaj: wiersz.rodzaj, podpieta_od: wiersz.created_at, ...pytania.dane } } };
 }
 
 /** Rodzaj firmy, gdy jest ona w tym biurze, a biuro wolno zmieniać. */

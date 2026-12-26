@@ -301,7 +301,7 @@ describe('reviewExpense z lib/ robi to samo co reviewExpenseAction', () => {
   ])('koszt %s: po zapisie obie drogi gaszą kartę expense.review tego kosztu', async (_opis, expense) => {
     mocks.expense = expense();
     const { action, lib } = await bothReview('exp-1', { is_deductible: true });
-    const karty = lib.calls.filter((c) => c.table === 'flo_proposals');
+    const karty = lib.calls.filter((c) => c.table === 'flo_proposals' && c.op === 'update');
     expect(karty).toEqual([
       {
         table: 'flo_proposals',
@@ -327,7 +327,10 @@ describe('reviewExpense z lib/ robi to samo co reviewExpenseAction', () => {
     mocks.expense = ocrExpense();
     setup();
     const { action, lib } = await bothReview('exp-1', updates);
-    for (const { calls } of [action, lib]) expect(calls.filter((c) => c.table === 'flo_proposals')).toEqual([]);
+    for (const { calls } of [action, lib]) {
+      // Sam odczyt to sprawdzenie pytań o brakujący dokument (Z-151).
+      expect(calls.filter((c) => c.table === 'flo_proposals' && c.op !== 'select')).toEqual([]);
+    }
   });
 
   it('akcja bez sesji: „Brak autoryzacji” bez zapytań', async () => {

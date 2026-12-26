@@ -11,6 +11,7 @@ import {
   czytajWczesniejWyslane,
   czytajWyslaneKlientow,
   czytajWyslaneKwoty,
+  czytajWyslaneWersje,
   czytajWyslaneMiesiace,
   czytajZatwierdzoneKwoty,
   oznaczKwoteZaplacona,
@@ -647,6 +648,24 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     await zatwierdz(kwoty(nowa + 1));
     await wyslij();
     expect(await poprzednie(3)).toEqual(oczekiwane);
+  });
+
+  it('zadanie w tle czyta kluczem serwisowym te same wersje co klient i te wcześniejsze, bez niewysłanej i bez innych firm (Z-161)', async () => {
+    expect(await czytajWyslaneWersje(admin, A1, MIESIAC)).toEqual({ ok: true, kwoty: [], wczesniejsze: [] });
+    await zatwierdz(kwoty(100, 50));
+    await wyslij();
+    const zaplacono_o = await zaplacSpoleczne();
+    await zatwierdz(kwoty(300, 50));
+    await wyslij();
+    await zatwierdz(kwoty(400, 50));
+    const wersje = await czytajWyslaneWersje(admin, A1, MIESIAC);
+    expect(wersje).toMatchObject({
+      ok: true,
+      kwoty: [{ wersja: 2, rodzaj: 'zus_spoleczne', kwota_gr: 300, zaplacono_o: null }, { wersja: 2, rodzaj: 'zdrowotna' }],
+      wczesniejsze: [{ wersja: 1, rodzaj: 'zus_spoleczne', kwota_gr: 100, zaplacono_o }, { wersja: 1, rodzaj: 'zdrowotna' }],
+    });
+    expect(await czytajWyslaneKwoty(await jako('klient-a1', A1), A1, MIESIAC)).toEqual({ ok: true, kwoty: wersje.ok && wersje.kwoty });
+    expect(await czytajWyslaneWersje(admin, A1, '2020-01')).toEqual({ ok: true, kwoty: [], wczesniejsze: [] });
   });
 
   it('poprzedniej kwoty nie ma, gdy się nie zmieniła albo klient jej nie zapłacił', async () => {

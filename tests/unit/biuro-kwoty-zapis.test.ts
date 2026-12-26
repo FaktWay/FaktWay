@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   czytajWyslaneKwoty,
+  czytajWyslaneWersje,
   czytajZatwierdzoneKwoty,
   oznaczKwoteZaplacona,
   wyslijKwotyKlientom,
@@ -139,6 +140,30 @@ describe('kwoty biura: odczyt', () => {
 
   it('brak wysłanych kwot to pusta lista', async () => {
     expect(await czytajWyslaneKwoty(atrapa({ data: [] }).client, T1)).toEqual({ ok: true, kwoty: [] });
+  });
+});
+
+describe('wszystkie wysłane wersje miesiąca, dla przypomnienia (Z-161)', () => {
+  const WYSLANA = { wyslano_o: '2026-12-10T10:00:00Z' };
+
+  it('pyta o jedną firmę, jeden miesiąc i tylko wysłane, a ostatnią wersję oddziela od wcześniejszych', async () => {
+    const [w3, w2, w1] = [3, 2, 1].map((wersja) => wiersz({ ...WYSLANA, id: `k${wersja}`, wersja }));
+    const { client, wywolania } = atrapa({ data: [w3, w2, w1] });
+    expect(await czytajWyslaneWersje(client, T1, '2026-11')).toEqual({ ok: true, kwoty: [w3], wczesniejsze: [w2, w1] });
+    expect(wywolania).toEqual(expect.arrayContaining([['eq', 'tenant_id', T1], ['eq', 'miesiac', '2026-11-01'], ['not', 'wyslano_o', 'is', null]]));
+  });
+
+  it.each<[string, unknown]>([
+    ['wiersz poza kształtem', [wiersz({ ...WYSLANA, kwota_gr: '100' })]],
+    ['odpowiedź, która nie jest listą', {}],
+    // PostgREST ucina po 1000 wierszy, więc przy pełnej odpowiedzi nie wiadomo, czy nie brakuje zapłaconej wersji.
+    ['pełna strona wierszy', Array.from({ length: 1000 }, (_, i) => wiersz({ ...WYSLANA, wersja: 1000 - i }))],
+  ])('%s to błąd, a nie historia bez zmian', async (_n, data) => {
+    expect(await czytajWyslaneWersje(atrapa({ data }).client, T1, '2026-11')).toEqual({ ok: false, powod: 'blad' });
+  });
+
+  it('błąd bazy to błąd', async () => {
+    expect(await czytajWyslaneWersje(atrapa({ error: { code: 'XX000', message: 'awaria' } }).client, T1, '2026-11')).toEqual({ ok: false, powod: 'blad' });
   });
 });
 

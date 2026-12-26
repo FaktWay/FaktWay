@@ -21,6 +21,8 @@ import {
   readSellerHistory,
   type OcrFacts,
 } from '@/lib/flo/functions/expense-review';
+import { closeFoundDocsAfterSave } from '@/lib/flo/functions/expense-missing-close';
+import { closeReviewCard } from '@/lib/flo/functions/expense-review-close';
 import { extractInvoiceFromImage } from '@/lib/ocr/engine';
 import { komunikatBleduOdczytu, OCR_NIEUDANY_PO_PROBACH, trescPowiadomienia } from '@/lib/ocr/komunikat-dla-klienta';
 import { checkTenantAiBudget, recordTenantAiUsage } from '@/lib/ai/tenant-ai-budget';
@@ -143,6 +145,22 @@ function reviewSourceFromSaved(expense: SavedExpense): ExpenseReviewSource {
       ? `${expense.gross_amount.toFixed(2)} ${currency} (bez kursu)`
       : `${expense.gross_amount.toFixed(2)} PLN`,
   };
+}
+
+/** Czy koszt jest opisany teraz, a nie wtedy, gdy zapisało go to zadanie. Błąd odczytu rzuca, a ponowienie nie płaci za odczyt zdjęcia. */
+async function isExpenseReviewed(
+  supabase: ReturnType<typeof createAdminClient>,
+  tenantId: string,
+  expenseId: string,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('expenses')
+    .select('is_reviewed')
+    .eq('tenant_id', tenantId)
+    .eq('id', expenseId)
+    .maybeSingle();
+  if (error) throw new Error(`Nie można sprawdzić, czy koszt jest opisany: ${error.message}`);
+  return data?.is_reviewed === true;
 }
 
 /**
@@ -357,12 +375,24 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
       // wydatku, bez drugiego płatnego OCR (E15).
       await step.run('close-failed-card', () => closeFailedCard(supabase, tenantId, ocrJobId));
 
+      // Pytanie o brakujący dokument znika z tym dokumentem (Z-151). Błąd idzie do Sentry i nie ponawia joba.
+      await step.run('close-missing-docs', () => closeFoundDocsAfterSave(tenantId, expenseId));
+
       // Klient już przejrzał koszt (karta albo formularz) — karta i powiadomienie
-      // byłyby szumem, a `undo` nowej karty cofnęłoby jego decyzję.
-      if (mode.kind === 'saved' && mode.isReviewed) return { success: true as const, expenseId };
+      // byłyby szumem, a `undo` nowej karty cofnęłoby jego decyzję. Kartę mógł
+      // zostawić przebieg przerwany zaraz po jej utworzeniu, więc ją gasimy.
+      if (mode.kind === 'saved' && mode.isReviewed) {
+        await step.run('close-review-card', () => closeReviewCard(tenantId, expenseId));
+        return { success: true as const, expenseId };
+      }
 
       // Karta agenta. Decyduje o tym, czy klient zobaczy meldunek („zaksięgowałem"),
       // czy pytanie („do sprawdzenia") — reguły w lib/flo/functions/expense-review.ts.
+      const closedAsReviewed = async () => {
+        if (!(await isExpenseReviewed(supabase, tenantId, expenseId))) return false;
+        await closeReviewCard(tenantId, expenseId);
+        return true;
+      };
       const card = await step.run('flo-review-card', async () => {
         const history = await readSellerHistory(tenantId, source.facts.sellerName);
         const proposal = buildExpenseReviewProposal({
@@ -384,10 +414,14 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
             .limit(1)
             .maybeSingle();
           if (error) throw new Error(`Nie można sprawdzić karty przeglądu: ${error.message}`);
-          if (existing) return existing.status;
+          if (existing && existing.status !== 'open') return existing.status;
+          if (existing) return (await closedAsReviewed()) ? 'reviewed' : 'open';
         }
+        // Koszt widać na liście od zapisu, więc klient mógł go już opisać (Z-151).
+        if (await isExpenseReviewed(supabase, tenantId, expenseId)) return 'reviewed';
         await createProposal(proposal);
-        return 'created';
+        // Opis zapisany w trakcie tworzenia karty nie miał jeszcze czego zgasić.
+        return (await closedAsReviewed()) ? 'reviewed' : 'created';
       });
       // Karta otwarta: pierwszy przebieg doszedł do karty, a powiadomienie
       // (krok po niej) najpewniej nie wyszło. Inny status: klient zareagował.

@@ -17,7 +17,8 @@ const OBCA = 'cccccccc-0000-4000-8000-000000000003';
 const SESJA = 'dddddddd-0000-4000-8000-000000000009';
 const TERAZ = new Date('2026-12-20T10:00:00Z');
 
-const fake = vi.hoisted(() => ({ flaga: vi.fn(async (_nazwa: string): Promise<boolean> => true), biuro: null as unknown }));
+const fake = vi.hoisted(() => ({ flaga: vi.fn(async (_nazwa: string): Promise<boolean> => true), biuro: null as unknown, osoby: null as unknown, awariaOsob: undefined as string | undefined }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => zOsobami(null, fake.osoby as OsobyFirmy, fake.awariaOsob) }));
 vi.mock('@/lib/supabase/server', async (orig) => ({ ...(await orig<object>()), createClientForOrg: async () => fake.biuro }));
 vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
   ...(await orig<typeof import('@/lib/feature-flags/global-flags')>()),
@@ -45,6 +46,8 @@ import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
 import { NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA } from '@/lib/flo/functions/pytanie-klienta';
 import type { CreateProposalInput } from '@/lib/flo/proposals';
 
+import { zOsobami, type OsobyFirmy } from './helpers/osoby-firmy';
+
 // ─── Konta i tokeny ───────────────────────────────────────────────────
 
 const b64url = (value: string) => Buffer.from(value).toString('base64url');
@@ -68,6 +71,7 @@ let awaria: string | null;
 let zBiurem: string[];
 let zapytania: string[];
 let licznik: number;
+let osoby: OsobyFirmy;
 
 function filtruj(wiersze: Wiersz[], url: URL): Wiersz[] {
   let wynik = wiersze;
@@ -105,7 +109,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return Response.json(zBiurem.includes(p_tenant) ? [{ biuro_id: uuid(990), nazwa: 'Wzorcowe', logo_storage_key: null }] : []);
   }
   if (tabela === 'rpc/moi_klienci_biura') return Response.json([{ tenant_id: ORG_A, biuro_id: uuid(990), rodzaj: 'dzialalnosc' }]);
-  if (tabela === 'users') return Response.json([]);
+  if (tabela === 'users' || tabela === 'biuro_pracownicy') return Response.json([]);
   if (awaria === tabela) return Response.json({ code: 'XX000', message: 'awaria' }, { status: 500 });
   const wiersze = baza[tabela as keyof typeof baza];
   if (!wiersze) return Response.json({ message: tabela }, { status: 404 });
@@ -173,6 +177,22 @@ const lista = async (rola: Rola = 'owner', org = ORG_A) => {
   expect(r.status).toBe(200);
   return (await r.json()) as PytaniaOdpowiedz;
 };
+/** Z-161: firmę klienta założył pracownik biura, więc to on jest w niej właścicielem, a klient administratorem. */
+const wlascicielZBiura = (inne: Record<string, unknown>[] = [{ id: uuid(972), organization_id: ORG_A, user_id: SUB.admin, role: 'admin', status: 'active' }]) => {
+  osoby.biuro_pracownicy = [{ id: uuid(980), biuro_id: uuid(990), user_id: SUB.owner }];
+  osoby.memberships = [{ id: uuid(971), organization_id: ORG_A, user_id: SUB.owner, role: 'owner', status: 'active' }, ...inne];
+};
+/** Osoby, które nie odpowiadają za klienta: brak kont, rola członka i dostęp zawieszony albo odebrany. */
+const NIKT_ZA_KLIENTA: [string, Record<string, unknown>[]][] = [
+  ['nikogo poza biurem', []],
+  ['zaproszenie nieprzyjęte, w firmie jest tylko członek', [{ id: uuid(973), organization_id: ORG_A, user_id: SUB.member, role: 'member', status: 'active' }]],
+  ['administrator z zawieszonym albo odebranym dostępem', [
+    { id: uuid(974), organization_id: ORG_A, user_id: SUB.admin, role: 'admin', status: 'suspended' },
+    { id: uuid(975), organization_id: ORG_A, user_id: SUB.accountant, role: 'owner', status: 'revoked' },
+  ]],
+  ['administrator innej firmy', [{ id: uuid(976), organization_id: ORG_B, user_id: SUB.admin, role: 'admin', status: 'active' }]],
+  ['druga osoba z tego samego biura', [{ id: uuid(977), organization_id: ORG_A, user_id: uuid(961), role: 'admin', status: 'active' }]],
+];
 const kodBledu = async (r: Response) => [r.status, ((await r.json()) as { error: { code: string } }).error.code];
 
 beforeEach(() => {
@@ -180,6 +200,8 @@ beforeEach(() => {
   awaria = null;
   zBiurem = [ORG_A, ORG_B];
   zapytania = [];
+  fake.awariaOsob = undefined;
+  fake.osoby = osoby = { biuro_klienci: [ORG_A, ORG_B].map((tenant_id, i) => ({ id: uuid(991 + i), tenant_id, biuro_id: uuid(990) })), biuro_pracownicy: [], memberships: [] };
   licznik = 0;
   fake.flaga.mockReset().mockResolvedValue(true);
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -489,6 +511,29 @@ describe('GET /api/mobile/v1/biuro/pytania: dostęp i flaga', () => {
     const o = await lista(rola);
     expect(o.mozeOdpowiadac).toBe(moze);
     expect(o.pytania).toHaveLength(1);
+  });
+
+  it('osoba z biura, która jest właścicielem firmy klienta, widzi pytanie bez przycisków, a klient administrator odpowiada (Z-161)', async () => {
+    wlascicielZBiura();
+    dodajKarte(przelew());
+    expect(await lista('owner')).toMatchObject({ wlaczone: true, mozeOdpowiadac: false, pytania: [{ rodzaj: 'payment.unknown' }] });
+    expect(await lista('admin')).toMatchObject({ wlaczone: true, mozeOdpowiadac: true, pytania: [{ rodzaj: 'payment.unknown' }] });
+  });
+
+  it.each(NIKT_ZA_KLIENTA)('%s: odpowiada osoba z biura (Z-161)', async (_opis, inne) => {
+    wlascicielZBiura(inne);
+    osoby.biuro_pracownicy.push({ id: uuid(981), biuro_id: uuid(990), user_id: uuid(961) });
+    dodajKarte(przelew());
+    expect((await lista('owner')).mozeOdpowiadac).toBe(true);
+    // Rola bez prawa do odpowiedzi dalej go nie ma.
+    expect((await lista('member')).mozeOdpowiadac).toBe(false);
+  });
+
+  it.each(['biuro_klienci', 'biuro_pracownicy', 'memberships'])('nieudany odczyt %s to 503, a nie zgoda na odpowiedź (Z-161)', async (tabela) => {
+    wlascicielZBiura([]);
+    dodajKarte(przelew());
+    fake.awariaOsob = tabela;
+    expect(await kodBledu(await zapytaj())).toEqual([503, 'service_unavailable']);
   });
 
   it.each([

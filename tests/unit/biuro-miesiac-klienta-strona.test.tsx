@@ -2153,7 +2153,7 @@ describe('„Odpowiedzi klienta” (Z-034)', () => {
       ustawBaze({ tabele: { flo_proposals: [pytanie()] } });
       expect(await zapytaj()).toEqual({
         success: true,
-        dane: { czekaja: [{ id: id(60), pytanie: 'Za co był ten przelew?', szczegoly: '2 300,00 zł, odbiorca: Jan Testowy, 12.10.2026', miesiac: '2026-10', od: '2026-11-05T10:00:00Z' }], odpowiedzi: [] },
+        dane: { czekaja: [{ id: id(60), pytanie: 'Za co był ten przelew?', szczegoly: '2 300,00 zł, odbiorca: Jan Testowy, 12.10.2026', miesiac: '2026-10', od: '2026-11-05T10:00:00Z', zamykaKomplet: false }], odpowiedzi: [] },
       });
     });
 

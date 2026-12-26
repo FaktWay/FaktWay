@@ -329,3 +329,48 @@ describe('widełki liczą się tylko ze złotych (Z-006)', () => {
     expect(wynik.outcome).toBe('mixed_history');
   });
 });
+
+describe('po „Zawsze tak” z telefonu to samo pytanie nie wraca (Z-151)', () => {
+  const CHWILA = '2026-09-20T10:00:00.000Z';
+  /** Karta z odpowiedzią i zgodą, która ją zamknęła; `input` jest w migawce zgody, jak zapisuje ją `approveFloProposal`. */
+  function odpowiedz(input: object | null, pola: Record<string, unknown> = {}, ladunek: Record<string, unknown> = {}) {
+    return createFakeDb({
+      flo_kind_flags: [alphaFlag()],
+      flo_proposals: [{
+        id: 'stara', tenant_id: TENANT, kind: 'expense.rule', topic_key: 'expense.rule:Adobe', status: 'done', executed_at: CHWILA,
+        payload: { sellerName: 'Adobe', sellerNip: null, kpirColumn: 'col_13', categoryLabel: 'oprogramowanie', ...ladunek }, ...pola,
+      }],
+      // Baza oddaje tę samą chwilę w innym zapisie.
+      flo_approvals: [{ id: 'z-1', proposal_id: 'stara', tenant_id: TENANT, consumed_at: '2026-09-20T10:00:00+00:00', snapshot: { input } }],
+    });
+  }
+  const zapytaj = (db: ReturnType<typeof createFakeDb>, koszt: Partial<ReviewedExpense> = {}) =>
+    proposeRuleAfterReview(TENANT, EXPENSE, NOW, db.client, sources({ readReviewedExpense: async () => reviewed(koszt) }).value);
+  const TAK = { value: 'zawsze_tak' };
+
+  it('dwa następne potwierdzone koszty tego sprzedawcy w tej kategorii: żadnego pytania', async () => {
+    const db = odpowiedz(TAK);
+    for (let i = 0; i < 2; i++) expect(await zapytaj(db)).toBe('answered');
+    expect(db.tables.flo_proposals).toHaveLength(1);
+  });
+
+  it('ten sam sprzedawca z odczytanym później NIP-em i inną wielkością liter: dalej bez pytania', async () => {
+    expect(await zapytaj(odpowiedz(TAK), { sellerNip: '1234567890', sellerName: 'ADOBE' })).toBe('answered');
+    expect(await zapytaj(odpowiedz(TAK, {}, { sellerNip: '1234567890', sellerName: 'Adobe Sp. z o.o.' }), { sellerNip: '123-456-78-90' })).toBe('answered');
+  });
+
+  it.each<[string, object | null, Record<string, unknown>, Partial<ReviewedExpense>]>([
+    ['inna kategoria', TAK, {}, { categoryLabel: 'reklama' }],
+    ['inna kolumna KPiR', TAK, { payload: { sellerName: 'Adobe', sellerNip: null, kpirColumn: 'col_10', categoryLabel: 'oprogramowanie' } }, {}],
+    ['inny sprzedawca', TAK, {}, { sellerName: 'Figma' }],
+    ['odpowiedź innej firmy', TAK, { tenant_id: 'ten-2' }, {}],
+    ['„Pytaj za każdym razem” po zdjęciu ciszy', null, { status: 'dismissed', dismissed_reason: 'silence_subject', executed_at: null }, {}],
+    // Zgoda ze strony tworzy regułę; gdy klient ją potem usunął, pytanie wraca jak dotąd.
+    ['zgoda dana na stronie', null, {}, {}],
+    ['zgoda z innej próby niż ta, która zamknęła kartę', TAK, { executed_at: '2026-09-21T10:00:00.000Z' }, {}],
+  ])('%s: pytanie powstaje', async (_opis, input, pola, koszt) => {
+    const db = odpowiedz(input, pola);
+    expect(await zapytaj(db, koszt)).toBe('created');
+    expect(db.tables.flo_proposals).toHaveLength(2);
+  });
+});

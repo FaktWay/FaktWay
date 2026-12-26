@@ -24,8 +24,9 @@
  *    odrzucona albo po terminie zamyka miesiąc: pytanie wraca w następnym.
  *
  * 3. KARTA ZNIKA, GDY DOKUMENT SIĘ ZNAJDZIE. Klient wgrywa fakturę, cykl jest
- *    kompletny — otwarte pytanie zamyka najbliższy przebieg (`expense-missing-close.ts`).
- *    Dotyczy to każdej otwartej karty, także za poprzedni miesiąc.
+ *    kompletny — otwarte pytanie zamyka zapis kosztu (`expense-missing-close.ts`),
+ *    a koszt, który przyszedł inną drogą, najbliższy przebieg. Dotyczy to
+ *    każdej otwartej karty, także za poprzedni miesiąc.
  *    Pytanie o coś, co system już widzi, traktuje klienta jak niekompetentnego.
  *
  * 4. KONTO WYŁĄCZONE NIE KOSZTUJE ODCZYTU KOSZTÓW — chyba że jedyną

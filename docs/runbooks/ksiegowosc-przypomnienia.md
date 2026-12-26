@@ -72,6 +72,21 @@ tabel ponawia także przypomnienia firm bez biura. To celowe: bez odpowiedzi nie
 wiadomo, czy zdanie o zapłacie byłoby prawdą. W ostatniej próbie taka firma
 dostaje sam termin („Rozliczenia z tym terminem: …”).
 
+Gdy biuro zmieniło kwotę składki, którą klient już dostał, treść mówi o zmianie, żeby
+nikt nie zapłacił całości drugi raz (Z-161). Dotyczy to tylko wysłanych wersji i każdej
+składki osobno:
+
+| Poprzednia kwota | Co pisze przypomnienie |
+|---|---|
+| oznaczona jako zapłacona, w aplikacji albo ręcznie w „Ten miesiąc”, a nowa nie | „Biuro zmieniło kwotę po zapłacie: … O dopłatę albo zwrot można zapytać biuro.” Zdania „Bez oznaczonej zapłaty” o tej składce nie ma |
+| nieoznaczona, nowa też nie | „Bez oznaczonej zapłaty: …”, a dalej „Biuro zmieniło kwotę: … Jeśli z banku wyszedł już przelew za poprzednią kwotę, o dopłatę albo zwrot można zapytać biuro.” |
+| ta sama co nowa albo nigdy niewysłana | bez zdania o zmianie |
+
+Kwot ani różnicy treść nie podaje. Po odejściu biura zostaje samo zdanie o zmianie, bo
+nie ma kogo zapytać. Poprawka na 0,00 zł nie daje przypomnienia. Wcześniejsze wersje
+czyta to samo zapytanie co ostatnią, więc błąd odczytu działa jak w tabeli wyżej:
+w ostatniej próbie treść nie mówi ani o zapłacie, ani o zmianie.
+
 Błąd odczytu VAT w inny dzień (np. 15. przed terminem ryczałtu i ZUS) niczego
 nie zatrzymuje, bo przypomnienie VAT nie dotyczy.
 

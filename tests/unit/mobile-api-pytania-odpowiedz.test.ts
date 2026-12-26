@@ -23,11 +23,13 @@ const m = vi.hoisted(() => ({
   dziennik: [] as { action: string; metadata: Record<string, unknown> }[],
   przedZapisem: null as (() => void) | null,
   awariaOdczytu: '',
+  osoby: null as unknown,
+  awariaOsob: undefined as string | undefined,
 }));
 
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn(), addBreadcrumb: vi.fn() }));
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => zOsobami(m.client as FloDbClient, m.osoby as OsobyFirmy, m.awariaOsob) }));
 vi.mock('@/lib/flo/db-types', async (orig) => ({
   ...(await orig<typeof import('@/lib/flo/db-types')>()),
   floDb: () => m.client,
@@ -54,7 +56,7 @@ import { POST } from '@/app/api/mobile/v1/biuro/pytania/[id]/odpowiedz/route';
 import { GET } from '@/app/api/mobile/v1/biuro/pytania/route';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
-import type { FloProposalRow } from '@/lib/flo/db-types';
+import type { FloDbClient, FloProposalRow } from '@/lib/flo/db-types';
 import { MUTE_AFTER_DISMISSALS } from '@/lib/flo/decisions';
 import { factsFromPayload, fingerprintOf, vehicleFacts } from '@/lib/flo/fingerprint';
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
@@ -65,6 +67,7 @@ import type { CreateProposalInput } from '@/lib/flo/proposals';
 import type { FloApproveInput } from '@/types/flo';
 
 import { createFakeDb } from './flo-fake-db';
+import { zOsobami, type OsobyFirmy } from './helpers/osoby-firmy';
 
 // ─── Konta i baza ─────────────────────────────────────────────────────
 
@@ -83,6 +86,7 @@ const uuid = (n: number) => `11111111-0000-4000-8000-${String(n).padStart(12, '0
 type Wiersz = Record<string, unknown>;
 let db: ReturnType<typeof createFakeDb>;
 let licznik: number;
+let osoby: OsobyFirmy;
 
 function filtruj(wiersze: Wiersz[], url: URL): Wiersz[] {
   let wynik = wiersze;
@@ -181,6 +185,23 @@ const pojazd = () => {
   };
 };
 
+/** Z-161: firmę klienta założył pracownik biura, więc to on jest w niej właścicielem, a klient administratorem. */
+const wlascicielZBiura = (inne: Record<string, unknown>[] = [{ id: uuid(972), organization_id: ORG_A, user_id: SUB.admin, role: 'admin', status: 'active' }]) => {
+  osoby.biuro_pracownicy = [{ id: uuid(980), biuro_id: uuid(990), user_id: SUB.owner }];
+  osoby.memberships = [{ id: uuid(971), organization_id: ORG_A, user_id: SUB.owner, role: 'owner', status: 'active' }, ...inne];
+};
+/** Osoby, które nie odpowiadają za klienta: brak kont, rola członka i dostęp zawieszony albo odebrany. */
+const NIKT_ZA_KLIENTA: [string, Record<string, unknown>[]][] = [
+  ['nikogo poza biurem', []],
+  ['zaproszenie nieprzyjęte, w firmie jest tylko członek', [{ id: uuid(973), organization_id: ORG_A, user_id: SUB.member, role: 'member', status: 'active' }]],
+  ['administrator z zawieszonym albo odebranym dostępem', [
+    { id: uuid(974), organization_id: ORG_A, user_id: SUB.admin, role: 'admin', status: 'suspended' },
+    { id: uuid(975), organization_id: ORG_A, user_id: SUB.accountant, role: 'owner', status: 'revoked' },
+  ]],
+  ['administrator innej firmy', [{ id: uuid(976), organization_id: ORG_B, user_id: SUB.admin, role: 'admin', status: 'active' }]],
+  ['druga osoba z tego samego biura', [{ id: uuid(977), organization_id: ORG_A, user_id: uuid(961), role: 'admin', status: 'active' }]],
+];
+
 const wiersz = (id: string) => db.tables.flo_proposals.find((k) => k.id === id)!;
 const licznikiSprawy = (karta: FloProposalRow) => {
   const { accepted, dismissed } = db.tables.flo_decisions.find((d) => d.kind === karta.topic_key)!;
@@ -217,6 +238,8 @@ beforeEach(() => {
   m.dziennik = [];
   m.przedZapisem = null;
   m.awariaOdczytu = '';
+  m.awariaOsob = undefined;
+  m.osoby = osoby = { biuro_klienci: [ORG_A, ORG_B].map((tenant_id, i) => ({ id: uuid(991 + i), tenant_id, biuro_id: uuid(990) })), biuro_pracownicy: [], memberships: [] };
   db = createFakeDb({
     flo_kind_flags: ['expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle'].map((kind) => ({
       tenant_id: ORG_A, kind, enabled: true, reason: 'test',
@@ -343,6 +366,40 @@ describe('POST /api/mobile/v1/biuro/pytania/{id}/odpowiedz', () => {
     // Kontrola: ta sama odpowiedź w firmie z biurem przechodzi.
     Object.assign(m, { biuro: true, biuraWlaczone: true });
     expect(await wynik(await odpowiedz(karta, id))).toEqual(ZAPISANA);
+  });
+
+  it.each(RODZAJE)('%s: osoba z biura, która jest właścicielem firmy klienta, dostaje odmowę, a klient administrator odpowiada (Z-161)', async (_opis, utworz, id) => {
+    wlascicielZBiura();
+    const karta = structuredClone(utworz());
+    const przed = stan();
+    const r = await odpowiedz(karta, id, 'owner');
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as { error: { code: string; message: string } }).error).toMatchObject({
+      code: 'forbidden', message: 'Na pytania od biura odpowiada klient, więc osoba z biura nie może odpowiedzieć za niego.',
+    });
+    expect(stan()).toEqual(przed);
+    expect(await wynik(await odpowiedz(karta, id, 'admin'))).toEqual(ZAPISANA);
+  });
+
+  it.each(NIKT_ZA_KLIENTA)('%s: odpowiada osoba z biura, bo inaczej pytanie wstrzymałoby miesiąc (Z-161)', async (_opis, inne) => {
+    wlascicielZBiura(inne);
+    osoby.biuro_pracownicy.push({ id: uuid(981), biuro_id: uuid(990), user_id: uuid(961) });
+    expect(await wynik(await odpowiedz(structuredClone(dodajKarte(przelew())), 'prywatne', 'owner'))).toEqual(ZAPISANA);
+  });
+
+  it('pracownik innego biura jest w tej firmie zwykłym właścicielem i odpowiada (Z-161)', async () => {
+    wlascicielZBiura();
+    osoby.biuro_pracownicy[0]!.biuro_id = uuid(995);
+    expect(await wynik(await odpowiedz(structuredClone(dodajKarte(przelew())), 'prywatne', 'owner'))).toEqual(ZAPISANA);
+  });
+
+  it.each(['biuro_klienci', 'biuro_pracownicy', 'memberships'])('nieudany odczyt %s to 503 i nic się nie zapisuje (Z-161)', async (tabela) => {
+    wlascicielZBiura([]);
+    const karta = structuredClone(dodajKarte(przelew()));
+    const przed = stan();
+    m.awariaOsob = tabela;
+    expect(await wynik(await odpowiedz(karta, 'prywatne', 'owner'))).toEqual([503, 'service_unavailable']);
+    expect(stan()).toEqual(przed);
   });
 
   it('wyłączony agent albo rodzaj: odmowa przed zapisem zgody', async () => {

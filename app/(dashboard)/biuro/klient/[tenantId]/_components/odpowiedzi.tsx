@@ -100,8 +100,8 @@ export function Odpowiedzi({ tenantId, miesiac, poczatkowe }: {
                   <li key={o.id} data-odpowiedz={o.id} className="grid gap-x-4 gap-y-1 px-4 py-3 md:grid-cols-[1fr_1fr]">
                     <Pytanie {...o} />
                     <div className="min-w-0">
-                      <p className="font-medium [overflow-wrap:anywhere]">{o.odpowiedz ?? 'Klient odpowiedział, ale treści odpowiedzi nie ma w zapisie.'}</p>
-                      <p className="text-muted-foreground [overflow-wrap:anywhere]">{o.kto}, {formatWarsawDateTime(o.kiedy)}</p>
+                      <p className="font-medium [overflow-wrap:anywhere]">{o.odpowiedz ?? (o.zBiura ? 'Odpowiedź jest zapisana, ale bez treści.' : 'Klient odpowiedział, ale treści odpowiedzi nie ma w zapisie.')}</p>
+                      <p className="text-muted-foreground [overflow-wrap:anywhere]">{o.kto}, {formatWarsawDateTime(o.kiedy)}{o.zBiura ? ', odpowiedziała osoba z biura' : null}</p>
                     </div>
                   </li>
                 ))}
@@ -121,7 +121,14 @@ export function Odpowiedzi({ tenantId, miesiac, poczatkowe }: {
                 {dane.czekaja.map((p) => (
                   <li key={p.id} data-czeka={p.id} className="grid gap-x-4 gap-y-1 px-4 py-3 md:grid-cols-[1fr_1fr]">
                     <Pytanie {...p} />
-                    <p>Czeka od {dzienSlownie(p.od)}</p>
+                    <div className="min-w-0">
+                      <p>Czeka od {dzienSlownie(p.od)}</p>
+                      {p.zamykaKomplet ? (
+                        <p className="text-muted-foreground">
+                          Klient nie odpowiada? Na liście klientów wybierz {monthLabel(p.miesiac)} i kliknij „Dokumenty kompletne”. To zamknie pytanie.
+                        </p>
+                      ) : null}
+                    </div>
                   </li>
                 ))}
               </ul>

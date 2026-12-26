@@ -22,7 +22,7 @@ const NAJPOZNIEJ_MS = 10_000;
 const PYTANIE = 'Za co był ten przelew?';
 const SZCZEGOLY = '23,00 zł, odbiorca: Jan Testowy, 30.10.2026';
 const CZEKA: OdpowiedziKlienta = {
-  czekaja: [{ id: 'k1', pytanie: PYTANIE, szczegoly: SZCZEGOLY, miesiac: '2026-10', od: '2026-10-31T23:30:00Z' }],
+  czekaja: [{ id: 'k1', pytanie: PYTANIE, szczegoly: SZCZEGOLY, miesiac: '2026-10', od: '2026-10-31T23:30:00Z', zamykaKomplet: false }],
   odpowiedzi: [],
 };
 const ODPOWIEDZIAL: OdpowiedziKlienta = {
@@ -70,6 +70,14 @@ it('czekające pytanie ma miesiąc i dzień zadania w Polsce', async () => {
   expect(wiersz).toContain('październik 2026');
   // 31 października 23:30 UTC to w Polsce już 1 listopada.
   expect(wiersz).toContain('Czeka od 1 listopada 2026');
+});
+
+it('przy pytaniu o brakujący dokument stoi, że zamykają je „Dokumenty kompletne” za jego miesiąc (Z-151)', async () => {
+  const [pytanie] = CZEKA.czekaja;
+  await pokaz({ ...CZEKA, czekaja: [pytanie!, { ...pytanie!, id: 'k2', miesiac: '2026-11', zamykaKomplet: true }] });
+  const wiersz = (id: string) => host.querySelector(`[data-czeka="${id}"]`)?.textContent;
+  expect(wiersz('k2')).toContain('Klient nie odpowiada? Na liście klientów wybierz listopad 2026 i kliknij „Dokumenty kompletne”. To zamknie pytanie.');
+  expect(wiersz('k1')).not.toContain('Dokumenty kompletne');
 });
 
 describe('odpytywanie', () => {
@@ -183,4 +191,14 @@ it('odpowiedź bez zapisanej treści mówi o tym wprost', async () => {
   await pokaz({ czekaja: [], odpowiedzi: [{ ...ODPOWIEDZIAL.odpowiedzi[0]!, odpowiedz: null }] });
   expect(tekst()).toContain('treści odpowiedzi nie ma w zapisie');
   expect(tekst()).toContain('Żadne pytanie nie czeka na odpowiedź.');
+});
+
+it('przy odpowiedzi osoby z biura stoi, kto odpowiedział, a przy odpowiedzi klienta nie (Z-161)', async () => {
+  const [klienta] = ODPOWIEDZIAL.odpowiedzi;
+  await pokaz({ czekaja: [], odpowiedzi: [klienta!, { ...klienta!, id: 'k2', zBiura: true }, { ...klienta!, id: 'k3', zBiura: true, odpowiedz: null }] });
+  const wiersz = (id: string) => host.querySelector(`[data-odpowiedz="${id}"]`)?.textContent;
+  expect(wiersz('k1')).not.toContain('z biura');
+  expect(wiersz('k2')).toMatch(/PrywatneOsoba Testowa, 03\.12\.2026, 11:15, odpowiedziała osoba z biura/);
+  expect(wiersz('k3')).toContain('odpowiedziała osoba z biura');
+  expect(wiersz('k3')).not.toContain('Klient odpowiedział');
 });
