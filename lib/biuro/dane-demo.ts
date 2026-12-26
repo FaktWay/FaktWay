@@ -8,12 +8,11 @@ import { todayInWarsaw } from '@/lib/format/warsaw-date';
 /** Biuro, które zakłada skrypt i przywraca reset. Inne biuro ze znacznikiem demo resetu nie ma. */
 export const BIURO_DEMO_ID = '0de00000-0000-4000-8000-000000000001';
 
-export const MIESIAC_DEMO_DOMYSLNY = '2026-11';
 /** Zakres, w którym firmy demo mają profil i składki; z rdzeniem resetu (`lib/demo/biuro/dokumenty.ts`) porównuje go test. */
 const PIERWSZY_MIESIAC_DEMO = '2026-04';
 const OSTATNI_MIESIAC_DEMO = '2027-03';
 
-/** Miesiące, na które można przywrócić dane demo: zakończone według Europe/Warsaw, od najnowszego. */
+/** Miesiące, na które można przywrócić dane demo: zakończone według Europe/Warsaw, od najnowszego. Pierwszy jest domyślny na ekranie i w skrypcie. */
 export function miesiaceDemo(teraz: Date = new Date()): string[] {
   const zakonczony = shiftMonth(todayInWarsaw(teraz).slice(0, 7), -1);
   const miesiace: string[] = [];

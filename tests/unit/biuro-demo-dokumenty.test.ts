@@ -1,16 +1,24 @@
+import { createHash } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
 import { miesiaceDemo } from '@/lib/biuro/dane-demo';
+import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
+import { wyjatki } from '@/lib/biuro/wyjatki';
+import { nip10 } from '@/lib/expenses/document-identity';
 import { shiftMonth } from '@/lib/expenses/month';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { brakujace, parametryRoku } from '@/lib/ksiegowosc/parametry';
 import { zWiersza } from '@/lib/ksiegowosc/profil';
 import { skladkiSpoleczne } from '@/lib/ksiegowosc/zus';
 import { validateNipChecksum } from '@/lib/xml/invoice-calculator';
 import { FIRMY_DEMO, NR_KLIENTA, NR_SPOLKI_JPK, PREFIKS_NIP, PROFIL_OD } from '@/lib/demo/biuro/dane';
 import {
-  dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, profilZus, SPOLECZNE_DEMO, stanDocelowy, type DokumentyFirmy,
+  dokumentyBiezace, dokumentyFirmy, KWOTA_BIURA_GR, kwotyBiuraDemo, miesiacDemo, NR_Z_KWOTA_BIURA, numerKsef, poczatekPreferencyjnych, profilZus, SPOLECZNE_DEMO, stanDocelowy, type DokumentyFirmy,
 } from '@/lib/demo/biuro/dokumenty';
 import { autaFirmy, PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
+
+import { dane, koszt, ok } from './helpers/miesiac-klienta';
 
 /** Z-026: treść dokumentów demo bez bazy. Zapis i stany z bazy: tests/rls-biuro-demo-dokumenty.test.ts. */
 
@@ -55,14 +63,33 @@ describe('kwoty z programu biura (Z-117)', () => {
     expect(zSilnika.find(([m]) => m === '2027-01')).toEqual(['2027-01', 43_347]);
   });
 
+  it('styczeń 2027 r.: dopóki nie ma stawek zdrowotnej przy ryczałcie, gotowa działalność ma ją od biura (Z-172)', () => {
+    const programPodaje = brakujace(2027, ['zdrowotna']).length === 0;
+    for (const { f, gotowa, k } of kwoty('2027-01').filter((x) => x.f.forma === 'ryczalt')) {
+      expect(k.filter((x) => x.rodzaj === 'zdrowotna'), f.nazwa).toHaveLength(gotowa && !programPodaje ? 1 : 0);
+    }
+  });
+
   it('rok bez stawek zatrzymuje skrypt z powodem', () => {
     expect(() => kwotyBiuraDemo(NR_Z_KWOTA_BIURA, '2031-05')).toThrow('Składek społecznych firm demo za 2031-05 nie da się policzyć');
   });
 });
 
 describe('miesiąc demo', () => {
-  it('domyślnie 2026-11, przyjmuje zakończone miesiące od 2026-04', () => {
-    expect(miesiacDemo(undefined, TERAZ)).toBe('2026-11');
+  // Kwadrans po północy 1 stycznia w Polsce to jeszcze 31 grudnia w UTC.
+  it.each([
+    ['2026-12-31T12:00:00Z', '2026-11'], ['2026-12-31T23:15:00Z', '2026-12'], ['2027-01-05T12:00:00Z', '2026-12'], ['2027-01-15T12:00:00Z', '2026-12'],
+    ['2027-02-01T08:00:00Z', '2027-01'], ['2027-04-10T12:00:00Z', '2027-03'],
+  ])('bez --miesiac %s bierze %s, czyli miesiąc, na którym otwiera się panel', (dzien, miesiac) => {
+    expect(miesiacDemo(undefined, new Date(dzien))).toBe(miesiac);
+    expect(domyslnyMiesiacBiura(new Date(dzien))).toBe(miesiac);
+  });
+
+  it('od maja 2027 r. zostaje na marcu, ostatnim miesiącu ze składkami', () => {
+    expect(miesiacDemo(undefined, new Date('2027-05-10T12:00:00Z'))).toBe('2027-03');
+  });
+
+  it('przyjmuje zakończone miesiące od 2026-04', () => {
     expect(miesiacDemo('2026-04', TERAZ)).toBe('2026-04');
   });
 
@@ -237,6 +264,52 @@ describe('dokumenty firm', () => {
     expect(bezDat('2026-06')).toEqual(bezDat(MIESIAC));
     const daty = new Set(zestaw('2026-06').flatMap(({ d }) => d.koszty.map((k) => k.issue_date.slice(0, 7))));
     expect([...daty].sort()).toEqual(['2026-03', '2026-04', '2026-05', '2026-06']);
+  });
+});
+
+describe('bieżący miesiąc klienta demo (Z-172)', () => {
+  const DNI = ['2026-12-01T09:00:00Z', '2026-12-23T12:00:00Z', '2026-12-31T12:00:00Z', '2026-12-31T23:15:00Z', '2027-01-15T12:00:00Z', '2027-01-31T12:00:00Z', '2027-02-01T08:00:00Z'];
+  /** Skrót dokumentów i pytań 60 firm za listopad 2026 r., policzony na `main` przed Z-172 (1a7ce1535). */
+  const LISTOPAD_PRZED_ZMIANA = 'a896bb729fa0a01aae29437dc4190703b48904cc8e44afefe7869dd9c7d8dcbf';
+
+  it('miesiąc demo 60 firm zostaje co do bajtu taki jak przed zmianą', () => {
+    expect(createHash('sha256').update(JSON.stringify(zestaw().map(({ d }) => d))).digest('hex')).toBe(LISTOPAD_PRZED_ZMIANA);
+  });
+
+  it.each(DNI)('%s: zawsze dwie sprzedaże i trzy koszty, od 1. dnia do dziś, te same kwoty i identyfikatory', (dzien) => {
+    const teraz = new Date(dzien);
+    const dzis = todayInWarsaw(teraz);
+    const d = dokumentyBiezace(MIESIAC, 'test', teraz);
+    expect(d.faktury.filter((f) => f.direction === 'outgoing').map((f) => [f.net_total, f.paid_amount])).toEqual([[4200, 5166], [3650, 4489.5]]);
+    expect(d.koszty.map((k) => [k.net_amount, k.source, k.is_reviewed, k.categorization_method])).toEqual([620, 187, 89].map((netto) => [netto, 'ksef_inbox', true, 'manual']));
+    expect(d.koszty.map((k) => k.category_label)).not.toContain('Paliwo');
+    for (const x of [...d.faktury, ...d.koszty]) {
+      expect(x.issue_date >= `${dzis.slice(0, 7)}-01` && x.issue_date <= dzis, x.issue_date).toBe(true);
+      expect(x.tenant_id).toBe(FIRMY_DEMO[NR_KLIENTA]!.id);
+    }
+    for (const f of d.faktury) {
+      expect(Date.parse(f.ksef_accepted_at)).toBeLessThanOrEqual(teraz.getTime());
+      if (f.paid_at) expect(Date.parse(f.paid_at)).toBeLessThanOrEqual(teraz.getTime());
+      expect(new Date(f.payment_due_date).toISOString().slice(0, 10)).toBe(f.payment_due_date);
+    }
+    const id = (z: Pick<DokumentyFirmy, 'faktury' | 'koszty' | 'pozycje'>) => [...z.faktury, ...z.koszty, ...z.pozycje].map((x) => x.id);
+    expect(id(d)).toEqual(id(dokumentyBiezace(MIESIAC, 'test', TERAZ)));
+    const wszystkie = [...id(d), ...zestaw().flatMap((z) => id(z.d))];
+    expect(new Set(wszystkie).size).toBe(wszystkie.length);
+  });
+
+  it('przy żadnym miesiącu demo koszt z bieżącego miesiąca nie trafia do „Do obejrzenia”', () => {
+    for (const teraz of DNI.map((d) => new Date(d))) {
+      const biezacy = todayInWarsaw(teraz).slice(0, 7);
+      for (const miesiac of miesiaceDemo(teraz)) {
+        const naKoszt = (k: DokumentyFirmy['koszty'][number]) => ({
+          ...koszt(1), id: k.id, dataWystawienia: k.issue_date, dostawca: k.seller_name, nip: nip10(k.seller_nip), bruttoGr: grosze(k.gross_amount), opisany: k.is_reviewed,
+        });
+        const historia = dokumentyFirmy(NR_KLIENTA, miesiac, 'test').koszty.filter((k) => k.issue_date >= shiftMonth(biezacy, -6)).map(naKoszt);
+        const { otwarte } = wyjatki(dane({ koszty: ok({ miesiac: dokumentyBiezace(miesiac, 'test', teraz).koszty.map(naKoszt), historia }) }));
+        expect(otwarte, `${miesiac} w ${biezacy}`).toEqual([]);
+      }
+    }
   });
 });
 

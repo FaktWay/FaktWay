@@ -25,6 +25,7 @@ import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, N
 import { zalozBiuroDemo } from '@/lib/demo/biuro/zalozenie';
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import { listOpen } from '@/lib/flo/proposals';
+import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { stanResetuDemo, zlecResetDemo } from '@/lib/jobs/biuro-demo-reset';
 import { ensureQueue, startBoss, stopBoss } from '@/lib/jobs/boss';
 import { withJobsTransaction } from '@/lib/jobs/enqueue';
@@ -182,6 +183,11 @@ describe.skipIf(!hasDatabase)('reset danych biura demo w tle', { timeout: 60_000
     expect(await stanResetuDemo()).toMatchObject({ stan: 'gotowe' });
     expect(await pytaniaKlienta()).toEqual(PYTANIA_KLIENTA);
     expect(await stany()).toEqual(STANY);
+    // Klient demo ma też dokumenty z bieżącego miesiąca (Z-172), żaden z przyszłości. `zestaw` niżej pilnuje, że po każdym resecie są te same.
+    const dzis = todayInWarsaw();
+    const biezace = (await wiersze<{ tenant_id: string; issue_date: string }>('invoices', 'id, tenant_id, issue_date')).filter((f) => f.issue_date >= dzis.slice(0, 7));
+    expect(biezace.map((f) => f.tenant_id)).toEqual(Array(5).fill(KLIENT));
+    expect(biezace.every((f) => f.issue_date <= dzis)).toBe(true);
     pelny = await zestaw();
     expect(pelny.invoices.length).toBeGreaterThan(1000);
   });

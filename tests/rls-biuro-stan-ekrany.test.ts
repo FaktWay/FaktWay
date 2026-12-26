@@ -120,7 +120,7 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       KSEF_ENV: 'test', BIURO_DEMO_HASLO: PASS, BIURO_DEMO_HASLO_KLIENTA: PASS,
     })) vi.stubEnv(k, v);
     await usunBiuroDemo(getRlsTestDatabaseUrl(), { takzeDopisane: true });
-    await uruchom([]);
+    await uruchom(['--miesiac', MIESIAC]);
     const sesja = createClient(environment!.url, environment!.anonKey, { auth: { persistSession: false } });
     const { error } = await sesja.auth.signInWithPassword({ email: KONTO_EMAIL, password: PASS });
     if (error) throw error;
