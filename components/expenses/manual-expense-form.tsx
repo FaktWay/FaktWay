@@ -19,7 +19,6 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { adresKosztu } from '@/lib/biuro/stan-miesiaca';
 import { monthLabel } from '@/lib/expenses/month';
-import { czyPytacOSprzedawce } from '@/lib/expenses/zakup-z-zagranicy';
 import { roundToCents } from '@/lib/xml/invoice-calculator';
 import { MANUAL_EXPENSE_CATEGORIES, manualExpenseSchema, type ManualExpenseInput } from '@/lib/expenses/manual-expense';
 
@@ -118,7 +117,8 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
   };
   const rodzaj = register('documentType');
 
-  const onSubmit = (values: ManualExpenseInput) => {
+  /** `otworzKoszt`: biuro chce po zapisie zostać przy koszcie, a nie wracać do miesiąca klienta. */
+  const zapisz = (values: ManualExpenseInput, otworzKoszt: boolean) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setServerError(null);
@@ -133,10 +133,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
         else toast.success(result.duplicate ? 'Ten koszt jest już zapisany.' : 'Koszt zapisany.');
         // Pytanie o sprzedawcę spoza Polski jest tylko na stronie kosztu (Z-101), a bez odpowiedzi VAT kupującego po cichu by wypadł.
         // Biuro idzie więc najpierw tam, a stamtąd do miesiąca klienta.
-        const pytanieOSprzedawce = czyPytacOSprzedawce({
-          source: 'manual', ksef_invoice_id: null, seller_nip: values.sellerNip, vat_amount: values.vatAmount, vat_rate: null, ocr_extracted_data: null,
-        });
-        router.push(powrot && !pytanieOSprzedawce ? powrot.href : adresKosztu(result.expenseId, powrot?.miesiac));
+        router.push(powrot && !otworzKoszt && !result.pytanieOSprzedawce ? powrot.href : adresKosztu(result.expenseId, powrot?.miesiac));
       } catch {
         setServerError(SAVE_FAILED);
       } finally {
@@ -148,7 +145,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
   return (
     <Card className="shadow-none">
       <CardContent>
-        <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-6" noValidate>
+        <form onSubmit={handleSubmit((values) => zapisz(values, false))} className="flex flex-col gap-6" noValidate>
           <FieldGroup>
             {serverError ? (
               <Alert variant="destructive">
@@ -365,11 +362,21 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
             </Field>
           </FieldGroup>
 
+          {powrot ? (
+            <p className="text-muted-foreground text-sm">
+              Samochód kupiony w innym kraju UE zaznacza się na stronie kosztu, dlatego przy nim lepszy jest przycisk „Zapisz i otwórz koszt”.
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" disabled={isPending}>
               {isPending ? <RiLoader4Line className="animate-spin" aria-hidden /> : null}
               Zapisz koszt
             </Button>
+            {powrot ? (
+              <Button type="button" variant="outline" disabled={isPending} onClick={() => void handleSubmit((values) => zapisz(values, true))()}>
+                Zapisz i otwórz koszt
+              </Button>
+            ) : null}
             <Link href={powrot?.href ?? lista} className="text-muted-foreground text-sm underline underline-offset-4">
               Anuluj
             </Link>

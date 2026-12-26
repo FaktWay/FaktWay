@@ -580,13 +580,13 @@ describe('„Dodaj wydatek” z miesiąca klienta', () => {
     await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Wpisz ręcznie'))!.click());
     return przejscie();
   }
-  async function wypelnijIZapisz(nip = '5252241585') {
+  async function wypelnijIZapisz(nip = '5252241585', przyciskZapisu = 'Zapisz koszt') {
     await wpisz('seller', 'Podwykonawca');
     await wpisz('nip', nip);
     await wpisz('number', 'R/7');
     await wpisz('net', '1850');
     await wpisz('category', 'Usługi obce');
-    await kliknij('Zapisz koszt');
+    await kliknij(przyciskZapisu);
     await act(async () => {});
     expect(host.querySelector('[role="alert"]')?.textContent ?? '').toBe('');
   }
@@ -624,6 +624,20 @@ describe('„Dodaj wydatek” z miesiąca klienta', () => {
     await otworz(LISTA);
     expect(przyciskiDodania()).toHaveLength(2);
     expect(await wpiszRecznie(1)).toBe(FORMULARZ);
+  });
+
+  it('samochód z innego kraju UE: formularz mówi, gdzie się go zaznacza, a „Zapisz i otwórz koszt” tam prowadzi, z powrotem', async () => {
+    m.stanPojazdu = [{ stan: 'zwykly', ma_biuro: true, moze_zmienic: true, moze_zamknac: true }];
+    await otworz(FORMULARZ);
+    expect(host.textContent).toContain('Samochód kupiony w innym kraju UE zaznacza się na stronie kosztu');
+    // Polski NIP: samego pytania o sprzedawcę ten koszt nie ma.
+    await wypelnijIZapisz('5252241585', 'Zapisz i otwórz koszt');
+    const adres = przejscie();
+    expect(adres).toBe(`/expenses/${id(NOWY)}?miesiac=2026-11`);
+    await otworz(adres);
+    expect(host.textContent).toContain('Samochód z innego kraju UE');
+    expect(host.textContent).not.toContain('Sprzedawca spoza Polski');
+    expect(powrot()).toBe(MIESIAC_KLIENTA);
   });
 
   it('koszt bez VAT i bez polskiego NIP: najpierw pytanie o sprzedawcę spoza Polski, a po zapisie kosztu miesiąc klienta', async () => {
@@ -666,6 +680,8 @@ describe('„Dodaj wydatek” z miesiąca klienta', () => {
     expect(pole('date').value).toBe('2026-12-10');
     expect(powrot()).toBeNull();
     expect([link('Anuluj'), link('zrobić zdjęcie')]).toEqual(['/expenses', '/expenses']);
+    expect(przycisk('Zapisz i otwórz koszt')).toBeUndefined();
+    expect(host.textContent).not.toContain('Samochód kupiony w innym kraju UE');
     await wypelnijIZapisz();
     expect(przejscie()).toBe(`/expenses/${id(NOWY)}`);
   });
