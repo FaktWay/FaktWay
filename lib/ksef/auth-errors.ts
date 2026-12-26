@@ -16,3 +16,18 @@ export class KsefAuthRejectedError extends Error {
     this.name = 'KsefAuthRejectedError';
   }
 }
+
+/**
+ * To samo przy logowaniu tokenem. Osobna klasa, bo tokenem loguje się też wysyłka, historia i skrzynka:
+ * one rozpoznają odmowę po treści i `name`, a te są takie jak przy dotychczasowym zwykłym `Error`.
+ * Status i szczegóły czyta tylko UPO (`upo-client.ts`, Z-163).
+ */
+export class KsefTokenRejectedError extends Error {
+  constructor(
+    public readonly authStatus: number,
+    description: string,
+    public readonly authDetails: readonly string[],
+  ) {
+    super(`KSeF auth failed: ${description}`);
+  }
+}

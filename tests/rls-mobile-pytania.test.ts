@@ -14,13 +14,20 @@ vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({
   getGlobalFlagForExecution: async () => true,
 }));
 
-const m = vi.hoisted(() => ({ admin: null as unknown }));
+const m = vi.hoisted(() => ({ admin: null as unknown, biuro: null as unknown as (org: string) => Promise<unknown> }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.admin }));
+// Sesja pracownika biura, którą „Miesiąc klienta” czyta firmę (Z-152).
+vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: (org: string) => m.biuro(org) }));
 
+import type { KlientAdmina } from '@/lib/admin/biura';
+import { odepnijFirme, podepnijFirme } from '@/lib/admin/biuro-firmy';
+import { przelaczPytania } from '@/lib/admin/biuro-pytania';
 import type { MobileCaller } from '@/lib/api/mobile/auth';
 import { createMobileDbClient } from '@/lib/api/mobile/db';
 import type { PytaniaOdpowiedz } from '@/lib/api/mobile/kontrakt-pytania';
 import { czytajPytania, officeQuestionsForMobile } from '@/lib/api/mobile/pytania';
+import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
+import { wyjatki } from '@/lib/biuro/wyjatki';
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { buildExpenseReviewProposal, buildOcrFailedProposal } from '@/lib/flo/functions/expense-review';
 import { buildRuleProposal } from '@/lib/flo/functions/expense-rules';
@@ -40,6 +47,7 @@ m.admin = admin;
 
 const uuid = (n: number) => `00700700-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const BIURO = uuid(901);
+const DRUGIE_BIURO = uuid(902);
 /** Obie firmy należą do tego samego klienta i tego samego biura. */
 const FIRMA = uuid(1);
 const DRUGA = uuid(2);
@@ -73,14 +81,14 @@ async function zapisz(tabela: string, wiersze: Record<string, unknown>[]) {
 }
 
 async function wyczysc() {
-  for (const tabela of ['flo_proposals', 'expenses']) {
+  for (const tabela of ['flo_proposals', 'flo_kind_flags', 'expenses']) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
     if (error) throw new Error(`${tabela}: ${error.message}`);
   }
 }
 
 async function sprzatnij() {
-  await admin.from('biura').delete().eq('id', BIURO);
+  await admin.from('biura').delete().in('id', [BIURO, DRUGIE_BIURO]);
   await wyczysc();
   await admin.from('memberships').delete().in('organization_id', FIRMY);
   await usunKonta();
@@ -256,4 +264,137 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
       await ustaw('pracownik', { role: 'accountant' });
     }
   }, 30_000);
+
+  describe('Z-152: wyłączenie pytań i odpięcie firmy zamykają pytania, które już czekają', () => {
+    const operator = admin as unknown as KlientAdmina;
+    const POWOD = 'Klient prosił o przerwę';
+
+    beforeAll(async () => {
+      // Pracownik drugiego biura, którego klient zaprosił do obu firm.
+      await zapisz('memberships', FIRMY.map((f) => ({ organization_id: f, user_id: id.obcy, role: 'accountant', status: 'active' })));
+      await zapisz('biura', [{ id: DRUGIE_BIURO, nazwa: 'Drugie biuro testowe' }]);
+      await zapisz('biuro_pracownicy', [{ biuro_id: DRUGIE_BIURO, user_id: id.obcy, rola: 'pracownik' }]);
+    }, 60_000);
+
+    beforeEach(async () => {
+      const { error } = await admin.from('biuro_klienci').delete().in('tenant_id', FIRMY);
+      if (error) throw error;
+      await zapisz('biuro_klienci', FIRMY.map((f) => ({ biuro_id: BIURO, tenant_id: f, rodzaj: 'dzialalnosc' })));
+      for (const f of FIRMY) expect(await przelaczPytania(operator, BIURO, f, true, 'Klient ma aplikację')).toMatchObject({ ok: true });
+    });
+
+    async function miesiacKlienta(osoba: Osoba, tenant: string) {
+      m.biuro = (org) => baza(osoba, org);
+      const wynik = await czytajMiesiacKlienta(tenant, MIESIAC);
+      if (!wynik.ok || !wynik.dane.pytania.ok || !wynik.dane.nieWiem.ok) throw new Error('Miesiąc klienta się nie odczytał');
+      return {
+        czekaja: wynik.dane.pytania.dane.map((p) => p.id),
+        bezOdpowiedzi: wynik.dane.nieWiem.dane.map((n) => n.kartaId),
+        doObejrzenia: wyjatki(wynik.dane).otwarte.map((w) => `${w.klucz} ${w.powod}`).join(' '),
+      };
+    }
+    async function karty(tenant: string): Promise<Map<string, Record<string, unknown>>> {
+      const { data, error } = await admin.from('flo_proposals').select('*').eq('tenant_id', tenant);
+      if (error) throw error;
+      return new Map(data.map((k) => [k.id as string, k]));
+    }
+    const rodzaje = async (tenant: string) => {
+      const { data, error } = await admin.from('flo_kind_flags').select('kind, enabled').eq('tenant_id', tenant);
+      if (error) throw error;
+      return data.map((w) => w.enabled as boolean);
+    };
+
+    /** Karty, których zamknięcie pytań nie może ruszyć: udzielone odpowiedzi, odpowiedź w trakcie zapisu, inny rodzaj, wygasłe wcześniej. */
+    async function nietykalne(tenant: string) {
+      const chwila = `${MIESIAC}-21T10:00:00Z`;
+      await karta(tenant, przelew, { status: 'done', approved_at: chwila, approved_by: id.klient, executed_at: chwila });
+      await karta(tenant, przelew, { status: 'dismissed', dismissed_reason: 'not_now' });
+      await karta(tenant, przelew, { status: 'executing', approved_at: chwila });
+      await karta(tenant, { kind: 'payment.chase' });
+      return karty(tenant);
+    }
+
+    it('wyłączenie: klient nie ma pytań, biuro nie czeka, a koszt stoi na „Do obejrzenia”', async () => {
+      const idKosztu = await koszt(FIRMA);
+      const oPrzelew = await karta(FIRMA, przelew);
+      const oKoszt = await karta(FIRMA, przeglad(FIRMA, idKosztu));
+      expect((await lista('klient', FIRMA)).pytania).toHaveLength(2);
+      const przed = await miesiacKlienta('pracownik', FIRMA);
+      expect([...przed.czekaja].sort()).toEqual([oPrzelew, oKoszt].sort());
+      expect(przed.doObejrzenia).not.toContain(idKosztu);
+
+      const wynik = await przelaczPytania(operator, BIURO, FIRMA, false, POWOD);
+
+      expect(await lista('klient', FIRMA)).toMatchObject({ wlaczone: true, pytania: [] });
+      const po = await miesiacKlienta('pracownik', FIRMA);
+      expect(po.czekaja).toEqual([]);
+      expect(po.doObejrzenia).toContain(idKosztu);
+      // Przelew nie znika biuru z oczu: powód nie jest `stale`.
+      expect(po.bezOdpowiedzi).toEqual([oPrzelew]);
+      expect(po.doObejrzenia).toContain('bo pytania do klienta zostały wyłączone');
+      expect(po.doObejrzenia).not.toContain('w terminie');
+      expect(wynik).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
+    });
+
+    it('wyłączenie gasi też zgodę, której wykonanie się nie udało, a cudzych pytań, udzielonych odpowiedzi i innych kart nie rusza', async () => {
+      const reszta = await nietykalne(FIRMA);
+      const otwarta = await karta(FIRMA, przelew);
+      const zatwierdzona = await karta(FIRMA, { kind: 'expense.rule' }, { status: 'approved', approved_at: `${MIESIAC}-21T10:00:00Z` });
+      await karta(DRUGA, przelew);
+      const wDrugiej = await karty(DRUGA);
+
+      expect(await przelaczPytania(operator, BIURO, FIRMA, false, POWOD)).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
+
+      const zgaszone = await karty(FIRMA);
+      for (const k of [otwarta, zatwierdzona]) expect(zgaszone.get(k)).toMatchObject({ status: 'expired', dismissed_reason: 'questions_off' });
+      for (const [k, wiersz] of reszta) expect(zgaszone.get(k)).toEqual(wiersz);
+      expect(await karty(DRUGA)).toEqual(wDrugiej);
+      expect((await lista('klient', DRUGA)).pytania).toHaveLength(1);
+      expect(await rodzaje(DRUGA)).toEqual([true, true, true, true, true]);
+
+      // Ponowne włączenie niczego nie otwiera.
+      expect(await przelaczPytania(operator, BIURO, FIRMA, true, 'Klient wrócił')).toMatchObject({ ok: true });
+      expect(await karty(FIRMA)).toEqual(zgaszone);
+      expect((await lista('klient', FIRMA)).pytania).toEqual([]);
+    });
+
+    it('odpięcie: następne biuro nie widzi pytań poprzedniego, a cudze pytania i udzielone odpowiedzi zostają', async () => {
+      const reszta = await nietykalne(FIRMA);
+      const odlozona = [...reszta.values()].find((k) => k.status === 'dismissed')!.id;
+      // Zapis przerwany w listopadzie: bez zamknięcia `flo.tick` oddałby kartę klientowi już u następnego biura.
+      const przerwana = [...reszta.values()].find((k) => k.status === 'executing')!.id as string;
+      reszta.delete(przerwana);
+      const otwarte = [przerwana, await karta(FIRMA, przelew), await karta(FIRMA, przeglad(FIRMA, await koszt(FIRMA)))];
+      await karta(DRUGA, przelew);
+      const wDrugiej = await karty(DRUGA);
+
+      expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: otwarte.length } } });
+
+      const po = await karty(FIRMA);
+      for (const k of otwarte) expect(po.get(k)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+      for (const [k, wiersz] of reszta) expect(po.get(k)).toEqual(wiersz);
+      expect(await karty(DRUGA)).toEqual(wDrugiej);
+      expect(await rodzaje(FIRMA)).toEqual([false, false, false, false, false]);
+      expect(await rodzaje(DRUGA)).toEqual([true, true, true, true, true]);
+
+      expect(await podepnijFirme(operator, DRUGIE_BIURO, FIRMA, 'dzialalnosc')).toMatchObject({ ok: true });
+      expect(await lista('klient', FIRMA)).toMatchObject({ wlaczone: true, pytania: [] });
+      const drugie = await miesiacKlienta('obcy', FIRMA);
+      expect(drugie.czekaja).toEqual([]);
+      // Cała lista: zostaje tylko „Nie teraz”, bo to decyzja klienta, a nie pytanie bez odpowiedzi.
+      expect(drugie.bezOdpowiedzi).toEqual([odlozona]);
+    });
+
+    it('odpięcie firmy bez wpisów o rodzajach czeka na zapis odpowiedzi klienta, a potem jej nie rusza i wpisów nie dodaje', async () => {
+      await admin.from('flo_kind_flags').delete().eq('tenant_id', FIRMA);
+      const chwila = new Date().toISOString();
+      const zapisywana = await karta(FIRMA, przelew, { status: 'executing', approved_at: chwila });
+      expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: false, error: expect.stringContaining('dalej podpięta') });
+      expect((await karty(FIRMA)).get(zapisywana)).toMatchObject({ status: 'executing' });
+      await admin.from('flo_proposals').update({ status: 'done', executed_at: chwila }).eq('id', zapisywana);
+      expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: true });
+      expect((await karty(FIRMA)).get(zapisywana)).toMatchObject({ status: 'done', dismissed_reason: null });
+      expect(await rodzaje(FIRMA)).toEqual([]);
+    });
+  });
 });

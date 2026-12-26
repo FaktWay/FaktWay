@@ -5,8 +5,10 @@ konto jednego klienta i 60 firm: 25 działalności na ryczałcie, 20 na KPiR (12
 Konto biura ma w każdej firmie rolę `accountant`, więc widać je w „Moi klienci”. Dane są zmyślone
 i przy każdym uruchomieniu takie same.
 
-Do firm skrypt dokłada dokumenty jednego miesiąca (domyślnie listopad 2026) i mniejszą historię z trzech
-poprzednich. Na ekranach biura wychodzi z tego:
+Do firm skrypt dokłada dokumenty jednego miesiąca i mniejszą historię z trzech poprzednich. Domyślnie to ostatni
+zakończony miesiąc, czyli ten, na którym otwiera się panel: w grudniu 2026 r. listopad, w styczniu 2027 r. grudzień.
+Kwoty składek firm demo kończą się na marcu 2027 r., więc od maja 2027 r. skrypt zostaje na marcu i sam o tym pisze.
+Na ekranach biura wychodzi z tego:
 
 | Firmy | Stan w miesiącu demo |
 |---|---|
@@ -23,6 +25,7 @@ Cztery działalności mają wpisane auta i po jednym koszcie paliwa, o który sk
 
 Składek, których FaktWay nie liczy, gotowym działalnościom brakuje, więc skrypt wpisuje je jako kwoty z programu biura:
 zdrowotną przy skali i podatku liniowym, a społeczne wszystkim, dopóki stawki ZUS na ten rok nie mają podpisu księgowej.
+Za miesiące 2027 r. wpisuje też zdrowotną przy ryczałcie, dopóki nie ma jej stawek na ten rok.
 Przykład do pokazania to „Auto Serwis Gaźnikowo” (skala) ze składką zdrowotną 858,94 zł. Kwoty zdrowotnej są zmyślone.
 Pozostałe działalności tych kwot nie mają: po sprawdzeniu kosztów biuro wpisuje je samo.
 
@@ -35,6 +38,7 @@ preferencyjne). Konto `klient-demo@ksef-saas.test` jest jej właścicielem.
    Odpowiada na nie w aplikacji na telefon.
 2. Po odpowiedziach biuro ma w tej firmie trzy pozycje do obejrzenia: koszt od nowego dostawcy, koszt o nietypowej kwocie i rachunek na 2 300,00 zł, którego klient jeszcze nie dodał.
    Odpowiedź „Nie wiem, zapytaj biuro” dokłada następny.
+   Wszystkie dotyczą miesiąca demo. W bieżącym nie ma czego oglądać.
 3. Po ich sprawdzeniu biuro zatwierdza miesiąc i wysyła kwoty, a klient je widzi. Kwoty składek są tylko wtedy,
    gdy sekcje składek w parametrach roku mają podpis księgowej albo kwotę wpisało biuro. Inaczej stoi tam „brak”
    z powodem, a biuro nie ma czego zatwierdzić ani wysłać.
@@ -42,7 +46,11 @@ preferencyjne). Konto `klient-demo@ksef-saas.test` jest jej właścicielem.
 Kwotę, której program nie poda, biuro może wpisać ze swojego programu i wtedy zatwierdza miesiąc bez czekania na podpis.
 Tę drogę w panelu opisuje „Pokaz w panelu krok po kroku”, a przechodzi ją test `e2e/tests/10-biuro-demo.spec.ts`.
 
-Zapłacone faktury tej firmy mają wpływy z wyciągu na ekranie „Bank”. Przelewu z pytania na nim nie ma: wypływu
+Tylko ta firma ma też dokumenty z bieżącego miesiąca, bo od niego zaczyna Pulpit aplikacji: dwie zapłacone sprzedaże i trzy
+opisane koszty od stałych dostawców, z datami od 1. dnia miesiąca do dnia uruchomienia. Nie ma z nich pytań do klienta, a wpływów z wyciągu nie mają.
+Gdy zacznie się nowy miesiąc, uruchom skrypt albo reset jeszcze raz, inaczej Pulpit znowu pokaże 0,00 zł.
+
+Zapłacone faktury tej firmy z miesiąca demo i z historii mają wpływy z wyciągu na ekranie „Bank”. Przelewu z pytania na nim nie ma: wypływu
 bez dokumentu aplikacja nie zapisuje.
 
 Powiadomienie o pytaniach dostaje tylko ta firma i tylko wtedy, gdy przed uruchomieniem skryptu flaga `biuroEnabled` jest włączona.
@@ -74,7 +82,7 @@ Baza musi mieć migracje do 00271.
 
 ## Polecenia
 
-Założenie albo powrót do stanu początkowego. Drugie uruchomienie niczego nie powiela, a przerwane dokańcza:
+Założenie albo powrót do stanu początkowego, za ostatni zakończony miesiąc. Drugie uruchomienie niczego nie powiela, a przerwane dokańcza:
 
 ```bash
 pnpm tsx scripts/demo/biuro-demo.ts
@@ -136,11 +144,22 @@ a ze zrzutami opisuje je „Aplikacja klienta” niżej.
 3. Ustaw hasła kont (sekcja „Zmienne”) i załóż dane razem z plikiem JPK:
 
    ```bash
-   pnpm tsx scripts/demo/biuro-demo.ts --miesiac 2026-11 --plik-jpk ./spolka.xml
+   pnpm tsx scripts/demo/biuro-demo.ts --plik-jpk ./spolka.xml
    ```
 
-4. Zaloguj się w przeglądarce na `biuro-demo@ksef-saas.test`. Gdy panel otworzy się na innym miesiącu, wybierz
-   listopad 2026: kwoty niżej są za ten miesiąc.
+4. Zaloguj się w przeglądarce na `biuro-demo@ksef-saas.test`. Panel otwiera się na tym samym miesiącu, który wpisał skrypt.
+
+### Kwoty według miesiąca demo
+
+Kroki niżej podają listopad 2026. Przy innym miesiącu dokumenty i pytania są te same, a zmieniają się składki i termin:
+
+| | listopad 2026 (pokaz w grudniu) | grudzień 2026 (pokaz w styczniu) | od stycznia do marca 2027 |
+|---|---|---|---|
+| Składki społeczne, krok 4 | 420,86 zł | 420,86 zł | 433,47 zł |
+| Zdrowotna „Remonty Gipsoria” | 498,35 zł, liczy program | 498,35 zł, liczy program | „Brak kwoty”, dopóki nie ma stawek na 2027 r.: wpisz kwotę zmyśloną |
+| Razem u klienta, krok A8 | 919,21 zł | 919,21 zł | zależy od wpisanej kwoty |
+| Zdrowotna „Auto Serwis Gaźnikowo” | 858,94 zł | 858,94 zł | 858,94 zł |
+| Termin | 21.12.2026 | 20.01.2027 | 22.02, 22.03 i 20.04.2027 |
 
 ### Kolejność ekranów
 
@@ -203,7 +222,8 @@ Gdy iPhone zapyta, czy zachować hasło, albo aplikacja zaproponuje Face ID, wyb
 <img src="biuro-demo/01-logowanie.jpg" width="260" alt="Logowanie: e-mail konta demo i ukryte hasło">
 
 **A2. Pulpit** ma na górze znak biura, a niżej „2 pytania od biura”. Po przewinięciu w dół, w „Nadchodzące”, stoi „Biuro jeszcze nie wysłało kwot za listopad 2026”.
-Karta wyniku liczy bieżący miesiąc, a dokumenty demo kończą się na listopadzie, więc stoi na niej 0,00 zł.
+Karta wyniku liczy bieżący miesiąc: sprzedaż 7850,00 zł, koszty 896,00 zł i wynik 6954,00 zł, zawsze te same.
+Zrzuty Pulpitu niżej są sprzed tej zmiany i mają na karcie 0,00 zł.
 
 <img src="biuro-demo/02-pulpit.jpg" width="260" alt="Pulpit z dwoma pytaniami"> <img src="biuro-demo/02-pulpit-ciemny.jpg" width="260" alt="Pulpit w trybie ciemnym">
 
@@ -219,11 +239,11 @@ Liczby miesiąca demo pokazują „Więcej”, „Analizy” po wybraniu listopa
 
 <img src="biuro-demo/05-pytanie-auto.jpg" width="260" alt="Pytanie o auto"> <img src="biuro-demo/05-pytanie-auto-ciemny.jpg" width="260" alt="Pytanie o auto w trybie ciemnym">
 
-**A5. Drugie pytanie** otwiera się samo. Przy przelewie na 2300,00 zł wybierz „Podwykonawca, mam rachunek”.
+**A5. Drugie pytanie** otwiera się samo. Przy przelewie na 2300,00 zł wybierz „Podwykonawca, mam rachunek”. Aplikacja poprosi o zdjęcie rachunku: dotknij „Gotowe”.
 
 <img src="biuro-demo/06-pytanie-przelew.jpg" width="260" alt="Pytanie o przelew">
 
-**A6. „Dziękujemy, to wszystko”** znaczy, że obie odpowiedzi są zapisane. Dotknij „Wróć na Pulpit”.
+**A6. „Odpowiedzi zapisane”** (na zrzucie jest jeszcze dawny tytuł) znaczy, że obie odpowiedzi są zapisane. Dotknij „Wróć na Pulpit”.
 
 <img src="biuro-demo/07-koniec-pytan.jpg" width="260" alt="Koniec pytań">
 
@@ -258,11 +278,12 @@ kliknij „Zatwierdź ponownie”, a potem „Wyślij klientom”. Klient widzi 
 - **„Coś poszło nie tak” przy logowaniu:** brakuje `EXPO_PUBLIC_API_URL`. Dalej jak wyżej.
 - **Zamiast logowania jest blokada, aplikacja pyta o kod 2FA albo w „Więcej” stoi inna firma niż „Remonty Gipsoria”:** aplikacja nie ma adresu albo klucza bazy i działa na danych przykładowych. Ustaw zmienne i zrób to samo co wyżej. Gdy zmienne są dobre, wyloguj się w „Więcej”: to było inne konto.
 - **Kwoty albo pytania są sprzed zmiany w panelu:** pociągnij ekran w dół albo przejdź na inną zakładkę i wróć.
-- **Przy kwotach stoi „Termin minął”:** pokaz jest po 21 grudnia 2026 r. Kwoty są poprawne.
-- **Aplikacja pisze o grudniu 2026 albo późniejszym miesiącu zamiast o listopadzie:** pokaz jest po 31 grudnia 2026 r. Bez wysłanych kwot aplikacja mówi zawsze o miesiącu poprzedzającym dzisiejszy,
-  a po wysłaniu listopada dopisuje, że na nowszy biuro jeszcze nie wysłało kwot. Reset tego nie zmieni; listopad wybierzesz ikoną kalendarza w „Księgowości”.
+- **Przy kwotach stoi „Termin minął”:** pokaz jest po terminie z tabeli „Kwoty według miesiąca demo”. Kwoty są poprawne.
+- **Aplikacja pisze o późniejszym miesiącu niż panel:** dane są z poprzedniego miesiąca albo z `--miesiac`. Bez wysłanych kwot aplikacja mówi zawsze o miesiącu poprzedzającym dzisiejszy,
+  a po wysłaniu starszego dopisuje, że na nowszy biuro jeszcze nie wysłało kwot. Zrób reset za ostatni zakończony miesiąc albo wybierz starszy ikoną kalendarza w „Księgowości”.
 - **„Kwoty na tym ekranie były nieaktualne”:** biuro zmieniło kwotę, gdy klient miał otwarty arkusz. Zapłata się nie zapisała: sprawdź nową kwotę i zapisz ją jeszcze raz.
-- **W „Więcej” przy KSeF jest „Niepołączony”:** firmy demo nie mają danych logowania do KSeF. Na pokazie tego nie zmieniaj.
+- **W „Więcej” przy KSeF jest „Niepołączony”:** aplikacja i dane demo mają inne `KSEF_ENV` albo firma nie należy do biura demo. Ustaw jedno środowisko i zrób reset.
+  Firma demo ma napis o połączeniu bez daty, bo certyfikatu nie ma, choć ekran „KSeF” pisze „Certyfikat wgrany”. Faktury z niej nie wyślesz: serwer odmawia. Nie próbuj tego na pokazie.
 - **Aplikacja odmawia logowania albo nie ma pytań:** patrz „Gdy krok się nie uda” wyżej.
 
 ### Ten sam pokaz jako test

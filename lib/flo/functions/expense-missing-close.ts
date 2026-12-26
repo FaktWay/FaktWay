@@ -11,8 +11,11 @@
  * do swojego dawnego terminu. Karty po odpowiedzi klienta, po terminie i po „Dokumenty kompletne” nie wracają.
  * Powrót to pytanie, więc obowiązują go te same zasady co nowe (`mogaWrocic`); samo zamykanie o nic nie pyta.
  *
- * Woła to poranny przebieg. Ponowienie nic nie zmienia.
+ * Wołają to: zapis kosztu (zdjęcie, skrzynka KSeF, wpis ręczny, poprawka w formularzu), jego usunięcie i poranny
+ * przebieg. Ponowienie nic nie zmienia.
  */
+
+import * as Sentry from '@sentry/nextjs';
 
 import { floDb, type FloDbClient, type FloProposalRow } from '@/lib/flo/db-types';
 import { isMuted } from '@/lib/flo/decisions';
@@ -216,4 +219,16 @@ async function zgodzZKosztami(
   if (error) throw new Error(error.message);
   if ((data ?? []).length === 0) return 'przegrana';
   return nowa ? 'zmieniona' : 'zamknieta';
+}
+
+/**
+ * To samo zaraz po zapisie albo usunięciu kosztu. Koszt jest już w bazie, więc błąd idzie do Sentry i nie zmienia
+ * wyniku zapisu; kartę zgodzi wtedy następny zapis kosztu albo poranny przebieg.
+ */
+export async function closeFoundDocsAfterSave(tenantId: string, expenseId: string): Promise<void> {
+  try {
+    await closeFoundDocs(tenantId);
+  } catch (e) {
+    Sentry.captureException(e, { tags: { step: 'close-missing-docs', tenant_id: tenantId }, extra: { expenseId } });
+  }
 }

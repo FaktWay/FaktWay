@@ -32,6 +32,8 @@ interface Pytanie extends OpisPytania {
 export interface CzekajacePytanie extends Pytanie {
   /** Chwila zadania pytania. */
   od: string;
+  /** Pytanie o brakujący dokument: zamyka je też oznaczenie „Dokumenty kompletne” za jego miesiąc. */
+  zamykaKomplet: boolean;
 }
 
 export interface OdpowiedzKlienta extends Pytanie {
@@ -91,7 +93,7 @@ async function czytajCzekajace(client: SupabaseClient, tenantId: string, teraz: 
   const kopie = karty.some(({ karta }) => karta.kind === 'expense.review') ? await czytajPolaczoneKopie(client, tenantId) : new Map<string, string>();
   return karty
     .filter(({ karta, koszt }) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id)))
-    .map(({ karta, koszt }) => ({ id: karta.id, ...opisPytania(karta, koszt), miesiac: miesiacPytania(karta, koszt), od: karta.created_at }))
+    .map(({ karta, koszt }) => ({ id: karta.id, ...opisPytania(karta, koszt), miesiac: miesiacPytania(karta, koszt), od: karta.created_at, zamykaKomplet: karta.kind === 'expense.missing' }))
     .sort((a, b) => Date.parse(a.od) - Date.parse(b.od));
 }
 

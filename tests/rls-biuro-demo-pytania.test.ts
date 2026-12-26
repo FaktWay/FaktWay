@@ -34,7 +34,7 @@ import { parseJpkV7mXml } from '@/lib/import/jpk-v7m-parser';
 import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, NR_SPOLKI_JPK } from '@/lib/demo/biuro/dane';
-import { dokumentyFirmy } from '@/lib/demo/biuro/dokumenty';
+import { dokumentyBiezace, dokumentyFirmy } from '@/lib/demo/biuro/dokumenty';
 import { autaFirmy, PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
@@ -54,6 +54,8 @@ const admin: SupabaseClient = environment
 m.admin = admin;
 
 const MIESIAC = '2026-11';
+const TERAZ = new Date('2026-12-23T12:00:00Z');
+const ZA_LISTOPAD = ['--miesiac', MIESIAC];
 const HASLA = { [KONTO_EMAIL]: 'RlsDemoBiuro2026Aa!', [KLIENT_EMAIL]: 'RlsDemoKlient2026Bb!' };
 const FIRMY = FIRMY_DEMO.map((f) => f.id);
 const KLIENT = FIRMY_DEMO[NR_KLIENTA]!.id;
@@ -118,7 +120,7 @@ async function stany(): Promise<Record<string, number>> {
   // Jedno logowanie na 60 firm.
   m.klient = await klientFirmyZSesji(konto, environment!);
   try {
-    return policzStany(await stanyBiura(konto, MIESIAC, new Date('2026-12-23T12:00:00Z')));
+    return policzStany(await stanyBiura(konto, MIESIAC, TERAZ));
   } finally {
     m.klient = biuro;
   }
@@ -172,7 +174,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     const haslo = process.env[zmienna]!;
     vi.stubEnv(zmienna, '');
     try {
-      await expect(uruchom(['--plik-jpk', plikSpolki])).rejects.toThrow(`Brakuje zmiennej ${zmienna} `);
+      await expect(uruchom([...ZA_LISTOPAD, '--plik-jpk', plikSpolki])).rejects.toThrow(`Brakuje zmiennej ${zmienna} `);
     } finally {
       vi.stubEnv(zmienna, haslo);
     }
@@ -182,7 +184,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
   });
 
   it('po uruchomieniu: dwa pytania u klienta, jedna karta „Zawsze tak?”, stany firm bez zmian, a na wyjściu nie ma haseł', async () => {
-    wypisane.push(await uruchom(['--plik-jpk', plikSpolki, '--plik-jpk-klient', plikKlienta]));
+    wypisane.push(await uruchom([...ZA_LISTOPAD, '--plik-jpk', plikSpolki, '--plik-jpk-klient', plikKlienta], TERAZ));
     expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
     expect((await otwarte()).filter((k) => k.kind === 'expense.rule')).toHaveLength(1);
     expect(await stany()).toEqual(STANY);
@@ -197,7 +199,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     expect([...wpisane.values()].filter((a) => a.length > 1)).toHaveLength(4);
     expect(await auta()).toEqual(wpisane);
     for (const tenant_id of [KLIENT, SPOLKA]) expect((await admin.from('biuro_klienci').update({ auta: ['Inne'] }).eq('tenant_id', tenant_id)).error).toBeNull();
-    await uruchom([]);
+    await uruchom(ZA_LISTOPAD, TERAZ);
     expect(await auta()).toEqual(wpisane);
     expect(await stany()).toEqual(STANY);
   });
@@ -217,7 +219,8 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     const zapisane = await wiersze<{ id: string; paid_amount: number; paid_at: string | null }>('invoices', 'id, paid_amount, paid_at', [KLIENT]);
     const oczekiwane = dokumentyFirmy(NR_KLIENTA, MIESIAC, 'test').faktury;
     const stan = (lista: typeof zapisane) => lista.map((f) => [f.id, Number(f.paid_amount), f.paid_at && Date.parse(f.paid_at)]).sort();
-    expect(stan(zapisane)).toEqual(stan(oczekiwane));
+    // Sprzedaż z bieżącego miesiąca jest zapłacona bez wpłaty z wyciągu (Z-172).
+    expect(stan(zapisane)).toEqual(stan([...oczekiwane, ...dokumentyBiezace(MIESIAC, 'test', TERAZ).faktury]));
     expect(oczekiwane.filter((f) => f.paid_amount > 0)).toHaveLength((await wiersze('payments', 'id', [KLIENT])).length);
   });
 
@@ -275,7 +278,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
   });
 
   it('każde otwarte pytanie jest pytaniem do klienta, jest ważne prawie rok i da się na nie odpowiedzieć', async () => {
-    await uruchom([]);
+    await uruchom(ZA_LISTOPAD, TERAZ);
     const karty = await otwarte();
     expect(karty).toHaveLength(Object.values(PYTANIA_FIRM).flat().length);
     const koszty = new Map((await wiersze<Omit<KosztPytania, 'polaczonaKopia'>>('expenses', 'id, source, ksef_invoice_id, is_reviewed', karty.map((k) => k.tenant_id))).map((k) => [k.id, k]));
@@ -299,7 +302,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     // Właściciel firmy może na pokazie odebrać dostęp księgowej: wiersz zostaje ze statusem `revoked`.
     const odebrany = await admin.from('memberships').update({ status: 'revoked' }).eq('organization_id', KLIENT).eq('user_id', KONTO_ID);
     expect(odebrany.error).toBeNull();
-    await uruchom([]);
+    await uruchom(ZA_LISTOPAD, TERAZ);
     expect(await stany()).toEqual(STANY);
     expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
     expect(await wiersze('categorization_rules', 'id')).toEqual([]);
@@ -307,7 +310,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
     expect(await klientOdpowiada()).toBe(2);
     expect(await uruchom(['--reset'])).toContain('firmy (60)');
     for (const id of [KONTO_ID, KLIENT_ID]) expect((await admin.auth.admin.getUserById(id)).data.user).toBeNull();
-    await uruchom([]);
+    await uruchom(ZA_LISTOPAD, TERAZ);
     expect(await tytuly()).toEqual(PYTANIA_KLIENTA);
     expect(await stany()).toEqual(STANY);
   });

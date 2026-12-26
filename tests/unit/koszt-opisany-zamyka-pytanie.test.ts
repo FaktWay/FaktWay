@@ -27,8 +27,9 @@ vi.mock('@/lib/supabase/auth-context', async (oryginal) => ({
 }));
 
 import { oznaczOpisanyKoszt } from '@/lib/biuro/opisany-koszt';
-import { reviewExpenseAction } from '@/app/actions/expenses';
+import { deleteExpenseAction, reviewExpenseAction } from '@/app/actions/expenses';
 import { reviewExpenseFromMobile } from '@/lib/api/mobile/wydatki';
+import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
 import { buildExpenseReviewProposal } from '@/lib/flo/functions/expense-review';
 
 const FIRMA = '11111111-1111-4111-8111-111111111111';
@@ -65,6 +66,14 @@ function karta(id: string, expenseId = KOSZT, pola: Row = {}): Row {
   return { id, tenant_id: FIRMA, kind, topic_key: topicKey, payload, status: 'open', dismissed_reason: null, ...pola };
 }
 
+/** Karta „Czy masz dokument za ten miesiąc od tego sprzedawcy?” z prawdziwego budowniczego. */
+function kartaBraku(month: string, ...sprzedawcy: string[]): Row {
+  const { kind, topicKey, title, payload, fingerprint } = buildMissingDocsProposal({
+    tenantId: FIRMA, month, missing: sprzedawcy.map((sellerName) => ({ sellerName, month, typical: null })),
+  })!;
+  return { id: `brak-${month}`, tenant_id: FIRMA, kind, topic_key: topicKey, title, payload, fingerprint, status: 'open', dismissed_reason: null };
+}
+
 let tabele: MemoryTables;
 const stanKart = () => tabele.flo_proposals!.map((k) => [k.id, k.status, k.dismissed_reason]);
 
@@ -73,12 +82,19 @@ function zacznij(expense: Row, karty: Row[], opcje: Parameters<typeof memoryClie
   m.klient = memoryClient(tabele, opcje);
 }
 
+/** Pytanie o listopad u firmy, która ma od tego sprzedawcy koszt z października, i włączony rodzaj kart: bez tego pytanie nie powstaje ani nie wraca. */
+function zacznijZStalymSprzedawca() {
+  zacznij(koszt(), [{ ...kartaBraku('2026-11', 'Hurtownia Testowa'), expires_at: '2099-01-01T00:00:00Z', created_at: '2026-11-10T05:30:00Z' }]);
+  tabele.expenses!.push(koszt({ id: INNY_KOSZT, issue_date: '2026-10-10', is_reviewed: true }));
+  tabele.flo_kind_flags = [{ tenant_id: FIRMA, kind: 'expense.missing', enabled: true, reason: 'test' }];
+}
+
 /** Cały formularz, bo telefon wysyła zawsze wszystkie pola. Kategoria bez zmian: uczenie reguł to osobna sprawa. */
 const FORMULARZ = {
   seller_name: 'Hurtownia Testowa', seller_nip: null, document_number: 'FV/1', issue_date: '2026-11-10',
   net_amount: 100, vat_amount: 23, gross_amount: 123, kpir_column: 'col_13', category_label: 'Paliwo', is_deductible: true,
 };
-type Zmiany = { notes: string; is_deductible?: boolean; confirmPlnAmounts?: boolean };
+type Zmiany = { notes: string; is_deductible?: boolean; confirmPlnAmounts?: boolean; seller_name?: string; issue_date?: string };
 /** `true`, gdy klient zobaczył sukces. */
 const DROGI: Array<[string, (zmiany: Zmiany) => Promise<boolean>]> = [
   ['formularz na stronie', async (zmiany) => (await reviewExpenseAction(KOSZT, { ...FORMULARZ, ...zmiany })).success],
@@ -136,6 +152,45 @@ describe.each(DROGI)('koszt opisany: %s', (_nazwa, opisz) => {
     expect(await opisz({ notes: 'Paliwo do auta' })).toBe(true);
     expect(rpc).toHaveBeenLastCalledWith('biuro_sprawdz_wyjatek', { p_tenant: FIRMA, p_miesiac: '2026-11-01', p_klucz: `koszt:${KOSZT}:12300:opis` });
     expect(m.sentry).not.toHaveBeenCalled();
+  });
+
+  // Z-151: dokument, o który pyta karta, jest już w kosztach, tylko pod złą nazwą albo datą.
+  it('poprawiona nazwa sprzedawcy zamyka pytanie o jego dokument za miesiąc z daty kosztu, a o inny miesiąc nie', async () => {
+    zacznij(koszt({ seller_name: 'Hostlng' }), [kartaBraku('2026-11', 'Hosting'), kartaBraku('2026-12', 'Hosting')]);
+    expect(await opisz({ notes: 'Serwer', seller_name: 'Hosting' })).toBe(true);
+    expect(stanKart()).toEqual([['brak-2026-11', 'expired', 'stale'], ['brak-2026-12', 'open', null]]);
+    expect(m.sentry).not.toHaveBeenCalled();
+  });
+
+  it('poprawiona data przenosi koszt do miesiąca pytania i zamyka pytanie', async () => {
+    zacznij(koszt({ issue_date: '2026-12-01' }), [kartaBraku('2026-11', 'Hurtownia Testowa')]);
+    expect(await opisz({ notes: 'Towar', issue_date: '2026-11-30' })).toBe(true);
+    expect(stanKart()).toEqual([['brak-2026-11', 'expired', 'stale']]);
+  });
+
+  it('poprawiona data zabiera dokument z miesiąca pytania: pytanie zamknięte przez ten koszt wraca od razu', async () => {
+    zacznijZStalymSprzedawca();
+    expect(await opisz({ notes: 'Towar' })).toBe(true);
+    expect(stanKart()).toEqual([['brak-2026-11', 'expired', 'stale']]);
+    expect(await opisz({ notes: 'Towar', issue_date: '2026-12-11' })).toBe(true);
+    expect(stanKart()).toEqual([['brak-2026-11', 'open', null]]);
+  });
+
+  it('koszt, który zostaje do opisania, też jest dokumentem: pytanie o brak znika, a o ten koszt zostaje', async () => {
+    zacznij(koszt({ is_deductible: false, ocr_extracted_data: { currency: 'EUR' } }), [karta('k-1'), kartaBraku('2026-11', 'Hurtownia Testowa')]);
+    expect(await opisz({ is_deductible: false, notes: 'Hotel' })).toBe(true);
+    expect(stanKart()).toEqual([['k-1', 'open', null], ['brak-2026-11', 'expired', 'stale']]);
+  });
+
+  it('błąd zamykania pytania o brak: koszt i opis zostają, klient widzi sukces, błąd jest w Sentry', async () => {
+    zacznij(koszt(), [kartaBraku('2026-11', 'Hurtownia Testowa')], { failUpdateOf: ['flo_proposals'] });
+    expect(await opisz({ notes: 'Towar' })).toBe(true);
+    expect(tabele.expenses![0]).toMatchObject({ is_reviewed: true, notes: 'Towar' });
+    expect(stanKart()).toEqual([['brak-2026-11', 'open', null]]);
+    expect(m.sentry).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'db down' }),
+      { tags: { step: 'close-missing-docs', tenant_id: FIRMA }, extra: { expenseId: KOSZT } },
+    );
   });
 
   it('następny zapis tego kosztu gasi kartę, której wcześniej nie udało się zgasić', async () => {
@@ -199,4 +254,13 @@ describe('opisanie kosztu nie rusza innych kart', () => {
     expect((await reviewExpenseAction(KOSZT, { notes: 'Paliwo do auta' })).success).toBe(false);
     expect(stanKart()).toEqual([['k-1', 'open', null]]);
   });
+});
+
+it('usunięcie kosztu, który zamknął pytanie o brakujący dokument, otwiera je z powrotem (Z-151)', async () => {
+  zacznijZStalymSprzedawca();
+  await reviewExpenseAction(KOSZT, { notes: 'Towar' });
+  expect(stanKart()).toEqual([['brak-2026-11', 'expired', 'stale']]);
+  expect(await deleteExpenseAction(KOSZT)).toEqual({ success: true });
+  expect(tabele.expenses!.map((k) => k.id)).toEqual([INNY_KOSZT]);
+  expect(stanKart()).toEqual([['brak-2026-11', 'open', null]]);
 });

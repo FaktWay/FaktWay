@@ -15,10 +15,11 @@ import { createHash } from 'node:crypto';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { MIESIAC_DEMO_DOMYSLNY } from '@/lib/biuro/dane-demo';
+import { miesiaceDemo } from '@/lib/biuro/dane-demo';
 import type { RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import { domyslnyMiesiacBiura, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import { shiftMonth } from '@/lib/expenses/month';
+import { addDaysToIsoDate, todayInWarsaw, warsawMidnightIso } from '@/lib/format/warsaw-date';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { brakujace } from '@/lib/ksiegowosc/parametry';
 import type { InvoiceAnnotations } from '@/types/invoice';
@@ -39,9 +40,12 @@ export function sprawdz(krok: string, error: { message: string } | null): void {
 
 // ─── Miesiąc ────────────────────────────────────────────────────
 
-/** Miesiąc demo z `--miesiac`: zakończony, a razem z historią nie wcześniejszy niż profil podatkowy. */
+/**
+ * Miesiąc demo z `--miesiac`: zakończony, a razem z historią nie wcześniejszy niż profil podatkowy.
+ * Bez opcji ten, na którym otwiera się panel, najpóźniej ostatni ze składkami (Z-172).
+ */
 export function miesiacDemo(raw: string | undefined, teraz: Date = new Date()): string {
-  const miesiac = raw ?? MIESIAC_DEMO_DOMYSLNY;
+  const miesiac = raw ?? miesiaceDemo(teraz)[0] ?? '';
   const ostatni = domyslnyMiesiacBiura(teraz);
   if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(miesiac) || miesiac < PIERWSZY_MIESIAC || miesiac > ostatni) {
     throw new Error(`--miesiac przyjmuje zakończony miesiąc w postaci RRRR-MM, od ${PIERWSZY_MIESIAC} do ${ostatni}.`);
@@ -79,6 +83,8 @@ export const KWOTA_BIURA_GR = 85_894;
 /**
  * Składki, których program nie policzy „gotowej” działalności (Z-117), więc bez wpisu biura nie dałoby się jej zatwierdzić:
  * zdrowotna przy skali i podatku liniowym, a społeczne tylko, dopóki stawki roku nie mają podpisu księgowej.
+ * Zdrowotna przy ryczałcie dochodzi tylko w roku, w którym program jej nie poda: nie ma stawek (styczeń 2027 r. przed ogłoszeniem GUS)
+ * albo podpisu pod nimi. Na 2026 r. stawki zdrowotnej są i mają podpis, więc liczy ją program.
  * Obie udają kwoty przepisane z programu biura, więc stoją tu wprost, a nie z silnika FaktWay.
  */
 export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwoty; kwota_gr: number }[] {
@@ -86,9 +92,10 @@ export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwo
   if (rodzaj !== 'dzialalnosc' || stanDocelowy(nr) !== 'gotowy') return [];
   // Sama liczba bez wartości to nie brak podpisu: program podaje wtedy swoją kwotę albo swój powód.
   const bezPodpisu = brakujace(Number(miesiac.slice(0, 4)), ['zus']).some((b) => b.powod !== 'brak_liczby');
+  const programPodaje = forma === 'ryczalt' && brakujace(Number(miesiac.slice(0, 4)), ['zdrowotna']).length === 0;
   return [
     ...(bezPodpisu ? [{ rodzaj: 'zus_spoleczne' as const, kwota_gr: spoleczneDemoGr(miesiac) }] : []),
-    ...(forma === 'ryczalt' ? [] : [{ rodzaj: 'zdrowotna' as const, kwota_gr: nr === NR_Z_KWOTA_BIURA ? KWOTA_BIURA_GR : losowanie(nr)(50_000, 120_000) }]),
+    ...(programPodaje ? [] : [{ rodzaj: 'zdrowotna' as const, kwota_gr: nr === NR_Z_KWOTA_BIURA ? KWOTA_BIURA_GR : losowanie(nr)(50_000, 120_000) }]),
   ];
 }
 
@@ -248,20 +255,18 @@ export interface DokumentyFirmy {
   operacje: WierszOperacji[];
 }
 
-export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvironment): DokumentyFirmy {
+/** Pusty zestaw jednej firmy i funkcje, które dopisują do niego faktury i koszty. Numery wierszy zaczynają się za `od`. */
+function arkusz(nr: number, miesiac: string, srodowisko: KsefEnvironment, od = 0) {
   const faktury: WierszFaktury[] = [];
   const pozycje: WierszPozycji[] = [];
   const koszty: WierszKosztu[] = [];
-  const pytania: PytanieDemo[] = [];
   const firma = FIRMY_DEMO[nr]!;
-  const losuj = losowanie(nr);
-  const stan = stanDocelowy(nr);
   /** Stały identyfikator: rodzaj wiersza, numer firmy i kolejny numer w firmie. */
   const id = (rodzaj: 'a' | 'b' | 'c' | 'd' | 'e' | 'f', kolejny: number) =>
     `0de0000${rodzaj}-0000-4000-8000-${String(nr + 1).padStart(4, '0')}${String(kolejny).padStart(8, '0')}`;
 
   const faktura = (kierunek: 'outgoing' | 'incoming', dzien: string, numer: string, obcy: Kontrahent, nettoGr: number, nazwaPozycji: string): WierszFaktury => {
-    const kolejny = faktury.length + 1;
+    const kolejny = od + faktury.length + 1;
     const wlasna = { nazwa: firma.nazwa, nip: firma.nip };
     const [sprzedawca, nabywca] = kierunek === 'outgoing' ? [wlasna, obcy] : [obcy, wlasna];
     const vatGr = vat23(nettoGr);
@@ -305,27 +310,27 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
     return wiersz;
   };
 
-  const koszt = (dzien: string, od: ZrodloKosztu, zKsef: boolean, opisany: boolean): WierszKosztu => {
-    const kolejny = koszty.length + 1;
+  const koszt = (dzien: string, zrodlo: ZrodloKosztu, zKsef: boolean, opisany: boolean): WierszKosztu => {
+    const kolejny = od + koszty.length + 1;
     const numer = `${dzien.slice(0, 4)}/${dzien.slice(5, 7)}/${String(nr + 1).padStart(2, '0')}${String(kolejny).padStart(3, '0')}`;
-    const vatGr = vat23(od.nettoGr);
+    const vatGr = vat23(zrodlo.nettoGr);
     const wiersz: WierszKosztu = {
       id: id('c', kolejny),
       tenant_id: firma.id,
       source: zKsef ? 'ksef_inbox' : 'ocr_photo',
-      ksef_invoice_id: zKsef ? faktura('incoming', dzien, numer, od, od.nettoGr, od.kategoria).id : null,
-      seller_name: od.nazwa,
-      seller_nip: od.nip,
+      ksef_invoice_id: zKsef ? faktura('incoming', dzien, numer, zrodlo, zrodlo.nettoGr, zrodlo.kategoria).id : null,
+      seller_name: zrodlo.nazwa,
+      seller_nip: zrodlo.nip,
       document_number: numer,
       document_type: 'invoice',
       issue_date: dzien,
-      net_amount: zl(od.nettoGr),
+      net_amount: zl(zrodlo.nettoGr),
       vat_amount: zl(vatGr),
-      gross_amount: zl(od.nettoGr + vatGr),
+      gross_amount: zl(zrodlo.nettoGr + vatGr),
       vat_rate: '23',
       vat_deductible_amount: zl(vatGr),
-      kpir_column: od.kolumna,
-      category_label: od.kategoria,
+      kpir_column: zrodlo.kolumna,
+      category_label: zrodlo.kategoria,
       categorization_method: opisany ? 'manual' : 'ml_heuristic',
       is_reviewed: opisany,
       is_deductible: true,
@@ -334,8 +339,19 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
     return wiersz;
   };
 
-  const staly = (k: number): Dostawca =>
-    nr === NR_SPOLKI_JPK ? DOSTAWCY_SPOLKI_JPK[k % DOSTAWCY_SPOLKI_JPK.length]! : DOSTAWCY[(nr + (k % STALI)) % DOSTAWCY.length]!;
+  return { firma, faktury, pozycje, koszty, id, faktura, koszt };
+}
+
+/** Stały dostawca firmy, od 0 do `STALI` - 1. */
+const stalyDostawca = (nr: number, k: number): Dostawca =>
+  nr === NR_SPOLKI_JPK ? DOSTAWCY_SPOLKI_JPK[k % DOSTAWCY_SPOLKI_JPK.length]! : DOSTAWCY[(nr + (k % STALI)) % DOSTAWCY.length]!;
+
+export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvironment): DokumentyFirmy {
+  const { firma, faktury, pozycje, koszty, id, faktura, koszt } = arkusz(nr, miesiac, srodowisko);
+  const pytania: PytanieDemo[] = [];
+  const losuj = losowanie(nr);
+  const stan = stanDocelowy(nr);
+  const staly = (k: number) => stalyDostawca(nr, k);
   /** Obie firmy z plikiem JPK mają w miesiącu demo same koszty z KSeF: koszt bez numeru byłby w pliku wierszem do sprawdzenia. */
   const wszystkieZKsef = nr === NR_SPOLKI_JPK || nr === NR_KLIENTA;
   /** Kwota zwykłego kosztu waha się o 15 %, więc żaden nie wygląda na nietypowy. */
@@ -422,6 +438,42 @@ export function dokumentyFirmy(nr: number, miesiac: string, srodowisko: KsefEnvi
   return { faktury, pozycje, koszty, pytania, wplaty, operacje };
 }
 
+/** Numery wierszy bieżącego miesiąca zaczynają się za tym, więc nie spotkają się z miesiącem demo i historią. */
+const NUMERY_BIEZACE = 900;
+/** Co klient demo ma w bieżącym miesiącu, w kolejności dni: sprzedaż (kwota netto w groszach) albo koszt od stałego dostawcy. */
+const BIEZACE: ReadonlyArray<{ sprzedazGr: number } | { dostawca: number }> = [
+  { sprzedazGr: 420_000 }, { dostawca: 4 }, { dostawca: 0 }, { sprzedazGr: 365_000 }, { dostawca: 2 },
+];
+
+/**
+ * Bieżący miesiąc firmy z kontem klienta (Z-172). Pulpit aplikacji liczy właśnie ten miesiąc, a miesiąc demo jest zakończony,
+ * więc bez tych dokumentów pokaz zaczyna się od 0,00 zł. To skończone sprawy: sprzedaż zapłacona, koszty opisane, od stałych
+ * dostawców, w zwykłych kwotach i bez paliwa. Nie ma w nich o co pytać klienta ani czego oglądać w panelu.
+ * Dni rozkładają się od 1. do dziś, a 1. dnia miesiąca wszystkie dokumenty mają tę samą datę.
+ */
+export function dokumentyBiezace(miesiac: string, srodowisko: KsefEnvironment, teraz: Date): Pick<DokumentyFirmy, 'faktury' | 'pozycje' | 'koszty'> {
+  const dzis = todayInWarsaw(teraz);
+  const { faktury, pozycje, koszty, faktura, koszt } = arkusz(NR_KLIENTA, miesiac, srodowisko, NUMERY_BIEZACE);
+  let sprzedazy = 0;
+  BIEZACE.forEach((d, i) => {
+    const dzien = `${dzis.slice(0, 8)}${String(1 + Math.floor((i * (Number(dzis.slice(8)) - 1)) / (BIEZACE.length - 1))).padStart(2, '0')}`;
+    if ('dostawca' in d) {
+      koszt(dzien, stalyDostawca(NR_KLIENTA, d.dostawca), true, true);
+      return;
+    }
+    sprzedazy += 1;
+    const f = faktura('outgoing', dzien, `FV/${sprzedazy}/${dzis.slice(5, 7)}/${dzis.slice(0, 4)}`, KLIENCI[sprzedazy]!, d.sprzedazGr, 'Usługa według zamówienia');
+    f.paid_amount = f.gross_total;
+  });
+  // Godziny z `faktura` mogłyby być dziś jeszcze przed nami, a ten sam dzień za miesiąc może nie istnieć (31 stycznia).
+  for (const f of faktury) {
+    f.ksef_accepted_at = warsawMidnightIso(f.issue_date);
+    f.paid_at = f.direction === 'outgoing' ? f.ksef_accepted_at : null;
+    f.payment_due_date = addDaysToIsoDate(f.issue_date, 14)!;
+  }
+  return { faktury, pozycje, koszty };
+}
+
 // ─── Zapis ──────────────────────────────────────────────────────
 
 const PACZKA = 500;
@@ -454,7 +506,7 @@ async function odmowPrzyFakturzeWWysylce(admin: SupabaseClient): Promise<void> {
  * wszystko, od czego zależy stan miesiąca, także rzeczy dodane ręcznie: inaczej
  * wczorajszy pokaz zmieniłby dzisiejszy. Firm spoza listy nie dotyka.
  */
-export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, srodowisko: KsefEnvironment): Promise<{ faktury: number; koszty: number; pytania: number }> {
+export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, srodowisko: KsefEnvironment, teraz: Date = new Date()): Promise<{ faktury: number; koszty: number; pytania: number }> {
   await odmowPrzyFakturzeWWysylce(admin);
   if (await agentZatrzymany(admin)) {
     throw new Error('Wyłącznik killFloAgent jest włączony, więc pytania o koszty nie powstaną. Dokumentów nie zmieniam. Wyłącz go w /admin i uruchom skrypt ponownie.');
@@ -495,10 +547,12 @@ export async function zapiszDokumenty(admin: SupabaseClient, miesiac: string, sr
   sprawdz('Włączenie księgowości', flagi.error);
 
   const zestawy = FIRMY_DEMO.map((_, nr) => dokumentyFirmy(nr, miesiac, srodowisko));
-  const faktury = zestawy.flatMap((z) => z.faktury);
-  const koszty = zestawy.flatMap((z) => z.koszty);
+  const biezace = dokumentyBiezace(miesiac, srodowisko, teraz);
+  const zBiezacymi = [...zestawy, biezace];
+  const faktury = zBiezacymi.flatMap((z) => z.faktury);
+  const koszty = zBiezacymi.flatMap((z) => z.koszty);
   await wstaw(admin, 'invoices', faktury);
-  await wstaw(admin, 'invoice_line_items', zestawy.flatMap((z) => z.pozycje));
+  await wstaw(admin, 'invoice_line_items', zBiezacymi.flatMap((z) => z.pozycje));
   await wstaw(admin, 'expenses', koszty);
   await wstaw(admin, 'biuro_miesiace', FIRMY_DEMO.filter((f, nr) => f.rodzaj === 'spolka' && stanDocelowy(nr) === 'gotowy').map((f) => ({
     biuro_id: BIURO_ID, tenant_id: f.id, miesiac: `${miesiac}-01`,

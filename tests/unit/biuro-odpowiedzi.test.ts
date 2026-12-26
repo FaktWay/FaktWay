@@ -117,7 +117,7 @@ describe('odpowiedź zapisana przez klienta', () => {
     czas('2026-12-01T09:00:00Z');
     const pytanie = await zapytajOAuto(KOSZT_LISTOPADA);
     expect(await biuro('2026-11')).toEqual({
-      czekaja: [{ id: pytanie.id, ...O_AUTO, miesiac: '2026-11', od: '2026-12-01T09:00:00.000Z' }],
+      czekaja: [{ id: pytanie.id, ...O_AUTO, miesiac: '2026-11', od: '2026-12-01T09:00:00.000Z', zamykaKomplet: false }],
       odpowiedzi: [],
     });
 

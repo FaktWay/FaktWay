@@ -22,7 +22,7 @@ const NAJPOZNIEJ_MS = 10_000;
 const PYTANIE = 'Za co był ten przelew?';
 const SZCZEGOLY = '23,00 zł, odbiorca: Jan Testowy, 30.10.2026';
 const CZEKA: OdpowiedziKlienta = {
-  czekaja: [{ id: 'k1', pytanie: PYTANIE, szczegoly: SZCZEGOLY, miesiac: '2026-10', od: '2026-10-31T23:30:00Z' }],
+  czekaja: [{ id: 'k1', pytanie: PYTANIE, szczegoly: SZCZEGOLY, miesiac: '2026-10', od: '2026-10-31T23:30:00Z', zamykaKomplet: false }],
   odpowiedzi: [],
 };
 const ODPOWIEDZIAL: OdpowiedziKlienta = {
@@ -70,6 +70,14 @@ it('czekające pytanie ma miesiąc i dzień zadania w Polsce', async () => {
   expect(wiersz).toContain('październik 2026');
   // 31 października 23:30 UTC to w Polsce już 1 listopada.
   expect(wiersz).toContain('Czeka od 1 listopada 2026');
+});
+
+it('przy pytaniu o brakujący dokument stoi, że zamykają je „Dokumenty kompletne” za jego miesiąc (Z-151)', async () => {
+  const [pytanie] = CZEKA.czekaja;
+  await pokaz({ ...CZEKA, czekaja: [pytanie!, { ...pytanie!, id: 'k2', miesiac: '2026-11', zamykaKomplet: true }] });
+  const wiersz = (id: string) => host.querySelector(`[data-czeka="${id}"]`)?.textContent;
+  expect(wiersz('k2')).toContain('Klient nie odpowiada? Na liście klientów wybierz listopad 2026 i kliknij „Dokumenty kompletne”. To zamknie pytanie.');
+  expect(wiersz('k1')).not.toContain('Dokumenty kompletne');
 });
 
 describe('odpytywanie', () => {

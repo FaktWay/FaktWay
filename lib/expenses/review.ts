@@ -1,6 +1,5 @@
 import 'server-only';
 
-import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
@@ -23,6 +22,8 @@ import {
   type PlnConfirmationCategoryBefore,
 } from '@/lib/expenses/ocr-currency-review';
 import { odmowaZmianyKosztu } from '@/lib/expenses/srodek-trwaly-dane';
+import { closeFoundDocsAfterSave } from '@/lib/flo/functions/expense-missing-close';
+import { closeReviewCard } from '@/lib/flo/functions/expense-review-close';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { Constants, type Database, type Json } from '@/types/database';
@@ -281,32 +282,6 @@ async function categoryInPln(
   return isDbCategorizationMethod(method) ? { ...result, method } : null;
 }
 
-/**
- * Opisany koszt odpowiada na pytanie biura o ten koszt, więc karta `expense.review`
- * gaśnie tak samo jak `closeFailedCard` w `process-ocr.ts` (`stale`). Także `approved`:
- * taka karta po nieudanym wykonaniu czeka na ponowną zgodę, a od Z-117 biuro też liczy
- * ją jako pytanie. Wykonywanej i zamkniętej nie ruszamy.
- *
- * Koszt jest już zapisany, więc błąd idzie do Sentry i nie zmienia wyniku.
- * Kartę zgasi wtedy następny zapis tego kosztu, odpowiedź klienta na nią albo jej termin.
- *
- * Klucz serwisowy: klient z sesji nie ma prawa zapisu do `flo_proposals` (00061).
- */
-async function closeReviewCard(tenantId: string, expenseId: string): Promise<void> {
-  try {
-    const { error } = await createAdminClient()
-      .from('flo_proposals')
-      .update({ status: 'expired', dismissed_reason: 'stale' })
-      .eq('tenant_id', tenantId)
-      // Klucz tematu z `buildExpenseReviewProposal`: jeden koszt, jedna karta.
-      .eq('topic_key', `expense.review:${expenseId}`)
-      .in('status', ['open', 'approved']);
-    if (error) throw new Error(`Nie można zamknąć karty opisanego kosztu: ${error.message}`);
-  } catch (e) {
-    Sentry.captureException(e, { tags: { step: 'close-review-card', tenant_id: tenantId }, extra: { expenseId } });
-  }
-}
-
 const refuse = (reason: ExpenseReviewRefusal, error: string): ExpenseReviewResult => ({ success: false, error, reason });
 
 const MISSING = 'Wydatek nie istnieje';
@@ -538,6 +513,9 @@ export async function reviewExpense(
       return refuse('not_found', MISSING);
     }
   }
+
+  // Poprawiony sprzedawca albo data mogą być dokumentem, o który pyta karta (Z-151), także gdy koszt zostaje do opisania.
+  await closeFoundDocsAfterSave(tenantId, expenseId);
 
   // `is_reviewed: false` w zapisie: koszt dalej jest do opisania, więc pytanie zostaje.
   if (patch.is_reviewed === true) {

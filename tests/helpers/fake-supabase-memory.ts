@@ -69,7 +69,7 @@ export function fakeSupabase(db: MemoryDb) {
         }
         if (op === 'update') {
           hits.forEach((r) => Object.assign(r, payload));
-          return { data: hits, count: null, error: null };
+          return { data: hits, count: withCount ? hits.length : null, error: null };
         }
         if (op === 'delete') {
           db.tables[name] = rows().filter((r) => !hits.includes(r));
@@ -131,8 +131,9 @@ export function fakeSupabase(db: MemoryDb) {
           payload = p;
           return q;
         },
-        update: (p: Row) => {
+        update: (p: Row, opts?: { count?: string }) => {
           op = 'update';
+          if (opts?.count) withCount = true;
           payload = p;
           return q;
         },
