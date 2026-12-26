@@ -139,10 +139,10 @@ function dodajKarte(karta: Pick<CreateProposalInput, 'kind'> & Partial<CreatePro
   return wiersz;
 }
 
-const przeglad = (expenseId: string, amountCurrency = 'PLN') =>
+const przeglad = (expenseId: string, amountCurrency = 'PLN', confidence = 0.5) =>
   buildExpenseReviewProposal({
     tenantId: ORG_A, expenseId,
-    facts: { sellerName: 'Stacja Testowa', sellerNip: null, netAmount: 253.98, vatAmount: 58.42, grossAmount: 312.4, issueDate: '2026-12-03', confidence: 0.5, categoryLabel: 'Paliwo', amountCurrency },
+    facts: { sellerName: 'Stacja Testowa', sellerNip: null, netAmount: 253.98, vatAmount: 58.42, grossAmount: 312.4, issueDate: '2026-12-03', confidence, categoryLabel: 'Paliwo', amountCurrency },
     history: { count: 0, medianGross: 0 },
     applied: { kpirColumn: 'other_expenses', categoryLabel: 'Paliwo' },
   });
@@ -385,6 +385,13 @@ describe('biuro czyta to samo, co klient dostał z trasy (Z-136)', () => {
     }
   });
 
+  it('odpowiedź „Zgadza się” przy zdjęciu bez uwag, dana przed Z-162, zostaje w „Odpowiedziach klienta”', async () => {
+    const karta = dodajKarte(przeglad(dodajKoszt(), 'PLN', 0.95));
+    expect(karta.payload.issues).toEqual([]);
+    odpowiedz(karta, ID_ODPOWIEDZI.zgadzaSie);
+    expect(await wBiurze()).toMatchObject({ czekaja: [], odpowiedzi: [{ id: karta.id, odpowiedz: 'Zgadza się' }] });
+  });
+
   it('zgoda ze strony, która utworzyła regułę, ma słowa z przycisku na stronie', async () => {
     const karta = dodajKarte(regula());
     odpowiedz(karta, 'zawsze_tak');
@@ -465,6 +472,7 @@ describe('GET /api/mobile/v1/biuro/pytania: czego na liście nie ma', () => {
         tenantId: ORG_A, periodKey: '2026-12-20',
         documents: [{ id: uuid(701), sellerName: 'Dostawca', sellerNip: '1234567890', grossAmount: 900, issueDate: '2026-12-19', decision: 'needs_decision' }],
       })!),
+    'czytelne zdjęcie, do którego program nie ma uwag (Z-162)': () => void dodajKarte(przeglad(dodajKoszt(), 'PLN', 0.95)),
     'koszt ze skrzynki KSeF': () => void dodajKarte(przeglad(dodajKoszt({ source: 'ksef_inbox' }))),
     'koszt połączony z fakturą z KSeF': () => void dodajKarte(przeglad(dodajKoszt({ ksef_invoice_id: uuid(702) }))),
     'kopia połączona z kosztem z KSeF': () => {

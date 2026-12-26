@@ -15,10 +15,13 @@ import { createProposal } from '@/lib/flo/proposals';
 import { polaczKopieFakturyKsef } from '@/lib/expenses/kopia-faktury-ksef';
 import { configuredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import {
+  assessBeforeSave,
   buildExpenseReviewProposal,
   buildOcrFailedProposal,
   ocrFailedTopicKey,
   readSellerHistory,
+  savedIssues,
+  type ExpenseIssue,
   type OcrFacts,
 } from '@/lib/flo/functions/expense-review';
 import { closeFoundDocsAfterSave } from '@/lib/flo/functions/expense-missing-close';
@@ -36,6 +39,7 @@ import { costInPln, documentCurrency, HOME_CURRENCY } from '@/lib/ocr/currency';
 import { sendPushToUser } from '@/lib/push/sender';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { czyPojazdZUe, ZNAK_POJAZDU } from '@/lib/expenses/pojazd-z-ue';
+import { KLUCZ_UWAG, uwagiKosztu } from '@/lib/expenses/uwagi-odczytu';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { downloadExpensePhoto } from '@/lib/storage/expenses';
 import type { Database, Json } from '@/types/database';
@@ -45,10 +49,10 @@ import { ocrProcessPhotoRequested } from '../events';
 type OcrJobRow = Database['public']['Tables']['ocr_jobs']['Row'];
 type OcrJobUpdate = Database['public']['Tables']['ocr_jobs']['Update'];
 
-function extractedInvoiceToJson(data: ExtractedInvoice, fx: RateStamp | null = null): Json {
+function extractedInvoiceToJson(data: ExtractedInvoice, fx: RateStamp | null = null, uwagi: ExpenseIssue[] | null = null): Json {
   // Znak dla bazy (00258): sprawa samochodu z UE powstaje w tej samej transakcji co koszt, bez osobnego kroku do ponowienia.
   const pojazd = czyPojazdZUe(data) ? { [ZNAK_POJAZDU]: true } : {};
-  return JSON.parse(JSON.stringify({ ...data, ...(fx ? { fx } : {}), ...pojazd })) as Json;
+  return JSON.parse(JSON.stringify({ ...data, ...(fx ? { fx } : {}), ...pojazd, ...(uwagi ? { [KLUCZ_UWAG]: uwagi } : {}) })) as Json;
 }
 
 /** Kolumny zapisanego wydatku, z których job kończy zadanie bez ponownego OCR. */
@@ -94,9 +98,14 @@ async function findOcrJobExpense(
   return data;
 }
 
+/** Karta z gotową oceną historii nie używa. */
+const NO_HISTORY = { count: 0, medianGross: 0 } as const;
+
 /** Treść karty przeglądu i powiadomienia o rozpoznanym wydatku. */
 interface ExpenseReviewSource {
   facts: OcrFacts;
+  /** Ocena zapisana przy koszcie (Z-162); `null`: nie ma jej, więc karta ocenia koszt sama. */
+  issues: ExpenseIssue[] | null;
   applied: { kpirColumn: string | null; categoryLabel: string | null };
   /** `expenses.is_deductible` wiersza — odcisk karty musi się z nim zgadzać. */
   deductible: boolean;
@@ -139,6 +148,7 @@ function reviewSourceFromSaved(expense: SavedExpense): ExpenseReviewSource {
       amountCurrency: withoutRate ? currency : HOME_CURRENCY,
       pojazdZUe: trace.success && trace.data[ZNAK_POJAZDU] === true,
     },
+    issues: savedIssues(uwagiKosztu(expense.ocr_extracted_data)),
     applied: { kpirColumn: expense.kpir_column, categoryLabel: expense.category_label },
     deductible: expense.is_deductible,
     amountLabel: withoutRate
@@ -394,13 +404,14 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
         return true;
       };
       const card = await step.run('flo-review-card', async () => {
-        const history = await readSellerHistory(tenantId, source.facts.sellerName);
+        const history = source.issues ? NO_HISTORY : await readSellerHistory(tenantId, source.facts.sellerName);
         const proposal = buildExpenseReviewProposal({
           tenantId,
           expenseId,
           ocrJobId,
           facts: source.facts,
           history,
+          issues: source.issues,
           applied: source.applied,
           deductible: source.deductible,
         });
@@ -627,6 +638,31 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
         : categorizeExpense(tenantId, extractedData, { plnAmountUnknown: true }),
     );
 
+    const facts: OcrFacts = {
+      sellerName: extractedData.seller_name,
+      sellerNip: extractedData.seller_nip,
+      netAmount: plnOrDocument.net,
+      vatAmount: plnOrDocument.vat,
+      grossAmount: plnOrDocument.gross,
+      issueDate: extractedData.issue_date,
+      confidence: extractedData.ocr_confidence,
+      categoryLabel: categorization.category_label,
+      // Waluta KWOT, nie dokumentu: po przeliczeniu kursem są już w złotych.
+      amountCurrency: cost.kind === 'missing_rate' ? currency : HOME_CURRENCY,
+      ...(czyPojazdZUe(extractedData) ? { pojazdZUe: true } : {}),
+    };
+    // Ocena idzie do bazy razem z kosztem (Z-162), żeby biuro znało ją także bez karty. Koszt jest ważniejszy niż ona: po błędzie
+    // zapisuje się bez oceny, a wtedy jest „Kosztem do opisania”, dopóki ktoś go nie obejrzy.
+    const issues = await step.run('assess-read', async () => {
+      try {
+        return assessBeforeSave(facts, await readSellerHistory(tenantId, facts.sellerName));
+      } catch (e) {
+        logger.warn('OCR: koszt zapisany bez oceny odczytu', { ocrJobId, tenantId, error: e instanceof Error ? e.message : String(e) });
+        Sentry.captureException(e, { tags: { job: 'process-ocr', step: 'assess-read' }, extra: { ocrJobId, tenantId } });
+        return null;
+      }
+    });
+
     const created = await step.run(
       'create-expense',
       async (): Promise<{ fresh: true; id: string } | { fresh: false; expense: SavedExpense }> => {
@@ -677,7 +713,7 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
             source_file_path: job.source_file_path,
             source_file_mime: job.source_file_mime,
             // Oryginał z dokumentu + ślad kursu (tabela, data) — do obrony przy kontroli.
-            ocr_extracted_data: extractedInvoiceToJson(data, cost.kind === 'pln' ? cost.fx : null),
+            ocr_extracted_data: extractedInvoiceToJson(data, cost.kind === 'pln' ? cost.fx : null, issues),
             is_reviewed: false,
           })
           .select('id')
@@ -707,19 +743,8 @@ export async function runProcessOcr(data: Parameters<typeof ocrProcessPhotoReque
     return finish(
       created.id,
       {
-        facts: {
-          sellerName: extractedData.seller_name,
-          sellerNip: extractedData.seller_nip,
-          netAmount: plnOrDocument.net,
-          vatAmount: plnOrDocument.vat,
-          grossAmount: plnOrDocument.gross,
-          issueDate: extractedData.issue_date,
-          confidence: extractedData.ocr_confidence,
-          categoryLabel: categorization.category_label,
-          // Waluta KWOT, nie dokumentu: po przeliczeniu kursem są już w złotych.
-          amountCurrency: cost.kind === 'missing_rate' ? currency : HOME_CURRENCY,
-          ...(czyPojazdZUe(extractedData) ? { pojazdZUe: true } : {}),
-        },
+        facts,
+        issues,
         applied: {
           kpirColumn: categorization.kpir_column,
           categoryLabel: categorization.category_label,

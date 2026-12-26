@@ -27,6 +27,7 @@ import {
   type CreateProposalInput,
   type CreateProposalResult,
 } from '@/lib/flo/proposals';
+import { bezUwag } from '@/lib/expenses/uwagi-odczytu';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { nazwaBezAdresu } from '@/lib/import/bank/tekst';
 import { documentCurrency, HOME_CURRENCY, STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
@@ -119,6 +120,7 @@ export async function czytajZgodyPrzerwanych(client: SupabaseClient, tenantId: s
  * oddaje też karty zatwierdzone i po terminie. `koszt` to koszt o id z ładunku
  * albo `null`; liczy się tylko przy `expense.review`. `zgody` (`czytajZgodyPrzerwanych`) liczą się tylko przy `approved`:
  * karta czeka na klienta, gdy ma on odpowiedź, która ją domknie. Bez takiej koszt jest do opisania przez biuro.
+ * O koszt pytamy tylko wtedy, gdy program ma do niego uwagę (Z-162): karta bez uwag jest samą informacją.
  */
 export function czyPytanieDoKlienta(
   karta: Pick<FloProposalRow, 'kind' | 'status' | 'expires_at' | 'payload' | 'approved_at'>,
@@ -135,6 +137,7 @@ export function czyPytanieDoKlienta(
   const expenseId = karta.payload?.expenseId;
   return (
     typeof expenseId === 'string' &&
+    !bezUwag(karta.payload.issues) &&
     koszt !== null &&
     koszt.id === expenseId &&
     koszt.source !== 'ksef_inbox' &&

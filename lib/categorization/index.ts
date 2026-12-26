@@ -52,6 +52,25 @@ export const DEFAULT_CATEGORIZATION: Readonly<CategorizationResult> = Object.fre
   method: 'manual',
 });
 
+/**
+ * Czy koszt ma kategorię (Z-162). Domyślna, którą klasyfikator wpisuje, gdy niczego nie rozpoznał, i cofnięta (bez kolumny KPiR)
+ * to jej brak. „Pozostałe wydatki” wybrane przez człowieka, regułę albo model to kategoria.
+ */
+export function hasCategory(row: {
+  kpir_column: string | null;
+  category_label: string | null;
+  categorization_method: string | null;
+  categorization_confidence: number | string | null;
+}): boolean {
+  if (!row.kpir_column || !row.category_label?.trim()) return false;
+  return !(
+    row.categorization_method === DEFAULT_CATEGORIZATION.method &&
+    row.categorization_confidence !== null &&
+    Number(row.categorization_confidence) === DEFAULT_CATEGORIZATION.confidence &&
+    row.category_label === DEFAULT_CATEGORIZATION.category_label
+  );
+}
+
 /** Jak klasyfikator ma traktować kwoty z `data`. */
 export interface CategorizeOptions {
   /**

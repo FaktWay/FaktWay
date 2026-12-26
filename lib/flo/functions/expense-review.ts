@@ -73,7 +73,17 @@ export const OCR_STUCK_AFTER_MS = 3 * 60_000;
  * których granica między firmowym a prywatnym jest cienka, a konsekwencje
  * pomyłki ponosi wyłącznie klient.
  */
-const ALWAYS_ASK_CATEGORIES = new Set(['spozywcze', 'odziez', 'elektronika']);
+const ALWAYS_ASK_CATEGORIES =
+  /(?<!\p{L})(?:spozywcz|zywnos|odziez|ubran|obuwi|elektronik|(?:sprzet|urzadzeni|artykul|akcesori|towar)\p{L}* elektroniczn)/u;
+
+/**
+ * Kategorię nazywa po polsku model albo reguła firmy („Artykuły spożywcze”, „Odzież robocza”), a stałej listy nazw nie ma,
+ * więc szukamy początku słowa, bez polskich znaków i wielkości liter. „Usługi elektroniczne” to nie elektronika.
+ */
+function isAlwaysAskCategory(label: string): boolean {
+  const plain = label.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/\p{M}/gu, '');
+  return ALWAYS_ASK_CATEGORIES.test(plain);
+}
 
 // ═══════════════════════════════════════════════════════════════
 // Ocena odczytu — funkcja czysta
@@ -174,7 +184,7 @@ export function assessExpense(
     issues.push('missing_rate');
   }
 
-  if (!facts.sellerName || facts.grossAmount === null || !facts.issueDate) {
+  if (!facts.sellerName?.trim() || facts.grossAmount === null || !facts.issueDate) {
     issues.push('missing_field');
   }
 
@@ -222,15 +232,28 @@ export function assessExpense(
     issues.push('unknown_seller');
   }
 
-  if (facts.categoryLabel && ALWAYS_ASK_CATEGORIES.has(facts.categoryLabel)) {
+  if (facts.categoryLabel && isAlwaysAskCategory(facts.categoryLabel)) {
     issues.push('sensitive_category');
   }
 
-  return {
-    issues,
-    needsQuestion: issues.length > 0,
-    reason: issues.length > 0 ? ISSUE_REASON[issues[0]!] : '',
-  };
+  return assessmentFrom(issues);
+}
+
+const assessmentFrom = (issues: ExpenseIssue[]): ExpenseAssessment => ({
+  issues,
+  needsQuestion: issues.length > 0,
+  reason: issues.length > 0 ? ISSUE_REASON[issues[0]!] : '',
+});
+
+/** Ocena kosztu, którego jeszcze nie ma w bazie (Z-162): te same sita co na karcie, bo zapisuje się razem z kosztem. */
+export function assessBeforeSave(facts: OcrFacts, history: SellerHistory): ExpenseIssue[] {
+  const inPln = amountCurrencyOf(facts) === HOME_CURRENCY;
+  return assessExpense(facts, historyForCard(history.entries ?? [], undefined, inPln ? facts.grossAmount : null)).issues;
+}
+
+/** Ocena zapisana przy koszcie; `null`, gdy jej nie ma albo ta wersja jej nie rozumie: wtedy karta ocenia koszt od nowa. */
+export function savedIssues(raw: unknown): ExpenseIssue[] | null {
+  return Array.isArray(raw) && raw.every((issue) => typeof issue === 'string' && Object.hasOwn(ISSUE_REASON, issue)) ? (raw as ExpenseIssue[]) : null;
 }
 
 /**
@@ -273,6 +296,8 @@ export interface BuildExpenseProposalInput {
   ocrJobId?: string;
   facts: OcrFacts;
   history: SellerHistory;
+  /** Ocena zapisana przy koszcie: karta i koszt mówią wtedy to samo. Bez niej karta ocenia koszt z `history`. */
+  issues?: ExpenseIssue[] | null;
   /** Co agent ustawił sam — potrzebne do cofnięcia. */
   applied: { kpirColumn: string | null; categoryLabel: string | null };
   /**
@@ -301,13 +326,14 @@ export function buildExpenseReviewProposal(
         withoutRate ? null : input.facts.grossAmount,
       )
     : input.history;
-  const assessment = assessExpense(input.facts, history);
+  const assessment = input.issues ? assessmentFrom(input.issues) : assessExpense(input.facts, history);
 
   const deductible = input.deductible ?? !withoutRate;
   // Ta sama kwota na karcie i w odcisku — taka, jaką zapisała baza.
   const gross = storedCents(input.facts.grossAmount ?? 0);
 
-  const seller = input.facts.sellerName ?? 'Nieznany sprzedawca';
+  // Pusta nazwa z odczytu wywracała układanie karty, więc klient nie dostawał pytania o taki koszt.
+  const seller = input.facts.sellerName?.trim() || 'Nieznany sprzedawca';
   const amount = formatMoneyPlain(gross, currency);
   const category = input.applied.categoryLabel ?? 'do decyzji';
 
@@ -511,7 +537,8 @@ export function sellerHistoryFrom(
  */
 function historyForCard(
   entries: readonly SellerHistoryEntry[],
-  expenseId: string,
+  /** `undefined`: koszt nie jest jeszcze zapisany, więc nie ma go w historii. */
+  expenseId: string | undefined,
   currentPln: number | null,
 ): SellerHistory {
   const history = sellerHistoryFrom(entries, expenseId);

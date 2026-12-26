@@ -33,6 +33,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
 import { ANSWER_NOT_SAVED_MESSAGE } from '@/lib/flo/execute';
+import { buildExpenseReviewProposal, type ExpenseIssue, type OcrFacts, type SellerHistory } from '@/lib/flo/functions/expense-review';
 import {
   brakOdpowiedzi,
   czyPytanieDoKlienta,
@@ -521,6 +522,43 @@ describe('czyPytanieDoKlienta', () => {
     ['rodzaj nieznany', karta('cos.innego'), null, false],
   ])('%s', (_opis, k, e, wynik) => {
     expect(czyPytanieDoKlienta(k, e, NOW)).toBe(wynik);
+  });
+
+  /** Każda uwaga osobno: fakty, które dają tylko ją (Z-162). Typ pilnuje, żeby nowa uwaga nie weszła bez wpisu. */
+  const UWAGI: Record<ExpenseIssue, { facts?: Partial<OcrFacts>; history?: SellerHistory }> = {
+    eu_vehicle: { facts: { pojazdZUe: true } },
+    missing_rate: { facts: { amountCurrency: 'EUR' } },
+    low_confidence: { facts: { confidence: 0.69 } },
+    missing_field: { facts: { issueDate: null } },
+    arithmetic: { facts: { grossAmount: 150 } },
+    magnitude: { history: { count: 5, medianGross: 20 } },
+    unknown_seller: { facts: { netAmount: 1000, vatAmount: 230, grossAmount: 1230 }, history: { count: 0, medianGross: 0 } },
+    sensitive_category: { facts: { categoryLabel: 'Artykuły spożywcze' } },
+  };
+  const zeZdjecia = ({ facts, history = { count: 5, medianGross: 120 } }: (typeof UWAGI)[ExpenseIssue] = {}) => {
+    const { kind, payload } = buildExpenseReviewProposal({
+      tenantId: TENANT, expenseId: 'exp-1', history, applied: { kpirColumn: 'col_13', categoryLabel: 'Paliwo' },
+      facts: { sellerName: 'Stacja Testowa', sellerNip: null, netAmount: 100, vatAmount: 23, grossAmount: 123, issueDate: '2026-11-19', confidence: 0.95, categoryLabel: 'Paliwo', ...facts },
+    });
+    return karta(kind, payload);
+  };
+
+  it.each(Object.entries(UWAGI))('uwaga %s daje pytanie', (uwaga, przypadek) => {
+    const k = zeZdjecia(przypadek);
+    expect(k.payload.issues).toEqual([uwaga]);
+    expect(czyPytanieDoKlienta(k, koszt({ source: 'ocr_photo' }), NOW)).toBe(true);
+  });
+
+  it('czytelne zdjęcie bez uwag nie jest pytaniem, także po przerwanej zgodzie', () => {
+    const k = zeZdjecia();
+    expect(k.payload.issues).toEqual([]);
+    expect(czyPytanieDoKlienta(k, koszt({ source: 'ocr_photo' }), NOW)).toBe(false);
+    const chwila = '2026-11-20T09:00:00.000Z';
+    expect(czyPytanieDoKlienta({ ...k, status: 'approved', approved_at: chwila }, koszt(), NOW, [{ consumed_at: chwila, snapshot: { input: { value: 'zgadza_sie' } } }])).toBe(false);
+  });
+
+  it.each([[undefined], [null], [''], [{}], [['cos_nowego']]])('karta z polem issues = %j jest pytaniem jak dotąd', (issues) => {
+    expect(czyPytanieDoKlienta(karta('expense.review', { expenseId: 'exp-1', issues }), koszt(), NOW)).toBe(true);
   });
 
   it.each(RODZAJE_PYTAN_DO_KLIENTA)('%s: zamknięta i po terminie to nie pytanie, a po nieudanym wykonaniu jest nim dalej', (kind) => {

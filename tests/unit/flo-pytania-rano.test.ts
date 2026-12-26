@@ -29,7 +29,7 @@ vi.mock('@/lib/feature-flags/global-flags', () => ({
 import { biuroPytaniaNotification } from '@/lib/app-notifications/texts';
 import type { ExpenseRecord } from '@/lib/flo/functions/expense-missing';
 import { runMissingDocsSweep } from '@/lib/flo/functions/expense-missing-producer';
-import { buildExpenseReviewProposal } from '@/lib/flo/functions/expense-review';
+import { buildExpenseReviewProposal, type OcrFacts } from '@/lib/flo/functions/expense-review';
 import { proposeRuleAfterReview } from '@/lib/flo/functions/expense-rules';
 import { RODZAJE_PYTAN_DO_KLIENTA, zapytajKlienta } from '@/lib/flo/functions/pytanie-klienta';
 import { createProposal } from '@/lib/flo/proposals';
@@ -128,13 +128,13 @@ afterEach(() => {
 
 // ─── Pytania od prawdziwych producentów ───────────────────────────────
 
-async function sprawdzenieKosztu(tenantId = FIRMA as string, source = 'ocr_photo') {
+async function sprawdzenieKosztu(tenantId = FIRMA as string, source = 'ocr_photo', { znany = false, ...zmiany }: Partial<OcrFacts> & { znany?: boolean } = {}) {
   const expenseId = uuid(++licznik);
   db.tables.expenses.push({ id: expenseId, tenant_id: tenantId, source, ksef_invoice_id: null });
   // Tak samo stawia ją `lib/jobs/runners/process-ocr.ts` po odczycie zdjęcia.
   await createProposal(buildExpenseReviewProposal({
-    tenantId, expenseId, history: { count: 0, medianGross: 0 }, applied: { kpirColumn: 'col_13', categoryLabel: 'Paliwo' },
-    facts: { sellerName: 'Stacja Testowa', sellerNip: null, netAmount: 100, vatAmount: 23, grossAmount: 123, issueDate: '2026-11-19', confidence: 0.5, categoryLabel: 'Paliwo' },
+    tenantId, expenseId, history: { count: znany ? 5 : 0, medianGross: znany ? 120 : 0 }, applied: { kpirColumn: 'col_13', categoryLabel: 'Paliwo' },
+    facts: { sellerName: 'Stacja Testowa', sellerNip: null, netAmount: 100, vatAmount: 23, grossAmount: 123, issueDate: '2026-11-19', confidence: 0.5, categoryLabel: 'Paliwo', ...zmiany },
   }));
 }
 
@@ -198,6 +198,21 @@ describe('poranny wpis o pytaniach, które powstały po cichu', () => {
     expect((await przebieg(new Date(RANO.getTime() + 60_000))).pytania).toEqual({ firmy: 0, nieudane: 0 });
     expect((await przebieg(NASTEPNE_RANO)).pytania).toEqual({ firmy: 0, nieudane: 0 });
     expect(wpisy()).toEqual(oczekiwane);
+  });
+
+  it('20 paragonów, w tym 17 bez uwag: jeden wpis z liczbą 3, a karta powstaje do każdego (Z-162)', async () => {
+    // Od 40,00 do 200,00 zł, co 10 zł.
+    for (let zl = 40; zl <= 200; zl += 10) await sprawdzenieKosztu(FIRMA, 'ocr_photo', { znany: true, confidence: 0.95, netAmount: zl, vatAmount: 0, grossAmount: zl });
+    expect(db.tables.flo_proposals).toHaveLength(17);
+    expect((await przebieg(RANO)).pytania).toEqual({ firmy: 0, nieudane: 0 });
+    expect(wpisy()).toEqual([]);
+
+    await sprawdzenieKosztu(FIRMA, 'ocr_photo', { znany: true });
+    await sprawdzenieKosztu(FIRMA, 'ocr_photo', { confidence: 0.95, netAmount: 1200, vatAmount: 0, grossAmount: 1200 });
+    await sprawdzenieKosztu(FIRMA, 'ocr_photo', { znany: true, confidence: 0.95, grossAmount: 150 });
+    await przebieg(NASTEPNE_RANO);
+    expect(db.tables.flo_proposals).toHaveLength(20);
+    expect(wpisy()).toEqual([[FIRMA, '2026-11-21', tytul(3)]]);
   });
 
   it('nowe pytanie obok dwóch starych: następnego dnia wpis z liczbą 3', async () => {

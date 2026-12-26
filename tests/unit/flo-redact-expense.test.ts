@@ -168,6 +168,23 @@ describe('W-01 — ocena odczytu', () => {
     expect(result.needsQuestion).toBe(true);
   });
 
+  // Z-162: kategorii nazwanych przez model nie ma na żadnej liście, więc rozpoznaje je rdzeń słowa.
+  it.each([
+    'Zakupy spożywcze', 'Artykuły spożywcze', 'ARTYKUŁY SPOŻYWCZE', 'Produkty spozywcze', 'Żywność i napoje',
+    'Odzież', 'Odzież robocza', 'Obuwie', 'Ubrania',
+    'Elektronika', 'Sprzęt elektroniczny', 'Urządzenia elektroniczne', 'Akcesoria elektroniczne',
+  ])('kategoria „%s” daje pytanie, choć odczyt jest bez zarzutu', (categoryLabel) => {
+    expect(assessExpense(facts({ categoryLabel }), history).issues).toEqual(['sensitive_category']);
+  });
+
+  // Wszystkie nazwy, które zapisują podpowiedzi po słowach (`heuristics.ts`), i kilka od modelu.
+  it.each([
+    'Paliwo', 'Telekomunikacja', 'Oprogramowanie', 'Media', 'Reprezentacja', 'Podróże służbowe', 'Marketing', 'Materiały biurowe',
+    'Usługi obce', 'Usługi finansowe', 'Wynagrodzenia', 'Pozostałe wydatki', 'Usługi elektroniczne', 'Podpis elektroniczny', null,
+  ])('kategoria „%s” uwagi nie daje', (categoryLabel) => {
+    expect(assessExpense(facts({ categoryLabel }), history).issues).toEqual([]);
+  });
+
   it('AWARIA 2: nieznany sprzedawca przy większej kwocie', () => {
     const result = assessExpense(
       facts({ netAmount: 3414.63, vatAmount: 785.37, grossAmount: 4200 }),

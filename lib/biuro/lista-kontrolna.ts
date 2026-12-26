@@ -29,6 +29,7 @@ type Ocena = [stan: StanWiersza, zdanie: string];
 const DOKUMENTY: PluralForms = ['dokument', 'dokumenty', 'dokumentów'];
 const FAKTURY: PluralForms = ['faktura', 'faktury', 'faktur'];
 const KOSZTY: PluralForms = ['koszt', 'koszty', 'kosztów'];
+const ZDJECIA_BEZ_UWAG: PluralForms = ['czytelne zdjęcie bez uwag', 'czytelne zdjęcia bez uwag', 'czytelnych zdjęć bez uwag'];
 const PYTANIA: PluralForms = ['pytanie', 'pytania', 'pytań'];
 const WPLYWY: PluralForms = ['wpływ', 'wpływy', 'wpływów'];
 
@@ -125,10 +126,12 @@ function koszty(d: DaneKlienta): Ocena {
   const pytamy = new Set(d.pytania.ok ? d.pytania.dane.flatMap((p) => p.kosztId ?? []) : []);
   const doOpisania = kosztyDoOpisania(lista, pytamy).length;
   if (nieopisane === 0) czesci.push('wszystkie opisane');
+  const zdjecia = lista.filter((k) => !k.opisany && k.bezUwag && !pytamy.has(k.id)).length;
+  if (zdjecia > 0) czesci.push(countLabel(zdjecia, ZDJECIA_BEZ_UWAG));
   if (doOpisania > 0) czesci.push(`${doOpisania} do opisania`);
-  const czekaja = nieopisane - doOpisania;
+  const czekaja = nieopisane - doOpisania - zdjecia;
   if (czekaja > 0) czesci.push(`${czekaja} ${plural(czekaja, ['czeka', 'czekają', 'czeka'])} na odpowiedź klienta`);
-  return [nieopisane > 0 || bezKwoty > 0 ? 'uwaga' : 'ok', `${czesci.join(', ')}.`];
+  return [nieopisane > zdjecia || bezKwoty > 0 ? 'uwaga' : 'ok', `${czesci.join(', ')}.`];
 }
 
 function bank(d: DaneKlienta): Ocena {

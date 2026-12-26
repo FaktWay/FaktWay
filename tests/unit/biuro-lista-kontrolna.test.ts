@@ -80,6 +80,18 @@ const PRZYPADKI: Przypadek[] = [
     'uwaga', '3 koszty na 369,00 zł brutto, 1 do opisania, 1 czeka na odpowiedź klienta.',
   ],
   ['koszty', 'tylko pytanie do klienta', { koszty: koszty([koszt(1, { opisany: false })]), pytania: ok([pytanie(50, id(1))]) }, 'uwaga', '1 koszt na 123,00 zł brutto, 1 czeka na odpowiedź klienta.'],
+  // Z-162: czytelne zdjęcie z kategorią nie czeka na nikogo, ale wiersz mówi, ile ich jest.
+  ['koszty', 'zdjęcie bez uwag', { koszty: koszty([koszt(1, { opisany: false, bezUwag: true }), koszt(2)]) }, 'ok', '2 koszty na 246,00 zł brutto, 1 czytelne zdjęcie bez uwag.'],
+  [
+    'koszty', 'zdjęcia bez uwag, koszt do opisania i pytanie',
+    { koszty: koszty([koszt(1, { opisany: false, bezUwag: true }), koszt(2, { opisany: false, bezUwag: true }), koszt(3, { opisany: false }), koszt(4, { opisany: false })]), pytania: ok([pytanie(50, id(4))]) },
+    'uwaga', '4 koszty na 492,00 zł brutto, 2 czytelne zdjęcia bez uwag, 1 do opisania, 1 czeka na odpowiedź klienta.',
+  ],
+  [
+    'koszty', 'pytanie o auto przy zdjęciu bez uwag: liczy się raz, jako pytanie',
+    { koszty: koszty([koszt(1, { opisany: false, bezUwag: true })]), pytania: ok([pytanie(50, id(1))]) },
+    'uwaga', '1 koszt na 123,00 zł brutto, 1 czeka na odpowiedź klienta.',
+  ],
   ['koszty', 'waluta bez kursu', { koszty: koszty([koszt(1), eur]) }, 'uwaga', '2 koszty na 123,00 zł brutto, w tym 1 bez kwoty w złotych, poza sumą, wszystkie opisane.'],
   ['koszty', 'żadna kwota nie jest znana', { koszty: koszty([eur]) }, 'uwaga', '1 koszt bez kwoty w złotych, wszystkie opisane.'],
   [

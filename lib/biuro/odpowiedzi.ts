@@ -167,11 +167,12 @@ async function czytajOdpowiedzi(client: SupabaseClient, biuroId: string, tenantI
 
 /**
  * Zamknięta karta pyta jak otwarta. Połączenie kosztu z fakturą z KSeF pomijamy:
- * mogło przyjść po odpowiedzi, a ta ma zostać na liście.
+ * mogło przyjść po odpowiedzi, a ta ma zostać na liście. Tak samo odpowiedź przy koszcie
+ * bez uwag, dana zanim takie koszty przestały być pytaniem (Z-162).
  */
 function bylaPytaniem(karta: FloProposalRow, koszt: KosztKarty | null, teraz: Date): boolean {
   return czyPytanieDoKlienta(
-    { ...karta, status: 'open', expires_at: new Date(teraz.getTime() + 1).toISOString() },
+    { ...karta, payload: { ...karta.payload, issues: undefined }, status: 'open', expires_at: new Date(teraz.getTime() + 1).toISOString() },
     koszt && { ...koszt, ksef_invoice_id: null, is_reviewed: false, polaczonaKopia: false },
     teraz,
   );

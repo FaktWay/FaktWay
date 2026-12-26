@@ -47,7 +47,7 @@ vi.mock('@/lib/storage/expenses', () => ({
 vi.mock('@/lib/push/sender', () => ({ sendPushToUser: vi.fn() }));
 vi.mock('@/lib/flo/proposals', () => ({ createProposal: state.proposal }));
 vi.mock('@/lib/flo/functions/expense-review', () => ({
-  buildExpenseReviewProposal: () => ({}), buildOcrFailedProposal: () => ({}), readSellerHistory: async () => null,
+  assessBeforeSave: () => [], buildExpenseReviewProposal: () => ({}), buildOcrFailedProposal: () => ({}), readSellerHistory: async () => ({ count: 0, medianGross: 0 }),
   ocrFailedTopicKey: (ocrJobId: string) => `expense.review:ocr:${ocrJobId}`,
 }));
 vi.mock('@/lib/jobs/runners/tenant-boundary', () => ({ requireTenantMember: vi.fn(async () => undefined) }));
