@@ -860,13 +860,17 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
 
 // Z-150: R-0096-v2 etatu obok nie obejmuje, więc zero z modułu nie idzie do zatwierdzenia.
 it('etat obok: „brak” składek ZUS z powodem i pole na kwotę biura, bez pytania o wakacje składkowe', async () => {
+  const PYTANIE = 'korzystał z wakacji składkowych albo dostał zasiłek';
+  await otworz();
+  // Przy kwocie programu to pytanie stoi tymi samymi słowami.
+  expect(tekst()).toContain(PYTANIE);
   m.tenMiesiac.mockResolvedValue(wyliczenie([{ ...SKLADKI[0], kwotaGr: 0, spoleczneBezFpGr: 0 }, SKLADKI[1]], { ...WYNIK_RYCZALTU, przychodGr: 100_000_000, profil: { validFrom: '2026-01-01', forma: 'ryczalt', zusEtap: 'etat_obok', najnizszaPensja: 'nie' } }));
   await otworz();
   const [zus, zdrowotna] = [...sekcja('Kwoty')!.querySelectorAll('li')];
   expect(zus!.textContent).toContain(`Brak kwoty. ${BRAK_PRZY_ETACIE}`);
   expect(zus!.querySelectorAll('input')).toHaveLength(1);
   expect(zdrowotna!.textContent).toContain('498,35 zł, termin 21.12.2026');
-  expect(tekst()).not.toContain('korzystał z wakacji składkowych albo dostał zasiłek');
+  expect(tekst()).not.toContain(PYTANIE);
 });
 
 describe('spółka', () => {
@@ -1495,6 +1499,26 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
         const odpowiedzi = { ...SPRZEDAZ, [zostaje]: 'nie' };
         expect(await wynikAkcji({ odpowiedzi })).toBe('zatwierdzone');
         expect(m.dziennik).toHaveBeenLastCalledWith(expect.objectContaining({ userId: id(2), metadata: { miesiac: '2026-11-01', odpowiedzi } }));
+      });
+
+      it('po „Tak” o zasiłku: serwer odmawia kwoty programu, a po wpisaniu kwoty biura pytania nie ma i miesiąc zatwierdza się bez odpowiedzi „nie” (Z-150)', async () => {
+        await otworz({ tabele: gotowy() });
+        await zaznacz('Tak', 2);
+        expect(await wynikAkcji({ odpowiedzi: { ...NIE, wakacje_albo_zasilek: 'tak' } })).toContain('Kwoty z FaktWay nie można wtedy zatwierdzić');
+        expect(zapisaneKwoty()).toEqual([]);
+
+        // Ta sama strona po zapisie z pola.
+        await otworz({ tabele: zWpisana(wpisana('zus_spoleczne', 21_043)) });
+        expect(wierszeKwot()[0]).toContain('210,43 zł, termin 21.12.2026. Z programu biura');
+        expect(wierszeKwot()[0]).not.toContain(BRAK_PO_ZASILKU);
+        expect(sekcjaZatwierdzenia().textContent).not.toContain('wakacji składkowych');
+        await zaznacz('Nie', 0);
+        await zaznacz('Nie', 1);
+        expect(zatwierdzPrzycisk()!.disabled).toBe(false);
+        await kliknij(zatwierdzPrzycisk());
+        expect(zapisaneKwoty()).toEqual([doZapisu([21_043, 'biuro'], [49_835, 'program'])]);
+        const { odpowiedzi } = (m.dziennik.mock.lastCall![0] as { metadata: { odpowiedzi: Row } }).metadata;
+        expect(odpowiedzi).toEqual({ sprzedaz_albo_zawieszenie: 'nie', wyzsze_skladki: 'nie' });
       });
     });
 

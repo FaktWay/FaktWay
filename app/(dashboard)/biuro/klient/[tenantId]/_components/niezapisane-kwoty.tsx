@@ -56,7 +56,7 @@ export function useZglosZasilek(tak: boolean) {
   }, [ustaw, tak]);
 }
 
-/** Kwota programu, a po „tak” o wakacjach składkowych albo zasiłku `brak`. Oba warianty liczy serwer. */
+/** Kwota programu, a po „tak” o wakacjach składkowych albo zasiłku `brak`. To tylko ekran: zapis z „tak” odrzuca serwer (`odmowaZOdpowiedzi`). */
 export const KwotaAlboBrak = ({ kwota, brak }: { kwota: ReactNode; brak: ReactNode }) => (useContext(Zasilek) ? brak : kwota);
 
 export type StanPola = 'zapisane' | 'inna' | 'puste';

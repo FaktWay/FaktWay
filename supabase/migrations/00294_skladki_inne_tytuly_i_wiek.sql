@@ -9,6 +9,8 @@
 -- Od tych odpowiedzi zależy składka na Fundusz Pracy (reguły R-0096-v2 i R-0104-v2).
 -- Miesiąc jest bez płci i daty urodzenia. Rok przed 2010 odpada: to rok
 -- urodzenia, a po nim program przestałby liczyć tę składkę (lib/ksiegowosc/skladki-pytania.ts).
+-- Kto osiągnął ten wiek wcześniej, wpisuje 2010-01 i formularz to mówi: składki po tym miesiącu
+-- i tak nie ma, więc wynik jest ten sam.
 --
 -- skladki_zus_zapisz ma być jedna, więc wersja z ośmioma parametrami (00272) znika w tej
 -- samej transakcji, w której powstaje ta z dziesięcioma. Wywołanie z poprzedniego wydania
