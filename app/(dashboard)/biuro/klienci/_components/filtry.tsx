@@ -5,40 +5,13 @@ import { RiSearchLine } from '@remixicon/react';
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { RODZAJE, STANY, type Opcja, type Rodzaj } from '@/lib/biuro/adresy';
 import type { StanKlienta } from '@/lib/biuro/stan-miesiaca';
-import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { cn } from '@/lib/utils';
-
-type Rodzaj = BiuroStanMiesiacaRow['rodzaj'];
-interface Opcja<T extends string> {
-  value: T;
-  label: string;
-}
 
 const WSZYSTKIE = 'wszystkie';
 /** W pikselach: `h-11` ma na telefonie 39 px, bo motyw ma mniejszy odstęp bazowy, a w liście wyboru przegrywa z jej wysokością. */
 const WYSOKOSC = 'max-lg:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]';
-
-export const RODZAJE: readonly Opcja<Rodzaj>[] = [
-  { value: 'dzialalnosc', label: 'Działalności' },
-  { value: 'spolka', label: 'Spółki' },
-];
-export const STANY: readonly Opcja<StanKlienta>[] = [
-  { value: 'do_decyzji', label: 'Do decyzji' },
-  { value: 'do_ponownego', label: 'Do ponownego zatwierdzenia' },
-  { value: 'czeka', label: 'Czeka na klienta' },
-  { value: 'brak_dokumentow', label: 'Brak dokumentów' },
-  { value: 'gotowy', label: 'Gotowy' },
-  { value: 'do_wyslania', label: 'Do wysłania' },
-  { value: 'zatwierdzony', label: 'Zatwierdzony' },
-  { value: 'trwa', label: 'Miesiąc trwa' },
-  { value: 'nieznany', label: 'Bez sprawdzonego stanu' },
-];
-
-/** Wartość filtra z adresu; nieznana to brak filtra. */
-export function filtrZAdresu<T extends string>(opcje: readonly Opcja<T>[], raw: string | null): T | null {
-  return opcje.find((o) => o.value === raw)?.value ?? null;
-}
 
 function Filtr<T extends string>({ nazwa, wszystkie, opcje, wartosc, onZmiana }: {
   nazwa: string;

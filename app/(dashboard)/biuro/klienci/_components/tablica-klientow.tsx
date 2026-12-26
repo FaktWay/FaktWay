@@ -7,14 +7,15 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { NIEZNANY, PARAMETR_MIESIACA, type Etap, type EtapyFirmy, type StanFirmy, type StanyKlientow } from '@/lib/biuro/stan-miesiaca';
+import { RODZAJE, STANY, adresKlienta, filtrZAdresu, filtryDoAdresu } from '@/lib/biuro/adresy';
+import { NIEZNANY, type Etap, type EtapyFirmy, type StanFirmy, type StanyKlientow } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { szukajFirm } from '@/lib/dashboard/szukaj-firm';
 import { countLabel } from '@/lib/i18n/plural';
 
 import { LinkKontroliJpk } from '../../_components/link-kontroli-jpk';
 import { czegoBrakuje, etapyWiersza } from './braki';
-import { Filtry, RODZAJE, STANY, filtrZAdresu } from './filtry';
+import { Filtry } from './filtry';
 import { ETAPY, EtapNieDotyczy, EtapNieznany, KropkaEtapu } from './kropka-etapu';
 import { PrzyciskDokumenty } from './przycisk-dokumenty';
 import { WyslijKlientom } from './wyslij-klientom';
@@ -135,12 +136,14 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, miesiac, trwa }: {
   );
   const zawezone = rodzaj !== null || stan !== null || wpis.trim() !== '';
 
+  // Strona klienta oddaje je w „Wszyscy klienci” (Z-173).
+  const filtry = filtryDoAdresu({ stan, rodzaj, szukaj: wpis });
   const pozycje = widoczne.map((w) => ({
     w,
-    href: `/biuro/klient/${w.tenant_id}?${PARAMETR_MIESIACA}=${miesiac}`,
+    href: adresKlienta(w.tenant_id, miesiac, filtry),
     etapy: etapyWiersza(w, w.s, w.komplet),
     braki: czegoBrakuje(w, w.s),
-    kontrolaJpk: w.s?.doKontroliJpk ? <LinkKontroliJpk tenantId={w.tenant_id} nazwa={w.nazwa} miesiac={miesiac} /> : null,
+    kontrolaJpk: w.s?.doKontroliJpk ? <LinkKontroliJpk tenantId={w.tenant_id} nazwa={w.nazwa} miesiac={miesiac} filtry={filtry} /> : null,
     // Po wysłaniu w tej karcie zdanie z serwera mówi jeszcze o poprzednich kwotach.
     uKlienta: wyslane.includes(w.tenant_id) ? undefined : uKlientow?.[w.tenant_id],
     bezPowiadomienia: bezPowiadomienia.miesiac === miesiac && bezPowiadomienia.firmy.includes(w.tenant_id),
