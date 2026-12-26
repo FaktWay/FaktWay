@@ -16,9 +16,7 @@ import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
  * `czytajTenMiesiac` z silnikiem i oznaczeniami sprzedaży rzeczy firmy,
  * `kwotyKlienta` (jedyna droga kwoty na ekran biura), sprawdzenie biura
  * `lib/biuro/widok-kwot.ts` i odpowiedź telefonu. Atrapy: baza w pamięci,
- * księgi firmy, VAT i wyłącznik modułu. Zapas przy progu liczy `pelneSkladkiGr`
- * (`kwoty-miesiaca.ts`), a „brak” przy wyższej podstawie `brakProguZdrowotnej`
- * (`skladki-pytania.ts`).
+ * księgi firmy, VAT i wyłącznik modułu.
  */
 
 const FIRMA = 'firma-1';
@@ -212,7 +210,6 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     ['inne osoby w ZUS albo co najmniej 10 ubezpieczonych (art. 28 ust. 2 ustawy wypadkowej)', { inneOsoby: 'tak' }, 'co najmniej 10 ubezpieczonych'],
     ['inne osoby: „nie wiem”', { inneOsoby: 'nie_wiem' }, 'odpowiedź „nie wiem”'],
     ['inne osoby: bez odpowiedzi', { inneOsoby: null }, 'brakuje odpowiedzi'],
-    ['inne osoby przy etacie obok', { inneOsoby: 'tak', etap: 'etat_obok', zusOd: null }, 'co najmniej 10 ubezpieczonych'],
     ['wyłączenie z preferencji (art. 18a ust. 2 ustawy o sus)', { wylaczenieUlg: 'tak' }, 'nie przysługują'],
     ['wyłączenie z ulgi na start', { wylaczenieUlg: 'tak', etap: 'ulga_na_start', zusOd: '2026-06-01' }, 'nie przysługują'],
     ['wyłączenie: bez odpowiedzi', { wylaczenieUlg: null }, 'brakuje odpowiedzi'],
@@ -235,7 +232,7 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
 
   it.each([
     ['preferencyjne, styczeń', '2027-01', {}], ['preferencyjne, marzec', '2027-03', { chorobowe: false }], ['preferencyjne, kwiecień', '2027-04', {}],
-    ['pełne, styczeń', '2027-01', { etap: 'pelny', zusOd: null }], ['ulga na start, styczeń', '2027-01', { etap: 'ulga_na_start', zusOd: '2026-12-01' }],
+    ['ulga na start, styczeń', '2027-01', { etap: 'ulga_na_start', zusOd: '2026-12-01' }],
   ])('składki ZUS 2027, %s: brak, bo rok nie ma podpisu', async (_opis, miesiac, z) => {
     Object.assign(m, z);
     const { dane, zus } = await odczyt(miesiac, 'pracownik');

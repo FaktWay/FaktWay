@@ -5,6 +5,7 @@ import { czytajMiesiacDoWysylki, czytajMiesiacKlienta, type DaneKlienta } from '
 import { stanFirmy } from '@/lib/biuro/stan-klienta';
 import { sprawdzoneWyjatki, sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
 import { przeszkody, skladkiMiesiaca } from '@/lib/biuro/zatwierdzenie';
+import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
 import { id, powiazanie, zapis } from './helpers/miesiac-klienta';
@@ -12,7 +13,7 @@ import { id, powiazanie, zapis } from './helpers/miesiac-klienta';
 /**
  * Z-125: zaliczka bez dnia wykonania zamówienia nie jest przychodem w żadnym miesiącu (Z-073), więc próg składki
  * zdrowotnej przy ryczałcie (R-0041-v1) może wyjść za niski. Prawdziwe: odczyt miesiąca, ewidencja, silnik, reguła kwot,
- * wyjątki i przeszkody, wszystko na bazie w pamięci. Atrapy: wyłącznik modułu, VAT i kurs NBP. Podpisy obu sekcji są z pliku.
+ * wyjątki i przeszkody, wszystko na bazie w pamięci. Atrapy: wyłącznik modułu, VAT, kurs NBP i podpis sekcji ZUS.
  */
 const m = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock('@/lib/supabase/server', () => ({ createClientForOrg: async () => m.client }));
@@ -101,12 +102,15 @@ async function czytaj(miesiac: string, o: Opcje = {}, odczyt: typeof czytajMiesi
 const zdrowotna = (d: DaneKlienta) => skladkiMiesiaca(d).find((p) => p.rodzaj === 'zdrowotna');
 const wyjatkiZaliczek = (d: DaneKlienta) => wyjatki(d).otwarte.filter((w) => w.klucz.startsWith('zaliczka:'));
 
+const podpisZus = PARAMETRY[2026]!.zus.sprawdzila;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.stubEnv('KSEF_ENV', 'test');
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  PARAMETRY[2026]!.zus.sprawdzila = { kto: 'test', data: '2026-12-01' };
 });
 afterEach(() => {
+  PARAMETRY[2026]!.zus.sprawdzila = podpisZus;
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
