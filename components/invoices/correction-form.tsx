@@ -937,6 +937,10 @@ function CorrectionFillForm({ parentRow, defaults, onPickOther, tenantId, number
           </Select>
           <p id="kor-przyczyna-rodzaj-opis" className="mt-1 text-xs text-muted-foreground">
             Od wyboru zależy okres, w którym korekta wchodzi do rozliczenia podatku. {OPIS_OMYLKI} Gdy nie jesteś pewien, zapytaj księgowego.
+            {correctionCause === 'bledny_nip' ? ' Przy błędnym NIP korekta zeruje całą fakturę, a na poprawny NIP wystawia się nową, na te same kwoty i z tym samym dniem sprzedaży.' : null}
+            {correctionCause === 'bledny_nip' || correctionCause === 'cofniecie_korekty'
+              ? ' FaktWay nie ustala jeszcze miesiąca VAT takiej korekty, więc nie przygotuje JPK_V7M za miesiąc sprzedaży ani za miesiąc wystawienia korekty. Te pliki trzeba zrobić poza FaktWay, np. z księgową.'
+              : null}
           </p>
           {form.formState.errors.correctionCause ? (
             <p role="alert" className="mt-1 text-xs text-red-600">

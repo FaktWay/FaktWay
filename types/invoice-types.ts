@@ -1,6 +1,8 @@
 // types/invoice-types.ts
 // Typy domenowe dla różnych rodzajów faktur
 
+import type { CorrectionCause } from '@/lib/validators/invoice-validators';
+
 import type { Database } from './database';
 
 // ============================================================================
@@ -165,7 +167,7 @@ export interface CorrectionInvoiceData extends InvoiceCommonFields {
   correctionType: CorrectionType;
   correctionReason: string; // wymagane! np. "Błąd w nazwie nabywcy", "Zwrot towaru"
   /** D35 (00222): przyczyna korekty, ustala okres w VAT, PIT i ryczałcie; null: nieznana. */
-  correctionCause?: 'blad_rachunkowy' | 'blad_w_dniu_sprzedazy' | 'nowa_okolicznosc' | 'bledny_nip' | 'cofniecie_korekty' | null;
+  correctionCause?: CorrectionCause | null;
 
   /**
    * Faktura korygowana jest w cenach brutto (plan cen brutto, krok (e) cz. 2,

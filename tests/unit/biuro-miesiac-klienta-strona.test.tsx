@@ -1184,7 +1184,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     ['nieopisany koszt sprawdzony przez biuro', {
       tabele: gotowy({ expenses: [koszt(10, { source: 'ksef_inbox', ksef_invoice_id: id(510), faktura: { currency: 'PLN' } })], biuro_miesiace: [zapisMiesiaca({ sprawdzone_wyjatki: [`koszt:${id(10)}:12300`] })] }),
     }],
-    // Z-076: kwoty są tu podstawione. Przy prawdziwym odczycie sygnałem jest brak składki zdrowotnej (`korekta-przyczyna-miesiac`).
+    // Z-076: kwoty są tu podstawione. Przy prawdziwym odczycie brak składki zdrowotnej wstrzymuje miesiąc i wysłanie (`biuro-wysylka`, `korekta-przyczyna-miesiac`).
     ['korekta bez przyczyny nie jest pozycją listy', { tabele: gotowy({ invoices: [korekta()] }) }],
     ['dawny sprawdzony wyjątek korekty', { tabele: gotowy({ invoices: [korekta()], biuro_miesiace: [zapisMiesiaca({ sprawdzone_wyjatki: [`korekta:${id(61)}:-5005`] })] }) }],
     ['odrzucona faktura sprawdzona przez biuro', { tabele: gotowy({ invoices: [odrzucona], biuro_miesiace: [zapisMiesiaca({ sprawdzone_wyjatki: [`nieprzyjeta:${id(61)}:10000`] })] }) }],

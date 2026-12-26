@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import type { Podsumowanie } from '@/lib/biuro/wysylka';
+import { PARAMETRY } from '@/lib/ksiegowosc/parametry';
 import { ActionAuthError } from '@/lib/supabase/auth-context';
 
+import { fakePostgrest } from '../helpers/fake-postgrest';
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
 import { id, powiazanie, SKLADKI, wyliczenie, zapis } from './helpers/miesiac-klienta';
 
@@ -641,5 +643,75 @@ describe('odmowy', () => {
     padaRpc.add('biuro_wyslij_kwoty');
     expect(await wyslij(skrot)).toMatchObject({ success: false, error: expect.stringContaining('zobaczysz, które kwoty już poszły') });
     bezWysylki();
+  });
+});
+
+/** Z-076: wyjątku „korekta bez przyczyny” już nie ma. Kwoty liczy tu prawdziwy moduł, więc widać, co zatrzymuje wysłanie zamiast niego. */
+describe('korekta bez przyczyny przy prawdziwym wyliczeniu składek (Z-076)', () => {
+  const z2026 = PARAMETRY[2026]!;
+  beforeEach(async () => {
+    const p = structuredClone(z2026);
+    for (const sekcja of Object.values(p)) if (typeof sekcja === 'object') sekcja.sprawdzila = { kto: 'test', data: '2026-12-01' };
+    (PARAMETRY as Record<number, unknown>)[2026] = p;
+    const { czytajTenMiesiac } = await vi.importActual<typeof import('@/lib/ksiegowosc/ten-miesiac-dane')>('@/lib/ksiegowosc/ten-miesiac-dane');
+    m.tenMiesiac.mockImplementation((_klient: unknown, ...reszta: [string, string, object]) => {
+      const baza = fakePostgrest({ recurring_invoices: [], tax_settlements: [], ledger_manual_entries: [], expenses: [], zaliczki_wykonanie: [], sprzedaz_majatku: [], invoice_line_items: [], ...tabele } as never) as unknown as { from(t: string): { or(f: string): unknown; lte: unknown } };
+      const from = (t: string) => {
+        const q = baza.from(t);
+        q.lte = (k: string, v: string) => q.or(`${k}.lte.${v}`);
+        return q;
+      };
+      return czytajTenMiesiac({ from } as never, ...reszta);
+    });
+    tabele.tax_profiles = [{
+      id: 'p1', tenant_id: A, valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 850, zus_etap: 'preferencyjny', zus_od: '2026-01-01', chorobowe: false, nrs_zus: null, najem: false,
+      zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie',
+    }];
+    // Kwoty składek moduł pokazuje tylko pracownikowi biura, które prowadzi firmę.
+    tabele.biuro_pracownicy = [{ id: 'bp-1', biuro_id: BIURO, user_id: id(2) }];
+    tabele.memberships = [{ id: 'mb-1', organization_id: A, user_id: id(2), status: 'active' }];
+    tabele.odpowiedzi_ksiegowe = [];
+    tabele.invoices = [FAKTURA];
+  });
+  afterEach(() => void ((PARAMETRY as Record<number, unknown>)[2026] = z2026));
+
+  const FAKTURA: Row = {
+    id: 'fv-1', tenant_id: A, direction: 'outgoing', ksef_status: 'accepted', ksef_environment: 'test', internal_number: 'FV/1', ksef_number: 'N-1', issue_date: '2026-10-15', sale_date: '2026-10-15',
+    net_total: 5000, vat_total: 1150, gross_total: 6150, invoice_kind: 'regular', invoice_type: 'VAT', advance_invoice_ids: [], parent_invoice_id: null, correction_cause: null, currency: 'PLN',
+    buyer_data: { nip: '5252241585', name: 'Nabywca' }, origin: null, fa3_data: {}, special_data: null, recurring_invoice_id: null, recurring_period: null, created_at: '2026-10-15T10:00:00Z',
+  };
+  const KOREKTA: Row = {
+    ...FAKTURA, id: 'kor-1', internal_number: 'KOR/1', ksef_number: 'N-2', issue_date: '2026-11-10', sale_date: null, net_total: -1000, vat_total: -230, gross_total: -1230, invoice_kind: 'correction',
+    invoice_type: 'KOR', parent_invoice_id: 'fv-1', special_data: { correctionData: { correctionType: 'amount_change' } }, created_at: '2026-11-10T10:00:00Z',
+  };
+  /** Zatwierdza kwoty, które moduł daje przed korektą. */
+  const zatwierdzPoliczone = async () => {
+    const dane = await m.tenMiesiac(null, A, MIESIAC, { odbiorca: { biuro: id(2) } });
+    if (!dane.ok) throw new Error(dane.braki.join(' '));
+    const kwota = (rodzaj: string) => (dane.pozycje as { rodzaj: string; kwotaGr: number }[]).find((p) => p.rodzaj === rodzaj)!.kwotaGr;
+    const [spoleczne, zdrowotna] = [kwota('zus_spoleczne'), kwota('zdrowotna')];
+    expect(Math.min(spoleczne, zdrowotna)).toBeGreaterThan(0);
+    zatwierdz(A, { spoleczne, zdrowotna });
+  };
+
+  it('korekta po zatwierdzeniu wstrzymuje wysłanie, bo składki zdrowotnej już nie ma, a po odpowiedzi klienta kwoty idą', async () => {
+    await zatwierdzPoliczone();
+    const { skrot, doWyslania } = await podsumuj();
+    expect(doWyslania.map((f) => f.nazwa)).toEqual(['Firma A']);
+    tabele.invoices = [FAKTURA, KOREKTA];
+    expect((await podsumuj()).pominieci).toContainEqual({ powod: expect.stringContaining('Teraz nie mamy obu kwot'), firmy: ['Firma A'] });
+    expect(await wyslij(skrot)).toMatchObject({ success: false });
+    expect(wyslaneWersje()).toEqual([]);
+    tabele.odpowiedzi_ksiegowe = [{ id: 'o-1', tenant_id: A, rodzaj: 'korekta', dotyczy: 'faktura', dotyczy_id: 'kor-1', odpowiedz: { przyczyna: 'nowa_okolicznosc', okolicznosci: 'nie' } }];
+    expect(nazwy(await podsumuj())).toEqual(['Firma A']);
+  });
+
+  it('wyłączona Księgowość: program nie ma żadnej kwoty, więc zatwierdzona wcześniej też nie wychodzi', async () => {
+    await zatwierdzPoliczone();
+    m.modul = false;
+    for (const invoices of [[FAKTURA], [FAKTURA, KOREKTA]]) {
+      tabele.invoices = invoices;
+      expect((await podsumuj()).pominieci).toContainEqual({ powod: expect.stringContaining('Teraz nie mamy obu kwot'), firmy: ['Firma A'] });
+    }
   });
 });

@@ -315,6 +315,8 @@ describe('czego dotyczy korekta (Z-076)', () => {
   it('pięć przyczyn do wyboru, zdanie o oczywistej omyłce, a wybrany „Błędny NIP” idzie do zapisu', async () => {
     const el = await renderFillForm(euBuyer('DE123456789', 'DE'), [line('np_ii')]);
     const przyczyna = el.querySelector<HTMLElement>('#kor-przyczyna-rodzaj');
+    const opis = () => el.querySelector('#kor-przyczyna-rodzaj-opis')?.textContent;
+    expect(opis()).not.toContain('JPK_V7M');
     expect(await chooseOption(przyczyna, 'Błędny NIP nabywcy')).toEqual([
       'Błąd rachunkowy albo oczywista omyłka',
       'Inny błąd, który istniał w dniu sprzedaży',
@@ -323,7 +325,9 @@ describe('czego dotyczy korekta (Z-076)', () => {
       'Cofnięcie wcześniejszej błędnej korekty',
     ]);
     expect(przyczyna?.textContent).toContain('Błędny NIP nabywcy');
-    expect(el.querySelector('#kor-przyczyna-rodzaj-opis')?.textContent).toContain('Oczywista omyłka to błąd widoczny od razu, np. zamienione cyfry. Cena źle przepisana z cennika to inny błąd.');
+    expect(opis()).toContain('korekta zeruje całą fakturę');
+    expect(opis()).toContain('nie przygotuje JPK_V7M');
+    expect(opis()).toContain('Oczywista omyłka to błąd widoczny od razu, np. zamienione cyfry. Cena źle przepisana z cennika to inny błąd.');
 
     await chooseAmountChange(el);
     await act(async () => {

@@ -6,7 +6,9 @@
 -- (korekta do zera i nowa faktura) i cofniecie_korekty (cofnięcie wcześniejszej
 -- błędnej korekty). Stare wiersze zostają bez zmian i spełniają nowy warunek, a
 -- stary kod nowych wartości nie zapisuje. Bez tej migracji korekta z nową
--- przyczyną nie zapisze się w bazie (23514).
+-- przyczyną nie zapisze się w bazie (23514). Po cofnięciu samego kodu migracja może
+-- zostać, ale poprzednia wersja bierze nową przyczynę z korekty w VAT za nieznaną i liczy ją
+-- w miesiącu wystawienia, więc takie korekty (SELECT po correction_cause) trzeba przejrzeć.
 --
 -- DROP CONSTRAINT tylko z ponownym ADD: lista z 00222 plus dwie wartości, w jednej
 -- instrukcji, więc kolumna ani przez chwilę nie jest bez warunku.

@@ -133,7 +133,8 @@ describe('JPK_V7M a odpowiedź o przyczynie korekty', () => {
     // Odpowiedź inna niż na korekcie obowiązuje: zmniejszenie z nowej okoliczności to miesiąc wystawienia.
     m.wylacznik.mockResolvedValue({ wlaczony: true });
     expect(await luty(zapisana, 'nowa_okolicznosc', -100)).toMatchObject({ spor: null, plik: true, przyczyna: 'nowa_okolicznosc' });
-    expect(await luty(zapisana, null, -100, {}, { vat: false })).toMatchObject({ spor: null });
+    // Pliki inne niż VAT (np. JPK_FA) biorą korektę jak dotąd: miesiąca od przyczyny nie liczą.
+    expect(await luty(zapisana, null, -100, {}, { vat: false })).toMatchObject({ spor: null, przyczyna: zapisana, ile: 1 });
   });
 
   it('zwykła faktura nie ma sporu, choćby była przy niej odpowiedź o korektę: ten sam warunek co w księgach', async () => {

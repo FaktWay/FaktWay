@@ -532,6 +532,18 @@ describe('R-0031-v5: cofnięcie wcześniejszej korekty', () => {
   });
 });
 
+describe('nowa przyczyna zapisana na samej korekcie (00293)', () => {
+  // Kwoty po odpowiedzi, z przyczyną w tej samej kolumnie, sprawdzają sekcje „błędny NIP nabywcy” i „cofnięcie wcześniejszej korekty” wyżej.
+  it.each([['bledny_nip', -1_000], ['bledny_nip', 1_000], ['cofniecie_korekty', -1_000], ['cofniecie_korekty', 1_000]] as const)('%s na %i zł bez odpowiedzi: brak z pytaniem w obu księgach, w miesiącu sprzedaży i wystawienia, nigdy kwota', async (przyczyna, netto) => {
+    const b: Baza = { faktury: [faktura('fv-1', '2027-01-15', 5_000), korekta('kor-1', '2027-03-10', netto, 'fv-1', przyczyna)] };
+    for (const licz of [zEwidencji, zKpir]) expect([await licz(b, '2026-12'), await licz(b, '2027-01'), await licz(b, '2027-03'), await licz(b, '2027-04')]).toEqual([0, 'brak', 'brak', 0]);
+    for (const w of [await ewidencja(b), await kpir(b)]) expect(w.pytania.map((p) => `${p.rodzaj}:${p.dotyczyId}`)).toContain('korekta:kor-1');
+    // Żadna z tych kwot nie zeruje faktury ani nie cofa wcześniejszej korekty, więc sama odpowiedź „nic z listy” kwoty nie daje.
+    b.odpowiedzi = [odp('kor-1')];
+    for (const licz of [zEwidencji, zKpir]) expect([await licz(b, '2027-01'), await licz(b, '2027-03')]).toEqual(['brak', 'brak']);
+  });
+});
+
 describe('korekta pobrana z KSeF, bez przyczyny', () => {
   it('ekran biura przy ryczałcie: zamiast wyjątku jest brak składki zdrowotnej od miesiąca sprzedaży, a po odpowiedzi kwota', async () => {
     m.biuro = true;
