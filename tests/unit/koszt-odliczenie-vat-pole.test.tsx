@@ -10,13 +10,13 @@ import type { MemoryTables, Row } from './helpers/baza-w-pamieci';
  * Z-156 (R-0108-v1): pole „VAT do odliczenia” w formularzu kosztu i przy wpisie ręcznym.
  * Prawdziwe: formularz, `wczytajPoleOdliczenia`, `reviewExpense`, eksport i deklaracja. Atrapy: baza w pamięci, funkcje bazy, magazyn, sesja.
  */
-const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: '', bezDziennika: false, dziennikUkryty: false, wyslane: [] as Record<string, unknown>[], recznie: vi.fn(), toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
+const m = vi.hoisted(() => ({ tables: {} as MemoryTables, xml: '', bezDziennika: false, dziennikUkryty: false, fakturaUkryta: false, awaria: false, wyslane: [] as Record<string, unknown>[], recznie: vi.fn(), toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
 async function klient() {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
   return {
-    // Klient z sesji: baza może nie pokazać dziennika, wtedy zwraca pustą listę bez błędu.
-    ...memoryClient(m.dziennikUkryty ? { ...m.tables, audit_logs: [] } : m.tables),
+    // Klient z sesji: baza może nie pokazać dziennika albo faktury, wtedy zwraca pustą listę bez błędu.
+    ...memoryClient({ ...m.tables, ...(m.dziennikUkryty ? { audit_logs: [] } : {}), ...(m.fakturaUkryta ? { invoices: [] } : {}) }),
     rpc: async (nazwa: string, args: { p_patch?: Row }) => {
       if (nazwa === 'pojazd_z_ue_stan') return { data: [{ stan: 'zwykly', ma_biuro: false, moze_zmienic: true, moze_zamknac: true }], error: null };
       if (nazwa === 'review_ksef_expense') Object.assign(m.tables.expenses![0]!, args.p_patch, { updated_at: 'po-zapisie' });
@@ -35,7 +35,7 @@ vi.mock('@/lib/supabase/server', async () => {
   const { memoryClient } = await import('./helpers/baza-w-pamieci');
   return { createAdminClient: () => memoryClient(m.tables, { failInsertInto: m.bezDziennika ? ['audit_logs'] : [] }), createClient: klient };
 });
-vi.mock('@/lib/storage/r2', () => ({ downloadFromR2: async () => Buffer.from(m.xml) }));
+vi.mock('@/lib/storage/r2', () => ({ downloadFromR2: async () => (m.awaria ? Promise.reject(new Error('magazyn')) : Buffer.from(m.xml)) }));
 vi.mock('@/lib/categorization', () => ({ learnFromCorrection: vi.fn(), categorizeExpense: vi.fn(), DEFAULT_CATEGORIZATION: {} }));
 vi.mock('@/lib/biuro/opisany-koszt', () => ({ oznaczOpisanyKoszt: vi.fn() }));
 vi.mock('@/lib/expenses/srodek-trwaly-dane', async (orig) => ({ ...(await orig<object>()), odmowaZmianyKosztu: async () => null }));
@@ -73,7 +73,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
-  Object.assign(m, { xml: '', wyslane: [], bezDziennika: false, dziennikUkryty: false });
+  Object.assign(m, { xml: '', wyslane: [], bezDziennika: false, dziennikUkryty: false, fakturaUkryta: false, awaria: false });
   m.recznie.mockReset().mockResolvedValue({ success: true, expenseId: 'k-9', duplicate: false });
   m.tables = {
     expenses: [koszt()], tenants: [{ id: T, vat_exemption_basis: null }], audit_logs: [], zakupy_z_zagranicy: [], flo_proposals: [],
@@ -234,11 +234,19 @@ describe('formularz kosztu', () => {
     expect(wBazie().vat_deductible_amount).toBe(30);
   });
 
-  it('pliku z KSeF nie da się odczytać: pole pokazuje zapisaną kwotę i niczego nie proponuje', async () => {
-    m.tables.expenses = [koszt({ vat_deductible_amount: 24 })];
-    m.tables.invoices = [];
-    await otworz();
-    expect(pole(ODLICZENIE)!.value).toBe('24');
+  it('osoba nie widzi faktury z KSeF albo pliku nie da się odczytać: pole pokazuje zapisaną kwotę i niczego nie proponuje', async () => {
+    for (const ukryta of [true, false]) {
+      m.tables.expenses = [koszt({ vat_deductible_amount: 24 })];
+      m.fakturaUkryta = ukryta;
+      m.tables.invoices![0]!.xml_storage_path = 'x.xml';
+      m.awaria = !ukryta;
+      const db = (await klient()) as never;
+      expect(await wczytajPoleOdliczenia(db, wBazie() as never, null, null)).toEqual({ pozycje: null, ustalone: true });
+      await otworz();
+      expect(pole(ODLICZENIE)!.value).toBe('24');
+      await zapisz();
+      expect(wBazie().vat_deductible_amount).toBe(24);
+    }
   });
 
   it('z samego żądania, VAT z 0,00 zł na 24,00 zł przy koszcie z KSeF: rozstrzyga pozycja z pliku', async () => {

@@ -30,7 +30,9 @@ export function dziennikPamietaDecyzje(utworzono: string, teraz: Date): boolean 
 
 type Koszt = CostDocumentRow & { id: string; tenant_id: string; created_at: string };
 
-/** Nazwy pozycji: ze zdjęcia z zapisanego odczytu, z KSeF z pliku w archiwum. `null`: pliku nie udało się odczytać. */
+/** Nazwy pozycji: ze zdjęcia z zapisanego odczytu, z KSeF z pliku w archiwum. `null`: nie wiadomo, więc
+ * bez propozycji. Tak jest przy błędzie odczytu i wtedy, gdy ta osoba nie widzi faktury (`wczytajWarunkiPlatnosciKsef`: brak wiersza to
+ * `blad`, a `brak-pliku` znaczy widoczną fakturę bez pliku w archiwum). */
 export async function pozycjeKosztu(supabase: SupabaseClient, tenantId: string, koszt: CostDocumentRow): Promise<string[] | null> {
   if (!koszt.ksef_invoice_id) return pozycjeZOdczytu(koszt.ocr_extracted_data);
   const plik = await wczytajWarunkiPlatnosciKsef(supabase, { tenantId, invoiceId: koszt.ksef_invoice_id });

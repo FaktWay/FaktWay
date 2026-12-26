@@ -8,6 +8,7 @@
  * ze skrzynki, który też dochodzi bez pytania. Każdy inny koszt zostaje, a właściwą kwotę proponuje jego formularz
  * (`proponowaneOdliczenie`). `payment_terms IS NULL` znaczy, że pliku jeszcze nikt nie odczytał.
  */
+import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logAuditSystem } from '@/lib/audit/log-system';
@@ -44,15 +45,16 @@ export async function poprawOdliczeniePoPliku(
   if (isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId))) return bezZmian;
 
   // `updated_at` i `is_reviewed`: zapis człowieka między odczytem a tym zapisem wygrywa. Wpis dopiero po udanej zmianie;
-  // `logAuditSystem` nie rzuca, więc krok nie wraca po to, żeby nie znaleźć już nic do zmiany.
+  // jego błąd idzie do Sentry i nie wywraca kroku, bo ponowienie nie znalazłoby już nic do zmiany.
   const { data, error: zapis } = await supabase
     .from('expenses').update({ vat_deductible_amount: zPliku })
     .eq('id', koszt.id).eq('tenant_id', tenantId).eq('is_reviewed', false).eq('updated_at', koszt.updated_at).select('id');
   if (zapis) throw new Error(`Nie można poprawić odliczenia VAT kosztu: ${zapis.message}`);
   if ((data ?? []).length === 0) return bezZmian;
-  await logAuditSystem({
+  const bezWpisu = await logAuditSystem({
     action: 'expense.vat_deduction_corrected', tenantId, entityType: 'expense', entityId: koszt.id,
     metadata: { vatDeductibleAmount: zPliku, before: zNazwy, invoiceId },
-  });
+  }, { throwOnError: true }).then(() => null, (e: unknown) => e);
+  if (bezWpisu) Sentry.captureException(bezWpisu, { tags: { area: 'expenses.vat_deduction' }, extra: { tenantId, expenseId: koszt.id } });
   return { poprawiono: true };
 }
