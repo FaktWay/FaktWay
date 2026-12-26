@@ -98,11 +98,17 @@ const kwota = (rodzaj: 'zus_spoleczne' | 'zdrowotna', kwota_gr: number, pola: Ro
   id: `${rodzaj}-${String(pola.wersja ?? 1)}`, biuro_id: BIURO, tenant_id: FIRMA, miesiac: `${LISTOPAD}-01`, wersja: 1, rodzaj, kwota_gr, termin: TERMIN,
   zatwierdzil: 'pracownik', zatwierdzono_o: '2026-12-10T09:00:00+00:00', wyslano_o: V1, zaplacono_o: null, zaplacil: null, zrodlo: 'biuro', ...pola,
 });
-const WYSLANE = () => [kwota('zus_spoleczne', 120_000), kwota('zdrowotna', 61_220)];
+/** Kwoty z kryterium zadania. */
+const SPOLECZNE = 120_000;
+const ZDROWOTNA = 61_220;
+/** Jedna wysłana wersja, bez zmian i bez zapłaty. */
+function wyslaneRaz(): Row[] {
+  return [kwota('zus_spoleczne', SPOLECZNE), kwota('zdrowotna', ZDROWOTNA)];
+}
 /** Biuro wysłało za listopad 1 000,00 zł społecznych, a potem 1 200,00 zł. */
 const poprawka = (zaplacono_o: string | null) => [
-  kwota('zus_spoleczne', 100_000, { zaplacono_o }), kwota('zdrowotna', 61_220),
-  kwota('zus_spoleczne', 120_000, { wersja: 2, wyslano_o: V2 }), kwota('zdrowotna', 61_220, { wersja: 2, wyslano_o: V2 }),
+  kwota('zus_spoleczne', 100_000, { zaplacono_o }), kwota('zdrowotna', ZDROWOTNA),
+  kwota('zus_spoleczne', SPOLECZNE, { wersja: 2, wyslano_o: V2 }), kwota('zdrowotna', ZDROWOTNA, { wersja: 2, wyslano_o: V2 }),
 ];
 const zBiurem = (pola: Row = {}) => void (m.tabele.biuro_klienci = [{ id: 'bk', biuro_id: BIURO, tenant_id: FIRMA, rodzaj: 'dzialalnosc', created_at: '2026-10-05T10:00:00Z', ...pola }]);
 /** Koniec współpracy to usunięty wiersz; usunięte konto biura zostawia kwoty bez biura (00245). */
@@ -137,7 +143,7 @@ beforeEach(() => {
     global_feature_flags: [{ flag: 'biuroEnabled', enabled: true }],
     tenants: [{ id: FIRMA, nip: '1234563218' }],
     tax_profiles: [{ id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'pelny', zus_od: null, chorobowe: true, nrs_zus: null, najem: false }],
-    biuro_kwoty: WYSLANE(),
+    biuro_kwoty: wyslaneRaz(),
   };
   zBiurem();
   m.sentry.mockClear();
@@ -161,8 +167,8 @@ describe('kwoty wysłane przez biuro', () => {
   });
 
   it.each<[string, () => Row[]]>([
-    ['bez zmian', WYSLANE],
-    ['jedna zapłacona', () => [kwota('zus_spoleczne', 120_000, { zaplacono_o: '2026-12-11T23:30:00+00:00' }), kwota('zdrowotna', 61_220)]],
+    ['bez zmian', wyslaneRaz],
+    ['jedna zapłacona', () => [kwota('zus_spoleczne', SPOLECZNE, { zaplacono_o: '2026-12-11T23:30:00+00:00' }), kwota('zdrowotna', ZDROWOTNA)]],
     ['poprawka bez oznaczonej zapłaty', () => poprawka(null)],
     ['poprawka po zapłacie', () => poprawka(V1)],
     ['poprawka zapłacona drugi raz', () => poprawka(null).map((k) => (k.wersja === 2 ? { ...k, zaplacono_o: V2 } : k))],
@@ -204,6 +210,26 @@ describe('kwoty wysłane przez biuro', () => {
     expect(s.tekst).not.toContain('Biuro testowe');
     expect(s.tekst).toContain('Kwoty składek podało poprzednie biuro firmy.');
     expect(s.tekst).not.toContain('podaje biuro, które prowadzi firmę');
+    // Zapłatę tych kwot przyjmuje aplikacja, więc zdanie, że oznacza się ją tam, jest prawdziwe.
+    expect(await zAplikacji()).toMatchObject({ mozeOznaczycZaplate: true, zatwierdzono: { przezObecneBiuro: false } });
+    expect(s.tekst).toContain('Zapłatę oznacza się w aplikacji FaktWay na telefonie.');
+  });
+
+  it.each([
+    ['miesiąc sprzed obecnego biura: podatek i zatwierdzanie jak dziś', [], false],
+    ['miesiąc zatwierdzony w biurze: podatek policzy biuro', [{ tenant_id: FIRMA, miesiac: '2026-11-01', zatwierdzono_o: V1, kwoty_wyslano_o: V1, dokumenty_komplet_o: null }], true],
+  ])('kwoty poprzedniego biura, %s', async (_n, miesiace, prowadzi) => {
+    zBiurem({ created_at: '2027-01-05T10:00:00Z' });
+    for (const k of m.tabele.biuro_kwoty!) k.biuro_id = null;
+    m.tabele.biuro_miesiace = miesiace;
+    const s = await strona();
+    expect(s.pozycja('Składki społeczne')).toContain('1200,00 zł');
+    expect(s.tekst.includes('Podatek dochodowy policzy biuro')).toBe(prowadzi);
+    expect(s.tekst.includes('Stawki na 2026 r. (ryczałt) czekają')).toBe(!prowadzi);
+    // Miesiąc z pozycjami z modułu: zdanie o zatwierdzaniu dostaje ten, kto nie może zatwierdzać.
+    m.vat = { ok: false, komunikat: BLAD_ODCZYTU_VAT };
+    m.rola = 'member';
+    expect((await strona()).tekst.includes('Miesiąc zatwierdza i zapłaty oznacza właściciel albo administrator firmy.')).toBe(!prowadzi);
   });
 });
 
@@ -215,8 +241,8 @@ describe('kiedy kwot nie ma', () => {
   // Pracownik biura widzi w bazie także niewysłane wersje, więc atrapa oddaje je tu każdemu.
   it.each<[string, () => void, string]>([
     ['przed wysłaniem', () => void (m.tabele.biuro_kwoty = []), NIE_WYSLALO],
-    ['kwota zatwierdzona i niewysłana, właściciel', () => void (m.tabele.biuro_kwoty = WYSLANE().map((k) => ({ ...k, wyslano_o: null }))), NIE_WYSLALO],
-    ['kwota zatwierdzona i niewysłana, pracownik biura', () => { m.rola = 'accountant'; m.tabele.biuro_kwoty = WYSLANE().map((k) => ({ ...k, wyslano_o: null })); }, NIE_WYSLALO],
+    ['kwota zatwierdzona i niewysłana, właściciel', () => void (m.tabele.biuro_kwoty = wyslaneRaz().map((k) => ({ ...k, wyslano_o: null }))), NIE_WYSLALO],
+    ['kwota zatwierdzona i niewysłana, pracownik biura', () => { m.rola = 'accountant'; m.tabele.biuro_kwoty = wyslaneRaz().map((k) => ({ ...k, wyslano_o: null })); }, NIE_WYSLALO],
     ['spółka', () => zBiurem({ rodzaj: 'spolka' }), JAK_DZIS],
     ['miesiąc sprzed biura', () => { m.tabele.biuro_kwoty = []; zBiurem({ created_at: '2027-01-05T10:00:00Z' }); }, JAK_DZIS],
     ['firma bez biura', () => { m.tabele.biuro_kwoty = []; m.tabele.biuro_klienci = []; }, JAK_DZIS],
@@ -267,7 +293,7 @@ describe('biuro odeszło', () => {
     biuroOdeszlo();
     const s = await strona();
     const aplikacja = await zAplikacji();
-    expect(aplikacja).toMatchObject({ biuro: null, wyslane: { pozycje: [{ kwotaGr: 120_000 }, { kwotaGr: 61_220 }] } });
+    expect(aplikacja).toMatchObject({ biuro: null, wyslane: { pozycje: [{ kwotaGr: SPOLECZNE }, { kwotaGr: ZDROWOTNA }] } });
     expect(s.pozycja('Składki społeczne')).toContain('1200,00 zł');
     expect(s.pozycja('Składki społeczne')).toContain('Kwotę wysłało biuro, które wcześniej prowadziło firmę, 11.12.2026.');
     expect(s.pozycja('Składki społeczne')).toContain(norm(ekranAplikacji(aplikacja).skladki[0]!.zmiana!.zdanie));
@@ -310,24 +336,28 @@ describe('pozycja VAT i reszta strony', () => {
   });
 
   describe('zapłata społecznych wpisana na stronie', () => {
-    const reczna = (zaplacone_o: string) => [{
-      id: 'reczna', tenant_id: FIRMA, okres: '2026-11-01', rodzaj: 'zus_spoleczne', wersja: 1, kwota_gr: 50_000, termin: TERMIN, status: 'zaplacone',
+    const reczna = (zaplacone_o: string, kwota_gr = 50_000) => [{
+      id: 'reczna', tenant_id: FIRMA, okres: '2026-11-01', rodzaj: 'zus_spoleczne', wersja: 1, kwota_gr, termin: TERMIN, status: 'zaplacone',
       wejscia_hash: 'a'.repeat(64), zatwierdzone_o: V1, zaplacone_o, migawka: { reczna: true, spoleczneBezFpGr: 50_000 },
     }];
 
-    it('po terminie strona mówi o niej przy kwocie od biura, zamiast „Termin minął”', async () => {
-      m.dzis = '2026-12-22';
-      m.tabele.tax_settlements = reczna('2026-12-04');
+    const ZAPIS = 'W „Zapłaty spoza wyliczenia” zapisano zapłatę tej składki: ';
+    it.each([
+      ['niedopłata po terminie', '2026-12-22', 50_000, `${ZAPIS}500,00 zł, 04.12.2026. Do kwoty od biura brakuje 700,00 zł, a termin minął.`],
+      ['niedopłata przed terminem', '2026-12-12', 50_000, `${ZAPIS}500,00 zł, 04.12.2026. Do kwoty od biura brakuje 700,00 zł.`],
+      ['cała kwota po terminie', '2026-12-22', SPOLECZNE, `${ZAPIS}1200,00 zł, 04.12.2026. Kwoty od biura jeszcze nie oznaczono jako zapłaconej.`],
+    ])('stoi przy kwocie od biura: %s', async (_n, dzis, gr, zdanie) => {
+      m.dzis = dzis;
+      m.tabele.tax_settlements = reczna('2026-12-04', gr);
       const s = await strona();
-      expect(s.pozycja('Składki społeczne')).toContain('W „Zapłaty spoza wyliczenia” zapisano zapłatę tej składki: 500,00 zł, 04.12.2026. Kwoty od biura jeszcze nie oznaczono jako zapłaconej.');
-      expect(s.pozycja('Składki społeczne')).not.toContain('Termin minął');
-      expect(s.pozycja('Składka zdrowotna')).toContain('Termin minął, a zapłaty jeszcze nie oznaczono.');
+      expect(s.pozycja('Składki społeczne').endsWith(zdanie)).toBe(true);
+      expect(s.pozycja('Składka zdrowotna')).not.toContain('Zapłaty spoza wyliczenia');
     });
 
     it.each([
-      ['miesiąc z pozycjami, kwoty wysłane', VAT, WYSLANE(), '2026-12-04'],
+      ['miesiąc z pozycjami, kwoty wysłane', VAT, wyslaneRaz(), '2026-12-04'],
       ['miesiąc z pozycjami, przed wysłaniem', VAT, [], '2026-12-04'],
-      ['miesiąc bez pozycji, kwoty wysłane', null, WYSLANE(), '2026-11-28'],
+      ['miesiąc bez pozycji, kwoty wysłane', null, wyslaneRaz(), '2026-11-28'],
       ['miesiąc bez pozycji, przed wysłaniem', null, [], '2026-11-28'],
     ])('ma dokładnie jedną kontrolkę: %s', async (_n, vat, kwoty, dzien) => {
       if (vat) m.vat = vat;

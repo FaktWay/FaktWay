@@ -11,9 +11,16 @@ const zl = (gr: number) => `${formatPlMoney(gr / 100)} zł`;
 /** Stan zapłaty; po zmianie zapłaconej kwoty termin nie straszy, bo o resztę klient pyta biuro (`zmianaKwoty`). */
 function stanZaplaty(s: Skladka, dzis: string, poZaplacie: boolean, zapisana?: ZapisanaZaplata): string {
   if (s.zaplaconoO !== null) return `Zapłacone ${formatTimestampDatePl(s.zaplaconoO)}.`;
-  if (zapisana) return `W „Zapłaty spoza wyliczenia” zapisano zapłatę tej składki: ${zl(zapisana.kwotaGr)}, ${formatIsoDatePl(zapisana.zaplaconeO)}. Kwoty od biura jeszcze nie oznaczono jako zapłaconej.`;
+  const poTerminie = !poZaplacie && s.termin < dzis;
+  if (zapisana) {
+    const zapis = `W „Zapłaty spoza wyliczenia” zapisano zapłatę tej składki: ${zl(zapisana.kwotaGr)}, ${formatIsoDatePl(zapisana.zaplaconeO)}.`;
+    // Po zmianie zapłaconej kwoty (`poZaplacie`) klient zapłacił też w aplikacji, więc o różnicę pyta biuro.
+    const brakujeGr = poZaplacie ? 0 : s.kwotaGr - zapisana.kwotaGr;
+    if (brakujeGr <= 0) return `${zapis} Kwoty od biura jeszcze nie oznaczono jako zapłaconej.`;
+    return `${zapis} Do kwoty od biura brakuje ${zl(brakujeGr)}${poTerminie ? ', a termin minął' : ''}.`;
+  }
   if (s.kwotaGr === 0) return 'Nic do zapłaty.';
-  return !poZaplacie && s.termin < dzis ? 'Termin minął, a zapłaty jeszcze nie oznaczono.' : 'Zapłaty tej kwoty jeszcze nie oznaczono.';
+  return poTerminie ? 'Termin minął, a zapłaty jeszcze nie oznaczono.' : 'Zapłaty tej kwoty jeszcze nie oznaczono.';
 }
 
 /** Składka z kwotą wysłaną przez biuro (Z-166), w pozycji „Do zapłaty”. Tylko do odczytu: zapłatę oznacza się w aplikacji. */

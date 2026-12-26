@@ -118,6 +118,7 @@ async function przelewSkladek(caller: MobileCaller, miesiac: string): Promise<st
  */
 async function skladkiOdBiura(caller: MobileCaller, kwoty: readonly BiuroKwotaRow[], miesiac: string, zWczesniejsza: boolean): Promise<KwotaOdBiura[]> {
   const [{ skladki }, przelew] = await Promise.all([
+    // Nazwa odczytu trafia tylko do dziennika serwera: aplikacja dostaje zawsze 503 `service_unavailable`.
     skladkiZeZmianami(caller.db, kwoty, zWczesniejsza).then((w) => udany(w, 'biuro.kwoty.zmiany')),
     przelewSkladek(caller, miesiac),
   ]);

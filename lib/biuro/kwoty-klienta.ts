@@ -73,6 +73,8 @@ export interface WyslaneKwoty {
   dawne: boolean;
   /** Wysłało je obecne biuro firmy; `false` także, gdy firma ma już inne. */
   odObecnego: boolean;
+  /** Czy ten miesiąc prowadzi obecne biuro; przy kwotach poprzedniego biura nie wynika to z samej wysyłki. */
+  prowadzi: boolean;
   /** Kto wysłał, do zdania „Kwotę wysłało …”. */
   kto: string;
   /** Znacznik czasu wysłania. */
@@ -110,8 +112,9 @@ export async function kwotyOdBiura(client: SupabaseClient, tenantId: string, mie
       rachunekSkladek(client, tenantId, miesiac),
     ]);
     const odObecnego = biuro !== null && pierwsza.biuro_id === biuro.biuroId;
+    const prowadzi = odObecnego || (biuro !== null && (await miesiacProwadziBiuro(tenantId, miesiac)) === 'biuro');
     const kto = biuro === null ? 'biuro, które wcześniej prowadziło firmę,' : odObecnego ? biuroLabel(biuro.nazwa) : 'poprzednie biuro firmy';
-    return { stan: 'wyslane', dawne: biuro === null, odObecnego, kto, wyslanoO: pierwsza.wyslano_o, przelew, skladki };
+    return { stan: 'wyslane', dawne: biuro === null, odObecnego, prowadzi, kto, wyslanoO: pierwsza.wyslano_o, przelew, skladki };
   } catch (e) {
     Sentry.captureException(e, { tags: { area: 'biuro.kwoty-klienta' }, extra: { tenantId, miesiac } });
     return { stan: 'blad' };
@@ -134,7 +137,7 @@ export type PozycjaStrony = (PozycjaZeSkrotem & { odBiura?: undefined; nazwa?: s
 const SKLADKI = ['zus_spoleczne', 'zdrowotna'] as const;
 
 /** Czy miesiąc prowadzi obecne biuro firmy: wtedy to ono liczy też podatek dochodowy i zatwierdza miesiąc. */
-export const prowadziBiuro = (kwoty: KwotyOdBiura | null): boolean => kwoty?.stan === 'czeka' || (kwoty?.stan === 'wyslane' && !kwoty.dawne);
+export const prowadziBiuro = (kwoty: KwotyOdBiura | null): boolean => kwoty?.stan === 'czeka' || (kwoty?.stan === 'wyslane' && kwoty.prowadzi);
 
 /**
  * Pozycje i braki strony, gdy o składkach mówi biuro: w miejsce wyliczenia modułu wchodzi kwota od biura, zdanie, że jeszcze
