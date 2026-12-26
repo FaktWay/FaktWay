@@ -1215,11 +1215,11 @@
       "sciezki": [
         "supabase/migrations/{00034,00123,00127,00128,00175,00177,00196,00206}_*.sql",
         "supabase/migrations/00212_*.sql",
-        "supabase/migrations/00295_*.sql",
         "supabase/migrations/00215_*.sql",
         "supabase/migrations/00217_*.sql",
         "supabase/migrations/00220_*.sql",
         "supabase/migrations/00242_*.sql",
+        "supabase/migrations/00295_*.sql",
         "supabase/migrations/00251_*.sql"
       ]
     },
