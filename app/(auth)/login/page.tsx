@@ -66,6 +66,9 @@ export default async function LoginPage({
   const { error, success, retry, notice, redirect: redirectParam } = await searchParams
   const isPhone = isPhoneUserAgent((await headers()).get('user-agent'))
   const retryMinutes = retry ? Math.ceil(Number(retry) / 60) : null
+  // Cel zostaje przy każdym sposobie logowania (Z-154); gdy to Pulpit, formularze go nie niosą.
+  const cel = safeRedirectPath(redirectParam ?? null)
+  const poleCelu = cel === '/dashboard' ? null : <input type='hidden' name='redirect' value={cel} />
   const errorMsg = error
     ? error === 'rate_limited' && retryMinutes
       ? `Zbyt wiele prób logowania. Spróbuj ponownie za ~${retryMinutes} min.`
@@ -94,11 +97,12 @@ export default async function LoginPage({
         </AuthMessage>
       )}
 
-      <PasskeyLogin redirectTo={safeRedirectPath(redirectParam ?? null)} withSeparator={!googleEnabled} />
+      <PasskeyLogin redirectTo={cel} withSeparator={!googleEnabled} />
 
       {googleEnabled && (
         <>
           <form action={loginWithGoogle} className='flex flex-wrap gap-4 sm:gap-6'>
+            {poleCelu}
             <Button type='submit' variant='outline' className='grow'>
               <GoogleIcon />
               Zaloguj przez Google
@@ -115,6 +119,7 @@ export default async function LoginPage({
 
       <div className='space-y-4'>
         <form action={loginWithEmail}>
+          {poleCelu}
           <FieldGroup className='gap-4'>
             {/* Email */}
             <Field className='gap-2'>
