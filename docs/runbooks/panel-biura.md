@@ -13,7 +13,7 @@ i `pytaniaKlientaEnabled`. Klient dostaje pytania dopiero przy obu, dlatego zmie
 
 Bez `--tak` skrypt niczego nie zapisuje, tylko mówi, co by zrobił. Zmiana obu flag i wpis w dzienniku
 (`ops.biuro.flags_changed`, bez firmy, więc klient go nie widzi) są w jednej transakcji. Z `--lokalnie` skrypt
-pracuje na lokalnej bazie z `pnpm db:local`: bez ssh i bez produkcji.
+pracuje na lokalnej bazie z `pnpm db:local`: bez ssh i bez produkcji. Pierwsza linia wydruku mówi, która to baza: „Baza: PRODUKCJA” albo „Baza: lokalna”.
 
 ## Włączenie krok po kroku
 
@@ -23,7 +23,7 @@ pracuje na lokalnej bazie z `pnpm db:local`: bez ssh i bez produkcji.
 git fetch -q origin main && git show origin/main:docs/budowa/zadania.json | jq -r '.zadania[] | select(.status != "zrobione") | select(.opis | test("(przed włączeniem|Blokuje włączenie) flagi? (biuroEnabled|pytaniaKlientaEnabled)")) | "\(.id) | \(.status) | \(.tytul)"'
 ```
 
-Oczekiwane: pusto. Status zmienia planista dopiero po scaleniu, więc przy zadaniu z listy sprawdź, czy ma scalony PR
+Oczekiwane: pusto i bez błędu. Status zmienia planista dopiero po scaleniu, więc przy zadaniu z listy sprawdź, czy ma scalony PR
 i co zostało w `docs/budowa/postep/<id>.md`. Zadanie bez scalonego PR wstrzymuje włączenie.
 
 ### 2. Kod tych zadań działa na produkcji
@@ -93,7 +93,7 @@ ani `killFloAgent`, więc działa także przy tych brakach.
 
 | Kiedy | Co znika |
 |---|---|
-| od razu | w aplikacji klienta kwoty, pytania i nazwa biura; poranne powiadomienia o pytaniach i przypomnienia o kwotach biura. Firma zachowuje się jak firma bez biura, więc z włączonym modułem klient widzi znowu VAT policzony z faktur |
+| od razu | w aplikacji klienta kwoty, pytania i nazwa biura; poranne powiadomienia o pytaniach i przypomnienia o kwotach biura. Firma zachowuje się jak firma bez biura, więc z włączonym modułem klient widzi znowu VAT policzony z faktur, a przypomnienie o składkach nie uwzględnia zapłaty oznaczonej przy kwocie biura |
 | najpóźniej po minucie | „Panel biura” w menu i wszystkie strony `/biuro` |
 
 **W bazie zostaje i po włączeniu wraca:** biura, ich pracownicy i firmy, zatwierdzone miesiące, wysłane kwoty i oznaczone
@@ -121,7 +121,7 @@ Oczekiwane: to samo co w krokach 3 i 4. Potem kontrola z kroku 5.
 ## „Włączone niepełnie”
 
 Ktoś zmienił ręcznie jedną flagę. Skrypt i strona biura mówią wtedy „włączone niepełnie”. Wyrównuje to `wlacz --tak`
-albo `wylacz --tak`: oba ustawiają od nowa obie flagi. Kto i kiedy zmienił, widać przy flagach w `stan`.
+albo `wylacz --tak`: oba ustawiają od nowa obie flagi. Gdy brakuje wiersza jednej z nich, `wlacz` odmówi i poda powód, a `wylacz` zadziała. Kto i kiedy zmienił, widać przy flagach w `stan`.
 
 Kod: `scripts/ops/panel-biura.{sh,sql}`, strona `app/admin/biura/[id]/page.tsx`. Testy: `tests/unit/panel-biura-skrypt.test.ts`,
 `tests/rls-panel-biura-skrypt.test.ts`, `tests/unit/admin-biura-pytania.test.ts`.

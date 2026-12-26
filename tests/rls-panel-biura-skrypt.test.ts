@@ -40,7 +40,9 @@ const Z_KLIENTEM = id(12);
 const CZESCIOWA = id(13);
 const USUNIETA = id(14);
 const POKAZOWA = id(15);
-const FIRMY = [BEZ_KLIENTA, Z_KLIENTEM, CZESCIOWA, USUNIETA, POKAZOWA];
+/** Nikt nie ustawiał jej pytań. */
+const NIEUSTAWIONA = id(16);
+const FIRMY = [BEZ_KLIENTA, Z_KLIENTEM, CZESCIOWA, USUNIETA, POKAZOWA, NIEUSTAWIONA];
 const RODZAJE = ['expense.review', 'expense.rule', 'expense.missing', 'payment.unknown', 'expense.vehicle'];
 const FLAGI = ['biuroEnabled', 'pytaniaKlientaEnabled'];
 const KOD = 'ops.biuro.flags_changed';
@@ -128,6 +130,7 @@ describe.skipIf(!hasDatabase)('Z-160: panel-biura.sh na prawdziwej bazie', () =>
       { organization_id: Z_KLIENTEM, user_id: klient, role: 'owner', status: 'active' },
       { organization_id: Z_KLIENTEM, user_id: pracownik, role: 'accountant', status: 'active' },
       { organization_id: CZESCIOWA, user_id: klient, role: 'owner', status: 'active' },
+      { organization_id: NIEUSTAWIONA, user_id: klient, role: 'owner', status: 'active' },
     ]));
     await ok(admin.from('biura').insert([{ id: BIURO, nazwa: 'Biuro 00160', demo: false }, { id: DEMO, nazwa: 'Biuro Pokazowe 00160', demo: true }]));
     await ok(admin.from('biuro_pracownicy').insert({ biuro_id: BIURO, user_id: pracownik, rola: 'wlasciciel' }));
@@ -152,7 +155,7 @@ describe.skipIf(!hasDatabase)('Z-160: panel-biura.sh na prawdziwej bazie', () =>
 
   afterAll(async () => {
     if (!hasDatabase) return;
-    await ok(admin.from('global_feature_flags').upsert(flagiPrzed, { onConflict: 'flag' }));
+    if (flagiPrzed.length) await ok(admin.from('global_feature_flags').upsert(flagiPrzed, { onConflict: 'flag' }));
     await sprzatnij();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -231,13 +234,18 @@ describe.skipIf(!hasDatabase)('Z-160: panel-biura.sh na prawdziwej bazie', () =>
       expect(od, r.stdout).toBeGreaterThan(-1);
       const dalej = linie.slice(od + 1);
       const koniec = dalej.findIndex((l) => !l.startsWith('    '));
-      return dalej.slice(0, koniec === -1 ? undefined : koniec).map((l) => l.trim());
+      const wiersze = dalej.slice(0, koniec === -1 ? undefined : koniec).filter(Boolean);
+      // Liczba przy tytule to liczba firm pod nim, także zero.
+      expect(linie[od]).toMatch(new RegExp(`: ${wiersze.length}$`));
+      return wiersze.map((l) => l.trim());
     };
     // Baza testów jest wspólna, więc liczą się tylko firmy tego pliku.
     const nasze = (wiersze: string[]) => wiersze.filter((w) => FIRMY.some((f) => w.startsWith(f)));
     expect(nasze(pod(/nikt nie ma konta/))).toEqual([BEZ_KLIENTA]);
-    expect(nasze(pod(/pytania do klienta nie są włączone/))).toEqual([`${BEZ_KLIENTA} (wyłączone)`, `${CZESCIOWA} (ustawione częściowo)`]);
+    expect(nasze(pod(/pytania do klienta nie są włączone/))).toEqual([`${BEZ_KLIENTA} (wyłączone)`, `${CZESCIOWA} (ustawione częściowo)`, `${NIEUSTAWIONA} (nieustawione)`]);
     expect(nasze(pod(/włączony moduł składek/))).toEqual([Z_KLIENTEM]);
+    await ok(admin.from('tenant_feature_flags').update({ ksiegowosc_enabled: false }).eq('tenant_id', Z_KLIENTEM));
+    expect(uruchom(['stan']).stdout).not.toMatch(new RegExp(`moduł składek.*\\n {4}${Z_KLIENTEM}`));
     // Firma usunięta i firma biura demo się nie liczą, a nazw i NIP-ów nie ma nigdzie.
     expect(r.stdout).not.toContain(USUNIETA);
     expect(r.stdout).not.toContain(POKAZOWA);

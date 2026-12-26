@@ -94,6 +94,7 @@ describe('scripts/ops/panel-biura.sh', () => {
     expect(w!.polecenie).toContain('-v ON_ERROR_STOP=1');
     expect(zmienne(w!.sql)).toEqual({ zapis: '0', cel: 'true', warunki: '1', firmy: '1', migracje: "'00243 00276 00288'" });
     expect(w!.sql.endsWith(SQL)).toBe(true);
+    expect(r.stdout.split('\n')[0]).toBe('Baza: PRODUKCJA');
     // Znacznik końca odpowiedzi jest dla skryptu, nie dla operatora.
     expect(r.stdout).toContain('W bazie brakuje migracji z repo: 00288.');
     expect(r.stdout).not.toContain('@@wynik');
@@ -193,6 +194,7 @@ describe('scripts/ops/panel-biura.sh', () => {
     rmSync(join(dir, 'infra.env'));
     const r = uruchom(['wlacz', '--lokalnie', '--tak'], { FAKE_FETCH: '1' });
     expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.split('\n')[0]).toBe('Baza: lokalna');
     expect(r.wywolania).toHaveLength(2);
     for (const w of r.wywolania) expect(w.polecenie).toMatch(/^docker exec -i .* supabase_db_ksef-saas psql /);
     // Wszystkie migracje z tego katalogu, w tym obie z opisu zadania.

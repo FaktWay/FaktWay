@@ -48,8 +48,10 @@ done
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 GDZIE=""
+CEL="PRODUKCJA"
 if [ "$LOKALNIE" = 1 ]; then
   GDZIE=" --lokalnie"
+  CEL="lokalna"
   # Ta sama nazwa kontenera co w scripts/dev/baza-lokalna.sh.
   KONTENER="supabase_db_$(sed -n 's/^project_id = "\(.*\)"/\1/p' "$ROOT/supabase/config.toml")"
 else
@@ -128,6 +130,7 @@ if [ "$CMD" != wylacz ]; then
   if MIGRACJE=$(migracje_z_repo | sort | tr '\n' ' '); then MIGRACJE=${MIGRACJE% }; else MIGRACJE=""; fi
 fi
 
+echo "Baza: $CEL"
 case "$CMD" in
   stan)
     uruchom 0 true 1 1 || { echo "$BAZA_MILCZY" >&2; exit 1; }

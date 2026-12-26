@@ -80,7 +80,7 @@ SELECT 'ops.biuro.flags_changed', 'global_feature_flag',
 SELECT CASE count(*) FILTER (WHERE enabled)
          WHEN 2 THEN 'Panel biura i pytania do klienta: włączone'
          WHEN 0 THEN 'Panel biura i pytania do klienta: wyłączone'
-         ELSE 'Panel biura i pytania do klienta: włączone niepełnie (jedna flaga z dwóch). Wyrównuje to wlacz --tak albo wylacz --tak.'
+         ELSE 'Panel biura i pytania do klienta: włączone niepełnie (jedna flaga z dwóch)'
        END
   FROM public.global_feature_flags WHERE flag IN ('biuroEnabled', 'pytaniaKlientaEnabled');
 SELECT '  ' || f.flag || ': '
