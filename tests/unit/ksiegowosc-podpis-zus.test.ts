@@ -19,7 +19,7 @@ import { zeStopaFunduszuPracy } from './helpers/fundusz-pracy';
  */
 
 it('2026 ma podpis swojej reguły, 2027 nie ma żadnego, a stopa Funduszu Pracy jest pusta w obu latach', () => {
-  expect(PARAMETRY[2026]!.zus.sprawdzila).toEqual({ kto: 'księgowa AI, dwa klucze, R-0001-v1 i R-0047-v2', data: '2026-12-25' });
+  expect(PARAMETRY[2026]!.zus.sprawdzila).toEqual({ kto: 'księgowa AI, dwa klucze, R-0001-v1, R-0046-v1 i R-0047-v2', data: '2026-12-25' });
   expect(brakujace(2026, ['zus'])).toMatchObject([{ powod: 'brak_liczby', liczby: ['stopaFunduszPracy'] }]);
   expect(PARAMETRY[2027]!.zus.sprawdzila).toBeNull();
   expect(brakujace(2027, ['zus'])).toContainEqual(expect.objectContaining({ powod: 'niesprawdzone' }));
@@ -30,7 +30,7 @@ it('podpis wskazuje reguły, które stoją w manifeście przy tym pliku, ze skr�
   type Wpis = { regula: string; wersja: number; commit: string; sha256: string };
   const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', 'filtr/wzorce/manifest.json'), 'utf8')) as { pliki: Record<string, Wpis[]> };
   const reguly = [...PARAMETRY[2026]!.zus.sprawdzila!.kto.matchAll(/(R-\d{4})-v(\d+)/g)];
-  expect(reguly).toHaveLength(2);
+  expect(reguly).toHaveLength(3);
   // Zgodność skrótu z treścią reguły sprawdza na PR kontrola „Wpis księgowej AI”.
   for (const [nazwa, regula, wersja] of reguly) {
     const wpis = manifest.pliki['lib/ksiegowosc/parametry/2026.ts']?.find((w) => w.regula === regula && w.wersja === Number(wersja));

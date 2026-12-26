@@ -157,7 +157,9 @@ export const PARAMETRY_2026: ParametryRoku = {
       }),
       podstawaPreferencyjnaProc: liczba(3000, 'pb', `${USTAWA_SUS}, art. 18a ust. 1`, 'wysoka', {
         odczyt: ODCZYT_SKLADEK,
-        uwagi: '„nieniższa jednak niż 30 % kwoty minimalnego wynagrodzenia”: podstawa 1 441,80 zł.',
+        uwagi:
+          '„nieniższa jednak niż 30 % kwoty minimalnego wynagrodzenia”: podstawa 1 441,80 zł. Bez Funduszu Pracy, bo płaci się go od podstawy wynoszącej ' +
+          '„co najmniej minimalne wynagrodzenie za pracę” (art. 259 ust. 1 ustawy o rynku pracy i służbach zatrudnienia, t.j. Dz.U. 2026 poz. 1575).',
       }),
       stopaEmerytalna: liczba(1952, 'pb', `${USTAWA_SUS}, art. 22 ust. 1 pkt 1`, 'wysoka', {
         odczyt: ODCZYT_SKLADEK,
@@ -185,7 +187,7 @@ export const PARAMETRY_2026: ParametryRoku = {
       }),
       stopaFunduszPracy: nieznana('pb', BRAK_STOPY_FUNDUSZU_PRACY),
       ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'srednia', {
-        odczyt: ODCZYT_SKLADEK,
+        odczyt: '2026-12-25',
         uwagi:
           '„nie podlega obowiązkowym ubezpieczeniom społecznym przez okres 6 miesięcy od dnia podjęcia działalności gospodarczej”. ' +
           'Składka zdrowotna jest płatna. Start w trakcie miesiąca: „miesiąca tego się nie wliczasz”, ulga od 5 maja trwa do 30 listopada ' +
@@ -199,8 +201,8 @@ export const PARAMETRY_2026: ParametryRoku = {
       }),
     },
     // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.
-    // Data podpisu to dzień zatwierdzenia późniejszej z dwóch reguł; R-0001-v1 zatwierdzono 20 grudnia.
+    // Data podpisu to dzień zatwierdzenia późniejszej z tych reguł; dwie pierwsze zatwierdzono 20 grudnia.
     // Podpis odsłania kwoty tylko pracownikowi biura (Z-018), klientowi dopiero „Wyślij klientom”: tests/unit/biuro-zdrowotna-z-podpisem.test.ts.
-    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0001-v1 i R-0047-v2', data: '2026-12-25' },
+    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0001-v1, R-0046-v1 i R-0047-v2', data: '2026-12-25' },
   },
 };

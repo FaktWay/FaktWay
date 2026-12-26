@@ -125,7 +125,7 @@ async function telefon(miesiac: string): Promise<string> {
 }
 
 it('podpisy w pliku: zdrowotna w obu latach, składki ZUS tylko na 2026 r.', () => {
-  for (const p of [PARAMETRY[2026]!.zdrowotna, PARAMETRY[2026]!.zus, PARAMETRY[2027]!.zdrowotna]) expect(p.sprawdzila?.kto).toMatch(/^księgowa AI, dwa klucze, R-\d{4}-v\d+/);
+  for (const p of [PARAMETRY[2026]!.zdrowotna, PARAMETRY[2026]!.zus, PARAMETRY[2027]!.zdrowotna]) expect(p.sprawdzila?.kto).toMatch(/^księgowa AI, dwa klucze, R-\d{4}-v\d+(?:(?:, | i )R-\d{4}-v\d+)*$/);
   expect(PARAMETRY[2027]!.zus.sprawdzila).toBeNull();
 });
 
