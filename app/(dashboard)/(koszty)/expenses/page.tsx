@@ -186,7 +186,7 @@ export default async function ExpensesPage({
           </Alert>
           {/* Od `lg` przycisk stoi w pasku tabeli; bez tabeli dodawanie zostaje tu. */}
           <div className="flex justify-end max-lg:hidden">
-            <CaptureButton />
+            <CaptureButton miesiacPowrotu={powrot?.miesiac} />
           </div>
         </div>
       ) : (
@@ -200,7 +200,7 @@ export default async function ExpensesPage({
       )}
 
       <div className="fixed bottom-[calc(1.5rem+var(--ff-bottom-nav-h)+var(--ff-safe-b))] right-6 z-30 lg:hidden">
-        <CaptureButton triggerClassName="h-11 px-4 shadow-lg" />
+        <CaptureButton triggerClassName="h-11 px-4 shadow-lg" miesiacPowrotu={powrot?.miesiac} />
       </div>
     </FirmaKarty></div>
   );
