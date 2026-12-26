@@ -15,6 +15,7 @@ import type {
 import { MobileUpstreamError, mobileError, mobileJson } from '@/lib/api/mobile/responses';
 import { readJsonBody } from '@/lib/api/mobile/tresc';
 import { czytajBiuroKlienta, czytajRodzajKlienta, type BiuroKlienta } from '@/lib/biuro/biuro-klienta';
+import { rachunekSkladek, skladkiZeZmianami } from '@/lib/biuro/kwoty-klienta';
 import {
   czyMozeOznaczycZaplate,
   czytajKwote,
@@ -29,8 +30,6 @@ import {
 import { shiftMonth } from '@/lib/expenses/month';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
-import { czytajWersjeProfilu } from '@/lib/ksiegowosc/profil';
-import { daneDoPrzelewu } from '@/lib/ksiegowosc/przelew';
 import { NAZWY_ROZLICZEN } from '@/lib/ksiegowosc/ten-miesiac';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { isUuid } from '@/lib/supabase/active-org';
@@ -107,9 +106,7 @@ async function przelewSkladek(caller: MobileCaller, miesiac: string): Promise<st
   const { tenantId } = orgOf(caller);
   try {
     if (!(await czyKsiegowoscWlaczona(caller.db, tenantId, 'ustawienia')).wlaczony) return RACHUNEK_BEZ_MODULU;
-    const nrs = (await czytajWersjeProfilu(caller.db, tenantId)).findLast((w) => w.nrsZus)?.nrsZus ?? null;
-    // NIP, mikrorachunek i forma (tu dowolna) dotyczą tylko podatków.
-    return daneDoPrzelewu('zus_spoleczne', miesiac, null, null, nrs, 'ryczalt');
+    return await rachunekSkladek(caller.db, tenantId, miesiac);
   } catch {
     throw new MobileUpstreamError('biuro.kwoty.rachunek');
   }
@@ -120,28 +117,11 @@ async function przelewSkladek(caller: MobileCaller, miesiac: string): Promise<st
  * `zWczesniejsza`: także z ostatnią wcześniej wysłaną; po odejściu biura nie ma kogo o nią zapytać.
  */
 async function skladkiOdBiura(caller: MobileCaller, kwoty: readonly BiuroKwotaRow[], miesiac: string, zWczesniejsza: boolean): Promise<KwotaOdBiura[]> {
-  const { wersja } = kwoty[0];
-  const [{ zaplaty }, { kwoty: wczesniejsze }, przelew] = await Promise.all([
-    czytajPoprzednioZaplacone(caller.db, miesiac, wersja).then((w) => udany(w, 'biuro.kwoty.poprzednie')),
-    zWczesniejsza ? czytajWczesniejWyslane(caller.db, miesiac, wersja).then((w) => udany(w, 'biuro.kwoty.wczesniejsza')) : { kwoty: [] },
+  const [{ skladki }, przelew] = await Promise.all([
+    skladkiZeZmianami(caller.db, kwoty, zWczesniejsza).then((w) => udany(w, 'biuro.kwoty.zmiany')),
     przelewSkladek(caller, miesiac),
   ]);
-  return kwoty.map((k): KwotaOdBiura => {
-    const poprzednia = zaplaty.find((z) => z.rodzaj === k.rodzaj);
-    const wczesniejsza = wczesniejsze.find((w) => w.rodzaj === k.rodzaj);
-    return {
-      stan: 'kwota',
-      id: k.id,
-      rodzaj: k.rodzaj,
-      nazwa: NAZWY_ROZLICZEN[k.rodzaj],
-      kwotaGr: k.kwota_gr,
-      termin: k.termin,
-      zaplaconoO: k.zaplacono_o,
-      przelew,
-      poprzednia: poprzednia ? { kwotaGr: poprzednia.kwota_gr, zaplaconoO: poprzednia.zaplacono_o } : null,
-      ...(wczesniejsza && { wczesniejsza: { kwotaGr: wczesniejsza.kwota_gr, wyslanoO: wczesniejsza.wyslano_o, zaplaconoO: wczesniejsza.zaplacono_o } }),
-    };
-  });
+  return skladki.map((s): KwotaOdBiura => ({ stan: 'kwota', ...s, przelew }));
 }
 
 /** Tyle miesięcy, z bieżącym, ma menu aplikacji (`miesiaceKwot` w `mobile/src/lib/kwoty-biura.ts`). */

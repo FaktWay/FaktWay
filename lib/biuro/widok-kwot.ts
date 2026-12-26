@@ -38,6 +38,9 @@ export const brakDlaKlienta = (sekcja: NazwaSekcji, zBiurem = false) =>
 /** Pozycja VAT u klienta w firmie z biurem. */
 export const VAT_POLICZY_BIURO = 'VAT policzy biuro, więc kwoty VAT tutaj nie pokazujemy.';
 
+/** Podatek dochodowy u klienta w miesiącu, który prowadzi biuro (Z-166): biuro liczy go w swoim programie i nie wysyła przez FaktWay. */
+export const PODATEK_POLICZY_BIURO = 'Podatek dochodowy policzy biuro, więc kwoty tutaj nie pokazujemy.';
+
 /** Pozycja VAT u klienta w miesiącu, który rozliczyło biuro, a firma nie ma już biura (Z-132). */
 export const VAT_POLICZYLO_BIURO = 'VAT za ten miesiąc policzyło biuro, które prowadziło wtedy firmę, więc kwoty VAT tutaj nie pokazujemy.';
 
@@ -52,7 +55,7 @@ export const VAT_Z_FAKTUR_PO_BIURZE = 'VAT za ten miesiąc policzyło biuro, kt�
 
 /** Czy brak wynika z zasady „kwoty widzi biuro”, a nie z danych: nagłówek nie pisze wtedy „nie liczymy”. */
 export const brakZasadyBiura = (brak: string) =>
-  vatOdBiura(brak) || brak === VAT_BEZ_DOSTEPU ||
+  vatOdBiura(brak) || brak === VAT_BEZ_DOSTEPU || brak === PODATEK_POLICZY_BIURO ||
   (Object.keys(NAZWY_SEKCJI) as NazwaSekcji[]).some((s) => brak === brakDlaKlienta(s) || brak === brakDlaKlienta(s, true));
 
 /**
