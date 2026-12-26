@@ -1,6 +1,6 @@
-import { useNavigation, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useState } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 
 import { Dotyk } from '@/komponenty/dotyk';
@@ -54,19 +54,16 @@ export default function EkranPytan() {
 
 function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
   const router = useRouter();
-  const nawigacja = useNavigation();
-  const { dane: konto, koszty, odswiezWydatki } = useStanFaktur();
+  const { dane: konto, odswiezWydatki } = useStanFaktur();
   const biuro = useBiuro();
   const [wyslij] = useState(() => utworzWysylanie());
   const [dotykanie] = useState(() => utworzDotykanie());
   const [zapamietany, setPrzebieg] = useState(POCZATEK);
   const [wysylana, setWysylana] = useState<{ p: PytanieOdBiura; odpowiedz: string }>();
-  const [otwierany, setOtwierany] = useState(false);
   const [klopot, setKlopot] = useState<Klopot>();
   /** Odpowiedź o przelewie jest zapisana, a biuro potrzebuje jeszcze dokumentu: stoi w miejscu następnego pytania. */
   const [krok, setKrok] = useState<PoPrzelewie | null>(null);
   const [zRachunkiem, setZRachunkiem] = useState(false);
-  const [szukany, setSzukany] = useState<string>();
 
   // Powrót z formularza kosztu albo z aparatu: pytanie mogło się w tym czasie zamknąć.
   useSwiezyPoPowrocie(() => void pytania.odswiez(), konto.bezSieci, 0);
@@ -111,29 +108,11 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
     if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(zdanieKlopotu(nowy, p).tytul);
   };
 
-  const naLiscie = (id: string | undefined) => koszty.some((k) => k.id === id);
-  const otworzKoszt = async (akcja: { id: string }) => {
-    setSzukany(undefined);
-    if (naLiscie(akcja.id)) return router.push({ pathname: '/koszty/[id]', params: { id: akcja.id } });
-    // Formularz czyta koszt z listy w pamięci, a ten mógł dojść po jej wczytaniu (np. zdjęcie od wspólnika).
-    setOtwierany(true);
-    await odswiezWydatki();
-    setOtwierany(false);
-    setSzukany(akcja.id);
-  };
-  // Otwarcie dopiero po rysowaniu z nową listą; gdy kosztu dalej nie ma, ekran mówi, co zrobić.
-  const znaleziony = szukany !== undefined && naLiscie(szukany);
-  const otworzZnaleziony = useEffectEvent(() => {
-    if (szukany && nawigacja.isFocused()) router.push({ pathname: '/koszty/[id]', params: { id: szukany } });
-  });
-  useEffect(() => {
-    if (znaleziony) otworzZnaleziony();
-  }, [znaleziony]);
-
   const dotkniecie = (p: PytanieOdBiura, { akcja }: PrzyciskPytania) =>
     dotykanie.dotknij(akcja, {
       odpowiedz: (id) => void odpowiedz(p, id),
-      koszt: (id) => void otworzKoszt({ id }),
+      // Koszt, którego nie ma na liście w pamięci, doczytuje formularz (Z-153).
+      koszt: (id) => router.push({ pathname: '/koszty/[id]', params: { id } }),
       zdjecie: () => router.push('/koszty/dodaj'),
       dalej: () => setKrok(null),
     });
@@ -217,7 +196,7 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
             </>
           );
         }
-        const trwa = wysylana !== undefined || otwierany;
+        const trwa = wysylana !== undefined;
         const ponow = ponowienie(klopot, p);
         const oPoprzednim = klopot !== undefined && klopot.p.id !== p.id;
         const sprzedawcy = wierszeSprzedawcow(p);
@@ -249,25 +228,13 @@ function PytaniaFirmy({ pytania }: { pytania: Pytania }) {
                 </Sekcja>
               </View>
             ) : null}
-            {szukany !== undefined && szukany === p.kosztId && !znaleziony ? (
-              <View accessibilityLiveRegion="polite">
-                <Sekcja>
-                  <Wiersz
-                    tytul="Nie możemy otworzyć tego wydatku"
-                    podtytul="Sprawdź internet i spróbuj jeszcze raz. Telefon ma 200 najnowszych wydatków, starszy poprawisz na komputerze."
-                    ikona="error-warning-line"
-                    ikonaKolor="ostrzezenie"
-                  />
-                </Sekcja>
-              </View>
-            ) : null}
             {mozeOdpowiadac ? (
               <View style={styles.przyciski}>
                 {przyciskiPytania(p, mozeOdpowiadac).map((x) => (
                   <Przycisk
                     key={x.tytul}
                     p={x}
-                    trwa={x.akcja.rodzaj === 'odpowiedz' ? wysylana?.p.id === p.id && wysylana.odpowiedz === x.akcja.id : x.akcja.rodzaj === 'koszt' && otwierany}
+                    trwa={x.akcja.rodzaj === 'odpowiedz' && wysylana?.p.id === p.id && wysylana.odpowiedz === x.akcja.id}
                     onPress={() => (trwa ? undefined : dotkniecie(p, x))}
                   />
                 ))}

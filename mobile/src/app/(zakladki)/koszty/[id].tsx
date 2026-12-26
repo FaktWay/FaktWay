@@ -24,9 +24,11 @@ import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
 import { doPola, groszeZPola as grosze, kwota } from '@/lib/format';
+import { zdanieBezKosztu } from '@/lib/wydatek/doczytanie';
 import { czekaNaZlote, sprawdzFormularz, vatKosztu, type BladFormularza, type FormularzWydatku } from '@/lib/wydatek/zatwierdzenie';
 import { useKontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
+import { useKoszt } from '@/stan/koszt';
 import { useKolory } from '@/wyglad/kolory';
 import { useTytulNaGradiencie } from '@/wyglad/naglowki';
 import { MARGINES, ODSTEP, PROMIEN_KARTY } from '@/wyglad/odstepy';
@@ -42,24 +44,33 @@ import { MARGINES, ODSTEP, PROMIEN_KARTY } from '@/wyglad/odstepy';
  */
 export default function EkranWydatku() {
   const { id, zdjecie } = useLocalSearchParams<{ id: string; zdjecie?: string }>();
-  const { koszty, dane } = useStanFaktur();
-  const k = id === NOWY_WYDATEK ? PUSTY_WYDATEK : koszty.find((x) => x.id === id);
-  if (!k) {
-    // Wydatek z odczytu może dojść z bazy chwilę po wejściu: szkielet zamiast pustego formularza.
-    if (dane.zrodlo === 'baza' && dane.stan === 'ladowanie') {
-      return (
-        <EkranListy>
-          <SzkieletListy wiersze={4} etykieta="Wczytujemy wydatek" />
-        </EkranListy>
-      );
-    }
-    return <StanPusty ikona="file-unknow-line" tytul="Nie ma takiego wydatku" opis="Mógł zostać usunięty na komputerze. Odśwież listę wydatków." />;
+  const router = useRouter();
+  // Wydatek spoza 200 najnowszych doczytuje się po id (Z-153), np. starszy koszt, o który pyta biuro.
+  const widok = useKoszt(id);
+  if (id === NOWY_WYDATEK) return <FormularzKosztu k={PUSTY_WYDATEK} poZapisie={() => undefined} />;
+  if (widok.rodzaj === 'ladowanie') {
+    return (
+      <EkranListy>
+        <SzkieletListy wiersze={4} etykieta="Wczytujemy wydatek" />
+      </EkranListy>
+    );
+  }
+  if (widok.rodzaj !== 'koszt') {
+    return (
+      <EkranListy>
+        <StanPusty
+          ikona={widok.rodzaj !== 'blad' ? 'file-unknow-line' : widok.bezSieci ? 'global-line' : 'error-warning-line'}
+          {...zdanieBezKosztu(widok)}
+          akcja={widok.rodzaj === 'blad' ? { tytul: 'Spróbuj ponownie', onPress: widok.odNowa } : { tytul: 'Wróć', onPress: () => router.back() }}
+        />
+      </EkranListy>
+    );
   }
   // Klucz: pola formularza biorą wartości z wydatku przy pierwszym rysowaniu tego wydatku.
-  return <FormularzKosztu key={k.id || NOWY_WYDATEK} k={k} zdjecie={zdjecie} />;
+  return <FormularzKosztu key={widok.koszt.id} k={widok.koszt} zdjecie={zdjecie} poZapisie={widok.odNowa} />;
 }
 
-function FormularzKosztu({ k, zdjecie }: { k: Koszt; zdjecie?: string }) {
+function FormularzKosztu({ k, zdjecie, poZapisie }: { k: Koszt; zdjecie?: string; poZapisie: () => void }) {
   const router = useRouter();
   const kolory = useKolory();
   const { zapiszKoszt, usunKoszt, zatwierdzKoszt, dane } = useStanFaktur();
@@ -131,6 +142,7 @@ function FormularzKosztu({ k, zdjecie }: { k: Koszt; zdjecie?: string }) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       return setBlad({ komunikat: w.komunikat });
     }
+    poZapisie();
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     if (w.uwaga) {
       return potwierdz({ tytul: 'Wydatek zapisany poza KPiR', opis: w.uwaga, potwierdz: 'Wróć do wydatków', anuluj: 'Zostań', zwykly: true }, () => router.back());

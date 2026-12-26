@@ -30,7 +30,7 @@ function status(s: FakturaKosztowa): { tekst: string; kolor: 'info' | 'sukces' |
 export default function EkranFakturyKosztowej() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { skrzynka, koszty, dane } = useStanFaktur();
+  const { skrzynka, dane } = useStanFaktur();
   const { tytul, onScroll, scrollEventThrottle } = useTytulNaGradiencie();
   const s = skrzynka.find((x) => x.id === id);
 
@@ -50,8 +50,8 @@ export default function EkranFakturyKosztowej() {
   }
 
   const st = status(s);
-  // Wydatek spoza 200 najnowszych na telefonie otwiera strona.
-  const wydatekWTelefonie = s.wydatekId ? koszty.some((k) => k.id === s.wydatekId) : false;
+  // Wydatek spoza 200 najnowszych doczytuje jego ekran (Z-153).
+  const { wydatekId } = s;
   const vat = s.netto === undefined ? undefined : s.brutto - s.netto;
 
   return (
@@ -60,12 +60,12 @@ export default function EkranFakturyKosztowej() {
       <EkranListy gradient onScroll={onScroll} scrollEventThrottle={scrollEventThrottle}>
         <NaglowekKwoty podpis={s.sprzedawca} podpisWyrozniony wartosc={kwota(s.brutto, s.waluta)} status={st.tekst} statusKolor={st.kolor} />
 
-        {s.wydatekId && wydatekWTelefonie ? (
+        {wydatekId ? (
           <View style={styles.akcja}>
             <PrzyciskGlowny
               tytul={s.status === 'nowa' ? 'Opisz wydatek' : 'Otwórz wydatek'}
               ikona="edit-box-line"
-              onPress={() => router.push({ pathname: '/koszty/[id]', params: { id: s.wydatekId as string } })}
+              onPress={() => router.push({ pathname: '/koszty/[id]', params: { id: wydatekId } })}
             />
           </View>
         ) : null}
@@ -98,7 +98,7 @@ export default function EkranFakturyKosztowej() {
           </Sekcja>
         ) : null}
 
-        {!wydatekWTelefonie ? (
+        {!wydatekId ? (
           <Sekcja
             naglowek="Wydatek"
             stopka={
@@ -108,7 +108,7 @@ export default function EkranFakturyKosztowej() {
             }>
             <Wiersz tytul="Stan" wartosc={st.tekst} wartoscKolor={st.kolor} />
             {MA_ADRES_STRONY && !s.zHistorii ? (
-              <Wiersz tytul="Otwórz na stronie" strzalka onPress={() => otworzStrone(s.wydatekId ? `/expenses/${encodeURIComponent(s.wydatekId)}` : '/inbox')} />
+              <Wiersz tytul="Otwórz na stronie" strzalka onPress={() => otworzStrone('/inbox')} />
             ) : null}
           </Sekcja>
         ) : null}
