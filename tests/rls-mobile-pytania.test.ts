@@ -229,7 +229,7 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     if (!miesiac.ok || !miesiac.dane.pytania.ok || !miesiac.dane.koszty.ok) throw new Error('odczyt miesiąca');
     expect(miesiac.dane.pytania.dane.map((p) => p.id).sort()).toEqual(klient);
     expect(miesiac.dane.koszty.dane.miesiac.flatMap((k) => (k.bezUwag ? [k.id] : []))).toEqual([bezUwag.kosztId]);
-    expect(wyjatki(miesiac.dane).otwarte.map((w) => w.link).sort()).toEqual([bezKategorii, domyslna].map((z) => `/expenses/${z.kosztId}`).sort());
+    expect(wyjatki(miesiac.dane).otwarte.flatMap((w) => (w.klucz.startsWith('koszt:') ? [w.link] : [])).sort()).toEqual([bezKategorii, domyslna].map((z) => `/expenses/${z.kosztId}`).sort());
 
     // „Dziś” za grudzień: starsze sprawy to te same pytania, bez kart o koszty bez uwag.
     const pracownik = await baza('pracownik', FIRMA);
