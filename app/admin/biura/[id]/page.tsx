@@ -116,6 +116,7 @@ const ZDANIE_O_FLAGACH: Record<StanFlagBiura, string> = {
 function opisPytan({ pytania, czekajacePytania: ile }: FirmaBiura, flagi: StanFlagBiura): string {
   // Przerwane wyłączenie albo odpowiedź, której zapis się nie udał: karta wróciła do klienta (Z-152).
   if (pytania === 'wylaczone' && ile) return `wyłączone, ale nie są zamknięte zadane wcześniej pytania: ${ile}`;
+  if (pytania === 'wylaczone' && ile === null) return 'wyłączone, ale nie udało się sprawdzić, czy zadane wcześniej pytania są zamknięte';
   if (pytania !== 'wlaczone' || flagi === 'wlaczone') return OPIS_PYTAN[pytania];
   return flagi === 'nieznane'
     ? 'włączone, ale nie udało się sprawdzić, czy klient je dostaje'

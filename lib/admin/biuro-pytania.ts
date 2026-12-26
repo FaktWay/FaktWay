@@ -14,9 +14,8 @@ import 'server-only';
 
 import { awaria, odmowa, type KlientAdmina, type Slad, type WynikZapisu } from '@/lib/admin/biura';
 import type { FloDbClient } from '@/lib/flo/db-types';
-import { RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE, STANY_ZAJMUJACE_MIEJSCE } from '@/lib/flo/functions/pytanie-klienta';
+import { RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
 import { setKindForTenant } from '@/lib/flo/kind-switch';
-import { RODZAJE_Z_WYBOREM } from '@/lib/flo/proposals';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 
 /** `bez_wpisow`: nikt nie ustawiał, decyduje rollout. `niepelne`: wpisów brakuje albo się różnią. */
@@ -70,17 +69,14 @@ type Zamkniecie = { ok: true; ile: number | null } | { ok: false };
 /**
  * Zamyka pytania tej firmy, które czekają na klienta. Warunek na stan sprawdza baza w chwili zapisu, więc odpowiedź
  * już udzielona albo właśnie zapisywana (`executing`) zostaje. Jeden UPDATE: gasną wszystkie karty albo żadna.
- * `przed`: tylko karty sprzed tej chwili, ale razem z `executing`. Zapis, który trwa od odpięcia do podpięcia, jest przerwany.
  */
-async function zamknijPytania(klient: KlientAdmina, tenantId: string, powod: 'questions_off' | 'stale', przed?: string): Promise<Zamkniecie> {
-  let zapis = klient
+async function zamknijPytania(klient: KlientAdmina, tenantId: string, powod: 'questions_off' | 'stale'): Promise<Zamkniecie> {
+  const { error, count } = await klient
     .from('flo_proposals')
     .update({ status: 'expired', dismissed_reason: powod }, { count: 'exact' })
     .eq('tenant_id', tenantId)
     .in('kind', [...RODZAJE_PYTAN_DO_KLIENTA])
-    .in('status', przed ? [...STANY_ZAJMUJACE_MIEJSCE] : [...STANY_CZEKAJACE]);
-  if (przed) zapis = zapis.lt('created_at', przed);
-  const { error, count } = await zapis;
+    .in('status', [...STANY_CZEKAJACE]);
   if (!error) return { ok: true, ile: count };
   awaria('pytania: zamknięcie', error);
   return (await policzCzekajace(klient, [tenantId]))?.get(tenantId) === 0 ? { ok: true, ile: null } : { ok: false };
@@ -88,42 +84,31 @@ async function zamknijPytania(klient: KlientAdmina, tenantId: string, powod: 'qu
 
 const liczbaZamknietych = (ile: number | null) => ({ zamkniete_pytania: ile ?? 'nieznane' });
 
-/**
- * Pytania poprzedniego biura nie przechodzą na następne: czekające gasną jako `stale`, a te, które zgasły wcześniej bez
- * odpowiedzi, dostają ten sam powód, więc nie stoją w „Do obejrzenia”, a o tę samą sprawę można zapytać od nowa.
- * Odpowiedzi klienta zostają, także „Nie teraz”.
- */
-async function zamknijDlaNastepnegoBiura(klient: KlientAdmina, tenantId: string, przed?: string): Promise<Zamkniecie & { ile?: number | null }> {
-  const zamkniecie = await zamknijPytania(klient, tenantId, 'stale', przed);
-  if (!zamkniecie.ok) return zamkniecie;
-  const { error } = await klient
-    .from('flo_proposals')
-    .update({ dismissed_reason: 'stale' })
-    .eq('tenant_id', tenantId)
-    .in('kind', [...RODZAJE_Z_WYBOREM])
-    .eq('status', 'expired')
-    .in('dismissed_reason', ['auto_expired', 'questions_off']);
-  if (!error) return zamkniecie;
-  awaria('pytania: sprawy poprzedniego biura', error);
-  return { ok: false, ile: zamkniecie.ile };
-}
+/** Po tylu minutach zapis odpowiedzi jest przerwany i `flo.tick` oddaje kartę klientowi (`STUCK_AFTER_MS` w `lib/flo/tick.ts`). */
+const PRZERWANY_ZAPIS_MS = 15 * 60_000;
 
 /**
- * Przed podpięciem: karty poprzedniego biura, które wróciły do klienta już po odpięciu. Przy wyłączonych rodzajach to każda
- * karta, a bez wpisów o rodzajach tylko starsza niż odpięcie z dziennika: późniejsze są własne, firmy bez biura. `null`: błąd.
+ * Odpowiedzi w trakcie zapisu przed odpięciem: karta, która wróciłaby potem do klienta, byłaby pytaniem poprzedniego biura.
+ * Przerwane zapisy gasną, a na trwający odpięcie czeka. Wołana, gdy żadna karta już nie czeka, więc nowy zapis się nie zacznie.
  */
-export async function zamknijPytaniaPrzyPodpieciu(klient: KlientAdmina, tenantId: string): Promise<Slad['dane'] | null> {
-  const [wpisy, odpiecie] = await Promise.all([
-    wpisyPytan(klient, [tenantId]),
-    klient.from('audit_logs').select('created_at').eq('tenant_id', tenantId).eq('action', 'admin.biuro.client_detached')
-      .order('created_at', { ascending: false }).limit(1).maybeSingle(),
-  ]);
-  if (wpisy.error || !wpisy.data || odpiecie.error) return null;
-  const przed = stanPytan(wpisy.data) === 'wylaczone' ? new Date().toISOString() : odpiecie.data?.created_at;
-  if (!przed) return {};
-  const zamkniecie = await zamknijDlaNastepnegoBiura(klient, tenantId, przed);
-  if (!zamkniecie.ok) return null;
-  return zamkniecie.ile === 0 ? {} : liczbaZamknietych(zamkniecie.ile);
+async function zapisyOdpowiedzi(klient: KlientAdmina, tenantId: string): Promise<'brak' | 'trwaja' | 'blad'> {
+  const przerwane = await klient
+    .from('flo_proposals')
+    .update({ status: 'expired', dismissed_reason: 'stale' })
+    .eq('tenant_id', tenantId)
+    .in('kind', [...RODZAJE_PYTAN_DO_KLIENTA])
+    .eq('status', 'executing')
+    .lt('approved_at', new Date(Date.now() - PRZERWANY_ZAPIS_MS).toISOString());
+  const trwajace = await klient
+    .from('flo_proposals')
+    .select('id')
+    .eq('tenant_id', tenantId)
+    .in('kind', [...RODZAJE_PYTAN_DO_KLIENTA])
+    .eq('status', 'executing')
+    .limit(1);
+  const error = przerwane.error ?? trwajace.error;
+  if (error || !trwajace.data) return awaria('odpięcie: zapisy odpowiedzi', error), 'blad';
+  return trwajace.data.length > 0 ? 'trwaja' : 'brak';
 }
 
 export const POWOD_ODPIECIA = 'Odpięcie firmy od biura';
@@ -135,7 +120,7 @@ export const POWOD_ODPIECIA = 'Odpięcie firmy od biura';
 export async function zamknijPytaniaPrzyOdpieciu(
   klient: KlientAdmina,
   tenantId: string,
-): Promise<{ ok: true; dane: Slad['dane']; zmiana?: Slad['dane'] } | { ok: false; zmiana?: Slad['dane'] }> {
+): Promise<{ ok: true; dane: Slad['dane']; zmiana?: Slad['dane'] } | { ok: false; trwaZapis?: true; zmiana?: Slad['dane'] }> {
   const wpisy = await wpisyPytan(klient, [tenantId]);
   if (wpisy.error || !wpisy.data) {
     awaria('odpięcie: odczyt pytań', wpisy.error);
@@ -153,13 +138,12 @@ export async function zamknijPytaniaPrzyOdpieciu(
       return { ok: false, ...(zmiana ? { zmiana: { ...zmiana, niepelna: true } } : {}) };
     }
   }
-  const zamkniecie = await zamknijDlaNastepnegoBiura(klient, tenantId);
-  if (!zamkniecie.ok) {
-    const zamkniete = zamkniecie.ile ? liczbaZamknietych(zamkniecie.ile) : {};
-    return { ok: false, ...(zmiana || zamkniecie.ile ? { zmiana: { powod: POWOD_ODPIECIA, ...zmiana, ...zamkniete, niepelna: true } } : {}) };
-  }
+  const zamkniecie = await zamknijPytania(klient, tenantId, 'stale');
+  if (!zamkniecie.ok) return { ok: false, ...(zmiana ? { zmiana: { ...zmiana, niepelna: true } } : {}) };
   const dane = { ...(zmiana ? { wlaczone: false } : {}), ...liczbaZamknietych(zamkniecie.ile) };
-  return { ok: true, dane, ...(zmiana || zamkniecie.ile !== 0 ? { zmiana: { powod: POWOD_ODPIECIA, ...zmiana, ...dane } } : {}) };
+  const wynik = { dane, ...(zmiana || zamkniecie.ile !== 0 ? { zmiana: { powod: POWOD_ODPIECIA, ...zmiana, ...dane } } : {}) };
+  const zapisy = await zapisyOdpowiedzi(klient, tenantId);
+  return zapisy === 'brak' ? { ok: true, ...wynik } : { ok: false, ...wynik, ...(zapisy === 'trwaja' ? { trwaZapis: true } : {}) };
 }
 
 /** Czy firma jest w biurze i czy wolno jej coś zmienić, sprawdza wcześniej `przeszkodaPytan`. */

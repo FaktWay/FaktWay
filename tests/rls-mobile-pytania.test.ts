@@ -340,25 +340,23 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     it('odpięcie: następne biuro nie widzi pytań poprzedniego, a cudze pytania i udzielone odpowiedzi zostają', async () => {
       const reszta = await nietykalne(FIRMA);
       const odlozona = [...reszta.values()].find((k) => k.status === 'dismissed')!.id;
-      const wTrakcie = [...reszta.values()].find((k) => k.status === 'executing')!.id;
-      // Zgasły bez odpowiedzi jeszcze przed odpięciem: po terminie i przez wyłączenie pytań.
-      const zgasle = [await karta(FIRMA, przelew, { status: 'expired', dismissed_reason: 'auto_expired' }), await karta(FIRMA, przelew, { status: 'expired', dismissed_reason: 'questions_off' })];
-      const otwarte = [await karta(FIRMA, przelew), await karta(FIRMA, przeglad(FIRMA, await koszt(FIRMA)))];
+      // Zapis przerwany w listopadzie: bez zamknięcia `flo.tick` oddałby kartę klientowi już u następnego biura.
+      const przerwana = [...reszta.values()].find((k) => k.status === 'executing')!.id as string;
+      reszta.delete(przerwana);
+      const otwarte = [przerwana, await karta(FIRMA, przelew), await karta(FIRMA, przeglad(FIRMA, await koszt(FIRMA)))];
       await karta(DRUGA, przelew);
       const wDrugiej = await karty(DRUGA);
 
       expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 2 } } });
 
       const po = await karty(FIRMA);
-      for (const k of [...otwarte, ...zgasle]) expect(po.get(k)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
+      for (const k of otwarte) expect(po.get(k)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
       for (const [k, wiersz] of reszta) expect(po.get(k)).toEqual(wiersz);
       expect(await karty(DRUGA)).toEqual(wDrugiej);
       expect(await rodzaje(FIRMA)).toEqual([false, false, false, false, false]);
       expect(await rodzaje(DRUGA)).toEqual([true, true, true, true, true]);
 
-      // Zapis odpowiedzi padł już po odpięciu i karta wróciła do klienta.
-      await admin.from('flo_proposals').update({ status: 'open', approved_at: null }).eq('id', wTrakcie);
-      expect(await podepnijFirme(operator, DRUGIE_BIURO, FIRMA, 'dzialalnosc')).toMatchObject({ ok: true, slad: { dane: { zamkniete_pytania: 1 } } });
+      expect(await podepnijFirme(operator, DRUGIE_BIURO, FIRMA, 'dzialalnosc')).toMatchObject({ ok: true });
       expect(await lista('klient', FIRMA)).toMatchObject({ wlaczone: true, pytania: [] });
       const drugie = await miesiacKlienta('obcy', FIRMA);
       expect(drugie.czekaja).toEqual([]);
@@ -366,18 +364,15 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
       expect(drugie.bezOdpowiedzi).toEqual([odlozona]);
     });
 
-    it.each(['open', 'executing'])('firma bez wpisów o rodzajach: przerwana odpowiedź (%s po odpięciu) nie przechodzi na drugie biuro, a wpisów dalej nie ma', async (status) => {
+    it('odpięcie firmy bez wpisów o rodzajach czeka na zapis odpowiedzi klienta, a potem jej nie rusza i wpisów nie dodaje', async () => {
       await admin.from('flo_kind_flags').delete().eq('tenant_id', FIRMA);
-      const przerwana = await karta(FIRMA, przelew, { status: 'executing', approved_at: `${MIESIAC}-21T10:00:00Z` });
+      const chwila = new Date().toISOString();
+      const zapisywana = await karta(FIRMA, przelew, { status: 'executing', approved_at: chwila });
+      expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: false, error: expect.stringContaining('dalej podpięta') });
+      expect((await karty(FIRMA)).get(zapisywana)).toMatchObject({ status: 'executing' });
+      await admin.from('flo_proposals').update({ status: 'done', executed_at: chwila }).eq('id', zapisywana);
       expect(await odepnijFirme(operator, BIURO, FIRMA)).toMatchObject({ ok: true });
-      // Wpis dodaje `odepnijFirmeAction`.
-      await zapisz('audit_logs', [{ tenant_id: FIRMA, action: 'admin.biuro.client_detached', entity_type: 'biuro', entity_id: BIURO }]);
-      await admin.from('flo_proposals').update({ status }).eq('id', przerwana);
-      const pozniejsza = await karta(FIRMA, przelew, { created_at: '2098-01-01T00:00:00Z' });
-      expect(await podepnijFirme(operator, DRUGIE_BIURO, FIRMA, 'dzialalnosc')).toMatchObject({ ok: true });
-      expect((await karty(FIRMA)).get(przerwana)).toMatchObject({ status: 'expired', dismissed_reason: 'stale' });
-      // Karta powstała, gdy firma nie miała biura, jest jej własna.
-      expect((await miesiacKlienta('obcy', FIRMA)).czekaja).toEqual([pozniejsza]);
+      expect((await karty(FIRMA)).get(zapisywana)).toMatchObject({ status: 'done', dismissed_reason: null });
       expect(await rodzaje(FIRMA)).toEqual([]);
     });
   });

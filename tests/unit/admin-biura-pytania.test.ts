@@ -314,7 +314,9 @@ describe('pytania, które już czekają (Z-152)', () => {
     expect(w).toContain('Zadawaj pytania klientowi');
     // Nieznana liczba to nie zero: przerwaną zmianę dalej da się dokończyć.
     ustaw(SPOLKA, false);
-    expect(await wiersz('Spółka Testowa')).toContain('Zamknij pytania');
+    const spolka = await wiersz('Spółka Testowa');
+    expect(spolka).toContain('Zamknij pytania');
+    expect(spolka).toContain('nie udało się sprawdzić, czy zadane wcześniej pytania są zamknięte');
     delete db.failures['flo_proposals:select'];
     expect(await wylacz()).toMatchObject({ success: true });
   });

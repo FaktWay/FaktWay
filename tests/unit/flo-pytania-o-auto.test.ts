@@ -128,7 +128,6 @@ describe('koszt „Paliwo” w firmie z dwoma autami', () => {
       expect(pytania()[0]!.status).toBe('dismissed');
     }],
     ['po terminie', async () => void Object.assign(pytania()[0]!, { expires_at: '2026-12-01T07:00:00.000Z' })],
-    ['po wyłączeniu i ponownym włączeniu pytań (Z-152)', async () => void Object.assign(pytania()[0]!, { status: 'expired', dismissed_reason: 'questions_off' })],
     ['po zmianie nazw przez biuro', async () => void Object.assign(tabela('biuro_klienci')[0]!, { auta: ['Skoda', 'Fiat'] })],
   ])('drugi raz o ten sam koszt nie pyta: %s', async (_opis, zdarzenie) => {
     await przebieg();
@@ -137,14 +136,6 @@ describe('koszt „Paliwo” w firmie z dwoma autami', () => {
     for (const dni of [1, 2]) expect(pytanieOAuto(await przebieg(dzienPozniej(dni))).asked).toBe(0);
     expect(pytania()).toHaveLength(1);
     expect(JSON.stringify(pytania()[0]!.payload)).toBe(tresc);
-  });
-
-  it('pytanie zamknięte przy odpięciu firmy (Z-152) następne biuro zadaje od nowa, raz: inaczej nikt by o tym aucie nie wiedział', async () => {
-    await przebieg();
-    Object.assign(pytania()[0]!, { status: 'expired', dismissed_reason: 'stale' });
-    expect(pytanieOAuto(await przebieg(dzienPozniej(1))).asked).toBe(1);
-    expect(pytanieOAuto(await przebieg(dzienPozniej(2))).asked).toBe(0);
-    expect(pytania().map((k) => k.status)).toEqual(['expired', 'open']);
   });
 
   it('zdjęcie i ta sama faktura z KSeF to jeden zakup: jedno pytanie, także gdy fakturę połączono po pytaniu', async () => {

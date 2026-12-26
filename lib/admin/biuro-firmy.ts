@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 
 import { normalizujNip } from '@/lib/accountant/uprawnienia-ksef';
 import { UUID, awaria, odmowa, przeszkodaZapisu, type KlientAdmina, type Odmowa, type Slad, type WynikZapisu } from '@/lib/admin/biura';
-import { policzCzekajace, stanPytan, wpisyPytan, zamknijPytaniaPrzyOdpieciu, zamknijPytaniaPrzyPodpieciu, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
+import { policzCzekajace, stanPytan, wpisyPytan, zamknijPytaniaPrzyOdpieciu, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { hasConfiguredKsefProof } from '@/lib/ksef/claim-environment';
@@ -194,6 +194,8 @@ export async function szukajFirm(
 
 // ─── Zapisy ─────────────────────────────────────────────────────
 
+export type WynikFirmy = { ok: true; slad: Slad } | Odmowa;
+
 const jestRodzaj = (r: unknown): r is RodzajFirmy => r === 'dzialalnosc' || r === 'spolka';
 const jestId = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 
@@ -208,7 +210,7 @@ async function przeszkodaFirmy(klient: KlientAdmina, tenantId: string): Promise<
   return data.deleted_at === null ? null : odmowa('firmaUsunieta');
 }
 
-export async function podepnijFirme(klient: KlientAdmina, biuroId: string, tenantId: unknown, rodzaj: unknown): Promise<WynikZapisu> {
+export async function podepnijFirme(klient: KlientAdmina, biuroId: string, tenantId: unknown, rodzaj: unknown): Promise<WynikFirmy> {
   if (!jestRodzaj(rodzaj)) return odmowa('rodzaj');
   const przeszkoda = await przeszkodaZapisu(klient, biuroId);
   if (przeszkoda) return przeszkoda;
@@ -216,13 +218,10 @@ export async function podepnijFirme(klient: KlientAdmina, biuroId: string, tenan
   const przeszkodaTejFirmy = await przeszkodaFirmy(klient, tenantId);
   if (przeszkodaTejFirmy) return przeszkodaTejFirmy;
 
+  const slad: Slad = { biuroId, firmaId: tenantId, dane: { rodzaj } };
   const zastane = await powiazanieFirmy(klient, tenantId);
   if (zastane.error) return awaria('odczyt powiązania', zastane.error);
   if (zastane.data) return odmowa(zastane.data.biuro_id === biuroId ? 'juzPodpieta' : 'inneBiuro');
-  const pytania = await zamknijPytaniaPrzyPodpieciu(klient, tenantId);
-  if (!pytania) return odmowa('zapis');
-  const zamkniete = pytania.zamkniete_pytania === undefined ? {} : { slad: { biuroId, firmaId: tenantId, dane: pytania } };
-  const slad: Slad = { biuroId, firmaId: tenantId, dane: { rodzaj, ...pytania } };
 
   // Własny identyfikator: po zgubionej odpowiedzi wiadomo, czy wiersz jest z tego zapisu.
   const id = randomUUID();
@@ -231,8 +230,8 @@ export async function podepnijFirme(klient: KlientAdmina, biuroId: string, tenan
     const po = await powiazanieFirmy(klient, tenantId);
     if (po.data?.id === id) return { ok: true, slad };
     // Drugie podpięcie w tej samej chwili: rozstrzygnął UNIQUE (tenant_id).
-    if (error.code === '23505' && !po.error) return { ...odmowa(po.data?.biuro_id === biuroId ? 'juzPodpieta' : 'inneBiuro'), ...zamkniete };
-    return { ...awaria('podpięcie firmy', error), ...zamkniete };
+    if (error.code === '23505' && !po.error) return odmowa(po.data?.biuro_id === biuroId ? 'juzPodpieta' : 'inneBiuro');
+    return awaria('podpięcie firmy', error);
   }
   return { ok: true, slad };
 }
@@ -254,7 +253,7 @@ export async function odepnijFirme(klient: KlientAdmina, biuroId: string, tenant
 
   const pytania = await zamknijPytaniaPrzyOdpieciu(klient, tenantId);
   const slad = pytania.zmiana ? { slad: { biuroId, firmaId: tenantId, dane: pytania.zmiana } } : {};
-  if (!pytania.ok) return { ...odmowa('odpiecieNiepelne'), ...slad };
+  if (!pytania.ok) return { ...odmowa(pytania.trwaZapis ? 'odpiecieCzeka' : 'odpiecieNiepelne'), ...slad };
 
   const { data, error } = await klient.from('biuro_klienci').delete().eq('id', wiersz.id).eq('biuro_id', biuroId).select('id');
   if (error) {

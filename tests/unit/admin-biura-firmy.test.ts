@@ -120,7 +120,6 @@ beforeEach(() => {
     biuro_miesiace: [{ id: id(41), biuro_id: BIURO, tenant_id: PODPIETA, miesiac: '2026-11-01' }],
     flo_kind_flags: [],
     flo_proposals: [],
-    audit_logs: [],
     biuro_kwoty: [{ id: id(42), tenant_id: PODPIETA, miesiac: '2026-11-01' }],
   });
   m.guard.mockResolvedValue(OPERATOR);
@@ -374,17 +373,18 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
   const ustaw = (tenant: string, enabled: boolean, rodzaje = RODZAJE) =>
     (db.tables.flo_kind_flags ??= []).push(...rodzaje.map((kind) => ({ tenant_id: tenant, kind, enabled, reason: 'wcześniejszy powód' })));
   const rodzajeFirmy = (tenant: string) => (db.tables.flo_kind_flags ?? []).filter((w) => w.tenant_id === tenant).map((w) => w.enabled);
-  const karta = (n: number, tenant_id: string, o: Row = {}): Row => ({ id: id(n), tenant_id, kind: 'payment.unknown', status: 'open', dismissed_reason: null, created_at: '2026-12-01T10:00:00Z', ...o });
+  const karta = (n: number, tenant_id: string, o: Row = {}): Row => ({ id: id(n), tenant_id, kind: 'payment.unknown', status: 'open', dismissed_reason: null, ...o });
   const stany = () => db.tables.flo_proposals!.map((k) => [k.status, k.dismissed_reason]);
   const STALE = ['expired', 'stale'];
 
   beforeEach(() => {
     db.tables.flo_proposals = [
       karta(201, PODPIETA), karta(202, PODPIETA, { kind: 'expense.review', status: 'approved' }),
-      karta(203, PODPIETA, { status: 'executing' }), karta(204, PODPIETA, { status: 'done' }), karta(205, PODPIETA, { kind: 'payment.chase' }), karta(206, ZAJETA),
+      karta(203, PODPIETA, { status: 'executing', approved_at: '2026-12-01T10:00:00Z' }), karta(204, PODPIETA, { status: 'done' }), karta(205, PODPIETA, { kind: 'payment.chase' }), karta(206, ZAJETA),
     ];
   });
-  const NIETKNIETE = [['executing', null], ['done', null], ['open', null], ['open', null]];
+  /** Przerwany dawno zapis odpowiedzi też gaśnie, bo wróciłby do klienta już u następnego biura. */
+  const RESZTA = [STALE, ['done', null], ['open', null], ['open', null]];
 
   it.each([
     ['wszystkie włączone', RODZAJE],
@@ -396,7 +396,7 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
     expect(powiazaniaFirmy(PODPIETA)).toEqual([]);
     expect(rodzajeFirmy(PODPIETA)).toEqual(RODZAJE.map(() => false));
     expect(rodzajeFirmy(ZAJETA)).toEqual(RODZAJE.map(() => true));
-    expect(stany()).toEqual([STALE, STALE, ...NIETKNIETE]);
+    expect(stany()).toEqual([STALE, STALE, ...RESZTA]);
     expect(wpisy()).toEqual([
       expect.objectContaining({
         action: 'admin.biuro.client_detached',
@@ -408,7 +408,7 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
   it('firma bez wpisów o rodzajach dalej ich nie ma, a pytania i tak gasną', async () => {
     expect(await odepnijFirmeAction(BIURO, PODPIETA)).toMatchObject({ success: true });
     expect(rodzajeFirmy(PODPIETA)).toEqual([]);
-    expect(stany()).toEqual([STALE, STALE, ...NIETKNIETE]);
+    expect(stany()).toEqual([STALE, STALE, ...RESZTA]);
   });
 
   it.each(['flo_kind_flags:select', 'flo_kind_flags:upsert', 'flo_proposals:update', 'biuro_klienci:delete'])(
@@ -429,28 +429,20 @@ describe('pytania do klienta przy odpięciu (Z-152)', () => {
       expect(await odepnijFirmeAction(BIURO, PODPIETA)).toMatchObject({ success: true });
       expect(powiazaniaFirmy(PODPIETA)).toEqual([]);
       expect(rodzajeFirmy(PODPIETA)).toEqual(RODZAJE.map(() => false));
-      expect(stany()).toEqual([STALE, STALE, ...NIETKNIETE]);
+      expect(stany()).toEqual([STALE, STALE, ...RESZTA]);
       expect(wpisy().map((w) => w.action)).toEqual(['admin.biuro.client_detached']);
     },
   );
 
-  it('podpięcie zamyka pytania, które wróciły do klienta już po odpięciu, a firmy bez wpisów o rodzajach nie rusza', async () => {
-    db.tables.flo_proposals = [karta(201, NOWA), karta(202, SPOLKA)];
-    ustaw(NOWA, false);
-    db.failures['flo_proposals:update'] = AWARIA;
-    expect(await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')).toMatchObject({ success: false });
-    expect(powiazaniaFirmy(NOWA)).toEqual([]);
-    delete db.failures['flo_proposals:update'];
-    // Pytania zgasły, a podpięcie padło: liczba zostaje w dzienniku, ale nie jako podpięcie.
-    db.failures['biuro_klienci:insert'] = AWARIA;
-    expect(await podepnijFirmeAction(BIURO, NOWA, 'dzialalnosc')).toMatchObject({ success: false });
-    expect(wpisy()).toEqual([expect.objectContaining({ action: 'admin.biuro.questions_changed', metadata: { zamkniete_pytania: 1 } })]);
-    delete db.failures['biuro_klienci:insert'];
-    db.tables.flo_proposals[0]!.status = 'open';
-    m.audyt.mockClear();
-    for (const f of [NOWA, SPOLKA]) expect(await podepnijFirmeAction(BIURO, f, 'dzialalnosc')).toMatchObject({ success: true });
-    expect(stany()).toEqual([STALE, ['open', null]]);
-    expect(wpisy().map((w) => w.metadata)).toEqual([{ rodzaj: 'dzialalnosc', zamkniete_pytania: 1 }, { rodzaj: 'dzialalnosc' }]);
+  it('odpięcie czeka na odpowiedź, która się właśnie zapisuje, także w firmie bez wpisów o rodzajach', async () => {
+    const zapisywana = db.tables.flo_proposals![2]!;
+    zapisywana.approved_at = new Date().toISOString();
+    expect(await odepnijFirmeAction(BIURO, PODPIETA)).toEqual({ success: false, error: expect.stringMatching(/dalej podpięta.*właśnie się zapisuje.*jeszcze raz/i) });
+    expect(powiazaniaFirmy(PODPIETA)).toHaveLength(1);
+    expect(zapisywana.status).toBe('executing');
+    zapisywana.status = 'done';
+    expect(await odepnijFirmeAction(BIURO, PODPIETA)).toMatchObject({ success: true });
+    expect(zapisywana).toMatchObject({ status: 'done', dismissed_reason: null });
   });
 });
 

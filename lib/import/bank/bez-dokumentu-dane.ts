@@ -160,7 +160,7 @@ async function czytajZnane(client: SupabaseClient, keys: readonly string[]): Pro
   return znane;
 }
 
-type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'topic_key' | 'status' | 'expires_at' | 'payload' | 'executed_at' | 'dismissed_reason'>;
+type Karta = Pick<FloProposalRow, 'id' | 'kind' | 'topic_key' | 'status' | 'expires_at' | 'payload' | 'executed_at'>;
 
 /** Jeden odczyt kart, z którego liczą się i wolne miejsca, i przelewy już przekazane: razem opisują tę samą chwilę. */
 async function czytajPytania(tenantId: string, teraz: Date): Promise<{ przekazane: Set<string>; czekaja: Set<string>; prywatni: Set<string>; otwarte: number }> {
@@ -168,7 +168,7 @@ async function czytajPytania(tenantId: string, teraz: Date): Promise<{ przekazan
   const karty = await readAllById<Karta>('pytania o przelewy', (afterId, limit) => {
     let q = db
       .from('flo_proposals')
-      .select('id, kind, topic_key, status, expires_at, payload, executed_at, dismissed_reason')
+      .select('id, kind, topic_key, status, expires_at, payload, executed_at')
       .eq('tenant_id', tenantId)
       .in('kind', [...RODZAJE_Z_WYBOREM]);
     if (afterId) q = q.gt('id', afterId);
@@ -188,8 +188,7 @@ async function czytajPytania(tenantId: string, teraz: Date): Promise<{ przekazan
   const zajmujace = karty.filter((k) => (STANY_ZAJMUJACE_MIEJSCE as readonly string[]).includes(k.status) && Date.parse(k.expires_at) > teraz.getTime());
   const klucze = (lista: readonly Karta[]) => new Set(lista.map((k) => k.topic_key.slice(tematPrzelewu('').length)));
   return {
-    // `stale` ma tu karta zamknięta przy odpięciu firmy (Z-152). Biuro jej nie widzi, więc przelew można przekazać jeszcze raz.
-    przekazane: klucze(przelewy.filter((k) => k.dismissed_reason !== 'stale')),
+    przekazane: klucze(przelewy),
     czekaja: klucze(zajmujace.filter((k) => k.kind === 'payment.unknown' && k.status === 'open')),
     prywatni: new Set(prywatni.filter((n): n is string => n !== null)),
     otwarte: zajmujace.length,

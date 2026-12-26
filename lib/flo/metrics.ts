@@ -116,8 +116,6 @@ export function countProposals(
     const undone = row.dismissed_reason === 'undone';
     const stale = row.dismissed_reason === 'stale';
     const choice = row.dismissed_reason === 'silence_subject';
-    // Pytanie zamknął operator (Z-152), więc brak odpowiedzi nic nie mówi o karcie.
-    const switchedOff = row.dismissed_reason === 'questions_off';
 
     if (
       row.status === 'approved' ||
@@ -128,7 +126,7 @@ export function countProposals(
       counts.accepted++;
     }
     if (row.status === 'dismissed' && !undone && !choice) counts.dismissed++;
-    if (row.status === 'expired' && !stale && !switchedOff) counts.expired++;
+    if (row.status === 'expired' && !stale) counts.expired++;
     if (row.status === 'blocked') counts.blocked++;
     if (undone) counts.undone++;
     if (stale) counts.staleBlocked++;

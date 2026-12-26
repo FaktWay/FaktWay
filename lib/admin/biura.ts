@@ -184,6 +184,7 @@ const ODMOWY = {
   pytaniaNiezamkniete:
     'Zmiana jest niepełna: nowych pytań do klienta już nie będzie, ale zadane wcześniej mogą dalej czekać. Zrób to samo jeszcze raz, żeby je zamknąć.',
   odpiecieNiepelne: 'Firma jest dalej podpięta, bo odpięcie się przerwało. Pytania do klienta mogą być już wyłączone. Odepnij ją jeszcze raz, żeby dokończyć.',
+  odpiecieCzeka: 'Firma jest dalej podpięta, bo odpowiedź klienta właśnie się zapisuje. Odepnij ją jeszcze raz za kilkanaście minut.',
   pytaniaNieznane: 'Nie wiemy, czy zmiana pytań do klienta się zapisała. Odśwież stronę i sprawdź ich stan na liście.',
   niesprawdzone: 'Zmiana się zapisała, ale nie udało się sprawdzić, czy biuro ma właściciela. Otwórz stronę biura i sprawdź.',
 } as const;

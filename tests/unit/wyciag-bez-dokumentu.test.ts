@@ -365,22 +365,12 @@ describe('drugie wczytanie', () => {
       expect(await closeProposal({ proposalId: String(pytania()[0]!.id), tenantId: FIRMA, userId: 'user-1', decision: 'not_now' })).toBe(true);
     }],
     ['pytanie wygasło', async () => void Object.assign(pytania()[0]!, { status: 'expired', dismissed_reason: 'auto_expired' })],
-    ['operator wyłączył pytania, a biuro widzi przelew bez odpowiedzi (Z-152)', async () => void Object.assign(pytania()[0]!, { status: 'expired', dismissed_reason: 'questions_off' })],
   ])('%s: przekazany przelew nie wraca z tego samego pliku ani z MT940', async (_opis, potem) => {
     await przekaz(camt([JANA]));
     await potem();
     for (const plik of [camt([JANA]), mt940([JANA])]) expect(await lista(plik)).toMatchObject({ przelewy: [], pominiete: { wczesniej: 1 } });
     // Inny przelew do tej samej osoby jest nowym pytaniem.
     expect((await lista(mt940([JANA, { ...JANA, dzien: '2026-11-13' }]))).przelewy).toHaveLength(1);
-  });
-
-  it('pytanie zamknięte przy odpięciu firmy (Z-152): przelew wraca na listę, bo następne biuro o nim nie wie', async () => {
-    await przekaz(camt([JANA]));
-    Object.assign(pytania()[0]!, { status: 'expired', dismissed_reason: 'stale' });
-    expect((await lista(camt([JANA]))).przelewy).toHaveLength(1);
-    await przekaz(camt([JANA]));
-    expect(pytania().map((k) => k.status)).toEqual(['expired', 'open']);
-    expect(await lista(camt([JANA]))).toMatchObject({ przelewy: [], pominiete: { wczesniej: 1 } });
   });
 
   it('odbiorca z odpowiedzią „Prywatne” nie wraca przez 12 miesięcy, potem znów jest na liście', async () => {
