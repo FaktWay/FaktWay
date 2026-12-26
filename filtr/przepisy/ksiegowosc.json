@@ -2159,10 +2159,10 @@
         "ksiegowa": null,
         "prawnik": null
       },
-      "odczyt": "2026-12-23",
+      "odczyt": "2026-12-25",
       "zrodlo_planu": "§5 „Ulga na start”",
       "stan": "dziala",
-      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0001-v1 (6 miesięcy) i R-0047-v2 (start w trakcie miesiąca). Poradnik ZUS odczytany 25.12.2026. Program liczy tak od Z-155. O inną działalność i byłego pracodawcę pyta w ustawieniach (Z-099), a o zawieszenie przed zatwierdzeniem miesiąca (Z-103). O rezygnację z ulgi i o KRUS nie pyta."
+      "uwagi": "Dotychczasowe pytanie rozstrzygnęły dwa klucze księgowej AI: R-0001-v1 (6 miesięcy) i R-0047-v2 (start w trakcie miesiąca). Ustawa odczytana 23.12.2026, poradnik ZUS 25.12.2026. Program liczy tak od Z-155. O inną działalność i byłego pracodawcę pyta w ustawieniach (Z-099), a o zawieszenie przed zatwierdzeniem miesiąca (Z-103). O rezygnację z ulgi i o KRUS nie pyta."
     },
     {
       "id": "RP-ZUS-ETAP-01",

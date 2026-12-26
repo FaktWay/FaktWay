@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ZaliczkiBezDnia } from '@/lib/biuro/kwoty-miesiaca';
 import type { PrzychodOdStycznia } from '@/lib/biuro/przychod-od-stycznia';
 
-import { zeStanemPrzychodu } from './helpers/miesiac-klienta';
+import { dane as miesiacKlienta, zeStanemPrzychodu } from './helpers/miesiac-klienta';
 
 /**
  * Kto widzi składki ZUS i zdrowotną po podpisie „księgowa AI, dwa klucze”
@@ -89,6 +89,8 @@ const { czytajTenMiesiac } = await import('@/lib/ksiegowosc/ten-miesiac-dane');
 const { monthForMobile } = await import('@/lib/api/mobile/ksiegowosc');
 const { BRAK_PRZY_ETACIE, BRAK_ZDROWOTNEJ_OD_DOCHODU, kwotyKlienta, UWAGA_ZDROWOTNEJ, UWAGA_ZUS } = await import('@/lib/biuro/kwoty-miesiaca');
 
+const { odmowaZOdpowiedzi, pytaniaDoBiura } = await import('@/lib/biuro/zatwierdzenie');
+
 const TYLKO_BIURO = 'Kwoty z tej części (składka zdrowotna) pokazujemy tylko biuru rachunkowemu, które prowadzi firmę, więc tutaj ich nie pokazujemy.';
 const TYLKO_BIURO_ZUS = TYLKO_BIURO.replace('składka zdrowotna', 'składki ZUS');
 
@@ -115,7 +117,7 @@ async function odczyt(miesiac: string, biuro?: string, o: { przychod?: PrzychodO
   const dane = await czytajTenMiesiac(baza, FIRMA, miesiac, biuro ? { odbiorca: { biuro } } : {});
   const wyliczenie = zeStanemPrzychodu(dane, o.przychod);
   const lista = kwotyKlienta(wyliczenie.ok && o.zaliczki ? { ...wyliczenie, zaliczkiBezDnia: o.zaliczki } : wyliczenie);
-  return { dane, naEkranie: lista.find((p) => p.rodzaj === 'zdrowotna'), zus: lista.find((p) => p.rodzaj === 'zus_spoleczne') };
+  return { dane, wyliczenie, naEkranie: lista.find((p) => p.rodzaj === 'zdrowotna'), zus: lista.find((p) => p.rodzaj === 'zus_spoleczne') };
 }
 async function telefon(miesiac: string): Promise<string> {
   const wywolujacy = { headers: {}, org: { tenantId: FIRMA, role: 'owner' }, db: baza, user: { id: 'wlasciciel' } } as never;
@@ -195,6 +197,23 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
       typeof oczekiwane === 'number' ? { stan: 'kwota', kwotaGr: oczekiwane, uwaga: UWAGA_ZDROWOTNEJ } : { stan: 'brak', powod: expect.stringContaining(oczekiwane) },
     );
     expect(await telefon('2026-10')).not.toMatch(/83058|830,58|149504|1.495,04/);
+  });
+
+  /**
+   * Zaległe składki, zapłacone z góry albo za osobę współpracującą odejmuje się w dniu zapłaty, a program o nich nie wie (Z-102). Przychód 77 882,91 zł,
+   * pełne składki 17 882,90 zł i zaległy miesiąc to już poniżej 60 000 zł, więc 498,35 zł zamiast 830,58 zł. Dlatego kwotę spoza zapasu widzi biuro
+   * z uwagą, a zatwierdzić ją (i wysłać klientowi) może dopiero po „nie” na pytanie o takie składki.
+   */
+  it.each([[6_000_000 + 1_788_291, 83_058], [30_000_000 + 1_788_291, 149_504]])('przychód %i gr, tuż za zapasem: bez „nie” o zaległych i wyższych składkach kwoty nie da się zatwierdzić', async (przychodGr, kwotaGr) => {
+    m.przychodGr = przychodGr;
+    const { naEkranie, wyliczenie } = await odczyt('2026-10', 'pracownik');
+    expect(naEkranie).toMatchObject({ stan: 'kwota', kwotaGr, uwaga: expect.stringMatching(/zaległe, zapłacone z góry.*mogą obniżyć próg/) });
+    const pytania = pytaniaDoBiura(miesiacKlienta({ miesiac: '2026-10', wyliczenie: { ok: true, dane: wyliczenie } }));
+    expect(pytania.find((p) => p.id === 'wyzsze_skladki')?.tresc).toMatch(/zaległe, z góry/);
+    const nie = { sprzedaz_albo_zawieszenie: 'nie', wakacje_albo_zasilek: 'nie' } as const;
+    expect(odmowaZOdpowiedzi(pytania, nie)).not.toBeNull();
+    expect(odmowaZOdpowiedzi(pytania, { ...nie, wyzsze_skladki: 'tak' })).toContain('mogą obniżyć próg składki zdrowotnej');
+    expect(odmowaZOdpowiedzi(pytania, { ...nie, wyzsze_skladki: 'nie' })).toBeNull();
   });
 
   // Art. 82 ust. 9b ustawy o świadczeniach, t.j. Dz.U. 2025 poz. 1461: przychody „w wysokości nie wyższej niż 50 % minimalnego wynagrodzenia”.

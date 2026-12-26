@@ -378,7 +378,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
       await admin.from('tenant_feature_flags').upsert({ tenant_id: FIRMY[59], ksiegowosc_enabled: true }, { onConflict: 'tenant_id' }),
       await admin.from('tenants').update({ ksef_credentials_encrypted: 'z-pokazu' }).eq('id', FIRMY[59]!),
       await admin.from('biuro_miesiace').insert({ biuro_id: BIURO_ID, tenant_id: FIRMY[0], miesiac: '2026-10-01', dokumenty_komplet_o: '2026-10-28T15:00:00Z', dokumenty_komplet_kto: KONTO_ID }),
-      // Miesiąc z kwotą z programu biura da się zatwierdzić, a ponowne uruchomienie cofa też to. Składki ZUS 2026 mają podpis, więc podaje je FaktWay.
+      // Miesiąc z kwotą z programu biura da się zatwierdzić, a ponowne uruchomienie cofa też to. Składki ZUS 2026 mają podpis, więc podaje je FaktWay (że liczy 420,86 zł każdej z tych firm, sprawdza test Z-099 wyżej).
       await (await sesjaKonta()).rpc('biuro_zatwierdz_miesiac', {
         p_tenant: FIRMY[NR_Z_KWOTA_BIURA], p_miesiac: `${MIESIAC}-01`,
         p_kwoty: [['zus_spoleczne', 42_086, 'program'], ['zdrowotna', KWOTA_BIURA_GR, 'biuro']].map(([rodzaj, kwota_gr, zrodlo]) => ({ rodzaj, kwota_gr, zrodlo, termin: TERMIN })),
