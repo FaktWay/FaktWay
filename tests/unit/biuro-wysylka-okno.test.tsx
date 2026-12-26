@@ -179,12 +179,13 @@ describe('okno „Wyślij klientom”', () => {
   });
 
   it('po wysłaniu nowej wersji zdanie o poprzednich kwotach znika, a po nowym odczycie mówi o nowych (Z-126)', async () => {
-    const wersja = (nr: number, o: Row): Row => ({
-      id: uuid(10 + nr), tenant_id: uuid(1), miesiac: `${MIESIAC}-01`, wersja: nr, rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21', zaplacono_o: null, ...o,
-    });
+    // Wersja ma zawsze obie składki; z jedną tablica mówi, że kwot nie udało się sprawdzić (Z-167).
+    const wersja = (nr: number, o: Row): Row[] => ['zus_spoleczne', 'zdrowotna'].map((rodzaj, i) => ({
+      id: uuid(10 * nr + i), tenant_id: uuid(1), miesiac: `${MIESIAC}-01`, wersja: nr, rodzaj, kwota_gr: 49_835, termin: '2026-12-21', zaplacono_o: null, ...o,
+    }));
     const pierwsza = wersja(1, { wyslano_o: '2026-12-05T10:00:00+00:00', zaplacono_o: '2026-12-07T10:00:00+00:00' });
     const zdanie = () => wierszeTabeli()[0]!.querySelector('[data-u-klienta]')?.textContent;
-    m.kwoty = [pierwsza, wersja(2, { wyslano_o: null })];
+    m.kwoty = [...pierwsza, ...wersja(2, { wyslano_o: null })];
     await otworz();
     expect(zdanie()).toBe('Klient ma poprzednie kwoty, wysłane 5 grudnia 2026, zapłacone.');
     await kliknij('Wyślij klientom');
@@ -194,7 +195,7 @@ describe('okno „Wyślij klientom”', () => {
 
     const TERAZ = '2026-12-10T12:00:00+00:00';
     m.wiersze = [wiersz(1, { kwoty_wyslano_o: TERAZ })];
-    m.kwoty = [pierwsza, wersja(2, { wyslano_o: TERAZ })];
+    m.kwoty = [...pierwsza, ...wersja(2, { wyslano_o: TERAZ })];
     await otworz();
     expect(zdanie()).toBe('Kwoty wysłane 10 grudnia 2026, bez oznaczonej zapłaty.');
   });
