@@ -8,6 +8,7 @@ import { MobileUpstreamError, mobileJson } from '@/lib/api/mobile/responses';
 import { czytajBiuroKlienta } from '@/lib/biuro/biuro-klienta';
 import { czytajPolaczoneKopie, zKosztami, type KosztKarty } from '@/lib/biuro/miesiac-klienta-dane';
 import { trescPytania } from '@/lib/biuro/tresc-pytania';
+import { czyOdpowiadaNaPytania } from '@/lib/biuro/widok-kwot';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import { proposalApprovalVersion } from '@/lib/flo/approval-version';
 import type { FloProposalRow } from '@/lib/flo/db-types';
@@ -99,10 +100,21 @@ export async function czyPytaniaWlaczone({ db }: MobileCaller, tenantId: string)
   }
 }
 
+/** Czy ta osoba odpowiada na pytania w wybranej firmie, a nie tylko je widzi (Z-161). Nieudany odczyt to 503, nigdy zgoda. */
+export async function mozeOdpowiadac({ org, user }: MobileCaller): Promise<boolean> {
+  if (!org) throw new Error('Prawo do odpowiedzi bez firmy (org: required)');
+  try {
+    return await czyOdpowiadaNaPytania(org.tenantId, user.id, org.role);
+  } catch (error) {
+    console.error('[api.mobile.pytania] kto odpowiada:', error instanceof Error ? error.message : 'nieznany błąd');
+    throw new MobileUpstreamError('biuro.pytania.osoby');
+  }
+}
+
 /** `GET /api/mobile/v1/biuro/pytania`. */
 export async function officeQuestionsForMobile(caller: MobileCaller): Promise<NextResponse> {
   if (!caller.org) throw new Error('Trasa pytań od biura bez firmy (org: required)');
-  const { tenantId, role } = caller.org;
+  const { tenantId } = caller.org;
   const odpowiedz = (body: PytaniaOdpowiedz) => mobileJson(body, 200, caller.headers);
   if (!(await czyPytaniaWlaczone(caller, tenantId))) return odpowiedz({ wlaczone: false, mozeOdpowiadac: false, pytania: [] });
 
@@ -113,5 +125,5 @@ export async function officeQuestionsForMobile(caller: MobileCaller): Promise<Ne
     console.error('[api.mobile.pytania] odczyt:', error instanceof Error ? error.message : 'nieznany błąd');
     throw new MobileUpstreamError('biuro.pytania');
   }
-  return odpowiedz({ wlaczone: true, mozeOdpowiadac: role === 'owner' || role === 'admin', pytania });
+  return odpowiedz({ wlaczone: true, mozeOdpowiadac: await mozeOdpowiadac(caller), pytania });
 }

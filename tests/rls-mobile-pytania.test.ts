@@ -93,8 +93,8 @@ async function baza(osoba: Osoba, org: string): Promise<SupabaseClient> {
   return createMobileDbClient(data.session.access_token, { activeOrg: org, target: { url: environment!.url, anonKey: environment!.anonKey } });
 }
 
-async function lista(osoba: Osoba, org: string): Promise<PytaniaOdpowiedz> {
-  const caller = { db: await baza(osoba, org), headers: {}, org: { tenantId: org, role: 'owner' } } as unknown as MobileCaller;
+async function lista(osoba: Osoba, org: string, role = 'owner'): Promise<PytaniaOdpowiedz> {
+  const caller = { db: await baza(osoba, org), headers: {}, user: { id: id[osoba] }, org: { tenantId: org, role } } as unknown as MobileCaller;
   return (await (await officeQuestionsForMobile(caller)).json()) as PytaniaOdpowiedz;
 }
 
@@ -235,4 +235,25 @@ describe.skipIf(!hasDatabase)('Z-007: pytania od biura w aplikacji na prawdziwym
     expect(await wprost('obcy')).toEqual([]);
     expect(await wprost('klient')).toHaveLength(1);
   });
+
+  it('pracownik biura jest właścicielem firmy, a klient administratorem: pracownik tylko widzi pytania; bez klienta odpowiada on (Z-161)', async () => {
+    await karta(FIRMA, przelew);
+    const ustaw = async (osoba: Osoba, pola: { role?: string; status?: string }) => {
+      const { error } = await admin.from('memberships').update(pola).eq('organization_id', FIRMA).eq('user_id', id[osoba]);
+      if (error) throw error;
+    };
+    try {
+      await ustaw('pracownik', { role: 'owner' });
+      await ustaw('klient', { role: 'admin' });
+      expect(await lista('pracownik', FIRMA)).toMatchObject({ mozeOdpowiadac: false, pytania: [{ rodzaj: 'payment.unknown' }] });
+      expect(await lista('klient', FIRMA, 'admin')).toMatchObject({ mozeOdpowiadac: true, pytania: [{ rodzaj: 'payment.unknown' }] });
+      await ustaw('klient', { status: 'suspended' });
+      expect((await lista('pracownik', FIRMA)).mozeOdpowiadac).toBe(true);
+      await ustaw('klient', { status: 'active', role: 'member' });
+      expect((await lista('pracownik', FIRMA)).mozeOdpowiadac).toBe(true);
+    } finally {
+      await ustaw('klient', { status: 'active', role: 'owner' });
+      await ustaw('pracownik', { role: 'accountant' });
+    }
+  }, 30_000);
 });

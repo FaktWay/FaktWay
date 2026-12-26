@@ -81,7 +81,7 @@ export interface PytanieOdBiura {
 export interface PytaniaOdpowiedz {
   /** `false`: funkcja wyłączona albo firma bez biura. Lista jest wtedy pusta, a aplikacja nie pokazuje nic. */
   wlaczone: boolean;
-  /** Odpowiada właściciel albo administrator firmy; pozostali tylko widzą pytania. */
+  /** Odpowiada właściciel albo administrator firmy spoza jej biura (Z-161); pozostali tylko widzą pytania. */
   mozeOdpowiadac: boolean;
   /** Tylko pytania, które czekają na odpowiedź, od najstarszego. */
   pytania: PytanieOdBiura[];

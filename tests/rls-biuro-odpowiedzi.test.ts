@@ -246,6 +246,17 @@ describe.skipIf(!hasDatabase)('odpowiedzi klienta na prawdziwym PostgREST', () =
     expect(await wpisy()).toEqual(przed);
   }, 30_000);
 
+  it('odpowiedź osoby z biura ma o tym znak, a klienta nie (Z-161)', async () => {
+    const klienta = await zapytaj(A1, '2026-11-12');
+    const zBiura = await zapytaj(A1, '2026-11-13');
+    expect(await odpowiedz(A1, klienta, 'pojazd_1')).toEqual({ ok: true });
+    expect(await approveFloProposal({ tenantId: A1, userId: id.pracownik, role: 'owner' }, zBiura.id, zBiura.approvalVersion!, { value: 'pojazd_2' })).toEqual({ ok: true });
+    const wynik = await czytajOdpowiedziKlienta(A1, '2026-11');
+    if (!wynik.ok) throw new Error(wynik.powod);
+    const znak = new Map(wynik.dane.odpowiedzi.map((o) => [o.id, [o.kto, o.zBiura]]));
+    expect(znak).toEqual(new Map([[klienta.id, ['Osoba wlasciciel', undefined]], [zBiura.id, ['Osoba pracownik', true]]]));
+  }, 30_000);
+
   it('pracownik biura bez membership w firmie nie odczyta pytań ani odpowiedzi', async () => {
     const odpowiedziane = await zapytaj(A2, '2026-11-12');
     await zapytaj(A2, '2026-11-13');
