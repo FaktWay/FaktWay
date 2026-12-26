@@ -38,7 +38,7 @@ import { kpirCostAmount, type KpirCostInput } from '@/lib/categorization/kpir-co
 import { getCosts } from '@/lib/dashboard/costs';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
-import { proponowaneOdliczenie } from '@/lib/expenses/odliczenie-vat';
+import { czyZeroDoSprawdzenia } from '@/lib/expenses/odliczenie-vat';
 import { runAutoCategorizeInbox } from '@/lib/jobs/runners/auto-categorize-inbox';
 import { runProcessOcr } from '@/lib/jobs/runners/process-ocr';
 import { vatMiesiaca } from '@/lib/ksiegowosc/vat';
@@ -190,7 +190,8 @@ describe('pliku z KSeF nie dało się odczytać przy pierwszym przebiegu', () =>
   ])('ponowienie nie zmienia: %s', async (_opis, zmiana, ustaw) => {
     const [przed, po] = await ponowienie('Hotel Testowy', 'Wynajem sali', zmiana, ustaw);
     expect(po).toBe((zmiana as Row).vat_deductible_amount ?? przed);
-    // Właściwą kwotę proponuje wtedy formularz, dopóki nie ustalił jej człowiek.
-    expect(proponowaneOdliczenie({ vat: 24, deductible: 0, sprzedawca: 'Hotel Testowy' }, { vat: 24, sprzedawca: 'Hotel Testowy' }, { pozycje: ['Wynajem sali'], ustalone: false }, false)).toBe(24);
+    // Formularz mówi wtedy, że zero jest do sprawdzenia, ale sam kwoty nie podnosi.
+    expect(czyZeroDoSprawdzenia('Hotel Testowy', 'Hotel Testowy', { pozycje: ['Wynajem sali'], ustalone: false })).toBe(true);
+    expect(czyZeroDoSprawdzenia('Hotel Testowy', 'Hotel Testowy', { pozycje: ['Wynajem sali'], ustalone: true })).toBe(false);
   });
 });

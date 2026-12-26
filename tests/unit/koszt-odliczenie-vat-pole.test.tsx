@@ -56,7 +56,7 @@ import { getCosts } from '@/lib/dashboard/costs';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
 import { manualExpenseSchema } from '@/lib/expenses/manual-expense';
-import { bladOdliczenia, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA } from '@/lib/expenses/odliczenie-vat';
+import { bladOdliczenia, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA, ZDANIE_SPRAWDZ_ZERO } from '@/lib/expenses/odliczenie-vat';
 import { dziennikPamietaDecyzje, wczytajPoleOdliczenia } from '@/lib/expenses/odliczenie-vat-dane';
 import { reviewExpense } from '@/lib/expenses/review';
 
@@ -158,12 +158,18 @@ describe('formularz kosztu', () => {
     expect(await zakupyJpk()).toEqual([]);
   });
 
-  it('hotel zatwierdzony z 0,00 zł, zanim przyszedł plik: pozycja „Wynajem sali” daje propozycję całego VAT', async () => {
+  it('zapisane 0,00 zł, które już nie pasuje do pozycji (albo z okresu zwolnienia z VAT): zdanie zamiast propozycji, kwotę wpisuje człowiek', async () => {
     m.tables.expenses = [koszt({ is_reviewed: true })];
     m.tables.invoices![0]!.xml_storage_path = 'x.xml';
     m.xml = '<Faktura><Fa><FaWiersz><P_7>Wynajem sali</P_7></FaWiersz></Fa></Faktura>';
     await otworz();
-    expect(pole(ODLICZENIE)!.value).toBe('24');
+    expect(pole(ODLICZENIE)!.value).toBe('0');
+    expect(host.textContent).toContain(ZDANIE_SPRAWDZ_ZERO);
+    await wpisz('expense-category', 'Delegacje');
+    await zapisz();
+    expect(wBazie()).toMatchObject({ category_label: 'Delegacje', vat_deductible_amount: 0 });
+    await otworz();
+    await wpisz(ODLICZENIE, '24');
     await zapisz();
     expect(wBazie().vat_deductible_amount).toBe(24);
   });
@@ -215,7 +221,7 @@ describe('formularz kosztu', () => {
     expect(dziennikPamietaDecyzje('2027-05-10T10:00:00Z', new Date('2028-05-11T10:00:00Z'))).toBe(false);
   });
 
-  it('poprawiona nazwa sprzedawcy zmienia propozycję w obie strony, także razem z VAT', async () => {
+  it('poprawiona nazwa sprzedawcy: hotel dostaje 0,00 zł, a w drugą stronę jest zdanie i kwotę wpisuje człowiek', async () => {
     m.tables.expenses = [zeZdjecia({ seller_name: 'H0tel Testowy', vat_deductible_amount: 24 })];
     await otworz();
     expect(pole(ODLICZENIE)!.value).toBe('24');
@@ -229,7 +235,9 @@ describe('formularz kosztu', () => {
 
     await otworz();
     await wpisz('expense-seller-name', 'Drukarnia Testowa');
-    expect(pole(ODLICZENIE)!.value).toBe('30');
+    expect(pole(ODLICZENIE)!.value).toBe('0');
+    expect(host.textContent).toContain(ZDANIE_SPRAWDZ_ZERO);
+    await wpisz(ODLICZENIE, '30');
     await zapisz();
     expect(wBazie().vat_deductible_amount).toBe(30);
   });

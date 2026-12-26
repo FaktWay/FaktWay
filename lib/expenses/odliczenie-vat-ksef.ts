@@ -5,8 +5,8 @@
  *
  * Raz i tylko przy koszcie, którego nikt jeszcze nie dotknął: nieopisany (`is_reviewed = false`), bez decyzji o odliczeniu, bez
  * akceptacji księgowej, z kwotą wpisaną przez program i z fakturą w złotych. Dla miesiąca znaczy to tyle co nowy, nieopisany koszt
- * ze skrzynki, który też dochodzi bez pytania. Każdy inny koszt zostaje, a właściwą kwotę proponuje jego formularz
- * (`proponowaneOdliczenie`). `payment_terms IS NULL` znaczy, że pliku jeszcze nikt nie odczytał.
+ * ze skrzynki, który też dochodzi bez pytania. Każdy inny koszt zostaje, a kwotę ustala człowiek w formularzu
+ * (`proponowaneOdliczenie`, `czyZeroDoSprawdzenia`). `payment_terms IS NULL` znaczy, że pliku jeszcze nikt nie odczytał.
  */
 import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';

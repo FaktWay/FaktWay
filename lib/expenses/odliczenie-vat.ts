@@ -11,6 +11,8 @@ import { roundToCents } from '@/lib/xml/invoice-calculator';
 export const ZDANIE_BEZ_ODLICZENIA =
   'Jest 0,00 zł, bo VAT z noclegów i gastronomii się nie odlicza (art. 88 ust. 1 pkt 4 ustawy o VAT); kwotę zmienia się, ' +
   'gdy na dokumencie są też inne pozycje, np. parking, albo nocleg kupiono do odsprzedaży.';
+/** Zero po dawnym rozpoznaniu, które już nie pasuje: poprawiona nazwa sprzedawcy albo pozycje z pliku odczytanego później. */
+export const ZDANIE_SPRAWDZ_ZERO = 'Zapisane jest 0,00 zł. Nazwa sprzedawcy i pozycje nie wskazują już na nocleg ani gastronomię, więc gdy VAT można odliczyć, kwotę wpisuje się tutaj.';
 export const ZDANIE_OBCA_WALUTA = 'Jest 0,00 zł, bo VAT z dokumentu w obcej walucie nie odlicza się sam; kwotę w złotych wpisuje się po sprawdzeniu dokumentu.';
 
 /** Komunikat przy polu albo `null`. Kwota ma znak VAT z dokumentu (korekta na minus) i nie jest od niego większa. */
@@ -45,24 +47,24 @@ export interface PoleOdliczenia {
 }
 
 /**
- * Kwota, którą pokazuje pole, dopóki nikt niczego nie wpisał. Bez decyzji człowieka idzie za rozpoznaniem: koszt sprzed Z-156
- * z odliczonym noclegiem dostaje propozycję 0,00 zł, a poprawiona nazwa sprzedawcy zmienia ją w obie strony.
+ * Kwota, którą pokazuje pole, dopóki nikt niczego nie wpisał. Bez decyzji człowieka nocleg i gastronomia mają
+ * 0,00 zł, także koszt sprzed Z-156 i po poprawieniu nazwy sprzedawcy. W drugą stronę program kwoty nie podnosi: zero mogło wynikać
+ * np. ze zwolnienia z VAT w dniu zakupu, więc jest tylko zdanie (`czyZeroDoSprawdzenia`), a kwotę wpisuje człowiek.
  */
 export function proponowaneOdliczenie(
-  koszt: { vat: number; deductible: number; sprzedawca: string },
+  koszt: { vat: number; deductible: number },
   form: { vat: number; sprzedawca: string },
   { pozycje, ustalone }: PoleOdliczenia,
   obcaWaluta: boolean,
 ): number {
   const dokument = { sprzedawca: form.sprzedawca, pozycje };
-  if (!obcaWaluta && !ustalone) {
-    const teraz = uslugaBezOdliczenia(dokument) !== null;
-    if (teraz) return 0;
-    // 0,00 zł wpisał program: z dotychczasowej nazwy i pozycji albo z samej nazwy, zanim dał się odczytać plik z KSeF.
-    const zProgramu = uslugaBezOdliczenia({ sprzedawca: koszt.sprzedawca, pozycje }) ?? uslugaBezOdliczenia({ sprzedawca: koszt.sprzedawca });
-    if (koszt.deductible === 0 && zProgramu !== null) return form.vat;
-  }
+  if (!obcaWaluta && !ustalone && uslugaBezOdliczenia(dokument) !== null) return 0;
   return odliczeniePoZmianieVat(koszt, form.vat, { obcaWaluta, dokument });
+}
+
+/** Zapisane 0,00 zł, które pasowało do dawnej nazwy sprzedawcy, a do obecnej nazwy i pozycji już nie pasuje. */
+export function czyZeroDoSprawdzenia(sprzedawcaPrzed: string, sprzedawca: string, { pozycje, ustalone }: PoleOdliczenia): boolean {
+  return !ustalone && uslugaBezOdliczenia({ sprzedawca, pozycje }) === null && uslugaBezOdliczenia({ sprzedawca: sprzedawcaPrzed }) !== null;
 }
 
 /** Nazwy pozycji z odczytu zdjęcia (`ocr_extracted_data.line_items`); koszt z KSeF i ręczny ich tam nie ma. */
