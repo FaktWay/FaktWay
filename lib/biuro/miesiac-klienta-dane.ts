@@ -27,11 +27,13 @@ import { kluczDokumentu, kluczKosztu, kluczPytania, PROGI } from '@/lib/biuro/wy
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { hasCategory } from '@/lib/categorization';
 import { isAlwaysAskCategory } from '@/lib/categorization/always-ask';
+import { czyReprezentacja } from '@/lib/categorization/kpir-cost';
 import { kpirSaleEventDate } from '@/lib/categorization/kpir-revenue';
 import { expenseAmountsCurrency } from '@/lib/expenses/amount-currency';
 import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
 import { nip10 } from '@/lib/expenses/document-identity';
 import { monthRange, shiftMonth } from '@/lib/expenses/month';
+import { ocrAmountsAwaitingPln } from '@/lib/expenses/ocr-currency-review';
 import { stanyPojazdow } from '@/lib/expenses/pojazd-z-ue';
 import { bezUwag, KLUCZ_UWAG, uwagiKosztu } from '@/lib/expenses/uwagi-odczytu';
 import type { StanZakupu } from '@/lib/expenses/srodek-trwaly';
@@ -55,7 +57,7 @@ import { wersjaMiesiaca } from '@/lib/ksiegowosc/ten-miesiac';
 import { czytajTenMiesiac, miesiacZakonczony } from '@/lib/ksiegowosc/ten-miesiac-dane';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { czytajZaliczkiBezDnia } from '@/lib/ksiegowosc/zaliczki';
-import { STORED_GROSS_COLUMNS, storedGrossPln } from '@/lib/ocr/currency';
+import { STORED_GROSS_COLUMNS } from '@/lib/ocr/currency';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { readAllById } from '@/lib/pagination/keyset';
 import { isUuid } from '@/lib/supabase/active-org';
@@ -562,10 +564,10 @@ interface WierszKosztu extends WierszKwoty {
 
 /**
  * Czytelne zdjęcie z kategorią (Z-162): jedna reguła dla kosztów miesiąca i dla kosztu z karty. Ocena jest z chwili odczytu, więc kategorię
- * i kwotę sprawdzamy drugi raz, takie jak są teraz. Zmiana kosztu w formularzu oznacza go jako opisany (`buildExpenseUpdatePatch`).
+ * i kwotę sprawdzamy drugi raz, takie jak są teraz. Reprezentację program sam wyłącza z KPiR, więc potwierdza ją biuro. Zmiana kosztu w formularzu oznacza go jako opisany (`buildExpenseUpdatePatch`).
  */
 const czytelneZdjecie = (w: Parameters<typeof hasCategory>[0] & Pick<WierszKwoty, 'gross_amount'>, uwagi: unknown, wZlotych: boolean): boolean =>
-  bezUwag(uwagi) && hasCategory(w) && !isAlwaysAskCategory(w.category_label ?? '') && wZlotych && groszeZBazy(w.gross_amount) !== null;
+  bezUwag(uwagi) && hasCategory(w) && !isAlwaysAskCategory(w.category_label ?? '') && !czyReprezentacja(w.category_label) && wZlotych && groszeZBazy(w.gross_amount) !== null;
 
 /** Bez względu na środowisko KSeF, tak jak liczy koszty `biuro_stan_miesiaca` (00244, decyzja w Z-060). */
 async function czytajKoszty(client: SupabaseClient, tenantId: string, miesiac: string, kopie: Kopie) {
@@ -849,7 +851,7 @@ async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: 
     doOpisania: zMiesiacem.flatMap(({ karta, koszt, zMiesiaca }) =>
       zMiesiaca < miesiac && koszt !== null && !koszt.is_reviewed && !oKtorePytamy.has(koszt.id) &&
       !czekaNaKlienta(karta, koszt) && czekaNaKlienta(jakbyZUwaga(karta), koszt) &&
-      !czytelneZdjecie(koszt, koszt.uwagi, storedGrossPln({ ...koszt }) !== null)
+      !czytelneZdjecie(koszt, koszt.uwagi, ocrAmountsAwaitingPln({ currency: koszt.currency, fx: koszt.fx, pln_confirmation: koszt.pln_confirmation } as Json) === null)
         ? [{ kartaId: null, koszt, miesiac: zMiesiaca }]
         : [],
     ),

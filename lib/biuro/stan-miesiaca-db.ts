@@ -45,6 +45,7 @@ export interface BiuroStanMiesiacaRow
   rodzaj: BiuroKlientRow['rodzaj'];
   /** Otwarte pytania do klienta, które dotyczą tego miesiąca. Panel tego nie używa: baza nie wie, że koszt bez uwag nie jest pytaniem (Z-162). */
   pytania_otwarte: number;
+  /** Panel tego nie używa, tak jak `pytania_otwarte`: kształt wiersza sprawdza tylko `stan-miesiaca-odczyt.ts`. */
   najstarsze_pytanie_o: string | null;
   /** Otwarte pytania z miesięcy przed wybranym. Panel tego nie używa: „Starsze miesiące” liczy kod (`StarszeSprawy`, Z-168), bo baza nie zna pytań bez odpowiedzi. */
   starsze_pytania: number;
