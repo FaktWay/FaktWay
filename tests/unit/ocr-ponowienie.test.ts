@@ -340,6 +340,8 @@ describe('pierwszy przebieg — karta, powiadomienie i ślad odczytu jak dotąd'
     }));
     expect(state.proposal).toHaveBeenCalledTimes(1);
     expect(pushBodies('invoice_accepted')).toEqual(['Stacja Paliw • 123.00 PLN']);
+    // Z-154: koszt ze zdjęcia otwiera się w firmie, do której trafił.
+    expect(state.push).toHaveBeenCalledWith(USER, 'invoice_accepted', expect.objectContaining({ url: expect.stringMatching(/^\/expenses\/./) }), TENANT);
     expect(state.jobUpdates[0]).toEqual({ status: 'processing' });
     expect(state.jobUpdates.at(-1)).toEqual({
       status: 'completed', expense_id: 'exp-1', completed_at: expect.any(String),
@@ -671,7 +673,7 @@ describe('B4 — OCR zawodzi', () => {
     // `completed_at`: raport dzienny liczy porażki w dobie, w której padły (LIM-05).
     expect(state.jobUpdates).toContainEqual(expect.objectContaining({ status: 'failed', completed_at: expect.any(String) }));
     expect(state.failedCard).toHaveBeenCalledTimes(1);
-    expect(state.push).toHaveBeenCalledWith(USER, 'invoice_rejected', expect.anything());
+    expect(state.push).toHaveBeenCalledWith(USER, 'invoice_rejected', expect.anything(), TENANT);
   });
 
   it.each([

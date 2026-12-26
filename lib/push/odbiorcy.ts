@@ -1,5 +1,5 @@
 /**
- * Odbiorcy, tag i nazwa firmy w powiadomieniu (Z-129). Kto ma więcej niż jedną aktywną firmę, bez nazwy nie wie, której
+ * Odbiorcy, tag, nazwa i adres firmy w powiadomieniu (Z-129, Z-154). Kto ma więcej niż jedną aktywną firmę, bez nazwy nie wie, której
  * dotyczy przypomnienie; kto ma jedną, dostaje tytuł bez zmian. Wspólne dla pusha i tematu maila.
  */
 
@@ -8,30 +8,37 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OpcjePushaFirmy } from './sender';
 
 /**
- * Nazwa firmy dla tych z podanych osób, które mają więcej niż jedną aktywną firmę; pozostałych w wyniku nie ma.
+ * Te z podanych osób, które mają więcej niż jedną aktywną firmę: dostają nazwę firmy (Z-129) i adres, który ją otwiera (Z-154).
  * Osobne pytanie na osobę z limitem 2 wierszy: pracownik z setkami firm nie utnie odpowiedzi pozostałym.
  * Błąd odczytu rzuca, żeby wołający ponowił, zanim cokolwiek wyśle.
  */
-export async function nazwaDlaOsobZWielomaFirmami(
-  admin: SupabaseClient,
-  tenantId: string,
-  osoby: readonly string[],
-): Promise<Map<string, string>> {
+export async function osobyZWielomaFirmami(admin: SupabaseClient, osoby: readonly string[]): Promise<ReadonlySet<string>> {
   const zWieloma = await Promise.all(
-    osoby.map(async (osoba) => {
+    [...new Set(osoby)].map(async (osoba) => {
       const { data, error } = await admin.from('memberships').select('organization_id').eq('user_id', osoba).eq('status', 'active').limit(2);
       if (error) throw new Error(`Nie można odczytać firm odbiorcy powiadomienia: ${error.message}`);
       return (data ?? []).length > 1 ? [osoba] : [];
     }),
   );
-  const wybrane = zWieloma.flat();
-  if (wybrane.length === 0) return new Map();
+  return new Set(zWieloma.flat());
+}
+
+/** Nazwa firmy do tytułu; `undefined`, gdy jest pusta. Trafia do tematu maila, więc bez znaków nowej linii. Błąd odczytu rzuca. */
+export async function nazwaFirmy(admin: SupabaseClient, tenantId: string): Promise<string | undefined> {
   const { data, error } = await admin.from('tenants').select('name').eq('id', tenantId).maybeSingle();
   if (error) throw new Error(`Nie można odczytać nazwy firmy do powiadomienia: ${error.message}`);
-  // Nazwa trafia do tematu maila, więc bez znaków nowej linii.
-  const nazwa = ((data as { name?: string | null } | null)?.name ?? '').replace(/\s+/g, ' ').trim();
-  return new Map(nazwa ? wybrane.map((osoba) => [osoba, nazwa]) : []);
+  return ((data as { name?: string | null } | null)?.name ?? '').replace(/\s+/g, ' ').trim() || undefined;
 }
+
+/** Strona `app/(dashboard)/otworz-firme`: przełącza na podaną firmę i przechodzi do celu. */
+export const OTWORZ_FIRME = '/otworz-firme';
+
+/**
+ * Adres `cel` w podanej firmie (Z-154). Sama ścieżka otwiera się w firmie, która jest akurat wybrana, więc osoba z kilkoma
+ * firmami dostaje adres strony, która najpierw przełącza firmę. Osobie z jedną firmą zostaje zwykły adres.
+ */
+export const adresWFirmie = (cel: string, tenantId: string, wieleFirm: boolean): string =>
+  wieleFirm ? `${OTWORZ_FIRME}?${new URLSearchParams({ firma: tenantId, cel })}` : cel;
 
 /** Nazwa na początku: telefon ucina koniec tytułu, a termin i tak stoi w treści. */
 export const tytulZFirma = (tytul: string, firma: string | undefined): string => (firma ? `${firma} · ${tytul}` : tytul);

@@ -2,7 +2,7 @@
 
 Zadanie `cron.ksiegowosc-terminy` (`lib/jobs/runners/ksiegowosc-terminy.ts`)
 codziennie o 08:00 wysyła przypomnienia 5 i 1 dzień przed terminem: push do
-właściciela i administratora, mail do właściciela i wpis w dzwonku. Termin
+właściciela i administratora, mail do jednej z tych osób i wpis w dzwonku. Termin
 z kalendarza (`lib/ksiegowosc/kalendarz.ts`) przy dniu wolnym przesuwa się na
 następny dzień roboczy, więc przypomnienia o VAT (termin 25.) wychodzą zwykle
 20. i 24., a np. przy terminie 27.04 dnia 22. i 26. Każdy etap ma swój dzień:
@@ -13,6 +13,14 @@ zadanie kończy się błędem. Wpis w `tax_notifications` (etap `termin-N:RRRR-M
 chroni przed drugim przypomnieniem przy ponowieniu.
 
 ## Kto dostaje przypomnienie
+
+- **Push:** każdy aktywny właściciel i administrator, bez pracowników biura, które prowadzi firmę (Z-129).
+- **Mail:** jedna osoba. Najwcześniej dołączony właściciel spoza biura, a gdy takiego nie ma, najwcześniejszy
+  administrator spoza biura (Z-154, `wlasciciel` w `lib/ksiegowosc/powiadomienia.ts`). Gdy po stronie klienta nikt
+  nie ma konta, maila nie ma, a zadanie kończy się dobrze (`"mail": false` w `tax_notifications.wynik`). Nieudany
+  odczyt osób z biura ponawia zadanie; w ostatniej próbie mail idzie do najwcześniejszego właściciela.
+- **Adres:** osoba z więcej niż jedną aktywną firmą dostaje `/otworz-firme?firma=…&cel=…`. Strona przełącza firmę
+  i przechodzi do celu. Osoba z jedną firmą dostaje sam cel. Dzwonek pokazuje tylko wybraną firmę, więc ma sam cel.
 
 | Firma | O czym | Dokąd prowadzi |
 |---|---|---|

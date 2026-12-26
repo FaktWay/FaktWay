@@ -47,6 +47,7 @@ function client() {
       };
       const q = {
         select: () => q,
+        limit: () => q,
         update: (p: Row) => { patch = p; return q; },
         eq: (k: string, v: unknown) => { filters.push((r) => r[k] === v); return q; },
         maybeSingle: async () => { const { data, error } = run(); return { data: (data as Row[] | null)?.[0] ?? null, error }; },
@@ -101,7 +102,7 @@ describe('sendPushToUser — błąd odczytu nie jest „brakiem subskrypcji”',
     m.failFrom.push_subscriptions = 1;
     const { sendPushToUser, PushReadError } = await sender();
 
-    const run = sendPushToUser(OWNER, 'invoice_accepted', PAYLOAD);
+    const run = sendPushToUser(OWNER, 'invoice_accepted', PAYLOAD, TENANT);
 
     await expect(run).rejects.toBeInstanceOf(PushReadError);
     await expect(run).rejects.toMatchObject({ name: 'PushReadError', message: expect.stringMatching(/subskrypcji push/) });
@@ -112,14 +113,14 @@ describe('sendPushToUser — błąd odczytu nie jest „brakiem subskrypcji”',
     m.tables.push_subscriptions = [];
     const { sendPushToUser } = await sender();
 
-    await expect(sendPushToUser(OWNER, 'invoice_accepted', PAYLOAD)).resolves.toEqual({ sent: 0, failed: 0 });
+    await expect(sendPushToUser(OWNER, 'invoice_accepted', PAYLOAD, TENANT)).resolves.toEqual({ sent: 0, failed: 0 });
   });
 
   it('wysyła na aktywne subskrypcje użytkownika z włączonym typem', async () => {
     m.tables.push_subscriptions.push(sub('s-off', OWNER, { notify_invoice_accepted: false }), sub('s-dead', OWNER, { is_active: false }));
     const { sendPushToUser } = await sender();
 
-    await expect(sendPushToUser(OWNER, 'invoice_accepted', PAYLOAD)).resolves.toEqual({ sent: 1, failed: 0 });
+    await expect(sendPushToUser(OWNER, 'invoice_accepted', PAYLOAD, TENANT)).resolves.toEqual({ sent: 1, failed: 0 });
     expect(m.send.mock.calls.map((c) => (c[0] as { endpoint: string }).endpoint)).toEqual(['https://fcm.googleapis.com/fcm/send/s-owner']);
   });
 });

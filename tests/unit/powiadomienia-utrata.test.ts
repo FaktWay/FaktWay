@@ -241,7 +241,7 @@ describe('A5 #3: przyjęta — powiadomienie nie ginie po cichu', () => {
     const error = await failure(runNotifySuccess(succeeded(), ctx()));
 
     expect(m.push).toHaveBeenCalledTimes(1);
-    expect(m.push).toHaveBeenCalledWith(OWNER, 'invoice_accepted', expect.objectContaining({ tag: `invoice-${ID}` }));
+    expect(m.push).toHaveBeenCalledWith(OWNER, 'invoice_accepted', expect.objectContaining({ tag: `invoice-${ID}` }), T);
     expect(error).toBe(resendError);
     expect(decide(error, 0, SUCCESS_Q)).toEqual(retryIn(5 * MIN, 1));
     expect(m.acceptedEmail.mock.calls[0]![2]).toEqual({ idempotencyKey: `invoice-accepted/${ID}` });
@@ -285,7 +285,7 @@ describe('A5 #3: odrzucona — powiadomienie nie ginie po cichu', () => {
     await runNotifyFailure(failed(), ctx());
 
     expect(m.failedEmail).toHaveBeenCalledTimes(1);
-    expect(m.push).toHaveBeenCalledWith(OWNER, 'invoice_rejected', expect.objectContaining({ tag: `invoice-${ID}` }));
+    expect(m.push).toHaveBeenCalledWith(OWNER, 'invoice_rejected', expect.objectContaining({ tag: `invoice-${ID}` }), T);
     expect(m.captureException).toHaveBeenCalledWith(expect.any(Error), expect.objectContaining({
       tags: expect.objectContaining({ step: 'flo-fix-card' }),
     }));
