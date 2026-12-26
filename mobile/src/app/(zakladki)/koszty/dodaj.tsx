@@ -15,6 +15,7 @@ import { Tekst } from '@/komponenty/tekst';
 import { kluczZapisu } from '@/lib/faktura/wystawienie';
 import { skanerDostepny, skanujDokument } from '@/lib/skaner';
 import { plikZWyniku } from '@/lib/wydatek/przerwane-zdjecie';
+import { kosztyZPytan, napisPowrotu, skadOtwarto, trasaKosztu } from '@/lib/wydatek/skad';
 import { czekajNaOdczyt } from '@/lib/wydatek/zatwierdzenie';
 import { useKontoFirmy } from '@/stan/dane';
 import { useStanFaktur, type PlikDokumentu } from '@/stan/faktury';
@@ -72,7 +73,9 @@ export default function EkranDodawaniaWydatku() {
   if (!firmaArkusza && firmaTeraz) setFirmaArkusza(firmaTeraz);
   const { konto } = useSesja();
   const kto = konto && firmaArkusza ? { konto: konto.id, firma: firmaArkusza } : null;
-  const { odebrane } = useLocalSearchParams<{ odebrane?: string }>();
+  const { odebrane, pytanie } = useLocalSearchParams<{ odebrane?: string; pytanie?: string }>();
+  // Otwarte z pytania biura wraca do pytań, także po odczycie i zapisie w formularzu.
+  const skad = skadOtwarto({ pytanie });
   const [etap, setEtap] = useState<Etap>({ rodzaj: 'wybor' });
   const [podglad, setPodglad] = useState<string>();
   const plik = useRef<PlikDokumentu | null>(null);
@@ -110,8 +113,10 @@ export default function EkranDodawaniaWydatku() {
       case 'gotowy':
         await odswiezWydatki();
         if (zamkniety.current) return;
+        // Dokument jest na serwerze, więc pytanie o niego mogło się już zamknąć, także gdy klient nie zatwierdzi formularza.
+        kosztyZPytan.zglos(skad, naKoncie ? firma : null, false);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        router.replace({ pathname: '/koszty/[id]', params: { id: koniec.wydatekId, ...(p.typ.startsWith('image/') && p.uri ? { zdjecie: p.uri } : {}) } });
+        router.replace(trasaKosztu(skad, koniec.wydatekId, p.typ.startsWith('image/') && p.uri ? p.uri : undefined));
         return;
       case 'nieudany':
         return blad('Nie udało się odczytać dokumentu', `${koniec.komunikat} Zrób zdjęcie jeszcze raz, przy dobrym świetle, z całym dokumentem w kadrze.`, false);
@@ -120,9 +125,9 @@ export default function EkranDodawaniaWydatku() {
       case 'czas':
         // Odczyt może się jeszcze udać: drugie zdjęcie dałoby drugi koszt.
         void odswiezWydatki();
-        return blad('Odczyt trwa dłużej niż zwykle', 'Wydatek pojawi się na liście, gdy skończymy. Nie wysyłaj tego zdjęcia drugi raz.', false);
+        return blad('Odczyt trwa dłużej niż zwykle', 'Wydatek pojawi się na liście wydatków, gdy skończymy. Nie wysyłaj tego zdjęcia drugi raz.', false);
       case 'sesja':
-        return blad('Zaloguj się ponownie', 'Sesja wygasła w trakcie odczytu. Po zalogowaniu wydatek będzie na liście.', false);
+        return blad('Zaloguj się ponownie', 'Sesja wygasła w trakcie odczytu. Po zalogowaniu wydatek będzie na liście wydatków.', false);
     }
   };
 
@@ -187,7 +192,7 @@ export default function EkranDodawaniaWydatku() {
   };
 
   // Pusty formularz; wydatek powstaje dopiero po „Zapisz” (wyjście bez zapisu nie zostawia pustego wiersza).
-  const reczny = () => (naKoncie ? wydatekNaStronie() : router.replace({ pathname: '/koszty/[id]', params: { id: NOWY_WYDATEK } }));
+  const reczny = () => (naKoncie ? wydatekNaStronie() : router.replace(trasaKosztu(skad, NOWY_WYDATEK)));
 
   if (etap.rodzaj === 'blad') {
     return (
@@ -199,7 +204,7 @@ export default function EkranDodawaniaWydatku() {
           ) : (
             <PrzyciskGlowny tytul="Zrób zdjęcie jeszcze raz" ikona="camera-line" onPress={() => setEtap({ rodzaj: 'wybor' })} />
           )}
-          <PrzyciskGlowny tytul="Wróć do wydatków" wariant="drugorzedny" onPress={() => router.back()} />
+          <PrzyciskGlowny tytul={napisPowrotu(skad)} wariant="drugorzedny" onPress={() => router.back()} />
         </View>
       </EkranListy>
     );

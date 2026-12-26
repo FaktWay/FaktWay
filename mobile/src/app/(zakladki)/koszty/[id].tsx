@@ -1,8 +1,8 @@
 import { Image } from 'expo-image';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import {
   KATEGORIE_KOSZTOW,
@@ -25,6 +25,8 @@ import { SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
 import { doPola, groszeZPola as grosze, kwota } from '@/lib/format';
 import { zdanieBezKosztu } from '@/lib/wydatek/doczytanie';
+import { poZapisieKosztu } from '@/lib/wydatek/po-zapisie';
+import { napisPowrotu, skadOtwarto, type Skad } from '@/lib/wydatek/skad';
 import { czekaNaZlote, sprawdzFormularz, vatKosztu, type BladFormularza, type FormularzWydatku } from '@/lib/wydatek/zatwierdzenie';
 import { useKontoFirmy } from '@/stan/dane';
 import { useStanFaktur } from '@/stan/faktury';
@@ -41,13 +43,15 @@ import { MARGINES, ODSTEP, PROMIEN_KARTY } from '@/wyglad/odstepy';
  * porównać odczyt z dokumentem. Na prawdziwym koncie zapis przez
  * `POST /wydatki/{id}/zatwierdzenie` (te same zasady co na stronie);
  * wydatek z KSeF, wpis ręczny i usunięcie na faktway.pl.
+ * Otwarty z pytania biura leży w stosie Pulpitu i wraca do pytań (Z-153, `lib/wydatek/skad.ts`).
  */
 export default function EkranWydatku() {
-  const { id, zdjecie } = useLocalSearchParams<{ id: string; zdjecie?: string }>();
+  const { id, zdjecie, pytanie } = useLocalSearchParams<{ id: string; zdjecie?: string; pytanie?: string }>();
   const router = useRouter();
+  const skad = skadOtwarto({ pytanie });
   // Wydatek spoza 200 najnowszych doczytuje się po id (Z-153), np. starszy koszt, o który pyta biuro.
   const widok = useKoszt(id === NOWY_WYDATEK ? null : id);
-  if (id === NOWY_WYDATEK) return <FormularzKosztu key={NOWY_WYDATEK} k={PUSTY_WYDATEK} zdjecie={zdjecie} poZapisie={() => undefined} />;
+  if (id === NOWY_WYDATEK) return <FormularzKosztu key={NOWY_WYDATEK} k={PUSTY_WYDATEK} zdjecie={zdjecie} skad={skad} poZapisie={() => undefined} />;
   if (widok.rodzaj === 'ladowanie') {
     return (
       <EkranListy>
@@ -61,17 +65,18 @@ export default function EkranWydatku() {
         <StanPusty
           ikona={widok.rodzaj !== 'blad' ? 'file-unknow-line' : widok.bezSieci ? 'global-line' : 'error-warning-line'}
           {...zdanieBezKosztu(widok)}
-          akcja={widok.rodzaj === 'blad' ? { tytul: 'Spróbuj ponownie', onPress: widok.odNowa } : { tytul: 'Wróć', onPress: () => router.back() }}
+          akcja={widok.rodzaj === 'blad' ? { tytul: 'Spróbuj ponownie', onPress: widok.odNowa } : { tytul: napisPowrotu(skad), onPress: () => router.back() }}
         />
       </EkranListy>
     );
   }
   // Klucz: pola formularza biorą wartości z wydatku przy pierwszym rysowaniu tego wydatku.
-  return <FormularzKosztu key={widok.koszt.id} k={widok.koszt} zdjecie={zdjecie} poZapisie={widok.odNowa} />;
+  return <FormularzKosztu key={widok.koszt.id} k={widok.koszt} zdjecie={zdjecie} skad={skad} poZapisie={widok.odNowa} />;
 }
 
-function FormularzKosztu({ k, zdjecie, poZapisie }: { k: Koszt; zdjecie?: string; poZapisie: () => void }) {
+function FormularzKosztu({ k, zdjecie, skad, poZapisie }: { k: Koszt; zdjecie?: string; skad: Skad; poZapisie: () => void }) {
   const router = useRouter();
+  const nawigacja = useNavigation();
   const kolory = useKolory();
   const { zapiszKoszt, usunKoszt, zatwierdzKoszt, dane } = useStanFaktur();
   const naKoncie = dane.zrodlo === 'baza';
@@ -120,6 +125,21 @@ function FormularzKosztu({ k, zdjecie, poZapisie }: { k: Koszt; zdjecie?: string
     zlotePotwierdzone: zlote,
   });
 
+  const zapisany = (uwaga?: string) =>
+    poZapisieKosztu(
+      { skad, firma: naKoncie ? firmaWydatku : null, uwaga },
+      {
+        odNowa: poZapisie,
+        naWierzchu: () => nawigacja.isFocused(),
+        pokazUwage: (opis, wroc) => {
+          const tytul = 'Wydatek zapisany poza KPiR';
+          if (wroc) potwierdz({ tytul, opis, potwierdz: napisPowrotu(skad), anuluj: 'Zostań', zwykly: true }, wroc);
+          else Alert.alert(tytul, opis);
+        },
+        wroc: () => nawigacja.goBack(),
+      },
+    );
+
   const zapisz = async () => {
     if (opisNaStronie) return wydatekNaStronie(k.id);
     const f = formularz();
@@ -133,7 +153,7 @@ function FormularzKosztu({ k, zdjecie, poZapisie }: { k: Koszt; zdjecie?: string
       // Dane przykładowe: wpis ręczny w pamięci (na koncie odsyła na stronę `zapiszKoszt`).
       zapiszKoszt({ ...k, dostawca: f.dostawca.trim(), nip: f.nip.trim() || undefined, numer: f.numer.trim(), data, netto: f.netto, vat: f.vat, brutto: f.brutto, kolumna, kategoria, wKpir, opis: f.notatki.trim(), doOpisania: false });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      return router.back();
+      return zapisany();
     }
     setTrwa(true);
     const w = await zatwierdzKoszt(k, f, firmaWydatku, waluta);
@@ -142,12 +162,8 @@ function FormularzKosztu({ k, zdjecie, poZapisie }: { k: Koszt; zdjecie?: string
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       return setBlad({ komunikat: w.komunikat });
     }
-    poZapisie();
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    if (w.uwaga) {
-      return potwierdz({ tytul: 'Wydatek zapisany poza KPiR', opis: w.uwaga, potwierdz: 'Wróć do wydatków', anuluj: 'Zostań', zwykly: true }, () => router.back());
-    }
-    router.back();
+    zapisany(w.uwaga);
   };
 
   const przycisk = opisNaStronie ? 'Opisz na faktway.pl' : nowy ? 'Dodaj wydatek' : !wKpir ? 'Zapisz poza KPiR' : k.doOpisania ? 'Zatwierdź wydatek' : 'Zapisz zmiany';
