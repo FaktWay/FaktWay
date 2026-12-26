@@ -279,6 +279,9 @@ beforeEach(() => {
   vi.mocked(ctx.logger.warn).mockClear();
 });
 
+/** Czy koszt jest już opisany: przed utworzeniem karty i zaraz po nim (Z-151). */
+const ODCZYTY_OPISU = 2;
+
 describe('OCR — ponowienie joba nie dubluje wydatku', () => {
   it('błąd po zapisie, ponowienie — w KPiR dalej jeden wydatek', async () => {
     await firstRunFailsAfterSave();
@@ -348,7 +351,7 @@ describe('pierwszy przebieg — karta, powiadomienie i ślad odczytu jak dotąd'
       extracted_data: expect.objectContaining({ seller_name: 'Stacja Paliw', gross_amount: 123 }),
       ai_model_used: 'claude-test', ai_input_tokens: 1, ai_output_tokens: 1, processing_time_ms: 1,
     });
-    expect(state.expenseReads).toBe(2);
+    expect(state.expenseReads).toBe(2 + ODCZYTY_OPISU);
   });
 
   it.each([
@@ -391,7 +394,7 @@ describe('E15 — ponowienie po zapisie: bez płatnego OCR, karta i powiadomieni
     expect(state.budget).not.toHaveBeenCalled();
     expect(state.extract).not.toHaveBeenCalled();
     expect(state.categorize).not.toHaveBeenCalled();
-    expect(state.expenseReads).toBe(1);
+    expect(state.expenseReads).toBe(1 + ODCZYTY_OPISU);
     expect(state.jobUpdates).toEqual([{ status: 'completed', expense_id: 'exp-1', completed_at: expect.any(String) }]);
     expect(state.proposal).toHaveBeenCalledTimes(1);
     expect(pushBodies('invoice_accepted')).toEqual(['Stacja Paliw • 123.00 PLN']);
@@ -550,7 +553,7 @@ describe('B4 — indeks UNIQUE (tenant_id, ocr_job_id): wyścig dwóch przebieg�
       expect(await runProcessOcr(event, ctx)).toEqual({ success: true, expenseId: winnerId });
       expect(state.expenses.filter((e) => e.ocr_job_id === OCR_JOB && e.tenant_id === TENANT)).toHaveLength(1);
       expect(state.inserts).toBe(1);
-      expect(state.expenseReads).toBe(3);
+      expect(state.expenseReads).toBe(3 + ODCZYTY_OPISU);
       expect(state.jobUpdates.at(-1)).toEqual({ status: 'completed', expense_id: winnerId, completed_at: expect.any(String) });
       expect(state.review).toHaveBeenCalledWith(expect.objectContaining({
         expenseId: winnerId,
@@ -566,7 +569,7 @@ describe('B4 — indeks UNIQUE (tenant_id, ocr_job_id): wyścig dwóch przebieg�
 
     expect(await runProcessOcr(event, ctx)).toEqual({ success: true, expenseId: 'exp-konkurent' });
     expect(state.inserts).toBe(0);
-    expect(state.expenseReads).toBe(2);
+    expect(state.expenseReads).toBe(2 + ODCZYTY_OPISU);
     expect(state.jobUpdates.at(-1)).toEqual({ status: 'completed', expense_id: 'exp-konkurent', completed_at: expect.any(String) });
     expect(pushBodies('invoice_accepted')).toEqual(['Stacja Paliw • 200.00 PLN']);
   });

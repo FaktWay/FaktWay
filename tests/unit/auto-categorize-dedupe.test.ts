@@ -12,7 +12,11 @@ const db = vi.hoisted(() => ({
   concurrentExpense: null as Row | null,
   expenseReads: 0,
   currentInvoice: null as Row | null,
+  zamknij: vi.fn(),
+  zapisanePrzedZamknieciem: 0,
 }));
+
+vi.mock('@/lib/flo/functions/expense-missing-close', () => ({ closeFoundDocsAfterSave: db.zamknij }));
 
 vi.mock('@/lib/ksef/inbox-xml', () => ({ archiveInboxInvoiceXml: async () => ({ archived: false, reason: 'not-applicable' }) }));
 vi.mock('@/lib/categorization', () => ({
@@ -128,6 +132,7 @@ beforeEach(() => {
   db.insertConflict = false;
   db.concurrentExpense = null;
   db.expenseReads = 0;
+  db.zamknij.mockReset().mockImplementation(async () => { db.zapisanePrzedZamknieciem = db.inserts.length; });
   db.currentInvoice = {
     id: DANE.invoiceId, tenant_id: DANE.tenantId, direction: 'incoming',
     origin: 'ksef_inbox', ksef_status: 'accepted', ksef_environment: 'test',
@@ -160,6 +165,26 @@ describe('auto-kategoryzacja: drugi wydatek z tej samej faktury', () => {
     await expect(runAutoCategorizeInbox(DANE, ctx)).resolves.toMatchObject({ success: true });
     expect(db.inserts).toHaveLength(1);
     expect(db.expenseReads).toBe(2);
+  });
+
+  // Z-151. Samo zamykanie, także jego błąd, sprawdzają `flo-brakujacy-dokument-biuro` i `koszt-opisany-zamyka-pytanie`.
+  it('po zapisie kosztu sprawdza pytania o brakujący dokument tej firmy', async () => {
+    await runAutoCategorizeInbox(DANE, ctx);
+    expect(db.zamknij).toHaveBeenCalledExactlyOnceWith(DANE.tenantId, 'exp-1');
+    expect(db.zapisanePrzedZamknieciem).toBe(1);
+  });
+
+  it('ponowienie po awarii zaraz za zapisem kosztu też sprawdza te pytania', async () => {
+    db.currentInvoice = { ...db.currentInvoice, fa3_data: { _pendingFullFetch: true }, expenses: [{ id: 'exp-0' }] };
+    await expect(runAutoCategorizeInbox(DANE, ctx)).resolves.toMatchObject({ skipped: 'expense-exists' });
+    expect(db.inserts).toEqual([]);
+    expect(db.zamknij).toHaveBeenCalledExactlyOnceWith(DANE.tenantId, 'exp-0');
+  });
+
+  it('nieudany zapis kosztu niczego nie zamyka', async () => {
+    db.existingError = { message: 'statement timeout' };
+    await expect(runAutoCategorizeInbox(DANE, ctx)).rejects.toThrow();
+    expect(db.zamknij).not.toHaveBeenCalled();
   });
 
   it('nie ukrywa 23505 z innego ograniczenia jako duplikatu faktury', async () => {
