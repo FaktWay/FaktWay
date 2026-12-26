@@ -4,6 +4,7 @@ import {
   ExpensesToReviewCell,
   ExpensesVatCell,
 } from '@/components/expenses/finora/expense-stat-cells';
+import { KafelListy } from '@/components/expenses/finora/kafel-listy';
 import { StatSlot } from '@/components/expenses/finora/stat-slot';
 import { StatsCardsFrame } from '@/components/expenses/finora/stats-cards';
 import { SectionTabsNav } from '@/components/lists/section-tabs-nav';
@@ -13,7 +14,7 @@ import { getPageContext } from '@/lib/supabase/page-context';
 
 import { InboxLastFetchCell } from './inbox/_components/inbox-stat-cells';
 
-/** Podpis kafla wydatków w sekcji: kafle liczą bieżący miesiąc, nie miesiąc z filtra tabeli. */
+/** Podpis kafla wydatków, gdy lista nie jest otwarta za wybrany miesiąc: liczy bieżący. */
 const GROSS_LABEL = 'Wydatki w tym miesiącu';
 
 /**
@@ -29,10 +30,23 @@ const GROSS_LABEL = 'Wydatki w tym miesiącu';
  * Kafle są jedne dla sekcji (decyzja Bartosza 25.10.2026): wydatki i VAT
  * bieżącego miesiąca, wydatki do opisania i ostatnie pobranie z KSeF —
  * z dawnych zestawów Wydatków i Skrzynki po dwa najważniejsze. Wybór
- * miesiąca i „Miesiąc / Do opisania” filtrują tylko tabelę Wydatków, więc
- * stoją w jej pasku, w karcie.
+ * miesiąca i „Miesiąc / Do opisania” stoją w pasku tabeli Wydatków, w karcie.
+ *
+ * Lista otwarta za wybrany miesiąc (`?miesiac=`, Z-166): wydatki i VAT liczą ten
+ * miesiąc i go nazywają. Layout nie zna parametrów adresu, więc te dwa kafle
+ * dają sloty `@kafelWydatkow` i `@kafelVat`, a `KafelListy` wybiera, który widać.
+ * Kafle bieżącego miesiąca są zawsze w layoucie, więc zmiana zakładki ich nie
+ * wczytuje od nowa.
  */
-export default async function KosztyLayout({ children }: { children: React.ReactNode }) {
+export default async function KosztyLayout({
+  children,
+  kafelWydatkow,
+  kafelVat,
+}: {
+  children: React.ReactNode;
+  kafelWydatkow?: React.ReactNode;
+  kafelVat?: React.ReactNode;
+}) {
   const { supabase, tenantId, user } = await getPageContext();
   const month = parseExpenseMonth(undefined);
   const props = { supabase, tenantId, month };
@@ -42,12 +56,16 @@ export default async function KosztyLayout({ children }: { children: React.React
       <StatsCardsFrame
         className="shadow-none"
         cells={[
-          <StatSlot key="gross" label={GROSS_LABEL}>
-            <ExpensesGrossCell {...props} label={GROSS_LABEL} />
-          </StatSlot>,
-          <StatSlot key="vat" label="VAT do odliczenia">
-            <ExpensesVatCell {...props} />
-          </StatSlot>,
+          <KafelListy key="gross" zaMiesiac={kafelWydatkow}>
+            <StatSlot label={GROSS_LABEL}>
+              <ExpensesGrossCell {...props} label={GROSS_LABEL} />
+            </StatSlot>
+          </KafelListy>,
+          <KafelListy key="vat" zaMiesiac={kafelVat}>
+            <StatSlot label="VAT do odliczenia">
+              <ExpensesVatCell {...props} />
+            </StatSlot>
+          </KafelListy>,
           <StatSlot key="review" label="Do opisania">
             <ExpensesToReviewCell supabase={supabase} tenantId={tenantId} />
           </StatSlot>,

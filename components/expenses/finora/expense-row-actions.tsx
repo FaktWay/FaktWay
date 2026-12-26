@@ -24,6 +24,7 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { adresKosztu } from '@/lib/biuro/stan-miesiaca'
 
 /**
  * Wydatek ze skrzynki KSeF albo powiązany z fakturą KSeF nie znika z listy —
@@ -41,11 +42,14 @@ export function canDeleteExpense(expense: { source: string; ksef_invoice_id: str
  */
 export function ExpenseRowActions({
   expense,
-  label
+  label,
+  miesiacPowrotu
 }: {
   expense: { id: string; source: string; ksef_invoice_id: string | null }
   /** Nazwa sprzedawcy do etykiet dostępności. */
   label: string
+  /** Miesiąc „Miesiąca klienta”, z którego biuro otworzyło listę (RRRR-MM). */
+  miesiacPowrotu?: string
 }) {
   const router = useRouter()
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -71,7 +75,7 @@ export function ExpenseRowActions({
         <TooltipTrigger
           render={
             <Link
-              href={`/expenses/${expense.id}`}
+              href={adresKosztu(expense.id, miesiacPowrotu)}
               className={buttonVariants({ variant: 'ghost', size: 'icon' })}
               aria-label={`Szczegóły wydatku: ${label}`}
             />
@@ -89,7 +93,7 @@ export function ExpenseRowActions({
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end' className='min-w-40'>
           <DropdownMenuGroup>
-            <DropdownMenuItem render={<Link href={`/expenses/${expense.id}`} />}>
+            <DropdownMenuItem render={<Link href={adresKosztu(expense.id, miesiacPowrotu)} />}>
               <RiEditLine />
               Opisz
             </DropdownMenuItem>

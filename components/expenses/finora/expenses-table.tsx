@@ -152,18 +152,20 @@ const baseColumns: ColumnDef<ExpenseRow>[] = [
     meta: {
       filterVariant: 'select'
     }
-  },
-  {
-    id: 'actions',
-    header: () => 'Akcje',
-    cell: ({ row }) => (
-      <ExpenseRowActions expense={row.original} label={shortenLegalForm(row.original.seller_name)} />
-    ),
-    size: 100,
-    enableHiding: false,
-    enableSorting: false
   }
 ]
+
+/** „Akcje” na końcu wiersza; z `miesiacPowrotu` linki do kosztu niosą powrót do „Miesiąca klienta” (Z-166). */
+const actionsColumn = (miesiacPowrotu?: string): ColumnDef<ExpenseRow> => ({
+  id: 'actions',
+  header: () => 'Akcje',
+  cell: ({ row }) => (
+    <ExpenseRowActions expense={row.original} label={shortenLegalForm(row.original.seller_name)} miesiacPowrotu={miesiacPowrotu} />
+  ),
+  size: 100,
+  enableHiding: false,
+  enableSorting: false
+})
 
 /** Wartość kolumny i filtra akceptacji: stan albo `unknown`, gdy go nie odczytano. */
 const acceptanceValue = (expense: ExpenseRow): string => expense.acceptance ?? ACCEPTANCE_LIST_UNKNOWN
@@ -188,12 +190,14 @@ const acceptanceColumn: ColumnDef<ExpenseRow> = {
  * Kolumny listy: kolumna „Akceptacja” (krok 6.2, część 5b) stoi przed „Akcje”
  * i tylko wtedy, gdy któryś koszt ma decyzję księgowej.
  */
-export function expensesColumnsFor(expenses: ReadonlyArray<Pick<ExpenseRow, 'acceptance'>>): ColumnDef<ExpenseRow>[] {
-  if (!showAcceptanceColumn(expenses)) return baseColumns
-  return [...baseColumns.slice(0, -1), acceptanceColumn, ...baseColumns.slice(-1)]
+export function expensesColumnsFor(
+  expenses: ReadonlyArray<Pick<ExpenseRow, 'acceptance'>>,
+  miesiacPowrotu?: string
+): ColumnDef<ExpenseRow>[] {
+  return [...baseColumns, ...(showAcceptanceColumn(expenses) ? [acceptanceColumn] : []), actionsColumn(miesiacPowrotu)]
 }
 
-export const expenseColumns = baseColumns
+export const expenseColumns = expensesColumnsFor([])
 
 export function searchExpenseText(expense: ExpenseRow): string {
   return [expense.seller_name, expense.seller_nip, expense.document_number, expense.category_label, expense.notes]
@@ -203,13 +207,16 @@ export function searchExpenseText(expense: ExpenseRow): string {
 
 export function ExpensesTable({
   expenses,
-  listVariant
+  listVariant,
+  miesiacPowrotu
 }: {
   expenses: ExpenseRow[]
   listVariant: 'month' | 'unreviewed'
+  /** Miesiąc „Miesiąca klienta”, z którego biuro otworzyło listę (RRRR-MM); idzie do każdego linku do kosztu. */
+  miesiacPowrotu?: string
 }) {
   const withAcceptance = showAcceptanceColumn(expenses)
-  const columns = useMemo(() => expensesColumnsFor(expenses), [expenses])
+  const columns = useMemo(() => expensesColumnsFor(expenses, miesiacPowrotu), [expenses, miesiacPowrotu])
   const filters = useMemo(
     () => [
       { columnId: 'source', allLabel: 'Wszystkie źródła', labels: SOURCE_LABELS },
@@ -249,7 +256,7 @@ export function ExpensesTable({
           dayTotals.set(date, roundToCents((dayTotals.get(date) ?? 0) + Number(row.original.gross_amount)))
         }
 
-        return <ExpenseDayCards expenses={pageRows.map(row => row.original)} dayTotals={dayTotals} />
+        return <ExpenseDayCards expenses={pageRows.map(row => row.original)} dayTotals={dayTotals} miesiacPowrotu={miesiacPowrotu} />
       }}
     />
   )
