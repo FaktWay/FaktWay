@@ -322,7 +322,7 @@ async function answeredAlways(tenantId: string, expense: ReviewedExpense, db: Fl
     if (inniSprzedawcy(payload, expense)) return false;
     const key = ruleKeyOf(payload);
     return (
-      (nip.match_type === 'nip' && key.match_type === 'nip') || // różne numery odpadły wyżej, więc to ten sam
+      (nip.match_type === 'nip' && key.match_type === 'nip' && key.match_value === nip.match_value) ||
       normalizeSellerName(String(payload.sellerName ?? '')) === name
     );
   });
