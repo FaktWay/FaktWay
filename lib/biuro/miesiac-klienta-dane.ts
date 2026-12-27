@@ -427,7 +427,8 @@ const dniMiesiecy = (miesiace: readonly string[]) => [...new Set(miesiace)].map(
 
 export type ZapisStarszego = Pick<BiuroMiesiacRow, 'id' | 'tenant_id' | 'miesiac' | 'sprawdzone_wyjatki' | 'zatwierdzono_o' | 'dokumenty_komplet_o' | 'zatwierdzone_dokumenty'>;
 
-/** Zapisy biura z tych miesięcy, jednym odczytem dla wszystkich firm, tak jak dwa odczyty niżej. Zasady dostępu (00243, 00244, 00271) nie patrzą na firmę z nagłówka. */
+/** Zapisy biura z tych miesięcy, jednym odczytem dla wszystkich firm, tak jak dwa odczyty niżej. Zasady dostępu (00243, 00244, 00271) nie patrzą na firmę z nagłówka.
+ * Firma ma jeden wiersz na miesiąc (UNIQUE w 00244), jedno biuro (UNIQUE w 00243) i jedną obowiązującą zdrowotną (indeks w 00271), także po zmianie biura. */
 export async function czytajZapisyStarszych(client: SupabaseClient, firmy: readonly string[], miesiace: readonly string[]): Promise<ZapisStarszego[]> {
   return readAllByIdInList<ZapisStarszego>('zapisy starszych miesięcy', firmy, (ids, afterId, limit) => {
     let q = client.from('biuro_miesiace').select('id, tenant_id, miesiac, sprawdzone_wyjatki, zatwierdzono_o, dokumenty_komplet_o, zatwierdzone_dokumenty').in('tenant_id', ids).in('miesiac', dniMiesiecy(miesiace));

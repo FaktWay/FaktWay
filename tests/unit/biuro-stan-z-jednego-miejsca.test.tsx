@@ -3,6 +3,7 @@ import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { terminKwotyBiura } from '@/lib/biuro/kwota-biura';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
@@ -999,12 +1000,17 @@ describe('koszt do opisania i dokument po zatwierdzeniu w „Starszych miesiąca
   const bezKategorii = (o: Row = {}) => paragon({ category_label: null, ...o });
   const zapisZ = (miesiac: string, o: Row = {}) => zapisMiesiaca(T, { id: `m-${miesiac}`, miesiac: `${miesiac}-01`, ...o });
 
+  /** Moduł podaje termin składek tego miesiąca, o który pyta strona. Bez tego październik miałby „inne kwoty” przez sam termin. */
+  const termin = (miesiac: string) => terminKwotyBiura(miesiac)!;
+  beforeEach(() => void m.tenMiesiac.mockImplementation(async (_client: unknown, _firma: string, miesiac: string) =>
+    wyliczenie(SKLADKI.map((s) => ({ ...s, termin: { ...s.termin, faktyczny: termin(miesiac) } })))));
+
   type Lista = { koszty?: Row[]; sprzedaz?: Row[] };
   /** Miesiąc zatwierdzony 5 listopada: społeczne z programu, zdrowotna z programu biura (`zdrowotna`: skąd jest teraz). */
   const zatwierdzony = (miesiac = PAZDZIERNIK, { koszty = [], sprzedaz = [] }: Lista = {}, zdrowotna: 'biuro' | 'program' = 'biuro', o: Row = {}): MemoryTables => ({
     biuro_miesiace: [zapisZ(miesiac, { zatwierdzono_o: ZATWIERDZONO, zatwierdzone_dokumenty: { zatwierdzono_o: ZATWIERDZONO, koszty, sprzedaz }, ...o })],
     biuro_kwoty: SKLADKI.map((s) => ({
-      id: `k-${miesiac}-${s.rodzaj}`, biuro_id: BIURO, tenant_id: T, miesiac: `${miesiac}-01`, wersja: 1, rodzaj: s.rodzaj, kwota_gr: s.kwotaGr, termin: '2026-11-20', zatwierdzil: null,
+      id: `k-${miesiac}-${s.rodzaj}`, biuro_id: BIURO, tenant_id: T, miesiac: `${miesiac}-01`, wersja: 1, rodzaj: s.rodzaj, kwota_gr: s.kwotaGr, termin: termin(miesiac), zatwierdzil: null,
       zatwierdzono_o: ZATWIERDZONO, wyslano_o: ZATWIERDZONO, zaplacono_o: null, zaplacil: null, zrodlo: s.rodzaj === 'zdrowotna' ? zdrowotna : 'program',
     })),
     biuro_kwoty_wpisane: zdrowotna === 'program' ? [] : [
@@ -1064,7 +1070,11 @@ describe('koszt do opisania i dokument po zatwierdzeniu w „Starszych miesiąca
     ['nieczytelna lista dokumentów z zatwierdzenia', zatwierdzony(PAZDZIERNIK, {}, 'biuro', { zatwierdzone_dokumenty: { co: 'to' } })],
   ])('liczy się: %s, tak jak na stronie października', async (_opis, tabele) => {
     expect(await starsze({ tabele })).toEqual(JEDNA);
-    expect((await ekrany({ tabele }, PAZDZIERNIK)).dzis.grupa).toBe('Do ponownego zatwierdzenia');
+    const { dzis, strona } = await ekrany({ tabele }, PAZDZIERNIK);
+    expect(dzis.grupa).toBe('Do ponownego zatwierdzenia');
+    // Powodem są dokumenty, a nie kwoty, które się nie zmieniły.
+    expect(strona.zatwierdzenie).toMatch(/Po zatwierdzeniu (dosz|zmieni|uby)|Nie wiemy, jakie dokumenty były/);
+    expect(strona.zatwierdzenie).not.toContain('kwoty są teraz inne niż zatwierdzone');
   });
 
   it.each<[string, Ustawienia]>([
@@ -1081,9 +1091,14 @@ describe('koszt do opisania i dokument po zatwierdzeniu w „Starszych miesiąca
     ['nowy koszt w miesiącu ze zdrowotną z programu', { tabele: razem(zatwierdzony(PAZDZIERNIK, {}, 'program'), { expenses: [paragon()] }) }],
     ['nowy koszt, gdy biuro wycofało swoją zdrowotną', { tabele: razem({ ...zatwierdzony(), biuro_kwoty_wpisane: [{ ...zatwierdzony().biuro_kwoty_wpisane![0]!, wycofano_o: DZIS_RANO }] }, { expenses: [paragon()] }) }],
     ['zatwierdzony miesiąc bez zmian', { tabele: razem(zatwierdzony(PAZDZIERNIK, { koszty: [naLiscie(10, 8_000)], sprzedaz: [{ id: id(70), kwota_gr: 100_000 }] }), { expenses: [STARY], invoices: [sprzedazPazdziernika()] }) }],
-  ])('nie liczy się: %s', async (_opis, u) => {
+  ])('nie liczy się: %s, a strona października nie prosi o ponowne zatwierdzenie', async (_opis, u) => {
     expect(await starsze(u)).toEqual([]);
     expect(host.textContent).not.toContain('Nie udało się sprawdzić starszych miesięcy');
+    const { dzis, strona } = await ekrany(u, PAZDZIERNIK);
+    expect(dzis.grupa).not.toBe('Do ponownego zatwierdzenia');
+    expect(strona.zatwierdzenie).not.toMatch(/Po zatwierdzeniu (dosz|zmieni|uby)|Zatwierdź ponownie/);
+    // Koszt sprzed biura strona pokazuje, gdy ktoś ją otworzy. „Dziś” do niego nie prowadzi, bo tamten miesiąc rozliczał ktoś inny.
+    expect(strona.doObejrzenia.some((p) => p.startsWith('Koszt do opisania'))).toBe(u.biuroOd !== undefined);
   });
 
   it.each<[string, Row]>([['zatwierdzonym', { zatwierdzono_o: ZATWIERDZONO }], ['z kompletem dokumentów', { dokumenty_komplet_o: ZATWIERDZONO }]])(

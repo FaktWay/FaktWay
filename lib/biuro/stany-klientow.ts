@@ -76,6 +76,7 @@ function otwarta(firma: string, s: StarszaSprawa, { zapisy, powiazania }: Zapisy
 /**
  * Czy w zatwierdzonym miesiącu działalności zmieniły się potem dokumenty (Z-149); `null`: nie wiadomo. Tylko przy zdrowotnej z programu
  * biura: gdy liczy ją program, „Dziś” nie przelicza kwot dawnych miesięcy. Sprzedaż mamy tylko z poprzedniego miesiąca.
+ * Starszej nie czytamy celowo (opis Z-174), więc jej brak to nie awaria: „co najmniej” stałoby wtedy zawsze i nic by nie mówiło.
  */
 function doPonownego(firma: string, miesiac: string, { rodzaj, koszty, starsze }: DaneNaLiscie, { miesiace, zapisy, zdrowotneBiura }: ZapisyBiura): boolean | null {
   if (rodzaj === 'spolka') return false;

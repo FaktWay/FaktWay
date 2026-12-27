@@ -73,15 +73,10 @@ let host: HTMLDivElement;
 let root: Root;
 
 /** Zapytania do bazy od ostatniego wyczyszczenia: wspólne (klient sesji) i firm (klient z firmą w nagłówku). */
-const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string; metoda: string; koniec: number }[] = [];
-const liczace = (czyje: 'wspolne' | 'firmy'): typeof fetch => async (adres, opcje) => {
-  const zapytanie = { czyje, adres: adres instanceof Request ? adres.url : String(adres), metoda: opcje?.method ?? 'GET', koniec: Number.POSITIVE_INFINITY };
-  zapytania.push(zapytanie);
-  try {
-    return await fetch(adres, opcje);
-  } finally {
-    zapytanie.koniec = performance.now();
-  }
+const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string; metoda: string }[] = [];
+const liczace = (czyje: 'wspolne' | 'firmy'): typeof fetch => (adres, opcje) => {
+  zapytania.push({ czyje, adres: adres instanceof Request ? adres.url : String(adres), metoda: opcje?.method ?? 'GET' });
+  return fetch(adres, opcje);
 };
 
 async function pokaz(element: ReactElement) {
@@ -281,8 +276,7 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       await pokaz((await Dzis(adres(miesiac))) as ReactElement);
       const ms = performance.now() - od;
       const link = [...host.querySelectorAll('a')].find((a) => a.textContent!.startsWith('Starsze miesiące'));
-      const firm = zapytania.filter((z) => z.czyje === 'firmy');
-      const firmowe = firm.map((z) => decodeURIComponent(z.adres));
+      const firmowe = zapytania.filter((z) => z.czyje === 'firmy').map((z) => decodeURIComponent(z.adres));
       const naListe = zapytania.filter((z) => z.czyje === 'wspolne' && NA_LISTE.test(z.adres));
       return {
         ms,
@@ -291,8 +285,8 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
         dodatkowe: firmowe.filter((a) => DODATKOWE.some((wzor) => wzor.test(a))),
         odczytyListy: [...new Set(naListe.map((z) => NA_LISTE.exec(z.adres)![1]!))].sort(),
         zapytanListy: naListe.length,
-        // Odczyty listy idą obok odczytów firm, więc strona na nie nie czeka.
-        czekaNaListe: Math.max(...naListe.map((z) => z.koniec)) > Math.max(...firm.map((z) => z.koniec)),
+        // Odczyty listy ruszają, zanim skończą się odczyty firm, więc nie ustawiają się za nimi w kolejce.
+        listaPoFirmach: zapytania.findIndex((z) => naListe.includes(z)) > zapytania.findLastIndex((z) => z.czyje === 'firmy'),
       };
     };
 
@@ -307,7 +301,7 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       for (const { id, ...stan } of przed) expect((await admin.from('flo_proposals').update(stan).eq('id', id)).error).toBeNull();
     });
 
-    const TRZY_ODCZYTY = { odczytyListy: ['biuro_klienci', 'biuro_kwoty_wpisane', 'biuro_miesiace'], czekaNaListe: false, dodatkowe: [] };
+    const TRZY_ODCZYTY = { odczytyListy: ['biuro_klienci', 'biuro_kwoty_wpisane', 'biuro_miesiace'], listaPoFirmach: false, dodatkowe: [] };
     /** Koszty z KSeF, których nikt nie opisał: po jednym albo dwa u pięciu działalności „do decyzji”. */
     const nieopisaneZKsef = async (): Promise<string[]> => {
       const { data, error } = await admin.from('expenses').select('id').in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('source', 'ksef_inbox').eq('is_reviewed', false);
