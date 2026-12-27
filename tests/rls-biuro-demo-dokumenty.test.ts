@@ -382,7 +382,7 @@ describe.skipIf(!hasDatabase)('dokumenty biura demo na prawdziwej bazie', { time
     ]));
     // Źródło niezgodne z wpisami biura baza odrzuca, w obie strony.
     for (const zrodlo of ['program', 'biuro']) expect((await zatwierdz(kwoty.map((k) => ({ ...k, zrodlo })))).error?.message, zrodlo).toBe('amounts_changed');
-    // Kwotę programu zapisuje najpierw serwer (Z-178), a baza porównuje z nią zatwierdzaną: 1 gr zamiast policzonej kwoty nie przejdzie.
+    // Kwotę programu zapisuje najpierw serwer (Z-178), a baza porównuje z nią zatwierdzaną.
     const potwierdzone = async () => {
       const policzone = await potwierdzKwotyProgramu(admin, { userId: KONTO_ID, tenantId: firmaZKwota, miesiac: MIESIAC }, kwoty);
       if (!policzone.ok) throw new Error(policzone.powod);
