@@ -1,10 +1,32 @@
+'use client'
+
 import * as React from 'react'
 
 import { Input as InputPrimitive } from '@base-ui/react/input'
 
+import { useZaznaczPrzyWejsciu } from '@/components/ui/zaznacz-przy-wejsciu'
 import { cn } from '@/lib/utils'
 
-function Input({ className, type, ...props }: React.ComponentProps<'input'>) {
+/**
+ * Pole z liczbą (`type="number"` albo `inputMode="decimal"`) samo zaznacza całą wartość przy
+ * pierwszym wejściu (Z-179). `zaznaczaj` włącza to w polu, w którym liczba jest zwykłym tekstem.
+ * Numery do odczytania (NIP, kod, rachunek) zostają bez zaznaczania.
+ */
+function Input({
+  className,
+  type,
+  zaznaczaj,
+  onFocus,
+  onBlur,
+  onMouseDown,
+  onClick,
+  ...props
+}: React.ComponentProps<'input'> & { zaznaczaj?: true }) {
+  const zdarzenia = useZaznaczPrzyWejsciu(
+    zaznaczaj === true || type === 'number' || props.inputMode === 'decimal',
+    { onFocus, onBlur, onMouseDown, onClick }
+  )
+
   return (
     <InputPrimitive
       type={type}
@@ -14,6 +36,7 @@ function Input({ className, type, ...props }: React.ComponentProps<'input'>) {
         className
       )}
       {...props}
+      {...zdarzenia}
     />
   )
 }

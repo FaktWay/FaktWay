@@ -54,7 +54,7 @@ export function NadwyzkaPoprzednia({ adres, poprzedni, wartosc }: { adres: strin
       <Field>
         <FieldLabel htmlFor="vat-nadwyzka">Nadwyżka z deklaracji za {poprzedni} (P_62), zł</FieldLabel>
         <div className="flex flex-wrap gap-2">
-          <Input id="vat-nadwyzka" inputMode="numeric" className="max-w-48" value={tekst} onChange={(e) => setTekst(e.target.value)} />
+          <Input id="vat-nadwyzka" inputMode="numeric" zaznaczaj className="max-w-48" value={tekst} onChange={(e) => setTekst(e.target.value)} />
           <Button type="button" variant="outline" onClick={zastosuj}>
             Przelicz
           </Button>
