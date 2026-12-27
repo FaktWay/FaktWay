@@ -43,13 +43,16 @@ export function canDeleteExpense(expense: { source: string; ksef_invoice_id: str
 export function ExpenseRowActions({
   expense,
   label,
-  miesiacPowrotu
+  miesiacPowrotu,
+  lista
 }: {
   expense: { id: string; source: string; ksef_invoice_id: string | null }
   /** Nazwa sprzedawcy do etykiet dostępności. */
   label: string
   /** Miesiąc „Miesiąca klienta”, z którego biuro otworzyło listę (RRRR-MM). */
   miesiacPowrotu?: string
+  /** Lista, na którą wraca się z kosztu (Z-179). */
+  lista?: string
 }) {
   const router = useRouter()
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -75,7 +78,7 @@ export function ExpenseRowActions({
         <TooltipTrigger
           render={
             <Link
-              href={adresKosztu(expense.id, miesiacPowrotu)}
+              href={adresKosztu(expense.id, miesiacPowrotu, lista)}
               className={buttonVariants({ variant: 'ghost', size: 'icon' })}
               aria-label={`Szczegóły wydatku: ${label}`}
             />
@@ -93,7 +96,7 @@ export function ExpenseRowActions({
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end' className='min-w-40'>
           <DropdownMenuGroup>
-            <DropdownMenuItem render={<Link href={adresKosztu(expense.id, miesiacPowrotu)} />}>
+            <DropdownMenuItem render={<Link href={adresKosztu(expense.id, miesiacPowrotu, lista)} />}>
               <RiEditLine />
               Opisz
             </DropdownMenuItem>

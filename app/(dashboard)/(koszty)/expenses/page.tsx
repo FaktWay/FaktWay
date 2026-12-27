@@ -195,6 +195,7 @@ export default async function ExpensesPage({
             expenses={wiersze}
             listVariant={unreviewedOnly ? 'unreviewed' : 'month'}
             miesiacPowrotu={powrot?.miesiac}
+            lista={unreviewedOnly ? 'unreviewed' : month}
           />
         </div>
       )}

@@ -367,6 +367,12 @@ beforeEach(() => {
 });
 
 describe('potwierdzenie złotych: kategoria od klasyfikatora liczona od kwoty w złotych', () => {
+  it('kwoty, które się nie zgadzają: odmowa bez wołania klasyfikatora, bo i tak ich nie zapiszemy (Z-179)', async () => {
+    expect(await zaakceptuj(zatwierdzenie({ gross_amount: 118 }))).toMatchObject({ success: false, error: 'Netto i VAT muszą dawać kwotę brutto.' });
+    expect(categorizeExpense).not.toHaveBeenCalled();
+    expect(db.ai).not.toHaveBeenCalled();
+  });
+
   it('reguła NIP firmy z widełkami obejmującymi kwotę w złotych: kategoria z reguły, koszt w KPiR i do opisania', async () => {
     // 100 AED poza widełkami, 108 zł w widełkach: rozstrzyga kwota w złotych.
     db.tables.categorization_rules = [regulaNip({ min_amount: 105, max_amount: 500 })];

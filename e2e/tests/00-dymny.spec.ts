@@ -134,6 +134,8 @@ test.describe('Zestaw dymny', { tag: '@dymny' }, () => {
     const koszt = await seedExpense(user.tenantId, { net: 100, vat: 0, gross: 100, issueDate: '2026-11-12' });
     await page.goto(`/expenses/${koszt}`);
     await kliknijIWpisz(await pole('#expense-vat', '0'), '23');
+    // Brutto liczy się samo (punkt 2 zadania).
+    await expect(page.locator('#tresc').locator('#expense-gross').first()).toHaveValue('123');
   });
 
   test('wylogowanie zamyka sesję', async () => {

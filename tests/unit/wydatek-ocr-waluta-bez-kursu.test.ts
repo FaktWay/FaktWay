@@ -86,6 +86,8 @@ const ocrAed = (fields: Record<string, unknown> = {}) => ({
   seller_name: 'Hotel Marina LLC',
   kpir_column: 'col_13',
   category_label: 'Podróże służbowe',
+  net_amount: 95.24,
+  gross_amount: 100,
   vat_amount: 4.76,
   vat_deductible_amount: 0,
   is_deductible: false,
@@ -204,7 +206,7 @@ describe('koszt OCR w walucie bez kursu NBP', () => {
       vat_amount: 0,
       ocr_extracted_data: aedTrace({ currency: 'EUR', vat_amount: 0, fx }),
     });
-    await reviewExpenseAction('exp-1', { vat_amount: 19.5 });
+    await reviewExpenseAction('exp-1', { vat_amount: 19.5, gross_amount: 114.74 });
 
     expect(mocks.patches[0]).toMatchObject({ vat_amount: 19.5, vat_deductible_amount: 0 });
   });
@@ -243,7 +245,7 @@ describe('ścieżki bez zmian (straż regresji)', () => {
       vat_amount: 0,
       ocr_extracted_data: aedTrace({ currency: 'PLN', vat_amount: 0 }),
     });
-    const result = await reviewExpenseAction('exp-1', { vat_amount: 23, is_deductible: true });
+    const result = await reviewExpenseAction('exp-1', { vat_amount: 23, gross_amount: 118.24, is_deductible: true });
 
     expect(result).toEqual({ success: true });
     expect(mocks.patches[0]).toMatchObject({ vat_amount: 23, vat_deductible_amount: 23 });

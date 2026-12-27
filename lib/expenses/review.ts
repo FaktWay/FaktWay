@@ -24,6 +24,7 @@ import {
 import { odliczeniePoZmianieVat } from '@/lib/expenses/odliczenie-vat';
 import { AKCJA_ODLICZENIA, czyDecyzjaCzlowieka, odmowaOdliczenia, pozycjeKosztu } from '@/lib/expenses/odliczenie-vat-dane';
 import { odmowaZmianyKosztu } from '@/lib/expenses/srodek-trwaly-dane';
+import { bladSumyKwot } from '@/lib/expenses/suma-kwot';
 import { closeFoundDocsAfterSave } from '@/lib/flo/functions/expense-missing-close';
 import { closeReviewCard } from '@/lib/flo/functions/expense-review-close';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
@@ -409,6 +410,16 @@ export async function reviewExpense(
     );
   }
 
+  // Z-179: netto i VAT dają brutto. Liczone przed klasyfikatorem, żeby kwoty, których nie zapiszemy, do niego nie szły. Reguła nie
+  // dotyczy faktury z KSeF w walucie bez kursu (VAT ma w złotych, a netto i brutto w walucie) ani zapisu poza KPiR bez potwierdzenia.
+  // Z kursem wszystkie trzy kwoty są w złotych i zgodne co do grosza, bo kurs zapisuje tylko `costInPln`, razem z przeliczonymi kwotami.
+  const zapisaneKwoty = { net: Number(existing.net_amount), vat: Number(existing.vat_amount ?? 0), gross: Number(existing.gross_amount) };
+  const bladSumy = excludedWithoutCurrencyReview || missingKsefFxRate ? null : bladSumyKwot(zapisaneKwoty, {
+    net: updates.net_amount ?? zapisaneKwoty.net,
+    vat: updates.vat_amount ?? zapisaneKwoty.vat,
+    gross: updates.gross_amount ?? zapisaneKwoty.gross,
+  });
+
   const kpirChanged =
     updates.kpir_column !== undefined &&
     updates.kpir_column !== existing.kpir_column;
@@ -435,7 +446,7 @@ export async function reviewExpense(
       // liczymy ją od nowa od złotych, które idą do KPiR. Kategoria wybrana
       // przez klienta (w tym zapisie albo wcześniej) zostaje bez zmian, tak
       // samo gdy klasyfikator od złotych nic nie rozstrzyga.
-      if (!categoryChanged && categoryFromClassifier(existing)) {
+      if (!bladSumy && !categoryChanged && categoryFromClassifier(existing)) {
         const inPln = await categoryInPln(tenantId, existing, updates);
         if (
           inPln &&
@@ -525,6 +536,9 @@ export async function reviewExpense(
   const beforeSave = { ...existing, id: expenseId };
   const refusal = await odmowaZmianyKosztu(supabase, tenantId, beforeSave, { ...beforeSave, ...patch });
   if (refusal) return refuse('refused', refusal);
+
+  // Z-179. Po odmowie wyżej: kto kwot nie może zmienić, nie ma ich też poprawiać.
+  if (bladSumy) return refuse('refused', bladSumy);
 
   // Ślad decyzji przed zapisem kosztu, tylko gdy kwota nie wynika z samej zmiany VAT i różni się od tej, którą program wpisałby sam.
   // Nieudany wpis to odmowa. Kolejność celowa: wpis o zapisie, który się potem nie udał, niczego nie zmienia, a kwota od człowieka
