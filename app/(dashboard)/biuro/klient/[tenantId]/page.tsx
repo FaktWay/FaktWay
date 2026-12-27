@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { adresKontroliJpk, adresListy, adresNastepnego, filtryZAdresu, type ParametryAdresu } from '@/lib/biuro/adresy';
+import { adresKontroliJpk, adresListy, adresNastepnego, filtryZAdresu, PARAMETR_WIDOKU, type ParametryAdresu } from '@/lib/biuro/adresy';
 import { czytajAutaKlienta } from '@/lib/biuro/auta-dane';
 import { granicaPorownania } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
@@ -12,15 +12,19 @@ import { kluczKwot } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta, type DaneKlienta, type ZatwierdzoneKwoty } from '@/lib/biuro/miesiac-klienta-dane';
 import { czytajOdpowiedziKlienta } from '@/lib/biuro/odpowiedzi';
 import { czytajSprawyPojazdow } from '@/lib/biuro/pojazdy-z-ue-fakty';
+import { czytajOsobyBiura, ktoProwadzi, NIEZNANE_OSOBY, prowadzacy } from '@/lib/biuro/osoby';
 import { adresWydatkow } from '@/lib/biuro/powrot';
 import { miesiacBiura, miesiacTrwa } from '@/lib/biuro/stan-miesiaca';
 import { sprawdzoneWyjatki, wyjatki } from '@/lib/biuro/wyjatki';
 import { BEZ_ODPOWIEDZI, kompletBezKsef, ponowienie, przeszkody, pytaniaDoBiura, skrotMiesiaca, zdrowotnaZBiura } from '@/lib/biuro/zatwierdzenie';
+import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { monthLabel } from '@/lib/expenses/month';
 import { NAZWY_FORM } from '@/lib/ksiegowosc/profil';
+import { createClient } from '@/lib/supabase/server';
 
 import { dzienSlownie } from '../../_components/dzien-slownie';
 import { PrzyciskPonow } from '../../_components/dzis-odswiezanie';
+import { PrzypiszOsobe } from '../../_components/przypisz-osobe';
 import { AutaForm } from './_components/auta';
 import { Certyfikat } from './_components/certyfikat';
 import { Kwoty } from './_components/kwoty';
@@ -72,11 +76,12 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
   const [{ tenantId }, parametry] = await Promise.all([params, searchParams]);
   const miesiac = miesiacBiura(parametry.miesiac);
   const filtry = filtryZAdresu(parametry);
-  const [wynik, odpowiedzi, pojazdy, auta] = await Promise.all([
+  const [wynik, odpowiedzi, pojazdy, auta, osoby] = await Promise.all([
     czytajMiesiacKlienta(tenantId, miesiac),
     czytajOdpowiedziKlienta(tenantId, miesiac),
     czytajSprawyPojazdow(tenantId, miesiac),
     czytajAutaKlienta(tenantId),
+    createClient().then((supabase) => czytajOsobyBiura(supabase as unknown as KlientRpc)),
   ]);
   if (!wynik.ok && wynik.powod === 'brak_dostepu') notFound();
 
@@ -86,7 +91,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       prefetch={false}
       className="text-muted-foreground hover:text-foreground w-fit text-sm underline underline-offset-4"
     >
-      Wszyscy klienci
+      {parametry[PARAMETR_WIDOKU] === 'moi' ? 'Moi klienci' : 'Wszyscy klienci'}
     </Link>
   );
   if (!wynik.ok) {
@@ -143,6 +148,13 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
           etykieta={`Otwórz dokumenty klienta: ${nazwa}`}
         />
       </div>
+      {osoby === null ? <p className="text-sm">{NIEZNANE_OSOBY}</p> : null}
+      {osoby && osoby.length > 0 ? (
+        <section aria-label="Kto prowadzi klienta" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <p data-prowadzi>{ktoProwadzi(prowadzacy(osoby).get(tenantId))}</p>
+          <PrzypiszOsobe key={`osoba-${tenantId}`} firmy={[{ tenantId, nazwa }]} osoby={osoby} jeden />
+        </section>
+      ) : null}
       <Certyfikat firma={dane.firma} />
       <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
       {/* Spółka z wyjątkiem ma na listach „Do decyzji” (Z-117), więc tu musi być co obejrzeć i jak to zamknąć. */}

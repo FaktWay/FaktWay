@@ -12,8 +12,10 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import type { Widok } from '@/lib/biuro/adresy';
 import { czyPoprawka, czytajWyslaneKwoty, wyslijKwotyKlientom, type BiuroKwotaRow, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacDoWysylki } from '@/lib/biuro/miesiac-klienta-dane';
+import { czytajOsobyBiura, zWidoku } from '@/lib/biuro/osoby';
 import { partiami } from '@/lib/biuro/partiami';
 import { firmyBezPowiadomieniaOKwotach, firmyZKontemKlienta, powiadomOKwotach } from '@/lib/biuro/powiadomienia';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
@@ -114,12 +116,13 @@ async function ocen(w: BiuroStanMiesiacaRow, miesiac: string): Promise<Ocena> {
 /**
  * Klient z sesji. `null`: nie udało się odczytać listy klientów, powiadomień albo tego, kto ma konto.
  * `tylko`: jedna firma, ze swojej strony (Z-144). Zawęża tę samą listę z bazy, więc firmy spoza niej nie doda.
+ * `widok` „moi” (Z-180): bez klientów, których prowadzi ktoś inny. Gdy nie wiadomo, kto kogo prowadzi, planu nie ma.
  */
-export async function ulozPlan(client: SupabaseClient, miesiac: string, tylko?: string): Promise<PlanWysylki | null> {
+export async function ulozPlan(client: SupabaseClient, miesiac: string, tylko?: string, widok?: Widok): Promise<PlanWysylki | null> {
   const rpc = client as unknown as KlientRpc;
-  const [stan, bezDostepu] = await Promise.all([czytajStanMiesiaca(rpc, miesiac), tylko === undefined ? czytajKlientowBezDostepu(rpc) : 0]);
-  if (!stan.ok) return null;
-  const wiersze = tylko === undefined ? stan.wiersze : stan.wiersze.filter((w) => w.tenant_id === tylko);
+  const [stan, bezDostepu, osoby] = await Promise.all([czytajStanMiesiaca(rpc, miesiac), tylko === undefined ? czytajKlientowBezDostepu(rpc) : 0, widok === 'moi' ? czytajOsobyBiura(rpc) : []]);
+  if (!stan.ok || osoby === null) return null;
+  const wiersze = tylko === undefined ? zWidoku(stan.wiersze, osoby, widok ?? null) : stan.wiersze.filter((w) => w.tenant_id === tylko);
   // Spółce kwot się nie wysyła: składek właściciela dla niej nie liczymy.
   const dzialalnosci = wiersze.filter((w) => w.rodzaj === 'dzialalnosc');
   const oceny = await partiami(dzialalnosci, async (w) => {
@@ -159,6 +162,17 @@ export async function ulozPlan(client: SupabaseClient, miesiac: string, tylko?: 
     bezDostepu,
     spolki: wiersze.length - dzialalnosci.length,
   };
+}
+
+/**
+ * Czy żadnej firmy z planu „Moi” nie prowadzi już ktoś inny (Z-180). Plan układa się kilka sekund, a w tym czasie
+ * ktoś mógł wziąć klienta. Nieudany odczyt to też „nie”.
+ */
+export async function nadalWWidoku(client: SupabaseClient, plan: PlanWysylki, widok: Widok | undefined): Promise<boolean> {
+  if (widok !== 'moi') return true;
+  const osoby = await czytajOsobyBiura(client as unknown as KlientRpc);
+  const firmy = [...plan.doWyslania, ...plan.bezPowiadomienia].map((f) => ({ tenant_id: f.tenantId }));
+  return osoby !== null && zWidoku(firmy, osoby, widok).length === firmy.length;
 }
 
 /** Skrót firm i wersji do wysłania: biuro potwierdza dokładnie to, co widziało. */

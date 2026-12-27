@@ -136,9 +136,11 @@ interface Ustawienia {
   pada?: string[];
   /** Ktoś spoza biura ma dostęp do firmy (`biuro_firmy_z_odbiorca`, 00273). */
   klientMaKonto?: boolean;
+  /** Wiersze `biuro_osoby` (00300); domyślnie biuro bez podziału klientów. */
+  osoby?: Row[];
 }
 
-function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef = wygaslO === null, biura = ['biuro-1'], klienci = [T], pada = [], klientMaKonto = true }: Ustawienia = {}) {
+function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef = wygaslO === null, biura = ['biuro-1'], klienci = [T], pada = [], klientMaKonto = true, osoby = [] }: Ustawienia = {}) {
   const pamiec = memoryClient({
     tax_profiles: [profil()],
     biuro_klienci: [powiazanie(id(3))],
@@ -157,6 +159,7 @@ function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef =
       if (nazwa === 'moje_biura') return Promise.resolve({ data: biura, error: null });
       if (nazwa === 'moi_klienci_biura') return lista(klienci.map((tenant_id) => ({ tenant_id, biuro_id: id(3), rodzaj })));
       if (nazwa === 'biuro_stan_miesiaca') return Promise.resolve({ data: [stan({ tenant_id: id(77), nazwa: 'Inny klient' }), stan({ rodzaj, ksef_podlaczony: ksef, ksef_certyfikat_wygasl_o: wygaslO })], error: null });
+      if (nazwa === 'biuro_osoby') return Promise.resolve({ data: osoby, error: null });
       if (nazwa === 'biuro_firmy_z_odbiorca') return Promise.resolve({ data: klientMaKonto ? argumenty!.p_tenants : [], error: null });
       if (nazwa === 'bank_operations') {
         return Promise.resolve({ data: { pending: [], decided: [], accounts: [], pending_total: 0, confirmed_total: 0, skipped_total: 0 }, error: null });
@@ -219,6 +222,48 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+describe('kto prowadzi klienta (Z-180)', () => {
+  const osoba = (nr: number, nazwa: string, z: Row = {}): Row => ({ biuro_id: id(3), user_id: id(nr), nazwa, rola: 'pracownik', ja: false, widok: null, firmy: [], ...z });
+  const ja = (z: Row = {}) => osoba(2, 'Anna Nowak', { ja: true, ...z });
+  const czesc = () => host.querySelector<HTMLElement>('[aria-label="Kto prowadzi klienta"]');
+  const przyciski = () => [...czesc()!.querySelectorAll('button')].map((b) => b.textContent);
+  const zapisane = (wynik: string, kto: string | null) => m.zapisz.mockResolvedValue({ data: [{ tenant_id: T, wynik, osoba: kto }], error: null });
+
+  it('biuro z jedną osobą nie ma tej części', async () => {
+    await otworz({ osoby: [ja()] });
+    expect(czesc()).toBeNull();
+    expect(tekst()).not.toMatch(/osoby prowadzącej|Prowadzi:/);
+  });
+
+  it('pracownik bierze klienta bez osoby i oddaje swojego, a przy cudzym nie ma przycisku', async () => {
+    zapisane('zapisano', id(2));
+    await otworz({ osoby: [ja(), osoba(5, 'Piotr Lis')] });
+    expect(czesc()!.textContent).toContain('Bez osoby prowadzącej');
+    await kliknij(przycisk('Biorę', czesc()!));
+    expect(m.zapisz).toHaveBeenCalledExactlyOnceWith('biuro_przypisz_osobe', { p_firmy: [T], p_zastane: [null], p_osoba: id(2) });
+
+    await otworz({ osoby: [ja({ firmy: [T] }), osoba(5, 'Piotr Lis')] });
+    expect([czesc()!.textContent, przyciski()]).toEqual([expect.stringContaining('Prowadzi: Ty'), ['Oddaję']]);
+
+    await otworz({ osoby: [ja(), osoba(5, 'Piotr Lis', { firmy: [T] })] });
+    expect(czesc()!.textContent).toContain('Prowadzi: Piotr Lis');
+    // Ktoś inny już prowadzi, a pracownik nie przejmuje.
+    expect(przyciski()).toEqual([]);
+  });
+
+  it('druga osoba, która kliknęła „Biorę”, czyta, kto prowadzi', async () => {
+    zapisane('zajete', id(5));
+    await otworz({ osoby: [ja(), osoba(5, 'Piotr Lis')] });
+    await kliknij(przycisk('Biorę', czesc()!));
+    expect(czesc()!.querySelector('[role="status"]')!.textContent).toMatch(/^Bez zmian, bo prowadzi już ktoś inny: .+ \(Piotr Lis\)\.$/);
+  });
+
+  it('właściciel biura wybiera osobę także przy kliencie, którego ktoś prowadzi', async () => {
+    await otworz({ osoby: [ja({ rola: 'wlasciciel' }), osoba(5, 'Piotr Lis', { firmy: [T] })] });
+    expect(przyciski()).toEqual(['Przypisz osobę']);
+  });
 });
 
 describe('dostęp', () => {

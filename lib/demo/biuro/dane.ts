@@ -13,6 +13,12 @@ export const KONTO_ID = '0de00000-0000-4000-8000-000000000002';
 export const KONTO_EMAIL = 'biuro-demo@ksef-saas.test';
 export const BIURO_NAZWA = 'Biuro Demo';
 
+/** Dwie pozostałe osoby z biura (Z-180). Nazwiska są zmyślone, a hasło mają to samo co konto biura. */
+export const PRACOWNICY_DEMO = [
+  { id: '0de00000-0000-4000-8000-000000000004', email: 'biuro-demo-2@ksef-saas.test', nazwa: 'Zofia Przykładna' },
+  { id: '0de00000-0000-4000-8000-000000000005', email: 'biuro-demo-3@ksef-saas.test', nazwa: 'Tadeusz Wzorek' },
+] as const;
+
 /** Konto klienta (Z-038): właściciel jednej działalności, na której pokazujemy całą drogę miesiąca. */
 export const KLIENT_ID = '0de00000-0000-4000-8000-000000000003';
 export const KLIENT_EMAIL = 'klient-demo@ksef-saas.test';
@@ -101,3 +107,12 @@ export const FIRMY_DEMO: readonly FirmaDemo[] = OPISY.map((opis, i) => ({
   id: `0de00000-0000-4000-8000-${String(1001 + i).padStart(12, '0')}`,
   nip: NIPY[i]!,
 }));
+
+/** Powtarza się co 12 firm, więc każda osoba ma działalności i spółki: z 60 firm wychodzi 20, 20, 15 i 5 bez osoby. */
+const KTO_PROWADZI = [
+  KONTO_ID, PRACOWNICY_DEMO[0].id, PRACOWNICY_DEMO[1].id, KONTO_ID, PRACOWNICY_DEMO[0].id, null,
+  KONTO_ID, PRACOWNICY_DEMO[0].id, PRACOWNICY_DEMO[1].id, KONTO_ID, PRACOWNICY_DEMO[0].id, PRACOWNICY_DEMO[1].id,
+] as const;
+
+/** Osoba prowadząca firmę z `FIRMY_DEMO` (Z-180); `null`: bez osoby. */
+export const osobaFirmy = (nr: number): string | null => KTO_PROWADZI[nr % KTO_PROWADZI.length]!;

@@ -10,7 +10,7 @@ import { createScriptAdminClient } from '../../scripts/_supabase';
 // eslint-disable-next-line no-restricted-imports -- reguła pilnuje lib/demo; to skrypt danych biura demo
 import { uruchom } from '../../scripts/demo/biuro-demo';
 // eslint-disable-next-line no-restricted-imports -- jak wyżej
-import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID } from '../../lib/demo/biuro/dane';
+import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, PRACOWNICY_DEMO } from '../../lib/demo/biuro/dane';
 
 /**
  * Biuro demo dla testów panelu biura (Z-097, Z-042): te same dane co na pokazie
@@ -100,8 +100,7 @@ async function slady(admin: SupabaseClient): Promise<string[]> {
   const [biura, firmy, ...konta] = await Promise.all([
     admin.from('biura').select('id').eq('id', BIURO_ID),
     admin.from('tenants').select('id').in('id', FIRMY_DEMO.map((f) => f.id)),
-    admin.auth.admin.getUserById(KONTO_ID),
-    admin.auth.admin.getUserById(KLIENT_ID),
+    ...[KONTO_ID, KLIENT_ID, ...PRACOWNICY_DEMO.map((o) => o.id)].map((id) => admin.auth.admin.getUserById(id)),
   ]);
   sprawdzZapis('odczyt biura', biura.error);
   sprawdzZapis('odczyt firm', firmy.error);
