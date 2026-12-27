@@ -333,6 +333,9 @@ describe('formularz kosztu', () => {
       await otworz('EUR');
       await wpisz('expense-vat', '30');
       expect(pole(ODLICZENIE)!.value).toBe(String(pokazane));
+      // Z-179: po potwierdzeniu złotych kwoty muszą się zgadzać, więc sam VAT bez brutto nie przechodzi.
+      expect(await zmien({ vat_amount: 30, is_deductible: false, confirmForeignCurrencyReview: true })).toMatchObject({ success: false, error: 'Netto i VAT muszą dawać kwotę brutto.' });
+      expect(wBazie().vat_amount).toBe(24);
       expect(await zmien({ vat_amount: 30, gross_amount: 330, is_deductible: false, confirmForeignCurrencyReview: true })).toMatchObject({ success: true });
       expect(wBazie().vat_deductible_amount).toBe(pokazane);
     }

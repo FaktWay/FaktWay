@@ -120,6 +120,21 @@ describe('brutto w zapisanym koszcie', () => {
   });
 });
 
+describe('faktura z KSeF w euro z kursem', () => {
+  it('VAT poprawiony przed potwierdzeniem złotych wchodzi do brutto po zaznaczeniu potwierdzenia', async () => {
+    const fx = { currency: 'EUR', mid: 4.25, tableNo: '219/A/NBP/2026', effectiveDate: '2026-11-10', appliedFor: '2026-11-12' };
+    const ksef = koszt({ source: 'ksef_inbox', ksef_invoice_id: 'f-1', ocr_extracted_data: { source: 'ksef_inbox', currency: 'EUR', fx } });
+    await act(async () => root.render(<ExpenseEditForm expense={ksef} photoUrl={null} ksefCurrency="EUR" />));
+    await wpisz('expense-vat', '24');
+    expect(pole('expense-gross').value).toBe('123');
+    const zgoda = [...host.querySelectorAll('label')].find((l) => l.textContent?.includes('Sprawdziłem XML'))!;
+    await act(async () => zgoda.querySelector<HTMLElement>('[role="checkbox"]')!.click());
+    expect(pole('expense-gross').value).toBe('124');
+    await zapisz();
+    expect(m.review.mock.calls[0]![1]).toMatchObject({ vat_amount: 24, gross_amount: 124, confirmForeignCurrencyReview: true });
+  });
+});
+
 describe('wyczyszczone pole kwoty w zapisanym koszcie', () => {
   it.each([
     ['expense-net', 'Wpisz kwotę netto.'],
