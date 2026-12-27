@@ -1,7 +1,7 @@
 -- ═══════════════════════════════════════════════════════════════
 -- 00298: paczka miesiąca dla biura rachunkowego (zadanie Z-181).
 --
--- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: dwie nowe tabele i cztery nowe funkcje, bez zmiany istniejących
+-- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: dwie nowe tabele z wyzwalaczem i pięć nowych funkcji, bez zmiany istniejących
 -- tabel i danych. Potrzebuje 00244 i 00277. Poprzednie wydanie tych tabel nie zna i działa bez zmian.
 --
 -- biuro_paczki: zlecenie (biuro, miesiąc, osoba, stan i pliki ZIP). biuro_paczki_klienci: każdy klient, o którego
@@ -69,6 +69,26 @@ CREATE TABLE IF NOT EXISTS public.biuro_paczki_klienci (
 );
 CREATE INDEX IF NOT EXISTS idx_biuro_paczki_klienci_firma ON public.biuro_paczki_klienci(tenant_id);
 
+-- Zlecenie zakończone nie wraca do pracy i nie dostaje nowych plików. Zadanie może ruszyć długo po zamknięciu zlecenia
+-- (kolejka stała, worker nie działał), a wtedy sprzątanie mogło już przejść. Klucz pliku musi stać w `pliki`, zanim plik
+-- powstanie, więc takie zadanie pada tutaj, przed zapisem do magazynu.
+CREATE OR REPLACE FUNCTION public.biuro_paczki_koniec_jest_koncem()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  IF OLD.stan IN ('gotowa', 'blad') AND (NEW.stan IS DISTINCT FROM OLD.stan OR NEW.pliki IS DISTINCT FROM OLD.pliki) THEN
+    RAISE EXCEPTION 'package_closed' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trigger_biuro_paczki_koniec ON public.biuro_paczki;
+CREATE TRIGGER trigger_biuro_paczki_koniec
+  BEFORE UPDATE ON public.biuro_paczki
+  FOR EACH ROW EXECUTE FUNCTION public.biuro_paczki_koniec_jest_koncem();
+
 -- ─── Zlecenie ───────────────────────────────────────────────────
 
 -- p_klienci: [{tenant_id, powod}] w kolejności listy; `powod` null znaczy, że klient wchodzi do paczki. Powód
@@ -118,8 +138,8 @@ BEGIN
 
   -- Zlecenia jednej osoby po kolei: dwa kliknięcia naraz nie założą dwóch.
   PERFORM pg_advisory_xact_lock(hashtextextended('biuro_paczki:' || v_user::text, 0));
-  -- Zadanie ma do 3 prób po najwyżej 4 godziny, więc po dobie nic już tego zlecenia nie składa. Krótszy próg zamknąłby
-  -- trwające, a plik zapisany po sprzątaniu zostałby na zawsze.
+  -- Zadanie ma do 3 prób po najwyżej 4 godziny, więc krótszy próg zamknąłby trwające. Gdy ruszy dopiero po zamknięciu,
+  -- zatrzyma je trigger_biuro_paczki_koniec.
   UPDATE public.biuro_paczki AS p
      SET stan = 'blad', blad = 'Przygotowanie paczki przerwało się. Zleć ją ponownie.', zakonczono_o = now(), wygasa_o = now()
    WHERE p.user_id = v_user AND p.stan IN ('czeka', 'trwa') AND p.utworzono_o < now() - INTERVAL '24 hours';
@@ -138,7 +158,8 @@ BEGIN
       JOIN public.moi_klienci_biura() AS f ON f.tenant_id::text = e.value ->> 'tenant_id'
       LEFT JOIN public.biuro_miesiace AS bm ON bm.tenant_id = f.tenant_id AND bm.miesiac = p_miesiac
      WHERE e.value ->> 'powod' IS NULL
-       AND CASE f.rodzaj WHEN 'spolka' THEN bm.dokumenty_komplet_o ELSE bm.zatwierdzono_o END IS NULL
+       -- Zatwierdzenie poprzedniego biura nie wystarcza, tak samo jak na stronie klienta.
+       AND CASE WHEN f.rodzaj = 'spolka' THEN bm.dokumenty_komplet_o WHEN bm.biuro_id = f.biuro_id THEN bm.zatwierdzono_o END IS NULL
   ) THEN
     RAISE EXCEPTION 'month_not_approved' USING ERRCODE = 'P0001';
   END IF;
@@ -263,6 +284,7 @@ GRANT SELECT ON public.biuro_paczki, public.biuro_paczki_klienci TO authenticate
 GRANT SELECT, UPDATE, DELETE ON public.biuro_paczki, public.biuro_paczki_klienci TO service_role;
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
+REVOKE ALL ON FUNCTION public.biuro_paczki_koniec_jest_koncem() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.biuro_zlec_paczke(DATE, JSONB) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.biuro_zamknij_paczke(UUID) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.biuro_paczka_dostep(UUID, UUID) FROM PUBLIC, anon, authenticated, service_role;

@@ -16,7 +16,10 @@ const NA_STRONIE = 100;
 const STRON = 10;
 /** Tyle błędów magazynu i koniec: najpewniej nie działa. */
 const BLEDOW = 3;
-/** Zadanie ma do 3 prób po najwyżej 4 godziny (`QUEUE_POLICY`), więc po dobie nikt już pliku nie dopisze. Ten sam próg ma `biuro_zlec_paczke`. */
+/**
+ * Zadanie ma do 3 prób po najwyżej 4 godziny (`QUEUE_POLICY`), więc krótszy próg zamknąłby trwające. Ten sam ma `biuro_zlec_paczke`.
+ * Zadanie, które ruszy dopiero po zamknięciu, nie zapisze pliku: baza nie przyjmie jego klucza (00298, `package_closed`).
+ */
 const UTKNELO_MS = 24 * 3600 * 1000;
 
 export interface SprzatanieBiura {
@@ -59,7 +62,7 @@ export async function sprzatnijPaczkiBiur(client: SupabaseClient, logger: JobCon
     for (const w of wiersze) {
       // Warunek zapytania jeszcze raz w kodzie: usunięcia pliku nie da się cofnąć.
       if (w.wygasa_o === null || !(Date.parse(w.wygasa_o) < granica)) continue;
-      if (!w.pliki.every((p) => isOfficePackageFileKey(p.klucz, w.id))) {
+      if (!w.pliki.every((p) => typeof p?.klucz === 'string' && isOfficePackageFileKey(p.klucz, w.id))) {
         wynik.odmowy.push(w.id);
         continue;
       }

@@ -122,7 +122,7 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
     ]));
     await ok(admin.from('biuro_klienci').insert(FIRMY.map((tenant_id) => ({ biuro_id: tenant_id === CUDZA ? INNE_BIURO : BIURO, tenant_id, rodzaj: tenant_id === SPOLKA ? 'spolka' : 'dzialalnosc' }))));
     await ok(admin.from('biuro_miesiace').insert([
-      ...[JAN, EWA, CUDZA].map((tenant_id) => ({ biuro_id: BIURO, tenant_id, miesiac: MIESIAC, zatwierdzono_o: '2026-12-10T10:00:00Z', dokumenty_komplet_o: null })),
+      ...[JAN, EWA, CUDZA].map((tenant_id) => ({ biuro_id: tenant_id === CUDZA ? INNE_BIURO : BIURO, tenant_id, miesiac: MIESIAC, zatwierdzono_o: '2026-12-10T10:00:00Z', dokumenty_komplet_o: null })),
       { biuro_id: BIURO, tenant_id: SPOLKA, miesiac: MIESIAC, zatwierdzono_o: null, dokumenty_komplet_o: '2026-12-10T10:00:00Z' },
     ]));
 
@@ -165,6 +165,28 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
     expect(error?.code).toBe(kod);
     expect(error?.message).toContain(tresc);
     expect((await ok(admin.from('biuro_paczki').select('id').eq('biuro_id', BIURO))).data).toEqual([]);
+  });
+
+  it('zatwierdzenie poprzedniego biura nie wystarcza', async () => {
+    const biuroMiesiaca = (biuro_id: string) => ok(admin.from('biuro_miesiace').update({ biuro_id }).eq('tenant_id', JAN).eq('miesiac', MIESIAC));
+    await biuroMiesiaca(INNE_BIURO);
+    try {
+      expect((await zlec('pracownik', wchodzi(JAN))).error?.message).toBe('month_not_approved');
+    } finally {
+      await biuroMiesiaca(BIURO);
+    }
+  });
+
+  it.each(['blad', 'gotowa'] as const)('zadanie, które rusza po końcu zlecenia (%s), nie zapisze klucza ani stanu, więc nie zostawi pliku', async (stan) => {
+    const p = await zlecona(wchodzi(JAN));
+    if (stan === 'gotowa') await zloz(p);
+    else await ok(sesje.pracownik.rpc('biuro_zamknij_paczke', { p_paczka: p }));
+    const przed = await paczka(p);
+    const klucz = kluczPliku(BIURO, p, 'Paczka_2026-11_2.zip');
+    for (const zmiana of [{ stan: 'trwa', blad: null, zakonczono_o: null, wygasa_o: null }, { pliki: [...przed.pliki, { nr: 2, klucz, nazwa: 'x', rozmiar: null }] }]) {
+      expect((await admin.from('biuro_paczki').update(zmiana).eq('id', p)).error?.message).toBe('package_closed');
+    }
+    expect(await paczka(p)).toEqual(przed);
   });
 
   it('osoba z dwóch biur: jedna paczka nie miesza ich klientów, a każde biuro dostaje swoją', async () => {
@@ -237,9 +259,24 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
   it('zadanie pyta o dostęp osoby ze zlecenia, a nie swój', async () => {
     const p = await zlecona(wchodzi(JAN, EWA));
     const pytaj = async (firma: string) => (await ok(admin.rpc('biuro_paczka_dostep', { p_paczka: p, p_tenant: firma }))).data;
+    /** Ten sam warunek stoi w dwóch funkcjach, więc obie mają dać tę samą listę firm biura. */
+    const zgodne = async () => {
+      const zSesji = (await ok(sesje.pracownik.rpc('moi_klienci_biura', {}))).data as { tenant_id: string }[];
+      const zZadania = [];
+      for (const f of FIRMY) if (await pytaj(f)) zZadania.push(f);
+      expect(zZadania.sort()).toEqual(zSesji.map((k) => k.tenant_id).sort());
+    };
+    await zgodne();
+    await ok(admin.from('tenants').update({ deleted_at: new Date().toISOString() }).eq('id', SPOLKA));
+    try {
+      await zgodne();
+    } finally {
+      await ok(admin.from('tenants').update({ deleted_at: null }).eq('id', SPOLKA));
+    }
     expect([await pytaj(JAN), await pytaj(EWA), await pytaj(uuid(77))]).toEqual([true, true, false]);
     await dostep(EWA, 'revoked');
     expect([await pytaj(JAN), await pytaj(EWA)]).toEqual([true, false]);
+    await zgodne();
     await ok(admin.from('biuro_pracownicy').delete().eq('biuro_id', BIURO).eq('user_id', id.pracownik));
     try {
       expect(await pytaj(JAN)).toBe(false);
