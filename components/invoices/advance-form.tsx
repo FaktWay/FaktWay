@@ -135,13 +135,12 @@ export function AdvanceInvoiceForm({
     notes: '',
     seller: initialSeller as AdvanceFormIn['seller'],
     buyer: emptyBuyer as AdvanceFormIn['buyer'],
-    advanceAmount: 100,
-    totalContractAmount: 1000,
     expectedDeliveryDate: undefined,
     advanceReceivedDate: undefined,
     vatRate: '23',
     description: 'Zaliczka na poczet przyszłej realizacji.',
-  } satisfies Omit<AdvanceFormIn, 'splitPayment'>;
+    // Obu kwot tu nie ma: wpisuje je klient, a bez nich zapis nie przejdzie (Z-179).
+  } satisfies Omit<AdvanceFormIn, 'splitPayment' | 'advanceAmount' | 'totalContractAmount'>;
 
   const form = useForm<AdvanceFormIn, unknown, AdvanceInvoiceSchemaIn>({
     resolver: zodResolver(advanceInvoiceSchema) as Resolver<
@@ -160,6 +159,7 @@ export function AdvanceInvoiceForm({
     form.setValue('seller', initialSeller as AdvanceFormIn['seller']);
   }, [form, initialSeller]);
 
+  // Puste pole (`undefined` na start, `NaN` po wyczyszczeniu) to w podglądzie 0,00 zł.
   const totalContract =
     Number(useWatch({ control: form.control, name: 'totalContractAmount' })) || 0;
   const advanceAmt = Number(useWatch({ control: form.control, name: 'advanceAmount' })) || 0;
@@ -217,6 +217,15 @@ export function AdvanceInvoiceForm({
       shouldDirty: true,
     });
   }
+
+  /** Tekst ze schematu przy pustym polu i przy zerze nie jest dla klienta („Invalid input”, „Zaliczka > 0”). */
+  const bladKwoty = (pole: 'advanceAmount' | 'totalContractAmount', brak: string) => {
+    const blad = form.formState.errors[pole];
+    if (blad?.type === 'invalid_type') return brak;
+    return blad?.type === 'too_small' ? 'Kwota musi być większa od zera.' : blad?.message;
+  };
+  const bladUmowy = bladKwoty('totalContractAmount', 'Wpisz wartość umowy.');
+  const bladZaliczki = bladKwoty('advanceAmount', 'Wpisz kwotę zaliczki.');
 
   const nipDisplay = currentBuyer().nip.replace(/\D/g, '');
 
@@ -427,12 +436,16 @@ export function AdvanceInvoiceForm({
                 </Label>
                 <Input
                   id="total-contract-amount"
+                  {...fieldErrorProps('total-contract-amount', !!bladUmowy)}
                   type="number"
                   step="0.01"
                   className="text-right tabular-nums"
                   {...form.register('totalContractAmount', { valueAsNumber: true })}
                 />
                 <p className="text-muted-foreground mt-1.5 text-xs">Łączna wartość kontraktu / dostaw</p>
+                {bladUmowy ? (
+                  <p id={errorIdFor('total-contract-amount')} role="alert" className={errorClass}>{bladUmowy}</p>
+                ) : null}
               </div>
               <div>
                 <Label htmlFor="advance-amount" className={labelClass}>
@@ -440,7 +453,7 @@ export function AdvanceInvoiceForm({
                 </Label>
                 <Input
                   id="advance-amount"
-                  {...fieldErrorProps('advance-amount', !!form.formState.errors.advanceAmount)}
+                  {...fieldErrorProps('advance-amount', !!bladZaliczki)}
                   type="number"
                   step="0.01"
                   className="text-right tabular-nums"
@@ -450,8 +463,8 @@ export function AdvanceInvoiceForm({
                   Wartość umowy po tej zaliczce (bez wcześniejszych zaliczek):{' '}
                   <strong className="text-foreground tabular-nums">{formatPlMoney(preview.remainingAmount)} zł</strong>
                 </p>
-                {form.formState.errors.advanceAmount ? (
-                  <p id={errorIdFor('advance-amount')} role="alert" className={errorClass}>{form.formState.errors.advanceAmount.message}</p>
+                {bladZaliczki ? (
+                  <p id={errorIdFor('advance-amount')} role="alert" className={errorClass}>{bladZaliczki}</p>
                 ) : null}
               </div>
               <div>

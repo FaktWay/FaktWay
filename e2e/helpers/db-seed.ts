@@ -116,6 +116,32 @@ export async function seedUserWithOrg(opts: SeedOptions): Promise<SeededUser> {
   return { userId, email: opts.email, password, tenantId, nip: opts.nip };
 }
 
+/** Zapisany koszt z faktury (Z-179). Znika razem z firmą w `cleanupUser`. */
+export async function seedExpense(
+  tenantId: string,
+  koszt: { net: number; vat: number; gross: number; issueDate: string },
+): Promise<string> {
+  const { data, error } = await adminClient()
+    .from('expenses')
+    .insert({
+      tenant_id: tenantId,
+      source: 'manual',
+      seller_name: 'Sklep Testowy E2E',
+      document_type: 'invoice',
+      issue_date: koszt.issueDate,
+      net_amount: koszt.net,
+      vat_amount: koszt.vat,
+      gross_amount: koszt.gross,
+      kpir_column: 'col_13',
+      category_label: 'Pozostałe wydatki',
+      is_reviewed: true,
+    })
+    .select('id')
+    .single();
+  if (error || !data) throw new Error(`E2E seed: expense insert failed: ${error?.message}`);
+  return data.id as string;
+}
+
 /**
  * Usuwa usera + wszystkie jego organizacje (CASCADE pociągnie faktury, koszty,
  * etc.). Bezpieczna do woływania bez sprawdzania czy user istnieje.
