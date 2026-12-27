@@ -27,7 +27,7 @@ import {
   onBulkImportExhausted,
   runBulkImportFile,
 } from '../runners/bulk-import';
-import { onBiuroMonthPackageExhausted, runBiuroMonthPackage } from '../runners/biuro-month-package';
+import { onBiuroMonthPackageExhausted, PONOWIEN_PACZKI, runBiuroMonthPackage } from '../runners/biuro-month-package';
 import { runBulkValidateContractors } from '../runners/bulk-validate-contractors';
 import {
   runCoPilotMonthly,
@@ -116,11 +116,12 @@ registerJob<Parameters<typeof runDocumentArchive>[0]>({
 });
 
 // ── Paczka miesiąca biura (Z-181) ──
-// Tak samo jak archiwum: ZIP w pamięci (do 150 MB źródeł na plik), więc jedna paczka naraz. Ponowienie od zera jest
+// Tak samo jak archiwum: ZIP w pamięci (do 150 MB źródeł na plik), więc jedna paczka naraz.
+// Archiwum firmy ma osobną kolejkę, więc obie mogą iść równolegle. Ponowienie od zera jest
 // bezpieczne: klucze plików są stałe, a skończonych plików zadanie nie składa drugi raz.
 registerJob<Parameters<typeof runBiuroMonthPackage>[0]>({
   queue: 'biuro.month-package.requested',
-  maxRetries: 2,
+  maxRetries: PONOWIEN_PACZKI,
   batchSize: 1,
   handler: (data, ctx) => runBiuroMonthPackage(data, ctx),
   onExhausted: onBiuroMonthPackageExhausted,

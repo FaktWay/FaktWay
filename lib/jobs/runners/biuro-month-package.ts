@@ -2,13 +2,16 @@
 // Paczka miesiąca biura (Z-181, migracja 00298): dokumenty zatwierdzonych klientów w jednym pliku ZIP.
 //
 // Klienci idą po kolei, a ekran czyta z `biuro_paczki_klienci`, ilu jest gotowych. Plik powstaje w pamięci, więc klient,
-// który nie mieści się w limicie, zaczyna następny plik i nigdy nie jest podzielony.
+// który nie mieści się w limicie, zaczyna następny plik i nigdy nie jest podzielony. Zlecenia i pobrania pilnuje baza
+// (00298); ekran, który wysyła to zadanie, dochodzi w następnym PR.
 //
 // Ponowienie od zera (worker pg-boss wykonuje cały handler ponownie):
 //   1. `czeka` → `trwa` warunkiem na stan; zlecenie skończone albo zamknięte nie składa się drugi raz;
 //   2. klucz pliku trafia do `pliki`, zanim plik powstanie, a rozmiar po jego zapisaniu. Plik z rozmiarem jest skończony
 //      i zostaje; plik bez rozmiaru składa się od nowa pod tym samym kluczem, z klientami wziętymi w tej samej kolejności;
 //   3. `trwa` → `gotowa` warunkiem na stan.
+// Na ostatniej próbie klient z nieznanym błędem wypada z powodem, żeby jeden nie zatrzymywał wszystkich na zawsze. Gdy nie
+// działa baza albo magazyn, i tak padnie następny zapis.
 // Dostęp osoby do firmy sprawdza baza przed każdą firmą (`biuro_paczka_dostep`), a pobranie jeszcze raz.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -16,7 +19,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { ARCHIVE_MAX_SOURCE_BYTES, ArchiveTooLargeError, safePart, type LaidOutDocuments } from '@/lib/archiwum/paczka';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { czytajWyslaneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
-import { pogrupujBraki, powodBleduKlienta, ulozKlienta } from '@/lib/biuro/paczka-klienta';
+import { BLAD_KLIENTA, pogrupujBraki, powodBleduKlienta, ulozKlienta } from '@/lib/biuro/paczka-klienta';
 import { kluczPliku, nazwaPliku, PACZKA_GODZIN, type KlientPaczkiRow, type PaczkaRow, type PlikPaczki } from '@/lib/biuro/paczka-miesiaca';
 import { zestawienieXlsx, type WierszZestawienia } from '@/lib/biuro/paczka-zestawienie';
 import { packageZip, type PackagedFile } from '@/lib/exports/zip-packager';
@@ -27,6 +30,9 @@ import { deleteOfficePackageFile, uploadOfficePackageFile } from '@/lib/storage/
 import { createAdminClient } from '@/lib/supabase/admin';
 
 import { NonRetriableError } from '../errors';
+
+/** Ile razy zadanie zaczyna od nowa; ta sama liczba stoi w rejestrze (`package-c.ts`). */
+export const PONOWIEN_PACZKI = 2;
 
 const BLAD_PACZKI = 'Nie udało się przygotować paczki. Zleć ją ponownie albo napisz do nas.';
 const NIKT_NIE_WSZEDL = 'Do paczki nie wszedł żaden klient. Powód stoi przy każdym z nich.';
@@ -132,7 +138,7 @@ async function zestawienie(client: SupabaseClient, miesiac: string, klienci: rea
  * Runner joba (worker pg-boss).
  * Rejestracja pg-boss: lib/jobs/handlers/package-c.ts (kolejka biuro.month-package.requested).
  */
-export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { logger }: JobContext, limitBajtow = ARCHIVE_MAX_SOURCE_BYTES) {
+export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { logger, attempt }: JobContext, limitBajtow = ARCHIVE_MAX_SOURCE_BYTES) {
   const dane = biuroMonthPackageRequested.safeParse(eventData);
   if (!dane.success) throw new NonRetriableError('Zły identyfikator zlecenia paczki');
   const { paczkaId } = dane.data;
@@ -150,22 +156,25 @@ export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { lo
   const pliki = paczka.pliki.filter((p) => p.rozmiar !== null);
   const klienci = await czytajKlientow(client, paczkaId);
   const firmy = await czytajFirmy(client, klienci);
+  /**
+   * Zanim powstał pierwszy plik, takiej firmy w paczce po prostu nie ma. Później stoi już z nazwą i kwotami w zestawieniu
+   * skończonego pliku, więc dostaje stan, przy którym baza odmówi pobrania.
+   */
+  const zabierz = (k: KlientPaczkiRow) => zmienKlienta(client, k, { stan: pliki.length === 0 ? 'bez_dostepu' : 'blad', powod: BRAK_DOSTEPU });
   for (const k of klienci) {
     // Klienci pliku, którego poprzednia próba nie dokończyła, idą od nowa.
     if (k.stan === 'gotowy' && !pliki.some((p) => p.nr === k.plik)) await zmienKlienta(client, k, { stan: 'czeka', plik: null, dokumentow: null, braki: [] });
     if (k.stan === 'pominiety' && !(k.tenant_id !== null && (await maDostep(client, paczkaId, k.tenant_id)))) {
-      await zmienKlienta(client, k, { stan: 'bez_dostepu', powod: BRAK_DOSTEPU });
+      await zabierz(k);
     }
   }
 
   let foldery: PackagedFile[] = [];
   let bajty = 0;
-  /** Klient, którego stan zmienił się po ostatnim zestawieniu. */
-  let nieopisani = false;
   const zamknijPlik = async () => {
     const nr = pliki.length + 1;
     const nazwa = nazwaPliku(miesiac, nr);
-    const plik: PlikPaczki = { nr, klucz: kluczPliku(biuroId, paczkaId, nazwa), nazwa, rozmiar: null };
+    const plik: PlikPaczki = { nr, klucz: kluczPliku(biuroId, paczkaId, nazwa), nazwa, rozmiar: null, doLp: Math.max(0, ...klienci.filter((k) => k.stan !== 'czeka').map((k) => k.lp)) };
     await zmienPaczke(client, paczkaId, ['trwa'], { pliki: [...pliki, plik] });
     const zip = await packageZip([await zestawienie(client, miesiac, klienci, firmy, nr), ...foldery]);
     await uploadOfficePackageFile(plik.klucz, paczkaId, zip);
@@ -174,12 +183,12 @@ export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { lo
       await zmienPaczke(client, paczkaId, ['trwa'], { pliki });
     } catch (e) {
       // Zlecenie zamknięto w trakcie, więc sprzątanie mogło już przejść: zapisany przed chwilą plik zostałby na zawsze.
-      if (e instanceof NonRetriableError) await deleteOfficePackageFile(plik.klucz, paczkaId);
+      // Gotowego pliku (drugi worker skończył wcześniej) nie ruszamy.
+      if (e instanceof NonRetriableError && (await czytajPaczke(client, paczkaId)).stan === 'blad') await deleteOfficePackageFile(plik.klucz, paczkaId);
       throw e;
     }
     foldery = [];
     bajty = 0;
-    nieopisani = false;
   };
 
   for (const k of klienci) {
@@ -187,8 +196,7 @@ export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { lo
     const tenantId = k.tenant_id;
     const firma = tenantId === null ? undefined : firmy.get(tenantId);
     if (tenantId === null || !firma || !(await maDostep(client, paczkaId, tenantId))) {
-      await zmienKlienta(client, k, { stan: 'bez_dostepu', powod: BRAK_DOSTEPU });
-      nieopisani = true;
+      await zabierz(k);
       continue;
     }
     const uloz = (limit: number) => ulozKlienta(client, paczkaId, { tenantId, rodzaj: firma.rodzaj }, miesiac, limit);
@@ -202,11 +210,10 @@ export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { lo
         ulozone = await uloz(limitBajtow);
       }
     } catch (e) {
-      const powod = powodBleduKlienta(e);
+      const powod = powodBleduKlienta(e) ?? (attempt >= PONOWIEN_PACZKI ? BLAD_KLIENTA : null);
+      logger.error(powod === null ? 'Paczka biura: awaria przy kliencie, ponawiam' : 'Klient wypadł z paczki biura', { paczkaId, tenantId, error: e instanceof Error ? e.message : String(e) });
       if (powod === null) throw e;
-      logger.error('Klient wypadł z paczki biura', { paczkaId, tenantId, error: e instanceof Error ? e.message : String(e) });
       await zmienKlienta(client, k, { stan: 'blad', powod });
-      nieopisani = true;
       continue;
     }
     foldery.push(...ulozone.files.map((f) => ({ filename: `${firma.folder}/${f.filename}`, content: f.content })));
@@ -214,15 +221,17 @@ export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { lo
     await zmienKlienta(client, k, { stan: 'gotowy', plik: pliki.length + 1, dokumentow: ulozone.documentsCount, braki: pogrupujBraki(ulozone.missing) });
   }
 
-  // Klient, który wypadł po zamknięciu ostatniego pliku, też musi stać w zestawieniu.
-  if (foldery.length > 0 || (nieopisani && pliki.length > 0)) await zamknijPlik();
+  // Klient, który wypadł po zamknięciu ostatniego pliku, też musi stać w zestawieniu, także gdy wypadł w poprzedniej próbie.
+  const ostatni = pliki.at(-1);
+  const nieopisani = ostatni !== undefined && klienci.some((k) => k.lp > ostatni.doLp && (k.stan === 'blad' || k.stan === 'bez_dostepu'));
+  if (foldery.length > 0 || nieopisani) await zamknijPlik();
   const teraz = new Date();
   if (pliki.length === 0) {
     await zmienPaczke(client, paczkaId, ['trwa'], { stan: 'blad', blad: NIKT_NIE_WSZEDL, zakonczono_o: teraz.toISOString(), wygasa_o: teraz.toISOString() });
     return { skipped: 'blad' as const };
   }
   const wygasa = new Date(teraz.getTime() + PACZKA_GODZIN * 3600 * 1000);
-  await zmienPaczke(client, paczkaId, ['trwa'], { stan: 'gotowa', zakonczono_o: teraz.toISOString(), wygasa_o: wygasa.toISOString() });
+  await zmienPaczke(client, paczkaId, ['trwa'], { stan: 'gotowa', pliki, zakonczono_o: teraz.toISOString(), wygasa_o: wygasa.toISOString() });
   logger.info('Paczka biura gotowa', { paczkaId, pliki: pliki.length, klienci: klienci.filter((k) => k.stan === 'gotowy').length });
   return { success: true as const };
 }

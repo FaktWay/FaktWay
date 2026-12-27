@@ -64,7 +64,7 @@ import {
 } from '@/lib/jobs/runners/document-archive-cleanup';
 import { CRON_JOBS } from '@/lib/jobs/queues';
 import { cronMaxGapMs } from '@/lib/jobs/jobs-health';
-import { deleteDocumentArchiveFile } from '@/lib/storage/r2';
+import { deleteDocumentArchiveFile, uploadOfficePackageFile } from '@/lib/storage/r2';
 import { isDocumentArchiveFileKey } from '@/lib/storage/tenant-path';
 
 const T = '0190aaaa-0000-4000-8000-000000000001';
@@ -406,6 +406,11 @@ describe('pliki paczek miesiąca biura (Z-181)', () => {
     m.sent = [];
     await runDocumentArchiveCleanup(ctx);
     expect(deletedKeys()).toEqual([]);
+  });
+
+  it('zapis pliku odmawia klucza spoza katalogu zlecenia, bez polecenia do magazynu', async () => {
+    await expect(uploadOfficePackageFile(klucz(2), paczkaId(1), Buffer.from('x'))).rejects.toThrow('not a file of this office package');
+    expect(m.sent).toEqual([]);
   });
 
   it('utknięte zlecenie dostaje koniec, a jego plik znika w następnym przebiegu', async () => {

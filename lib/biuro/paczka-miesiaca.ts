@@ -13,6 +13,8 @@ export interface PlikPaczki {
   nazwa: string;
   /** `null`: klucz jest zapisany, a plik jeszcze nie leży w magazynie. */
   rozmiar: number | null;
+  /** Numer z listy ostatniego klienta, którego opisało zestawienie w tym pliku. */
+  doLp: number;
 }
 
 /** Czego brakuje w folderze klienta; ten sam powód to jeden wpis. */

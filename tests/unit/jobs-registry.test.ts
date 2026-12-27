@@ -302,5 +302,7 @@ describe('rejestr jobów', () => {
     // Paczka ZIP powstaje w pamięci workera (do 150 MB źródeł): jedna naraz.
     expect(byQueue.get('archive.document.requested')?.batchSize).toBe(1);
     expect(byQueue.get('archive.document.requested')?.localConcurrency ?? 1).toBe(1);
+    expect(byQueue.get('biuro.month-package.requested')?.batchSize).toBe(1);
+    expect(byQueue.get('biuro.month-package.requested')?.localConcurrency ?? 1).toBe(1);
   });
 });

@@ -20,6 +20,7 @@ import { assertJpkMatchesSchema, JpkSchemaError } from '@/lib/exports/jpk-schema
 import { MissingTaxOfficeError, readTenantTaxOffice } from '@/lib/exports/tax-office';
 import { packageZip, type PackagedFile } from '@/lib/exports/zip-packager';
 import { formatWarsawDateTime } from '@/lib/format/warsaw-date';
+import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
@@ -114,8 +115,8 @@ const PDF_FAILED =
   'nie udało się zrobić wydruku PDF tej faktury, więc nie trafił do paczki. Oryginałem faktury jest plik XML z KSeF. Napisz do nas, sprawdzimy wydruk.';
 const PHOTO_NONE =
   'w FaktWay nie ma zdjęcia ani pliku tego dokumentu. Jeśli jest na papierze, trzeba go dołączyć do dokumentów osobno.';
-/** Faktura przyjęta bez zapisanego środowiska KSeF: plik mógłby ją pominąć po cichu. */
-export const ENVIRONMENT_UNKNOWN = 'nie wiadomo, w którym środowisku KSeF przyjęto część faktur z tego miesiąca, więc plik mógłby być niepełny. Napisz do nas.';
+/** Faktura przyjęta w innym środowisku KSeF albo bez zapisanego: plik pominąłby ją po cichu. */
+export const ENVIRONMENT_UNKNOWN = 'część faktur z tego miesiąca przyjęto w innym środowisku KSeF albo bez zapisanego środowiska, więc plik byłby niepełny. Napisz do nas.';
 const JPK_LATER =
   'JPK_PKPIR, JPK_EWP i JPK_ST nie wchodzą jeszcze do paczki: moduł księgowości FaktWay jest w pilotażu, a JPK_ST jeszcze nie powstaje. ' +
   'Na żądanie urzędu przygotuje je program, w którym prowadzone są księgi, albo biuro rachunkowe.';
@@ -468,6 +469,10 @@ async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: str
       note: `${filename}: JPK_FA z faktur sprzedaży przyjętych w KSeF w tym okresie (ten sam generator i ta sama kontrola schematu MF co eksport w FaktWay).`,
     };
   } catch (error) {
+    // Archiwum firmy ponawia jak dotąd, a w paczce biura jeden taki klient nie może zatrzymać pozostałych.
+    if (order.kind === 'biuro' && error instanceof AcceptedInvoiceEnvironmentIncompleteError) {
+      return { name: 'JPK_FA', missing: { dokument: 'JPK_FA za okres', plik: 'JPK_FA', powod: ENVIRONMENT_UNKNOWN }, note: 'JPK_FA: plik nie powstał, powód jest w części „Braki”.' };
+    }
     if (!isJpkRefusal(error)) throw error;
     return {
       name: 'JPK_FA',

@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   upload: vi.fn(),
   usun: vi.fn(),
   gus: vi.fn(),
+  modul: vi.fn(),
 }));
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => h.db }));
@@ -37,13 +38,14 @@ vi.mock('@/lib/pdf/invoice-pdf', () => ({ generateInvoicePdf: h.pdf }));
 vi.mock('@/lib/exports/data-fetcher', () => ({ fetchInvoicesForExport: h.eksport }));
 vi.mock('@/lib/exports/kpir-generator', () => ({ generateKpirXlsx: h.kpir }));
 vi.mock('@/lib/exports/issuer-address', async (orig) => ({ ...(await orig<object>()), readIssuerRegisteredAddress: h.gus }));
-vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: async () => ({ wlaczony: true }) }));
+vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => ({ ...(await orig<object>()), czyKsiegowoscWlaczona: h.modul }));
 
 import type { KlientPaczkiRow, PaczkaRow } from '@/lib/biuro/paczka-miesiaca';
 import { ODMOWA_SRODKA_TRWALEGO } from '@/lib/expenses/srodek-trwaly';
+import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
 import { SrodekTrwalyError } from '@/lib/expenses/srodek-trwaly-dane';
 import type { JobContext } from '@/lib/jobs/registry';
-import { onBiuroMonthPackageExhausted, runBiuroMonthPackage } from '@/lib/jobs/runners/biuro-month-package';
+import { onBiuroMonthPackageExhausted, PONOWIEN_PACZKI, runBiuroMonthPackage } from '@/lib/jobs/runners/biuro-month-package';
 import { isOfficePackageFileKey, isTenantStoragePath } from '@/lib/storage/tenant-path';
 
 const PACZKA = '00298298-0000-4000-8000-000000000001';
@@ -113,7 +115,7 @@ function zlec(klienci: { n: number; powod?: string }[]) {
 }
 const paczka = () => db.tables.biuro_paczki![0] as unknown as PaczkaRow;
 const klient = (n: number) => db.tables.biuro_paczki_klienci!.find((k) => k.tenant_id === firma(n)) as unknown as KlientPaczkiRow;
-const sklad = (limit?: number) => runBiuroMonthPackage({ paczkaId: PACZKA }, ctx, limit);
+const sklad = (limit?: number, attempt = 0) => runBiuroMonthPackage({ paczkaId: PACZKA }, { ...ctx, attempt }, limit);
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -139,6 +141,7 @@ beforeEach(() => {
   }));
   h.kpir.mockImplementation(async ({ issuer }: { issuer: { name: string } }) => Buffer.from(`KPiR ${issuer.name}`));
   h.gus.mockResolvedValue(null);
+  h.modul.mockResolvedValue({ wlaczony: true });
   h.upload.mockImplementation(async (klucz: string, id: string, tresc: Buffer) => {
     expect(isOfficePackageFileKey(klucz, id)).toBe(true);
     h.zapisy.push(klucz);
@@ -176,7 +179,7 @@ describe('zadanie paczki', () => {
       ['Firma Testowa 3', '1234567893', 'nie', '', 'Brakuje: odpowiedzi na 1 pytanie.', '', 'nie wysłano', '', '', 'nie wysłano', '', ''],
       ['Firma Testowa 2', '1234567892', 'tak', 'Firma_Testowa_2_1234567892', '', 2, 'nie wysłano', '', '', 'nie wysłano', '', ''],
     ]);
-    expect(paczka()).toMatchObject({ stan: 'gotowa', pliki: [{ nr: 1, klucz: KLUCZ, nazwa: 'Paczka_2026-11.zip', rozmiar: h.magazyn.get(KLUCZ)!.length }] });
+    expect(paczka()).toMatchObject({ stan: 'gotowa', pliki: [{ nr: 1, klucz: KLUCZ, nazwa: 'Paczka_2026-11.zip', rozmiar: h.magazyn.get(KLUCZ)!.length, doLp: 3 }] });
     expect(Date.parse(paczka().wygasa_o!) - Date.parse(paczka().zakonczono_o!)).toBe(24 * 3600 * 1000);
     // Katalog biura: żadna firma nie otworzy tego klucza zwykłą drogą.
     expect(isTenantStoragePath(KLUCZ, firma(1))).toBe(false);
@@ -213,6 +216,59 @@ describe('zadanie paczki', () => {
     expect(zip().get('Firma_Testowa_1_1234567891/CO-JEST-W-PACZCE.txt')!.toString()).toMatch(/Faktura sprzedaży FV\/1a, XML z KSeF[\s\S]*Faktura sprzedaży FV\/1b, XML z KSeF/);
     expect(foldery(zip())).toHaveLength(2);
     expect(paczka().stan).toBe('gotowa');
+  });
+
+  const spis = () => zip().get('Firma_Testowa_1_1234567891/CO-JEST-W-PACZCE.txt')!.toString();
+  const maKpir = () => [...zip().keys()].some((n) => n.includes('KPiR_'));
+  it.each<[string, () => void, string, string[]]>([
+    ['firma bez modułu księgowości', () => h.modul.mockResolvedValue({ wlaczony: false }), 'nie zna formy opodatkowania', ['KPiR']],
+    ['firma bez ustawień podatkowych', () => { db.tables.tax_profiles = []; }, 'nie zna formy opodatkowania', ['KPiR']],
+    ['błąd generatora KPiR', () => h.kpir.mockRejectedValue(new Error('xlsx')), 'nie udało się zrobić pliku KPiR', ['KPiR']],
+    ['faktura bez środowiska KSeF', () => h.eksport.mockRejectedValue(new AcceptedInvoiceEnvironmentIncompleteError()), 'bez zapisanego środowiska', ['JPK_FA', 'KPiR']],
+    ['pusty miesiąc', () => h.eksport.mockResolvedValue({ issuer: { nip: '1', name: 'x' }, issuedInvoices: [], receivedInvoices: [], expenses: [] }), 'nie ma sprzedaży ani kosztów', []],
+  ])('KPiR nie powstaje (%s): paczka jest, a powód stoi w spisie i w „Brakach”', async (_opis, ustaw, zdanie, braki) => {
+    dodajFirme(1);
+    ustaw();
+    zlec([{ n: 1 }]);
+    await sklad();
+    expect(paczka().stan).toBe('gotowa');
+    expect(maKpir()).toBe(false);
+    expect(spis()).toContain(zdanie);
+    const wArkuszu = (await arkusz('Braki')).map((w) => w[2]);
+    expect(wArkuszu.filter((p) => p === 'KPiR' || (p === 'JPK_FA' && braki.includes('JPK_FA')))).toEqual(braki);
+    expect(JSON.stringify(await arkusz('Braki'))).not.toMatch(/[—–]/);
+  });
+
+  it('awaria bazy przy samym KPiR ponawia zadanie, a nie daje braku', async () => {
+    dodajFirme(1);
+    h.eksport.mockImplementation(async ({ includeExpenses }: { includeExpenses: boolean }) => {
+      if (includeExpenses) throw new Error('expenses: canceling statement');
+      return { issuer: { nip: '1', name: 'x' }, issuedInvoices: [], receivedInvoices: [], expenses: [] };
+    });
+    zlec([{ n: 1 }]);
+    await expect(sklad()).rejects.toThrow('canceling statement');
+    expect(klient(1).stan).toBe('czeka');
+  });
+
+  it('nieznany błąd jednego klienta: dwie próby ponawiają, a na ostatniej wypada tylko on', async () => {
+    for (const n of [1, 2]) dodajFirme(n);
+    h.eksport.mockImplementation(async ({ tenantId }: { tenantId: string }) => {
+      if (tenantId === firma(1)) throw new Error('Linked invoice not found in organization');
+      return { issuer: { nip: '1', name: 'x' }, issuedInvoices: [], receivedInvoices: [], expenses: [] };
+    });
+    zlec([{ n: 1 }, { n: 2 }]);
+    for (let proba = 0; proba < PONOWIEN_PACZKI; proba++) await expect(sklad(undefined, proba)).rejects.toThrow('Linked invoice');
+    await sklad(undefined, PONOWIEN_PACZKI);
+    expect([klient(1).stan, klient(2).stan]).toEqual(['blad', 'gotowy']);
+    expect(await arkusz('Braki')).toContainEqual(['Firma Testowa 1', '1234567891', 'cały folder klienta', klient(1).powod, 1]);
+  });
+
+  it('usunięte biuro: zadanie kończy się od razu, bez pliku', async () => {
+    dodajFirme(1);
+    zlec([{ n: 1 }]);
+    paczka().biuro_id = null;
+    await expect(sklad()).rejects.toThrow('nie istnieje');
+    expect(h.zapisy).toEqual([]);
   });
 
   it('błąd z danych jednego klienta wyrzuca tylko jego, z powodem w obu arkuszach', async () => {
@@ -304,6 +360,35 @@ describe('podział na pliki i ponowienie', () => {
     expect((await arkusz('Klienci', DRUGI))[1]!.slice(0, 5)).toEqual(['Firma Testowa 2', '1234567892', 'nie', '', klient(2).powod]);
   });
 
+  it('awaria przy ostatnim zestawieniu: ponowienie je dokańcza, więc klient, który wypadł ostatni, nie znika', async () => {
+    for (const n of [1, 2]) dodajFirme(n);
+    h.photo.mockImplementation(async (s: string) => ({ buffer: Buffer.alloc(s.includes(firma(2)) ? 50_000 : 10), mimeType: 'image/jpeg' }));
+    zlec([{ n: 1 }, { n: 2 }]);
+    const zapisz = h.upload.getMockImplementation()!;
+    h.upload.mockImplementationOnce(zapisz).mockRejectedValueOnce(new Error('ServiceUnavailable'));
+    await expect(sklad(20_000)).rejects.toThrow('ServiceUnavailable');
+    await sklad(20_000);
+    expect(paczka().stan).toBe('gotowa');
+    expect(paczka().pliki.map((p) => p.rozmiar !== null)).toEqual([true, true]);
+    expect((await arkusz('Klienci', DRUGI))[1]!.slice(0, 5)).toEqual(['Firma Testowa 2', '1234567892', 'nie', '', klient(2).powod]);
+    // Następne ponowienie nie dokłada trzeciego pliku.
+    Object.assign(paczka(), { stan: 'trwa', wygasa_o: null, zakonczono_o: null });
+    await sklad(20_000);
+    expect(paczka().pliki).toHaveLength(2);
+  });
+
+  it('dostęp odebrany po zapisie pierwszego pliku: firma stoi już w jego zestawieniu, więc jej stan zamyka pobranie', async () => {
+    for (const n of [1, 2, 3]) dodajFirme(n);
+    duzeZdjecia();
+    zlec([{ n: 1 }, { n: 2 }, { n: 3 }]);
+    const zapisz = h.upload.getMockImplementation()!;
+    h.upload.mockImplementationOnce(async (...a: unknown[]) => { await zapisz(...a); bezDostepu.add(firma(3)); });
+    await sklad(8_000);
+    expect((await arkusz('Klienci'))[2]!.slice(0, 3)).toEqual(['Firma Testowa 3', '1234567893', 'w następnym pliku']);
+    // `biuro_pobierz_paczke` (00298) pomija tylko `bez_dostepu`; przy każdym innym stanie firma bez dostępu daje odmowę.
+    expect(klient(3).stan).toBe('blad');
+  });
+
   it.each([
     ['magazyn zdjęć', () => h.photo.mockRejectedValueOnce(Object.assign(new Error('SlowDown'), { name: 'SlowDown' }))],
     ['zerwane połączenie', () => h.photo.mockRejectedValueOnce(new TypeError('fetch failed', { cause: new Error('ECONNRESET') }))],
@@ -364,5 +449,13 @@ describe('podział na pliki i ponowienie', () => {
     await expect(sklad()).rejects.toThrow('zmieniło stan');
     expect(h.usun).toHaveBeenCalledWith(KLUCZ, PACZKA);
     expect(paczka().stan).toBe('blad');
+
+    // Drugi worker zdążył skończyć tę samą paczkę: jej pliku nie wolno usunąć.
+    h.usun.mockClear();
+    Object.assign(paczka(), { stan: 'trwa', blad: null, pliki: [] });
+    Object.assign(klient(1), { stan: 'czeka', plik: null, powod: null });
+    h.upload.mockImplementationOnce(async () => { Object.assign(paczka(), { stan: 'gotowa' }); });
+    await expect(sklad()).rejects.toThrow('zmieniło stan');
+    expect(h.usun).not.toHaveBeenCalled();
   });
 });

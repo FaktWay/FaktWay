@@ -95,7 +95,9 @@ export function ulozKlienta(db: SupabaseClient, paczkaId: string, klient: Klient
 /** Numery dokumentów zostają w spisie klienta, a tu stoi ich liczba. */
 export function pogrupujBraki(braki: readonly ArchiveMissing[]): BrakKlienta[] {
   const wedlugPowodu = new Map<string, BrakKlienta>();
-  for (const { plik, powod } of braki) {
+  for (const { plik, powod: tresc } of braki) {
+    // Komunikaty eksportu mają długie myślniki, spis klienta też je zamienia.
+    const powod = tresc.replace(/\s*[—–]\s*/g, ', ');
     const klucz = JSON.stringify([plik, powod]);
     const dotad = wedlugPowodu.get(klucz);
     if (dotad) dotad.liczba++;
@@ -106,11 +108,11 @@ export function pogrupujBraki(braki: readonly ArchiveMissing[]): BrakKlienta[] {
 
 /**
  * Błąd z danych jednego klienta, którego ponowienie nie zmieni: taki klient wypada z paczki z powodem, a reszta idzie
- * dalej. `null`: wszystko inne, także błąd bazy i magazynu, więc zadanie ma się ponowić.
+ * dalej. `null`: wszystko inne, także błąd bazy, magazynu i brak pamięci (RangeError), więc zadanie ma się ponowić.
  */
 export function powodBleduKlienta(e: unknown): string | null {
   if (e instanceof ArchiveTooLargeError) return ZA_DUZY_KLIENT;
   // `fetch failed` też jest TypeError, ale ma przyczynę: to zerwane połączenie, a nie dane klienta.
-  const zDanych = (e instanceof TypeError || e instanceof RangeError || e instanceof SyntaxError) && e.cause === undefined;
+  const zDanych = (e instanceof TypeError || e instanceof SyntaxError) && e.cause === undefined;
   return zDanych ? BLAD_KLIENTA : null;
 }
