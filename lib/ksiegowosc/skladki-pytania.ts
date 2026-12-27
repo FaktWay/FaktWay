@@ -50,7 +50,7 @@ export type Odpowiedz = (typeof ODPOWIEDZI)[number];
  * „Nie” na pytanie o inne tytuły w kolumnie `zus_inne_tytuly` (00297): nie ma innego tytułu, emerytury, renty ani zwolnienia ze składki
  * na Fundusz Pracy. Samo `nie` w tej kolumnie to odpowiedź na wcześniejsze, węższe pytanie, bez zwolnienia, więc `zWiersza` czyta je jako brak odpowiedzi.
  */
-export const NIE_O_TYTULACH_W_BAZIE = 'bez_tytulow_i_zwolnien';
+export const NIE_O_TYTULACH_W_BAZIE = 'bez_tytulow_i_zwolnien' as const;
 
 export const NAZWY_ODPOWIEDZI: Readonly<Record<Odpowiedz, string>> = { nie: 'Nie', tak: 'Tak', nie_wiem: 'Nie wiem' };
 
