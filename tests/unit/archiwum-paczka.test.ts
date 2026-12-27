@@ -561,7 +561,7 @@ describe('LIM-05: koszty.csv mówi, w jakiej walucie są kwoty kosztu', () => {
 });
 
 describe('Z-181: układanie plików oddzielone od pakowania nie zmienia archiwum', () => {
-  /** Skrót nazw i treści wszystkich plików, w kolejności z ZIP; policzony na kodzie sprzed zmiany. */
+  /** Skrót nazw i treści wszystkich plików, w kolejności z ZIP; policzony na `lib/archiwum/paczka.ts` z commitu aaf6f3a09, sprzed zmiany. */
   const odcisk = (zip: Buffer) => {
     const h1 = createHash('sha256');
     for (const [nazwa, tresc] of rozpakuj(zip)) h1.update(`${nazwa}\0`).update(tresc).update('\0');

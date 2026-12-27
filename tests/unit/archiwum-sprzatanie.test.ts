@@ -426,11 +426,13 @@ describe('pliki paczek miesiąca biura (Z-181)', () => {
       paczkaBiura(1, { pliki: [{ nr: 1, klucz: klucz(2), nazwa: 'x', rozmiar: 1 }] }),
       paczkaBiura(3, { pliki: [{ nr: 1, klucz: `biura/${BIURO}/logo/${paczkaId(3)}.png`, nazwa: 'x', rozmiar: 1 }] }),
       paczkaBiura(4),
+      // Wpis bez klucza nie przerywa sprzątania pozostałych zleceń.
+      paczkaBiura(2, { pliki: [{ nr: 1 }] }),
     ]);
     m.failKeys.set(klucz(4), new Error('SlowDown'));
     await expect(runDocumentArchiveCleanup(ctx)).rejects.toThrow(paczkaId(4));
     expect(deletedKeys()).toEqual([klucz(4)]);
-    expect(m.sentry.map((s) => s.extra)).toEqual([{ paczkaIds: [paczkaId(1), paczkaId(3)] }]);
+    expect(m.sentry.map((s) => s.extra)).toEqual([{ paczkaIds: [paczkaId(1), paczkaId(2), paczkaId(3)] }]);
     expect([1, 3, 4].map((n) => wierszBiura(n).pliki_usunieto_o)).toEqual([null, null, null]);
   });
 });
