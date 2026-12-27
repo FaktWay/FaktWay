@@ -107,7 +107,7 @@ export default async function ExpensesPage({
             rachunekFirmy={rachunekFirmy}
             grupy={grupyDoIdentyfikatora(odczyt.lista.pozycje, zapisane)}
             mozeTworzycIdentyfikator={mozeTworzycIdentyfikator(role)}
-            miesiacPowrotu={powrot?.miesiac}
+            parametrPowrotu={powrot?.dokument}
           />
         )}
       </div>
@@ -186,7 +186,7 @@ export default async function ExpensesPage({
           </Alert>
           {/* Od `lg` przycisk stoi w pasku tabeli; bez tabeli dodawanie zostaje tu. */}
           <div className="flex justify-end max-lg:hidden">
-            <CaptureButton miesiacPowrotu={powrot?.miesiac} />
+            <CaptureButton parametrPowrotu={powrot?.dokument} />
           </div>
         </div>
       ) : (
@@ -194,14 +194,14 @@ export default async function ExpensesPage({
           <ExpensesTable
             expenses={wiersze}
             listVariant={unreviewedOnly ? 'unreviewed' : 'month'}
-            miesiacPowrotu={powrot?.miesiac}
+            parametrPowrotu={powrot?.dokument}
             lista={unreviewedOnly ? 'unreviewed' : month}
           />
         </div>
       )}
 
       <div className="fixed bottom-[calc(1.5rem+var(--ff-bottom-nav-h)+var(--ff-safe-b))] right-6 z-30 lg:hidden">
-        <CaptureButton triggerClassName="h-11 px-4 shadow-lg" miesiacPowrotu={powrot?.miesiac} />
+        <CaptureButton triggerClassName="h-11 px-4 shadow-lg" parametrPowrotu={powrot?.dokument} />
       </div>
     </FirmaKarty></div>
   );
@@ -222,7 +222,7 @@ const VIEWS: ReadonlyArray<{ value: ExpensesView; href: string; label: string }>
  */
 function expensesViewNav(active: ExpensesView, powrot: PowrotZListy | null) {
   const adres = ({ value, href }: (typeof VIEWS)[number]) =>
-    powrot === null ? href : value === 'month' ? adresWydatkow(powrot.miesiac) : `${href}&${powrot.parametr}`;
+    powrot === null ? href : value === 'month' ? adresWydatkow(powrot.miesiac, powrot.filtry) : `${href}&${powrot.parametr}`;
   return (
     <nav aria-label="Widok listy wydatków" className="flex">
       {VIEWS.map((view) => (

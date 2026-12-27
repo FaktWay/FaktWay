@@ -37,7 +37,7 @@ export default async function NewManualExpensePage({ searchParams }: { searchPar
         today={dzis}
         vatExempt={vatExempt}
         powrot={powrot ?? undefined}
-        lista={powrot ? adresWydatkow(powrot.miesiac) : undefined}
+        lista={powrot ? adresWydatkow(powrot.miesiac, powrot.filtry) : undefined}
         proponowanaData={proponowana}
       />
     </div>

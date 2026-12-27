@@ -143,7 +143,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
         <OtworzFirme
           organizationId={tenantId}
           nazwa={nazwa}
-          cel={adresWydatkow(miesiac)}
+          cel={adresWydatkow(miesiac, filtry)}
           tekst="Otwórz dokumenty klienta"
           etykieta={`Otwórz dokumenty klienta: ${nazwa}`}
         />
@@ -156,13 +156,14 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
         </section>
       ) : null}
       <Certyfikat firma={dane.firma} />
-      <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} sprawy={pojazdy} />
+      <PojazdyZUe key={`pojazdy-${tenantId}-${miesiac}`} tenantId={tenantId} miesiac={miesiac} filtry={filtry} nazwa={nazwa} sprawy={pojazdy} />
       {/* Spółka z wyjątkiem ma na listach „Do decyzji” (Z-117), więc tu musi być co obejrzeć i jak to zamknąć. */}
       {!spolka || doObejrzenia.otwarte.length > 0 || doObejrzenia.bledy.length > 0 || sprawdzone.length > 0 ? (
         <Wyjatki
           key={`${tenantId}-${miesiac}`}
           tenantId={tenantId}
           miesiac={miesiac}
+          filtry={filtry}
           nazwa={nazwa}
           {...doObejrzenia}
           sprawdzone={sprawdzone}
@@ -190,11 +191,12 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       <ListaKontrolna tytul="Lista kontrolna" wiersze={lista} linki={linki} />
       {spolka ? null : (
         <NiezapisaneKwoty>
-          <Kwoty tenantId={tenantId} nazwa={nazwa} dane={dane} />
+          <Kwoty tenantId={tenantId} nazwa={nazwa} filtry={filtry} dane={dane} />
           <Zatwierdzenie
             key={`zatwierdzenie-${tenantId}-${miesiac}`}
             tenantId={tenantId}
             miesiac={miesiac}
+            filtry={filtry}
             nazwa={nazwa}
             skrot={skrot}
             przeszkody={przeszkody(dane)}

@@ -17,6 +17,7 @@ import { id, powiazanie, SKLADKI, wyliczenie, WYNIK_RYCZALTU } from './helpers/m
  * Z-116: dokument otwarty z „Miesiąca klienta” ma powrót do tej strony. Prawdziwe są trzy strony
  * dokumentów, „Miesiąc klienta”, formularz kosztu, zapis i usunięcie kosztu oraz sprawdzenie biura.
  * Atrapą jest baza, sesja, nawigacja, przełączenie firmy i treść faktury oraz banku.
+ * Z-177: razem z miesiącem wracają filtry listy klientów, a po zmianie firmy w menu konta powrotu do cudzego miesiąca nie ma.
  * Z-148: tak samo „Wydatki” i „Ewidencja” otwarte z panelu. Powód braku kwoty daje prawdziwy silnik miesiąca.
  */
 
@@ -38,6 +39,8 @@ const m = vi.hoisted(() => ({
   /** Odpowiedź `pojazd_z_ue_stan` (00258): od niej zależy, czy koszt ma pytanie o sprzedawcę. */
   stanPojazdu: [] as unknown[],
   sekcjaAkceptacji: null as unknown,
+  /** Firma z menu konta: klient biura albo inna firma pracownika. */
+  aktywna: '',
   push: vi.fn(),
   toast: { error: vi.fn(), success: vi.fn() },
 }));
@@ -46,6 +49,8 @@ vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('NOT_FOUND');
   },
+  usePathname: () => '/biuro/klienci',
+  useSearchParams: () => new URLSearchParams(window.location.search),
   useRouter: () => ({ push: m.push, refresh: () => {}, replace: () => {}, prefetch: () => {} }),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
@@ -74,7 +79,7 @@ vi.mock('@/lib/supabase/auth-context', async (orig) => ({
 // Z-156: strona kosztu sprawdza kluczem serwisowym, czy kwotę „VAT do odliczenia” ustalił człowiek (`audit_logs`).
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.baza }));
 vi.mock('@/lib/supabase/page-context', () => ({
-  getPageContext: async () => ({ supabase: m.baza, tenantId: id(1), user: { id: id(2) }, role: 'accountant' }),
+  getPageContext: async () => ({ supabase: m.baza, tenantId: m.aktywna, user: { id: id(2) }, role: 'accountant' }),
 }));
 // Sekcje pod formularzem czytają same i mają własne testy (koszt-watek-strona, koszt-akceptacja-strona).
 vi.mock('@/app/(dashboard)/expenses/[id]/_components/expense-thread', () => ({ ExpenseThread: () => null }));
@@ -105,6 +110,7 @@ vi.mock('@/components/expenses/finora/month-selector', async (orig) => {
 vi.mock('@/components/invoices/invoice-detail-view', () => ({ InvoiceDetailView: () => <p>treść faktury</p> }));
 vi.mock('@/components/bank/bank-view', () => ({ BankView: () => <p>treść banku</p> }));
 
+const { default: KlienciPage } = await import('@/app/(dashboard)/biuro/klienci/page');
 const { default: MiesiacKlientaPage } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page');
 const { default: StronaKosztu } = await import('@/app/(dashboard)/expenses/[id]/page');
 const { default: StronaNowegoKosztu } = await import('@/app/(dashboard)/expenses/new/page');
@@ -147,7 +153,11 @@ const NOWY = 30;
 
 function ustawBaze() {
   const pamiec = memoryClient(tabele);
-  const firma = { tenant_id: T, nazwa: 'Klient Testowy', nip: '1234567890', rodzaj: 'dzialalnosc', ksef_podlaczony: true, sprawdzone_wyjatki: [] };
+  const firma = {
+    tenant_id: T, nazwa: 'Klient Testowy', nip: '1234567890', rodzaj: 'dzialalnosc', pytania_otwarte: 0, najstarsze_pytanie_o: null, starsze_pytania: 0, najstarszy_miesiac_pytan: null,
+    koszty_do_opisania: 0, dokumenty: 2, ksef_podlaczony: true, ksef_certyfikat_wygasl_o: null, dokumenty_komplet_o: null, dokumenty_komplet_kto: null, sprawdzone_wyjatki: [],
+    zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null,
+  };
   m.baza = {
     auth: { getUser: async () => ({ data: { user: { id: id(2) } }, error: null }) },
     rpc: (nazwa: string, args: Row = {}) => {
@@ -159,7 +169,17 @@ function ustawBaze() {
       }
       if (nazwa === 'pojazd_z_ue_stan') return Promise.resolve({ data: m.stanPojazdu, error: null });
       if (nazwa === 'moje_biura') return Promise.resolve(m.biuroPada ? { data: null, error: { message: 'awaria' } } : { data: m.biura, error: null });
-      if (nazwa === 'moi_klienci_biura') return memoryClient({ w: [{ tenant_id: T, biuro_id: id(3), rodzaj: 'dzialalnosc' }] }).from('w').select();
+      // Jak w bazie: osoba spoza biura dostaje pustą listę, a warunek na firmę zawęża ją dopiero w zapytaniu.
+      if (nazwa === 'moi_klienci_biura') {
+        if (m.biuroPada) return { eq: () => Promise.resolve({ data: null, error: { message: 'awaria' } }) };
+        return memoryClient({ w: m.biura.length === 0 ? [] : [{ tenant_id: T, biuro_id: id(3), rodzaj: 'dzialalnosc' }] }).from('w').select();
+      }
+      // Dwie osoby w biurze, więc lista ma widok „Moi” (Z-180); klienta prowadzi zalogowany.
+      if (nazwa === 'biuro_osoby') {
+        const osoby = [{ user_id: id(2), nazwa: 'Osoba Testowa', ja: true, firmy: [T] }, { user_id: id(8), nazwa: 'Druga Osoba', ja: false, firmy: [] }];
+        return Promise.resolve({ data: osoby.map((o) => ({ biuro_id: id(3), rola: 'pracownik', widok: null, ...o })), error: null });
+      }
+      if (nazwa === 'biuro_klienci_bez_dostepu') return Promise.resolve({ data: 0, error: null });
       if (nazwa === 'biuro_stan_miesiaca') return Promise.resolve({ data: [firma], error: null });
       if (nazwa === 'bank_operations') {
         return Promise.resolve({ data: { pending: [], decided: [], accounts: [], pending_total: 0, confirmed_total: 0, skipped_total: 0 }, error: null });
@@ -192,6 +212,8 @@ async function otworz(adres: string) {
     const wartosci = url.searchParams.getAll(k);
     return [k, wartosci.length > 1 ? wartosci : wartosci[0]!];
   })));
+  // Lista klientów czyta szukaną nazwę wprost z paska adresu.
+  window.history.replaceState(null, '', `${url.pathname}${url.search}`);
   let element: ReactNode;
   if (pierwszy === 'expenses' && !drugi) element = await StronaWydatkow({ searchParams });
   else if (pierwszy === 'reports' && drugi === 'ewidencja') element = await StronaEwidencji({ searchParams });
@@ -199,6 +221,7 @@ async function otworz(adres: string) {
   else if (pierwszy === 'expenses') element = await StronaKosztu({ params: Promise.resolve({ id: drugi! }), searchParams });
   else if (pierwszy === 'invoices') element = await StronaFaktury({ params: Promise.resolve({ id: drugi! }), searchParams });
   else if (pierwszy === 'bank') element = await StronaBanku({ searchParams });
+  else if (pierwszy === 'biuro' && drugi === 'klienci') element = await KlienciPage({ searchParams });
   else if (pierwszy === 'biuro') element = await MiesiacKlientaPage({ params: Promise.resolve({ tenantId: trzeci! }), searchParams });
   else throw new Error(`Test nie zna strony ${adres}`);
   await act(async () => root.render(<div key={adres}>{element}</div>));
@@ -228,7 +251,7 @@ beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(window, 'confirm').mockReturnValue(true);
-  Object.assign(m, { flaga: true, biura: ['biuro-1'], biuroPada: false, odmowaZapisu: false, zapytania: [], wyliczenie: wyliczenie(SKLADKI), ewidencja: null, kpir: null, biuroFirmy: true, stanPojazdu: [] });
+  Object.assign(m, { aktywna: T, flaga: true, biura: ['biuro-1'], biuroPada: false, odmowaZapisu: false, zapytania: [], wyliczenie: wyliczenie(SKLADKI), ewidencja: null, kpir: null, biuroFirmy: true, stanPojazdu: [] });
   tabele = {
     expenses: [koszt(10), koszt(11)],
     invoices: [{ ...korekta }],
@@ -336,6 +359,7 @@ describe('faktura i bank', () => {
     await otworz(adres);
     expect(host.textContent).toContain(tresc);
     expect(host.querySelector('a')).toBeNull();
+    expect(m.zapytania).not.toContain('moi_klienci_biura');
     expect(m.zapytania).not.toContain('moje_biura');
     expect(m.zapytania).not.toContain('flaga:biuroEnabled');
   });
@@ -601,7 +625,10 @@ describe('„Otwórz dokumenty klienta” (Z-148)', () => {
     expect(link('Miesiąc')).toBe('/expenses');
     expect(link('Do opisania')).toBe('/expenses?filter=unreviewed');
     expect(link('inny miesiąc')).toBe('/expenses?miesiac=2026-10');
-    if (!adres.includes('powrot=2026-11') || adres.includes('powrot=2026-11&')) expect(m.zapytania).not.toContain('moje_biura');
+    if (!adres.includes('powrot=2026-11') || adres.includes('powrot=2026-11&')) {
+      expect(m.zapytania).not.toContain('moi_klienci_biura');
+      expect(m.zapytania).not.toContain('moje_biura');
+    }
   });
 });
 
@@ -761,5 +788,173 @@ describe('jeden przycisk akceptacji nieopisanego kosztu (Z-148)', () => {
     expect(zaakceptuj).toEqual(['Zaakceptuj', 'Zaakceptuj koszt']);
     expect(akceptacja).toEqual(['Zaakceptuj koszt', 'Oznacz do poprawy']);
     expect(tekst).not.toContain('Najpierw zapisz opis');
+  });
+});
+
+describe('filtry listy klientów wracają z dokumentu (Z-177)', () => {
+  const FILTRY = '&stan=do_decyzji&rodzaj=dzialalnosc&szukaj=klient+testowy&widok=moi';
+  const LISTA = `/biuro/klienci?miesiac=2026-11${FILTRY}`;
+  const KLIENT = `${MIESIAC_KLIENTA}${FILTRY}`;
+  const WYDATKI = `/expenses?miesiac=2026-11&powrot=2026-11${FILTRY}`;
+  /** Link nad stroną klienta: w widoku „Moi” nazywa się „Moi klienci” (Z-180). */
+  const naListe = () => link('Moi klienci');
+
+  /** Lista z filtrem i nazwą, a z niej klient. */
+  async function odListyDoKlienta() {
+    tabele.biuro_klienci = [powiazanie(id(3), T)];
+    await otworz(LISTA);
+    await vi.waitFor(() => expect(host.textContent).not.toContain('Liczymy stan'));
+    const klient = link('Klient Testowy');
+    expect(klient).toBe(KLIENT);
+    await otworz(klient!);
+  }
+  /** Powrót z dokumentu prowadzi do klienta, a stamtąd na tę samą listę. */
+  async function wracaNaListe(adres = powrot()) {
+    expect(adres).toBe(KLIENT);
+    await otworz(adres!);
+    expect(naListe()).toBe(LISTA);
+  }
+
+  it('„Otwórz dokument”, zapis opisu i powrót: lista ma ten sam stan i nazwę', async () => {
+    await odListyDoKlienta();
+    await kliknij(`Otwórz dokument: ${DO_OPISANIA}`);
+    const adres = przejscie();
+    expect(adres).toBe(`${KOSZT}?miesiac=2026-11${FILTRY}`);
+    await otworz(adres);
+    await kliknij('Zaakceptuj');
+    await wracaNaListe(przejscie());
+  });
+
+  it('„Otwórz dokumenty klienta”: Wydatki pokazują to samo co bez filtrów, a koszt z listy i każdy widok niosą je dalej', async () => {
+    await otworz('/expenses?miesiac=2026-11&powrot=2026-11');
+    const bezFiltrow = host.textContent;
+    await odListyDoKlienta();
+    await kliknij('Otwórz dokumenty klienta');
+    expect(przejscie()).toBe(WYDATKI);
+    await otworz(WYDATKI);
+    expect(host.textContent).toBe(bezFiltrow);
+    expect(link('inny miesiąc')).toBe(`/expenses?miesiac=2026-10&powrot=2026-11${FILTRY}`);
+    expect(link('Miesiąc')).toBe(WYDATKI);
+    const doOpisania = link('Do opisania')!;
+    const koszty = () => [...host.querySelectorAll('a')].map((a) => a.getAttribute('href')!).filter((h) => h.startsWith(`${KOSZT}?`));
+    for (const adres of [WYDATKI, doOpisania]) {
+      await otworz(adres);
+      expect(new Set(koszty())).toEqual(new Set([`${KOSZT}?miesiac=2026-11${FILTRY}`]));
+      expect(powrot()).toBe(KLIENT);
+    }
+    await otworz(link('Do zapłaty')!);
+    expect(powrot()).toBe(KLIENT);
+    await otworz(`${KOSZT}?miesiac=2026-11${FILTRY}`);
+    await kliknij('Usuń wydatek');
+    await wracaNaListe(przejscie());
+  });
+
+  it('nowy koszt: formularz z listy, „Anuluj”, link do zdjęcia i zapis', async () => {
+    tabele.tenants = [{ id: T, name: 'Klient Testowy' }];
+    await otworz(WYDATKI);
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === '+ Dodaj wydatek')!.click());
+    await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Wpisz ręcznie'))!.click());
+    const formularz = przejscie();
+    expect(formularz).toBe(`/expenses/new?miesiac=2026-11${FILTRY}`);
+    await otworz(formularz);
+    expect([link('Anuluj'), link('zrobić zdjęcie')]).toEqual([KLIENT, WYDATKI]);
+    const wpisz = (nazwa: string, wartosc: string) => act(async () => {
+      const pole = host.querySelector<HTMLInputElement>(`#manual-expense-${nazwa}`)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pole, wartosc);
+      pole.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    for (const [nazwa, wartosc] of [['seller', 'Podwykonawca'], ['nip', '5252241585'], ['number', 'R/7'], ['net', '100'], ['category', 'Usługi obce']] as const) await wpisz(nazwa, wartosc);
+    await kliknij('Zapisz i otwórz koszt');
+    await act(async () => {});
+    const koszt = przejscie();
+    expect(koszt).toBe(`/expenses/${id(NOWY)}?miesiac=2026-11${FILTRY}`);
+    await otworz(koszt);
+    await wracaNaListe();
+  });
+
+  it.each<[string, string]>([
+    ['faktura', FAKTURA],
+    ['„Bank”', '/bank'],
+  ])('%s', async (_opis, sciezka) => {
+    await otworz(`${sciezka}?miesiac=2026-11${FILTRY}`);
+    expect(powrot()).toBe(KLIENT);
+    await wracaNaListe();
+  });
+
+  it('faktura z wyjątku i samochód z UE otwierają się z filtrami', async () => {
+    Object.assign(tabele.invoices![0]!, { ksef_status: 'rejected', ksef_environment: null });
+    tabele.pojazdy_z_ue = [{ tenant_id: T, expense_id: id(10), stan: 'czeka', fakty: {}, fakty_zmieniono_o: null }];
+    await otworz(KLIENT);
+    await kliknij('Otwórz dokument: Faktura bez przyjęcia w KSeF: KOR/61');
+    expect(przejscie()).toBe(`${FAKTURA}?miesiac=2026-11${FILTRY}`);
+    await kliknij('Otwórz koszt za samochód: FV/10');
+    expect(przejscie()).toBe(`${KOSZT}?miesiac=2026-11${FILTRY}`);
+  });
+
+  it('Ewidencja, także po zmianie miesiąca księgi', async () => {
+    m.ewidencja = { ok: true, ewidencja: zbudujEwidencje({ rok: 2026, faktury: [], wpisy: [], wersje: [], kursy: new Map() }), wpisy: [], wersje: [] };
+    m.wyliczenie = wyliczenie([SKLADKI[0], { ok: false, rodzaj: 'zdrowotna', termin: null, brak: 'Ewidencja przychodów ma braki w miesiącach: marzec 2026.', miesiacBraku: '2026-03' }]);
+    await otworz(KLIENT);
+    await kliknij('Otwórz Ewidencję');
+    const adres = przejscie();
+    expect(adres).toBe(`/reports/ewidencja?month=3&year=2026&powrot=2026-11${FILTRY}`);
+    await otworz(adres);
+    expect(link('inny miesiąc')).toBe(`/reports/ewidencja?month=10&year=2026&powrot=2026-11${FILTRY}`);
+    await wracaNaListe();
+  });
+
+  it.each([
+    ['nieznane wartości', '&stan=wszystko&rodzaj=https://zly.example&widok=cudzy'],
+    ['obcy adres w innym polu', '&next=%2F%2Fzly.example&href=https%3A%2F%2Fzly.example'],
+    ['wartości podane dwa razy', '&stan=gotowy&stan=czeka&szukaj=a&szukaj=b'],
+  ])('%s są pominięte, a miesiąc wraca', async (_opis, reszta) => {
+    for (const adres of [`${KOSZT}?miesiac=2026-11${reszta}`, `/expenses?miesiac=2026-11&powrot=2026-11${reszta}`]) {
+      await otworz(adres);
+      expect(powrot(), adres).toBe(MIESIAC_KLIENTA);
+    }
+  });
+
+  it('adres wpisany w szukaną nazwę zostaje tekstem na liście tego klienta', async () => {
+    await otworz(`${KOSZT}?miesiac=2026-11&szukaj=${encodeURIComponent('//zly.example?miesiac=2020-01&x=1')}`);
+    expect(powrot()).toBe(`${MIESIAC_KLIENTA}&szukaj=${encodeURIComponent('//zly.example?miesiac=2020-01&x=1')}`);
+  });
+});
+
+describe('zmiana firmy w menu konta zostawia adres (Z-177)', () => {
+  const ODCZYTY = ['flaga:biuroEnabled', 'moi_klienci_biura'];
+  beforeEach(() => void (tabele.tenants = [{ id: T, name: 'Klient Testowy' }, { id: id(7), name: 'Inna firma' }]));
+  const oBiuro = () => m.zapytania.filter((z) => z === 'moje_biura' || ODCZYTY.includes(z));
+
+  it.each([
+    '/expenses?miesiac=2026-11&powrot=2026-11', '/expenses?filter=unreviewed&powrot=2026-11', '/expenses?filter=do-zaplaty&powrot=2026-11', '/expenses/new?miesiac=2026-11',
+    '/bank?miesiac=2026-11', '/reports/ewidencja?month=3&year=2026&powrot=2026-11',
+  ])(
+    '%s: przy kliencie biura link jest, przy innej firmie go nie ma, a o dostęp pyta jeden odczyt',
+    async (adres) => {
+      m.ewidencja = { ok: true, ewidencja: zbudujEwidencje({ rok: 2026, faktury: [], wpisy: [], wersje: [], kursy: new Map() }), wpisy: [], wersje: [] };
+      await otworz(adres);
+      expect(powrot()).toBe(MIESIAC_KLIENTA);
+      m.aktywna = id(7);
+      m.zapytania = [];
+      await otworz(`${adres}&odswiezone=1`);
+      expect(powrot()).toBeNull();
+      expect(oBiuro()).toEqual(ODCZYTY);
+    },
+  );
+
+  it('lista innej firmy działa jak zwykła: jej koszty, zwykłe widoki i powrót z kosztu na listę', async () => {
+    tabele.expenses!.push(koszt(15, { tenant_id: id(7) }));
+    m.aktywna = id(7);
+    await otworz('/expenses?miesiac=2026-11&powrot=2026-11&stan=do_decyzji');
+    expect(host.textContent).toContain('lista: FV/15');
+    expect(host.textContent).not.toContain('FV/10');
+    expect([link('Miesiąc'), link('Do opisania'), link('inny miesiąc')]).toEqual(['/expenses', '/expenses?filter=unreviewed', '/expenses?miesiac=2026-10']);
+    const doKosztu = [...host.querySelectorAll('a')].map((a) => a.getAttribute('href')!).filter((h) => h.startsWith(`/expenses/${id(15)}`));
+    expect(new Set(doKosztu)).toEqual(new Set([`/expenses/${id(15)}?lista=2026-11`]));
+  });
+
+  it('bez miesiąca powrotu nic nie pyta o biuro', async () => {
+    for (const adres of ['/expenses', '/expenses?miesiac=2026-11', '/expenses/new', KOSZT, FAKTURA, '/bank']) await otworz(adres);
+    expect(oBiuro()).toEqual([]);
   });
 });
