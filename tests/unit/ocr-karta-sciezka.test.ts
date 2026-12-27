@@ -6,6 +6,7 @@ import { readOcrJobStatus } from '@/lib/expenses/ocr-status';
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import { assertFresh } from '@/lib/flo/fingerprint';
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
+import { czyPytanieDoKlienta } from '@/lib/flo/functions/pytanie-klienta';
 import { toProposalView } from '@/lib/flo/proposals';
 import type { JobContext } from '@/lib/jobs/registry';
 import { onProcessOcrExhausted, runProcessOcr } from '@/lib/jobs/runners/process-ocr';
@@ -991,6 +992,18 @@ describe('uwagi do odczytu z prawdziwego zadania', () => {
     Object.assign(h.tables.expenses![0]!, { issue_date: '2026-05-31', ocr_extracted_data: { currency: 'PLN', ocr_confidence: 0.95 } });
     await runProcessOcr(event, ctx);
     expect(onlyCard().payload.issues).toEqual(['unusual_date']);
+  });
+
+  // Z-175: paragon z 3 grudnia 2026 r. odczytany z rokiem 2023.
+  it.each([['z 10 grudnia', '2026-12-10T12:00:00.000Z'], ['z 10 grudnia, ponowione 3 stycznia', '2027-01-03T12:00:00.000Z']])('zdjęcie %s z datą sprzed trzech lat jest pytaniem do klienta, a koszt zostaje „Do opisania”', async (_opis, teraz) => {
+    jobRow().created_at = '2026-12-10T12:00:00.000Z';
+    vi.setSystemTime(new Date(teraz));
+    h.extract.mockImplementation(async () => receipt({ issue_date: '2023-12-03' }));
+    await runProcessOcr(event, ctx);
+    const koszt = { source: 'ocr_photo', ksef_invoice_id: null, polaczonaKopia: false, ...h.tables.expenses![0]! } as unknown as Parameters<typeof czyPytanieDoKlienta>[1];
+    expect(czyPytanieDoKlienta(onlyCard(), koszt, new Date())).toBe(true);
+    // Kafel „Do opisania” i lista wydatków liczą się z tej kolumny, także w firmie bez biura.
+    expect(h.tables.expenses![0]).toMatchObject({ issue_date: '2023-12-03', is_reviewed: false });
   });
 
   it.each<[string, Row, string]>([

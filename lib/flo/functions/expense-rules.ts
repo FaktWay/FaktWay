@@ -242,9 +242,10 @@ export interface RuleLearningSources {
     tenantId: string,
     expenseId: string,
   ) => Promise<ReviewedExpense | null>;
+  /** Koszty tego sprzedawcy, bez kosztów innego o tej samej nazwie (`inniSprzedawcy`). */
   readSellerExpenses: (
     tenantId: string,
-    sellerName: string,
+    seller: Pick<ReviewedExpense, 'sellerName' | 'sellerNip'>,
   ) => Promise<SellerExpense[]>;
   /** Czy klient ma już regułę dla tego sprzedawcy (po NIP-ie albo nazwie). */
   hasRuleFor: (
@@ -294,8 +295,17 @@ export function collectSellerAmounts(
 }
 
 /**
- * Czy klient odpowiedział już „Zawsze tak” o tego sprzedawcę i tę samą kategorię. Sprzedawcę poznajemy jak `sellerRules`:
- * po NIP-ie albo po nazwie, bo NIP bywa odczytany dopiero przy następnym koszcie.
+ * Dwa różne NIP to dwaj sprzedawcy, choćby nazywali się tak samo („Apteka”, Z-175). Gdy któryś koszt nie ma NIP, tego nie wiadomo
+ * i decyduje nazwa. Numer, którego `ruleKeyOf` nie uznaje za NIP, to brak NIP.
+ */
+function inniSprzedawcy(a: { sellerNip?: unknown }, b: { sellerNip?: unknown }): boolean {
+  const [x, y] = [ruleKeyOf(a), ruleKeyOf(b)];
+  return x.match_type === 'nip' && y.match_type === 'nip' && x.match_value !== y.match_value;
+}
+
+/**
+ * Czy klient odpowiedział już „Zawsze tak” o tego sprzedawcę i tę samą kategorię. Sprzedawcę poznajemy po NIP-ie albo po nazwie,
+ * bo NIP bywa odczytany dopiero przy następnym koszcie. Ta sama nazwa z innym NIP to inny sprzedawca, więc pytanie powstaje.
  * Zgoda dana na stronie się tu nie liczy: tworzy regułę, więc o niej mówi `hasRuleFor`.
  */
 async function answeredAlways(tenantId: string, expense: ReviewedExpense, db: FloDbClient): Promise<boolean> {
@@ -309,9 +319,10 @@ async function answeredAlways(tenantId: string, expense: ReviewedExpense, db: Fl
   const name = normalizeSellerName(expense.sellerName);
   const same = cards.filter(({ payload }) => {
     if (payload?.kpirColumn !== expense.kpirColumn || payload.categoryLabel !== expense.categoryLabel) return false;
+    if (inniSprzedawcy(payload, expense)) return false;
     const key = ruleKeyOf(payload);
     return (
-      (nip.match_type === 'nip' && key.match_type === 'nip' && key.match_value === nip.match_value) ||
+      (nip.match_type === 'nip' && key.match_type === 'nip') || // różne numery odpadły wyżej, więc to ten sam
       normalizeSellerName(String(payload.sellerName ?? '')) === name
     );
   });
@@ -350,7 +361,7 @@ export async function proposeRuleAfterReview(
 
   if (await sources.hasRuleFor(tenantId, expense)) return 'rule_exists';
 
-  const history = await sources.readSellerExpenses(tenantId, expense.sellerName);
+  const history = await sources.readSellerExpenses(tenantId, expense);
   const { amounts, mixed } = collectSellerAmounts(history, expense.kpirColumn);
 
   if (mixed) return 'mixed_history';
@@ -398,18 +409,20 @@ export function productionRuleLearningSources(): RuleLearningSources {
       };
     },
 
-    readSellerExpenses: async (tenantId, sellerName) => {
+    readSellerExpenses: async (tenantId, seller) => {
       const client: SupabaseClient<Database> = createAdminClient();
-      const { data, error } = await client
-        .from('expenses')
-        .select(`kpir_column, ${STORED_GROSS_COLUMNS}` as const)
-        .eq('tenant_id', tenantId)
-        .eq('seller_name', sellerName)
-        .limit(SELLER_HISTORY_LIMIT);
+      // Stronami, jak `readSellerHistory`: sam limit mógłby oddać wyłącznie koszty innego sprzedawcy o tej nazwie.
+      const rows = await readAllById('koszty sprzedawcy do stałego opisu', (afterId, limit) => {
+        let query = client
+          .from('expenses')
+          .select(`id, seller_nip, kpir_column, ${STORED_GROSS_COLUMNS}` as const)
+          .eq('tenant_id', tenantId)
+          .eq('seller_name', seller.sellerName);
+        if (afterId) query = query.gt('id', afterId);
+        return query.order('id', { ascending: true }).limit(limit);
+      });
 
-      if (error) throw new Error(error.message);
-
-      return data.map((row) => ({
+      return rows.filter((row) => !inniSprzedawcy({ sellerNip: row.seller_nip }, seller)).map((row) => ({
         // Widełki są w złotych: tysiąc euro bez kursu to nie tysiąc złotych.
         // `null` odpada w `collectSellerAmounts`, a kolumna dalej się liczy.
         grossAmount: storedGrossPln(row),
@@ -422,9 +435,6 @@ export function productionRuleLearningSources(): RuleLearningSources {
     hasRuleFor: async (tenantId, seller) => (await sellerRules(seller, tenantId)).length > 0,
   };
 }
-
-/** Ile dokumentów sprzedawcy czytamy do widełek. Wystarczy z nawiązką. */
-const SELLER_HISTORY_LIMIT = 200;
 
 // ═══════════════════════════════════════════════════════════════
 // Unieważnianie po zmianie profilu podatkowego

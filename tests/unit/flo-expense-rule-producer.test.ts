@@ -374,3 +374,61 @@ describe('po „Zawsze tak” z telefonu to samo pytanie nie wraca (Z-151)', () 
     expect(db.tables.flo_proposals).toHaveLength(2);
   });
 });
+
+describe('dwaj sprzedawcy o tej samej nazwie i różnych NIP (Z-175)', () => {
+  const PIERWSZY = '1234567890';
+  const DRUGI = '5252241585';
+  const CHWILA = '2026-09-20T10:00:00.000Z';
+  const koszt = (id: string, seller_nip: string | null, gross_amount: number, pola: Record<string, unknown> = {}) => ({
+    id, tenant_id: TENANT, seller_name: 'Apteka', seller_nip, gross_amount, kpir_column: 'col_13', category_label: 'Leki', ...pola,
+  });
+  /** Klient odpowiedział „Zawsze tak” przy koszcie z NIP `nipOdpowiedzi`, a teraz opisał koszt `k1`. */
+  const zapytaj = async (nipOdpowiedzi: string | null, ...expenses: Record<string, unknown>[]) => {
+    const db = createFakeDb({
+      flo_kind_flags: [alphaFlag()], expenses,
+      flo_proposals: [{
+        id: 'stara', tenant_id: TENANT, kind: 'expense.rule', topic_key: `expense.rule:${nipOdpowiedzi ?? 'Apteka'}`, status: 'done', executed_at: CHWILA,
+        payload: { sellerName: 'Apteka', sellerNip: nipOdpowiedzi, kpirColumn: 'col_13', categoryLabel: 'Leki' },
+      }],
+      flo_approvals: [{ id: 'z-1', proposal_id: 'stara', tenant_id: TENANT, consumed_at: CHWILA, snapshot: { input: { value: 'zawsze_tak' } } }],
+    });
+    bazaKosztow.client = db.client;
+    const outcome = await proposeRuleAfterReview(TENANT, 'k1', NOW, db.client, { ...productionRuleLearningSources(), readGlobalKill: async () => false });
+    return { outcome, nowe: db.tables.flo_proposals.slice(1) };
+  };
+
+  it('po „Zawsze tak” przy pierwszym dwa koszty drugiego dają pytanie z widełkami z kwot samego drugiego', async () => {
+    const { outcome, nowe } = await zapytaj(
+      PIERWSZY,
+      // Pierwszy kupował drożej i bywał w innej kolumnie księgi.
+      koszt('p1', PIERWSZY, 5000), koszt('p2', '123-456-78-90', 9000, { kpir_column: 'col_10' }),
+      koszt('k1', DRUGI, 100), koszt('k2', '525-224-15-85', 120),
+    );
+    expect(outcome).toBe('created');
+    expect(nowe).toMatchObject([{ topic_key: `expense.rule:${DRUGI}`, payload: { sellerNip: DRUGI, minAmount: 40, maxAmount: 300 } }]);
+  });
+
+  it('jeden koszt drugiego to za mało na pytanie, choć pierwszy ma ich wiele', async () => {
+    expect((await zapytaj(PIERWSZY, koszt('p1', PIERWSZY, 100), koszt('p2', PIERWSZY, 120), koszt('k1', DRUGI, 100))).outcome).toBe('too_few');
+  });
+
+  it('koszty drugiego liczą się także za długą historią pierwszego', async () => {
+    const pierwszego = Array.from({ length: 1200 }, (_, i) => koszt(`a${String(i).padStart(4, '0')}`, PIERWSZY, 5000));
+    const { nowe } = await zapytaj(PIERWSZY, ...pierwszego, koszt('k1', DRUGI, 100), koszt('k2', DRUGI, 120));
+    expect(nowe).toMatchObject([{ payload: { minAmount: 40, maxAmount: 300 } }]);
+  });
+
+  it.each<[string, string | null, Record<string, unknown>[]]>([
+    ['ten sam NIP pod inną nazwą', PIERWSZY, ['k1', 'k2'].map((id) => koszt(id, PIERWSZY, 100, { seller_name: 'Apteka Pod Lwem' }))],
+    ['koszt bez NIP', PIERWSZY, [koszt('k1', null, 100), koszt('k2', null, 120)]],
+    ['numer, który nie jest polskim NIP', PIERWSZY, [koszt('k1', 'DE123456789', 100), koszt('k2', 'DE123456789', 120)]],
+    ['odpowiedź przy koszcie bez NIP', null, [koszt('k1', DRUGI, 100), koszt('k2', DRUGI, 120)]],
+  ])('%s: decyduje jak dotąd, pytania nie ma', async (_opis, nipOdpowiedzi, koszty) => {
+    expect(await zapytaj(nipOdpowiedzi, ...koszty)).toEqual({ outcome: 'answered', nowe: [] });
+  });
+
+  it('koszt bez NIP liczy się do historii obu sprzedawców, jak dotąd', async () => {
+    const { nowe } = await zapytaj(PIERWSZY, koszt('k1', DRUGI, 100), koszt('k2', null, 200));
+    expect(nowe).toMatchObject([{ payload: { minAmount: 40, maxAmount: 500 } }]);
+  });
+});

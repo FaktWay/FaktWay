@@ -403,6 +403,66 @@ describe('formularz kosztu', () => {
   });
 });
 
+describe('firma zwolniona podmiotowo poprawia VAT z 0,00 zł (Z-175)', () => {
+  const zwolnienie = (vat_exemption_basis: string | null) => { m.tables.tenants = [{ id: T, vat_exemption_basis }]; };
+  const ART_113 = 'art. 113 ust. 1 ustawy o VAT';
+  /** Faktura na 123,00 zł, w której odczyt nie widział VAT. */
+  const BEZ_VAT = { seller_name: 'Drukarnia Testowa', net_amount: 123, vat_amount: 0, gross_amount: 123, vat_deductible_amount: 0 };
+  const popraw = async () => {
+    await otworz();
+    await wpisz('expense-net', '100');
+    await wpisz('expense-vat', '23');
+    await zapisz();
+  };
+
+  it.each([['z KSeF', koszt(BEZ_VAT)], ['ze zdjęcia', zeZdjecia(BEZ_VAT)]])('koszt %s: 0,00 zł odliczenia, w KPiR 123,00 zł, w JPK_V7M nic', async (_opis, wiersz) => {
+    zwolnienie(ART_113);
+    m.tables.expenses = [{ ...wiersz }];
+    await popraw();
+    expect(wBazie()).toMatchObject({ is_reviewed: true, net_amount: 100, vat_amount: 23, gross_amount: 123, vat_deductible_amount: 0 });
+    expect(kpirCostAmount(wBazie() as never)).toBe(123);
+    expect(await zakupyJpk()).toEqual([]);
+    expect(m.tables.audit_logs).toEqual([]);
+    // Następna poprawka liczy się z proporcji, więc zero zostaje.
+    await zmien({ vat_amount: 24 });
+    expect(wBazie()).toMatchObject({ vat_amount: 24, vat_deductible_amount: 0 });
+  });
+
+  it.each([['czynny podatnik', null], ['zwolnienie przedmiotowe, które odliczenia innych zakupów nie odbiera', 'art. 43 ust. 1 pkt 29 ustawy o VAT']])('%s: odliczenie jak dotąd', async (_opis, podstawa) => {
+    zwolnienie(podstawa);
+    m.tables.expenses = [zeZdjecia(BEZ_VAT)];
+    await popraw();
+    expect(wBazie()).toMatchObject({ vat_amount: 23, vat_deductible_amount: 23 });
+    expect(kpirCostAmount(wBazie() as never)).toBe(100);
+  });
+
+  // Granica: koszt, który przed poprawką miał VAT, może być z czasu, gdy firma płaciła VAT. Dzisiejsze zwolnienie go nie zmienia.
+  it.each([
+    ['odliczony w całości', 24, 30],
+    ['odliczony w połowie', 12, 15],
+    ['bez odliczenia', 0, 0],
+  ])('koszt z VAT 24,00 zł, %s, poprawiony na 30,00 zł: ta sama część w firmie dziś zwolnionej i u czynnego podatnika', async (_opis, przed, po) => {
+    for (const podstawa of [ART_113, null]) {
+      zwolnienie(podstawa);
+      m.tables.expenses = [zeZdjecia({ seller_name: 'Drukarnia Testowa', vat_deductible_amount: przed })];
+      expect(await zmien({ vat_amount: 30 })).toEqual({ success: true });
+      expect(wBazie()).toMatchObject({ vat_amount: 30, vat_deductible_amount: po });
+    }
+  });
+
+  it.each([['z KSeF', koszt(BEZ_VAT)], ['ze zdjęcia', zeZdjecia(BEZ_VAT)]])('koszt %s, a zwolnienia nie da się odczytać: nic się nie zapisuje, a formularz prosi o ponowną próbę', async (_opis, wiersz) => {
+    m.tables.tenants = [];
+    m.tables.expenses = [{ ...wiersz }];
+    await popraw();
+    expect(wBazie()).toEqual(wiersz);
+    expect(m.tables.audit_logs).toEqual([]);
+    expect(m.toast.error).toHaveBeenLastCalledWith(expect.stringContaining('Spróbuj ponownie za chwilę'));
+    // Poprawka, przy której zwolnienie o niczym nie decyduje, zapisuje się dalej.
+    expect(await zmien({ category_label: 'Druk' })).toEqual({ success: true });
+    expect(wBazie()).toMatchObject({ category_label: 'Druk', vat_deductible_amount: 0 });
+  });
+});
+
 describe('serwer', () => {
   it.each([-5, 24.01, 10.005, Number.NaN, 'x'])('kwota %s z samego żądania: odmowa', async (kwota) => {
     m.tables.expenses = [zeZdjecia()];
