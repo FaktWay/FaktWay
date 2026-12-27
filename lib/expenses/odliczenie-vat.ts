@@ -37,16 +37,20 @@ export function bladOdliczenia(kwota: unknown, vat: number): string | null {
 
 /**
  * Odliczenie po zmianie samej kwoty VAT: ta sama proporcja co przed zmianą. Dokument w obcej walucie zostaje przy 0,00 zł,
- * a z VAT 0,00 zł proporcji nie widać, więc rozstrzyga rozpoznanie: przy noclegu i gastronomii dalej 0,00 zł.
+ * a z VAT 0,00 zł proporcji nie widać, więc koszt liczy się jak nowy: firma zwolniona podmiotowo (`zwolniona`, art. 113) nie odlicza
+ * nic (Z-175), a u czynnego podatnika rozstrzyga rozpoznanie, przy noclegu i gastronomii dalej 0,00 zł. Koszt, który VAT już miał,
+ * bywa z czasu, gdy firma płaciła VAT, więc dzisiejsze zwolnienie jego proporcji nie zmienia. Zwolnienie jest dzisiejsze, a nie z dnia
+ * kosztu, bo `tenants.vat_exemption_basis` nie ma dat; tak samo liczy je nowy koszt.
  */
 export function odliczeniePoZmianieVat(
   przed: { vat: number; deductible: number },
   vat: number,
-  { obcaWaluta, dokument }: { obcaWaluta: boolean; dokument: DokumentDoRozpoznania },
+  { obcaWaluta, zwolniona, dokument }: { obcaWaluta: boolean; zwolniona: boolean; dokument: DokumentDoRozpoznania },
 ): number {
   if (vat === przed.vat) return przed.deductible;
   if (obcaWaluta) return 0;
-  return przed.vat === 0 ? odliczenieNowegoKosztu(vat, dokument) : deductibleAfterVatChange(przed, vat);
+  if (przed.vat !== 0) return deductibleAfterVatChange(przed, vat);
+  return zwolniona ? 0 : odliczenieNowegoKosztu(vat, dokument);
 }
 
 /** Pole przy zapisanym koszcie (`wczytajPoleOdliczenia`). */
@@ -70,7 +74,8 @@ export function proponowaneOdliczenie(
 ): number {
   const dokument = { sprzedawca: form.sprzedawca, pozycje };
   if (!obcaWaluta && !ustalone && uslugaBezOdliczenia(dokument) !== null) return 0;
-  return odliczeniePoZmianieVat(koszt, form.vat, { obcaWaluta, dokument });
+  // Firma zwolniona nie ma tego pola (`wczytajPoleOdliczenia`), więc formularz niczego jej nie proponuje.
+  return odliczeniePoZmianieVat(koszt, form.vat, { obcaWaluta, zwolniona: false, dokument });
 }
 
 /** Czy zapisane 0,00 zł wzięło się z samej nazwy sprzedawcy, a obecna nazwa i pozycje już go nie uzasadniają. Tylko do zdania przy polu. */
