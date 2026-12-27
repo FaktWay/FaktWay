@@ -396,12 +396,14 @@ describe('pliki paczek miesiąca biura (Z-181)', () => {
       paczkaBiura(4, { wygasa_o: iso(NOW - 30 * 60_000) }),
       paczkaBiura(5, { stan: 'trwa', wygasa_o: null, zakonczono_o: null, utworzono_o: iso(NOW - HOUR) }),
       paczkaBiura(6, { pliki_usunieto_o: iso(NOW - HOUR) }),
+      // Zamknięte 11 godzin temu: próba, która wtedy trwała, mogła jeszcze wysyłać plik.
+      paczkaBiura(7, { stan: 'blad', blad: 'x', wygasa_o: iso(NOW - 11 * HOUR) }),
     ]);
     const wynik = await runDocumentArchiveCleanup(ctx);
     expect(deletedKeys()).toEqual([klucz(1, 'Paczka_2026-11_1.zip'), klucz(1, 'Paczka_2026-11_2.zip'), klucz(2)]);
     expect(wynik.biuro).toEqual({ usuniete: 2, odmowy: [], bledy: [] });
-    expect(db.tables.biuro_paczki).toHaveLength(6);
-    expect([1, 2, 3, 4, 5].map((n) => wierszBiura(n).pliki_usunieto_o !== null)).toEqual([true, true, false, false, false]);
+    expect(db.tables.biuro_paczki).toHaveLength(7);
+    expect([1, 2, 3, 4, 5, 7].map((n) => wierszBiura(n).pliki_usunieto_o !== null)).toEqual([true, true, false, false, false, false]);
 
     m.sent = [];
     await runDocumentArchiveCleanup(ctx);
@@ -421,18 +423,33 @@ describe('pliki paczek miesiąca biura (Z-181)', () => {
     expect(deletedKeys()).toEqual([klucz(1)]);
   });
 
+  it('plik wysłany już po zamknięciu zlecenia znika: znacznik nie wyprzedza próby, która właśnie trwała', async () => {
+    wstaw([paczkaBiura(1, { stan: 'trwa', wygasa_o: null, zakonczono_o: null, utworzono_o: iso(NOW - 25 * HOUR), pliki: [{ nr: 1, klucz: klucz(1), nazwa: 'x', rozmiar: null }] })]);
+    await runDocumentArchiveCleanup(ctx);
+    // Zadanie kończy wysyłkę 4 godziny po zamknięciu, a sprzątanie w tym czasie próbuje jeszcze raz.
+    vi.setSystemTime(NOW + 3 * HOUR);
+    await runDocumentArchiveCleanup(ctx);
+    expect(deletedKeys()).toEqual([]);
+    expect(wierszBiura(1).pliki_usunieto_o).toBeNull();
+    vi.setSystemTime(NOW + DAY);
+    await runDocumentArchiveCleanup(ctx);
+    expect(deletedKeys()).toEqual([klucz(1)]);
+    expect(wierszBiura(1).pliki_usunieto_o).not.toBeNull();
+  });
+
   it('klucz spoza katalogu zlecenia: nic nie usuwa i ostrzega; błąd magazynu ponawia zadanie bez znacznika', async () => {
     wstaw([
       paczkaBiura(1, { pliki: [{ nr: 1, klucz: klucz(2), nazwa: 'x', rozmiar: 1 }] }),
       paczkaBiura(3, { pliki: [{ nr: 1, klucz: `biura/${BIURO}/logo/${paczkaId(3)}.png`, nazwa: 'x', rozmiar: 1 }] }),
       paczkaBiura(4),
+      paczkaBiura(5, { pliki: [{ nr: 1, klucz: klucz(5).replace(BIURO, paczkaId(9)), nazwa: 'cudze biuro', rozmiar: 1 }] }),
       // Wpis bez klucza nie przerywa sprzątania pozostałych zleceń.
       paczkaBiura(2, { pliki: [{ nr: 1 }] }),
     ]);
     m.failKeys.set(klucz(4), new Error('SlowDown'));
     await expect(runDocumentArchiveCleanup(ctx)).rejects.toThrow(paczkaId(4));
     expect(deletedKeys()).toEqual([klucz(4)]);
-    expect(m.sentry.map((s) => s.extra)).toEqual([{ paczkaIds: [paczkaId(1), paczkaId(2), paczkaId(3)] }]);
+    expect(m.sentry.map((s) => s.extra)).toEqual([{ paczkaIds: [paczkaId(1), paczkaId(2), paczkaId(3), paczkaId(5)] }]);
     expect([1, 3, 4].map((n) => wierszBiura(n).pliki_usunieto_o)).toEqual([null, null, null]);
   });
 });

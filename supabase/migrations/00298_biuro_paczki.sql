@@ -142,7 +142,8 @@ BEGIN
   -- Zlecenia jednej osoby po kolei: dwa kliknięcia naraz nie założą dwóch.
   PERFORM pg_advisory_xact_lock(hashtextextended('biuro_paczki:' || v_user::text, 0));
   -- Zadanie ma do 3 prób po najwyżej 4 godziny, więc krótszy próg zamknąłby trwające. Gdy ruszy dopiero po zamknięciu,
-  -- zatrzyma je trigger_biuro_paczki_koniec.
+  -- zatrzyma je trigger_biuro_paczki_koniec. Gdy długo czekało w kolejce i właśnie wysyła plik, klucz już tu stoi,
+  -- a sprzątanie bierze zlecenie 'blad' dopiero 12 godzin po zamknięciu, czyli po końcu tej próby.
   UPDATE public.biuro_paczki AS p
      SET stan = 'blad', blad = 'Przygotowanie paczki przerwało się. Zleć ją ponownie.', zakonczono_o = now(), wygasa_o = now()
    WHERE p.user_id = v_user AND p.stan IN ('czeka', 'trwa') AND p.utworzono_o < now() - INTERVAL '24 hours';
