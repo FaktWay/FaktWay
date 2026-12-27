@@ -20,7 +20,6 @@ import { assertJpkMatchesSchema, JpkSchemaError } from '@/lib/exports/jpk-schema
 import { MissingTaxOfficeError, readTenantTaxOffice } from '@/lib/exports/tax-office';
 import { packageZip, type PackagedFile } from '@/lib/exports/zip-packager';
 import { formatWarsawDateTime } from '@/lib/format/warsaw-date';
-import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { czyKsiegowoscWlaczona } from '@/lib/ksiegowosc/wylacznik';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
@@ -115,10 +114,6 @@ const PDF_FAILED =
   'nie udało się zrobić wydruku PDF tej faktury, więc nie trafił do paczki. Oryginałem faktury jest plik XML z KSeF. Napisz do nas, sprawdzimy wydruk.';
 const PHOTO_NONE =
   'w FaktWay nie ma zdjęcia ani pliku tego dokumentu. Jeśli jest na papierze, trzeba go dołączyć do dokumentów osobno.';
-/** Nieprzewidziany błąd generatora: paczka biura powstaje bez tego pliku, a archiwum firmy ponawia jak dotąd. */
-const JPK_FA_FAILED = 'nie udało się zrobić pliku JPK_FA. Napisz do nas; plik zrobisz też w FaktWay, w Raportach.';
-/** Faktura przyjęta bez zapisanego środowiska KSeF: plik mógłby ją pominąć po cichu. */
-export const ENVIRONMENT_UNKNOWN = 'nie wiadomo, w którym środowisku KSeF przyjęto część faktur z tego miesiąca, więc plik mógłby być niepełny. Napisz do nas.';
 const JPK_LATER =
   'JPK_PKPIR, JPK_EWP i JPK_ST nie wchodzą jeszcze do paczki: moduł księgowości FaktWay jest w pilotażu, a JPK_ST jeszcze nie powstaje. ' +
   'Na żądanie urzędu przygotuje je program, w którym prowadzone są księgi, albo biuro rachunkowe.';
@@ -430,13 +425,9 @@ export interface ExtraPart {
   note: string;
 }
 
-const JPK_FA_MISSING = { dokument: 'JPK_FA za okres', plik: 'JPK_FA' } as const;
-const JPK_FA_NOTE = 'JPK_FA: plik nie powstał, powód jest w części „Braki”.';
-
 /** JPK_FA tą samą drogą co Centrum eksportu: dane, urząd, adres z GUS, generator, XSD. */
 async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: string): Promise<ExtraPart> {
   const scope = exportScopeFor('jpk_fa');
-  const biuro = order.kind === 'biuro';
   try {
     const data = await fetchInvoicesForExport({
       tenantId: order.tenantId,
@@ -450,26 +441,14 @@ async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: str
       return { name: 'JPK_FA', note: 'JPK_FA: w tym okresie nie ma faktur sprzedaży przyjętych w KSeF, więc plik nie powstał.' };
     }
     const taxOfficeCode = await readTenantTaxOffice(db, order.tenantId);
-    // W paczce biura bez urzędu nie pytamy GUS o każdego klienta, a niedostępny GUS nie zatrzymuje pozostałych.
-    if (biuro && !taxOfficeCode) throw new MissingTaxOfficeError();
-    const registeredAddress = await readIssuerRegisteredAddress(data.issuer.nip).catch((error: unknown) => {
-      if (!biuro) throw error;
-      return null;
+    const registeredAddress = await readIssuerRegisteredAddress(data.issuer.nip);
+    const xml = generateJpkFa({
+      issuer: { ...data.issuer, taxOfficeCode: taxOfficeCode ?? undefined, registeredAddress: registeredAddress ?? undefined },
+      periodStart: order.periodStart,
+      periodEnd: order.periodEnd,
+      issuedInvoices: data.issuedInvoices,
     });
-    let xml: string;
-    try {
-      xml = generateJpkFa({
-        issuer: { ...data.issuer, taxOfficeCode: taxOfficeCode ?? undefined, registeredAddress: registeredAddress ?? undefined },
-        periodStart: order.periodStart,
-        periodEnd: order.periodEnd,
-        issuedInvoices: data.issuedInvoices,
-      });
-      await assertJpkMatchesSchema('JPK_FA', xml);
-    } catch (error) {
-      if (!biuro || isJpkRefusal(error)) throw error;
-      console.error('[archiwum] JPK_FA firmy', order.tenantId, error instanceof Error ? error.message : error);
-      return { name: 'JPK_FA', missing: { ...JPK_FA_MISSING, powod: JPK_FA_FAILED }, note: JPK_FA_NOTE };
-    }
+    await assertJpkMatchesSchema('JPK_FA', xml);
     const filename = `JPK_FA_${nip}_${order.periodStart}_${order.periodEnd}.xml`;
     return {
       name: 'JPK_FA',
@@ -477,14 +456,11 @@ async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: str
       note: `${filename}: JPK_FA z faktur sprzedaży przyjętych w KSeF w tym okresie (ten sam generator i ta sama kontrola schematu MF co eksport w FaktWay).`,
     };
   } catch (error) {
-    if (biuro && error instanceof AcceptedInvoiceEnvironmentIncompleteError) {
-      return { name: 'JPK_FA', missing: { ...JPK_FA_MISSING, powod: ENVIRONMENT_UNKNOWN }, note: JPK_FA_NOTE };
-    }
     if (!isJpkRefusal(error)) throw error;
     return {
       name: 'JPK_FA',
-      missing: { ...JPK_FA_MISSING, powod: error.message },
-      note: JPK_FA_NOTE,
+      missing: { dokument: 'JPK_FA za okres', plik: 'JPK_FA', powod: error.message },
+      note: 'JPK_FA: plik nie powstał, powód jest w części „Braki”.',
     };
   }
 }

@@ -113,10 +113,7 @@ vi.mock('@/lib/exports/issuer-address', async (orig) => ({ ...(await orig<object
 vi.mock('@/lib/exports/jpk-fa-generator', async (orig) => ({ ...(await orig<object>()), generateJpkFa: h.jpk }));
 vi.mock('@/lib/exports/jpk-schema-check', async (orig) => ({ ...(await orig<object>()), assertJpkMatchesSchema: h.xsd }));
 
-import { MissingIssuerAddressError } from '@/lib/exports/issuer-address';
 import { JpkDocumentNotSupportedError } from '@/lib/exports/jpk-fa-generator';
-import { MissingTaxOfficeError } from '@/lib/exports/tax-office';
-import { AcceptedInvoiceEnvironmentIncompleteError } from '@/lib/ksef/accounting-provenance';
 import { ArchiveTooLargeError, buildArchivePackage, layOutDocuments } from '@/lib/archiwum/paczka';
 import { renderInvoicePdf } from '@/lib/pdf/invoice-renderer';
 import { finalizeInvoice } from '@/lib/xml/invoice-calculator';
@@ -592,9 +589,7 @@ describe('Z-181: układanie plików oddzielone od pakowania nie zmienia archiwum
 
 describe('Z-181: folder klienta w paczce biura (`biuro`)', () => {
   const uloz = (extra?: Parameters<typeof layOutDocuments>[1]) => layOutDocuments({ ...ORDER, kind: 'biuro' }, { now: NOW, ...extra });
-  const brakiJpk = async () => (await uloz()).missing.filter((b) => b.plik === 'JPK_FA').map((b) => b.powod);
   beforeEach(() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
     h.fetchJpk.mockResolvedValue({ issuer: { nip: '1234567890', name: 'Firma Testowa', address: {} }, issuedInvoices: [{}], receivedInvoices: [], expenses: [] });
     h.jpk.mockReturnValue('<JPK/>');
   });
@@ -608,24 +603,5 @@ describe('Z-181: folder klienta w paczce biura (`biuro`)', () => {
     expect(spis).toContain('- KPiR.xlsx: KPiR za okres');
     expect(spis).not.toMatch(/JPK_EWP|JPK_PKPIR/);
     expect([missing, documentsCount]).toEqual([[], 3]);
-  });
-
-  it('JPK_FA, którego nie da się zrobić, jest brakiem: błąd generatora, niedostępny GUS, faktura bez środowiska; bez urzędu nie pytamy GUS', async () => {
-    h.jpk.mockImplementationOnce(() => { throw new Error('generator'); });
-    expect(await brakiJpk()).toEqual([expect.stringContaining('nie udało się zrobić pliku JPK_FA')]);
-    h.address.mockRejectedValueOnce(new Error('GUS: timeout'));
-    h.jpk.mockImplementationOnce(({ issuer }: { issuer: { registeredAddress?: unknown } }) => { if (!issuer.registeredAddress) throw new MissingIssuerAddressError(); return '<JPK/>'; });
-    expect(await brakiJpk()).toEqual([new MissingIssuerAddressError().message]);
-    h.fetchJpk.mockRejectedValueOnce(new AcceptedInvoiceEnvironmentIncompleteError());
-    expect(await brakiJpk()).toEqual([expect.stringContaining('środowisku KSeF')]);
-    h.address.mockClear();
-    h.office.mockResolvedValueOnce(null);
-    expect(await brakiJpk()).toEqual([new MissingTaxOfficeError().message]);
-    expect(h.address).not.toHaveBeenCalled();
-  });
-
-  it('błąd bazy przy JPK_FA dalej przerywa próbę', async () => {
-    h.fetchJpk.mockRejectedValueOnce(new Error('invoices: canceling statement'));
-    await expect(uloz()).rejects.toThrow('canceling statement');
   });
 });
