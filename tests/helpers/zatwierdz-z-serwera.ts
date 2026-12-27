@@ -12,6 +12,6 @@ export async function zatwierdzZSerwera(admin: SupabaseClient, sesja: SupabaseCl
   const { data, error } = await sesja.auth.getUser();
   if (error) throw error;
   const policzone = await potwierdzKwotyProgramu(admin, { userId: data.user.id, tenantId, miesiac }, kwoty);
-  if (!policzone.ok) return policzone;
+  if (!policzone.ok) throw new Error(`zapis policzonych kwot: ${policzone.powod}`);
   return zatwierdzMiesiacKlienta(sesja, tenantId, miesiac, policzone.kwoty, ...reszta);
 }

@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 import { zatwierdzZSerwera } from './helpers/zatwierdz-z-serwera';
 import { SKLADKI, wyliczenie } from './unit/helpers/miesiac-klienta';

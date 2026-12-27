@@ -143,10 +143,11 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
     ({ default: Klient } = await import('@/app/(dashboard)/biuro/klient/[tenantId]/page'));
     ({ default: Nastepny } = await import('@/app/(dashboard)/biuro/klient/nastepny/page'));
 
+    const serwer = createClient(environment!.url, environment!.serviceRoleKey, { auth: { persistSession: false } });
     for (const f of [NIEWYSLANA, WYSLANA, ZMIENIONA]) {
       const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, new Date('2026-12-10T12:00:00Z'));
       if (!wynik.ok) throw new Error(wynik.powod);
-      expect(await zatwierdzZSerwera(admin, (await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane), dokumentyEkranu(wynik.dane))).toEqual({ ok: true, wersja: 1 });
+      expect(await zatwierdzZSerwera(serwer, sesja, f.id, MIESIAC, kwotyDoZapisu(wynik.dane), dokumentyEkranu(wynik.dane))).toEqual({ ok: true, wersja: 1 });
     }
     expect(await wyslijKwotyKlientom(sesja, [WYSLANA.id, ZMIENIONA.id], MIESIAC)).toMatchObject({ ok: true });
     const zmiana = await sesja.rpc('biuro_wpisz_kwote', { p_tenant: ZMIENIONA.id, p_miesiac: `${MIESIAC}-01`, p_rodzaj: 'zdrowotna', p_kwota_gr: 99_999 });

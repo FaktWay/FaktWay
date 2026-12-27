@@ -18,6 +18,7 @@ import {
   oznaczKwoteZaplacona,
   potwierdzKwotyProgramu,
   wyslijKwotyKlientom,
+  zatwierdzMiesiacKlienta,
   type BiuroKwotaRow,
   type KwotaDoZatwierdzenia,
 } from '@/lib/biuro/kwoty-zapis';
@@ -382,12 +383,12 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     ['pusta lista', []],
     ['obiekt zamiast listy', zus],
     ['null', null],
-  ])('odrzuca: %s, i nic nie zapisuje', async (_, p_kwoty) => {
+  ])('odrzuca: %s, i nic nie zapisuje', async (opis, p_kwoty) => {
     const c = await jako('pracownik-a');
-    // Z numerami zapisu serwera, żeby odmowa dotyczyła tego, co w nazwie. Kwoty spoza zakresu serwer nie zapisze, więc odpada już ona (00297).
+    // Z numerami zapisu serwera, żeby odmowa dotyczyła tego, co w nazwie. Dwóch kwot spoza zakresu serwer nie zapisze, więc odpadają bez potwierdzenia (Z-178).
     const policzone = Array.isArray(p_kwoty) ? await potwierdzKwotyProgramu(admin, { userId: id['pracownik-a'], tenantId: A1, miesiac: MIESIAC }, p_kwoty) : null;
     const { error } = await c.rpc('biuro_zatwierdz_miesiac', { p_tenant: A1, p_miesiac: '2026-11-01', p_kwoty: policzone?.ok ? policzone.kwoty : p_kwoty });
-    expect(error?.code).toMatch(policzone?.ok === false ? /^(22023|P0001)$/ : /^(22023|22008|23505|23514)$/);
+    expect(error?.code).toMatch(['kwota ujemna', 'kwota ponad dokładność JSON'].includes(opis) ? /^P0001$/ : /^(22023|22008|23505|23514)$/);
     expect(await wBazie()).toEqual([]);
     expect((await admin.from('biuro_miesiace').select('id').eq('tenant_id', A1)).data).toEqual([]);
   });
@@ -454,7 +455,10 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
         for (let raz = 0; raz < 6; raz++) {
           await wyczysc();
           await sprawdzony(c, klucz, gdzie);
-          const [zatwierdzenie, cofniecie] = await Promise.all([zatwierdzZSerwera(admin, c, A1, MIESIAC, kwoty(100), BEZ, [klucz]), cofnij(c, klucz, gdzie)]);
+          // Zapis serwera przed startem, żeby naraz ruszyły dwa pojedyncze wywołania, a nie „Cofnij” i dopiero po nim zatwierdzenie.
+          const policzone = await potwierdzKwotyProgramu(admin, { userId: id['pracownik-a'], tenantId: A1, miesiac: MIESIAC }, kwoty(100));
+          if (!policzone.ok) throw new Error(policzone.powod);
+          const [zatwierdzenie, cofniecie] = await Promise.all([zatwierdzMiesiacKlienta(c, A1, MIESIAC, policzone.kwoty, BEZ, [klucz]), cofnij(c, klucz, gdzie)]);
           const zapisany = (await stanMiesiecy()).find(([m]) => m === `${gdzie}-01`)![1];
           if (zatwierdzenie.ok) expect([cofniecie, zapisany]).toEqual(['month_approved', [klucz]]);
           else expect([zatwierdzenie.powod, cofniecie, zapisany, await wBazie()]).toEqual(['zmienione', null, [], []]);

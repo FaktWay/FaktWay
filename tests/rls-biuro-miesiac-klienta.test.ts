@@ -808,7 +808,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
         await zmien('biuro_klienci', { biuro_id: BIURO_B }, 'tenant_id', A1);
         try {
           const nowa = { koszty: [{ id: randomUUID(), kwota_gr: 1, waluta: 'PLN' }], sprzedaz: [] };
-          // Nowe biuro nic jeszcze nie wpisało, więc to kwoty programu: idą z numerami zapisu serwera (00297).
+          // Nowe biuro nic jeszcze nie wpisało, więc to kwoty programu: idą z numerami zapisu serwera (Z-178).
           const policzone = await potwierdzKwotyProgramu(admin, { userId: id['pracownik-b'], tenantId: A1, miesiac: '2026-11' }, KWOTY);
           if (!policzone.ok) throw new Error(policzone.powod);
           expect((await (await jako('pracownik-b')).rpc('biuro_zatwierdz_miesiac_z_dokumentami', { ...wejscie(nowa), p_kwoty: policzone.kwoty })).error).toBeNull();

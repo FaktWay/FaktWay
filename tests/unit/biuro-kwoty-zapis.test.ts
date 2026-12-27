@@ -296,7 +296,7 @@ describe('00296: treść migracji (Z-178)', () => {
   });
 });
 
-describe('00297: treść migracji (Z-178, krok 2)', () => {
+describe('krok 2: treść migracji (Z-178)', () => {
   const NR = '00297';
   const nazwa = `${NR}_biuro_kwota_programu_z_potwierdzeniem.sql`;
   const czytaj = (plik: string) => readFileSync(`supabase/migrations/${plik}`, 'utf8');
@@ -310,7 +310,7 @@ describe('00297: treść migracji (Z-178, krok 2)', () => {
     expect(krok2.replace(/--.*$/gm, '')).not.toMatch(/\bGRANT\b/);
   });
 
-  it('kontrola przed nocnym wdrożeniem przepuszcza obie razem: 00296 przed, 00297 po', () => {
+  it('kontrola przed nocnym wdrożeniem przepuszcza obie razem: krok 1 przed, krok 2 po', () => {
     const wynik = spawnSync('node', ['scripts/ops/kontrola-migracji.mjs', '--plik', 'supabase/migrations/00296_biuro_kwoty_policzone.sql', `supabase/migrations/${nazwa}`], { encoding: 'utf8' });
     expect([wynik.status, wynik.stdout.trim().split('\n')]).toEqual([0, ['00296\tprzed\tOK', `${NR}\tpo\tOK`]]);
   });
