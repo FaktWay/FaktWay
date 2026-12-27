@@ -20,7 +20,7 @@ import { ARCHIVE_MAX_SOURCE_BYTES, ArchiveTooLargeError, safePart, type LaidOutD
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { czytajWyslaneKwoty, type BiuroKwotaRow } from '@/lib/biuro/kwoty-zapis';
 import { BLAD_KLIENTA, pogrupujBraki, powodBleduKlienta, ulozKlienta } from '@/lib/biuro/paczka-klienta';
-import { kluczPliku, nazwaPliku, PACZKA_GODZIN, type KlientPaczkiRow, type PaczkaRow, type PlikPaczki } from '@/lib/biuro/paczka-miesiaca';
+import { kluczPliku, nazwaPliku, type KlientPaczkiRow, type PaczkaRow, type PlikPaczki } from '@/lib/biuro/paczka-miesiaca';
 import { zestawienieXlsx, type WierszZestawienia } from '@/lib/biuro/paczka-zestawienie';
 import { packageZip, type PackagedFile } from '@/lib/exports/zip-packager';
 import { biuroMonthPackageRequested } from '@/lib/jobs/events';
@@ -225,23 +225,21 @@ export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { lo
   const ostatni = pliki.at(-1);
   const nieopisani = ostatni !== undefined && klienci.some((k) => k.lp > ostatni.doLp && (k.stan === 'blad' || k.stan === 'bez_dostepu'));
   if (foldery.length > 0 || nieopisani) await zamknijPlik();
-  const teraz = new Date();
+  // Chwilę końca i 24 godziny na pobranie wpisuje baza (`trigger_biuro_paczki_koniec`, 00298).
   if (pliki.length === 0) {
-    await zmienPaczke(client, paczkaId, ['trwa'], { stan: 'blad', blad: NIKT_NIE_WSZEDL, zakonczono_o: teraz.toISOString(), wygasa_o: teraz.toISOString() });
+    await zmienPaczke(client, paczkaId, ['trwa'], { stan: 'blad', blad: NIKT_NIE_WSZEDL });
     return { skipped: 'blad' as const };
   }
-  const wygasa = new Date(teraz.getTime() + PACZKA_GODZIN * 3600 * 1000);
-  await zmienPaczke(client, paczkaId, ['trwa'], { stan: 'gotowa', pliki, zakonczono_o: teraz.toISOString(), wygasa_o: wygasa.toISOString() });
+  await zmienPaczke(client, paczkaId, ['trwa'], { stan: 'gotowa', pliki });
   logger.info('Paczka biura gotowa', { paczkaId, pliki: pliki.length, klienci: klienci.filter((k) => k.stan === 'gotowy').length });
   return { success: true as const };
 }
 
 /** Po wyczerpaniu prób: zlecenie „nieudane”, tylko z aktywnego stanu. Zapisane już pliki usuwa sprzątanie. */
 export async function onBiuroMonthPackageExhausted(_failure: Error, data: { paczkaId: string }): Promise<void> {
-  const teraz = new Date().toISOString();
   const { error } = await db()
     .from('biuro_paczki')
-    .update({ stan: 'blad', blad: BLAD_PACZKI, zakonczono_o: teraz, wygasa_o: teraz })
+    .update({ stan: 'blad', blad: BLAD_PACZKI })
     .eq('id', data.paczkaId)
     .in('stan', ['czeka', 'trwa']);
   if (error) throw new Error(`biuro_paczki: ${error.message}`);

@@ -21,6 +21,11 @@ const BLEDOW = 3;
  * Zadanie, które ruszy dopiero po zamknięciu, nie zapisze pliku: baza nie przyjmie jego klucza (00298, `package_closed`).
  */
 const UTKNELO_MS = 24 * 3600 * 1000;
+/**
+ * Zapas przy zleceniu nieudanym. Zamknięte mogło być w chwili, gdy zadanie właśnie wysyłało plik (klucz zapisało
+ * wcześniej), a znacznik postawiony przed końcem wysyłki zostawiłby plik na zawsze. Próba trwa najwyżej 4 godziny.
+ */
+export const ZAPAS_NIEUDANEGO_MS = 12 * 3600 * 1000;
 
 export interface SprzatanieBiura {
   usuniete: number;
@@ -48,7 +53,7 @@ export async function sprzatnijPaczkiBiur(client: SupabaseClient, logger: JobCon
   for (let strona = 0; strona < STRON; strona++) {
     let q = client
       .from('biuro_paczki')
-      .select('id, stan, pliki, wygasa_o')
+      .select('id, biuro_id, stan, pliki, wygasa_o')
       .in('stan', ['gotowa', 'blad'])
       .is('pliki_usunieto_o', null)
       .lt('wygasa_o', new Date(granica).toISOString())
@@ -57,12 +62,13 @@ export async function sprzatnijPaczkiBiur(client: SupabaseClient, logger: JobCon
     if (po) q = q.gt('id', po);
     const { data, error } = await q;
     if (error) throw new Error(`biuro_paczki: ${error.message}`);
-    const wiersze = (data ?? []) as Pick<PaczkaRow, 'id' | 'stan' | 'pliki' | 'wygasa_o'>[];
+    const wiersze = (data ?? []) as Pick<PaczkaRow, 'id' | 'biuro_id' | 'stan' | 'pliki' | 'wygasa_o'>[];
 
     for (const w of wiersze) {
       // Warunek zapytania jeszcze raz w kodzie: usunięcia pliku nie da się cofnąć.
       if (w.wygasa_o === null || !(Date.parse(w.wygasa_o) < granica)) continue;
-      if (!w.pliki.every((p) => typeof p?.klucz === 'string' && isOfficePackageFileKey(p.klucz, w.id))) {
+      if (w.stan === 'blad' && !(Date.parse(w.wygasa_o) < teraz.getTime() - ZAPAS_NIEUDANEGO_MS)) continue;
+      if (!w.pliki.every((p) => typeof p?.klucz === 'string' && isOfficePackageFileKey(p.klucz, w.id, w.biuro_id))) {
         wynik.odmowy.push(w.id);
         continue;
       }

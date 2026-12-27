@@ -57,9 +57,6 @@ export interface KlientPaczkiRow {
   braki: BrakKlienta[];
 }
 
-/** Tyle godzin gotowy plik da się pobrać; potem usuwa go `cron.document-archive-cleanup`. */
-export const PACZKA_GODZIN = 24;
-
 /**
  * Działalność wchodzi z zatwierdzonym miesiącem, którego nie trzeba zatwierdzać ponownie, a spółka z kompletem
  * dokumentów, bo jej miesiąca nikt nie zatwierdza. Czego nie udało się sprawdzić, tego w paczce nie ma.
