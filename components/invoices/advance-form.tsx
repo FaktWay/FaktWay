@@ -217,10 +217,10 @@ export function AdvanceInvoiceForm({
     });
   }
 
-  /** Puste pole kwoty daje błąd typu, a jego tekst ze schematu nie mówi klientowi, co wpisać. */
+  /** Przy pustym polu i przy zerze tekst ze schematu nie mówi klientowi, co wpisać. */
   const bladKwoty = (pole: 'advanceAmount' | 'totalContractAmount', brak: string) => {
     const blad = form.formState.errors[pole];
-    return blad?.type === 'invalid_type' ? brak : blad?.message;
+    return blad?.type === 'invalid_type' || blad?.type === 'too_small' ? brak : blad?.message;
   };
   const bladUmowy = bladKwoty('totalContractAmount', 'Wpisz wartość umowy.');
   const bladZaliczki = bladKwoty('advanceAmount', 'Wpisz kwotę zaliczki.');

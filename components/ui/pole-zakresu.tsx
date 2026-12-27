@@ -37,7 +37,10 @@ function PoleZakresu({
         const liczba = Number.parseInt(e.target.value, 10)
         if (Number.isFinite(liczba)) onValue(Math.min(max, Math.max(min, liczba)))
       }}
-      onBlur={() => setTekst(null)}
+      onBlur={e => {
+        // Zajrzenie do innego okna to nie wyjście z pola: „1” z „12” ma czekać na drugą cyfrę.
+        if (document.activeElement !== e.currentTarget) setTekst(null)
+      }}
     />
   )
 }

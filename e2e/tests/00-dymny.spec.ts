@@ -127,7 +127,7 @@ test.describe('Zestaw dymny', { tag: '@dymny' }, () => {
     const vat = await pole('#manual-expense-vat', '0');
     await kliknijIWpisz(vat, '23');
     // Wejście przez etykietę pola działa tak samo.
-    await page.locator('label[for="manual-expense-vat"]').first().click();
+    await page.locator('#tresc').locator('label[for="manual-expense-vat"]').first().click();
     await page.keyboard.type('46');
     await expect(vat).toHaveValue('46');
 

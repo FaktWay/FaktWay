@@ -136,6 +136,14 @@ describe('liczba z zakresu w ustawieniach', () => {
     expect([pole('godzina').value, zapisana]).toEqual(['12', 12]);
   });
 
+  it('zajrzenie do innego okna w połowie wpisywania nie podmienia wpisanej cyfry', async () => {
+    await pokaz(<Godzina />);
+    await act(async () => pole('godzina').focus());
+    await wpisz('1');
+    await act(async () => { pole('godzina').dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+    expect(pole('godzina').value).toBe('1');
+  });
+
   it('puste pole zostawia ostatnią liczbę, a liczba spoza zakresu przycina się po wyjściu', async () => {
     await pokaz(<Godzina />);
     await act(async () => pole('godzina').focus());

@@ -13,11 +13,13 @@ const WSPOLNE = new Set(['Input', 'InputGroupInput', 'PoleZakresu']);
 /** Oś wykresu ma `type="number"`, a nie jest polem. */
 const NIE_POLA = new Set(['XAxis', 'YAxis']);
 /** Cyfry, które się czyta i poprawia, a nie zastępuje: numery i kody. Pole z ilością dostaje `zaznaczaj`. */
-const NUMERY = /nip|nrs|pesel|kod|code|otp|totp|regon|rachun/i;
+const NUMERY = /nip|nrs|pesel|kod|code|otp|regon|rachun/i;
 const CZEKAJA = new Set([
   // Nadwyżka VAT z poprzedniej deklaracji: `zaznaczaj` dochodzi w drugim PR Z-179, razem z innymi plikami podatkowymi.
   'components/ksiegowosc/vat-akcje.tsx',
 ]);
+/** Pole z samym NIP-em, któremu `id` nadaje formularz. */
+const POLE_NIP = 'components/validation/nip-validated-input.tsx';
 /** Pola kart FLO mają własny wygląd i zawsze startują puste (`useState('')`), więc nie ma czego zaznaczać. */
 const PUSTE_NA_START = new Set(['components/flo/variants/input-card.tsx', 'components/flo/variants/choice-card.tsx']);
 
@@ -43,10 +45,11 @@ function pola(plik: string, kod: string): PoleLiczby[] {
       if (!NIE_POLA.has(znacznik) && (liczba || cyfry || zFormularza || znacznik === 'PoleZakresu')) {
         const linia = zrodlo.getLineAndCharacterOfPosition(n.getStart()).line + 1;
         const wspolne = WSPOLNE.has(znacznik);
-        const opis = n.getText();
+        // Tylko to, co nazywa pole: ścieżka pliku i obsługa zdarzeń mogą mieć w sobie „kod” albo „nip” przypadkiem.
+        const opis = ['id', 'name', 'aria-label', 'placeholder', 'autoComplete'].map((a) => atrybuty.get(a) ?? '').join(' ');
         let problem: string | null = null;
         if (cyfry && !zFormularza) {
-          if (!atrybuty.has('zaznaczaj') && !NUMERY.test(`${plik} ${opis}`) && !CZEKAJA.has(plik)) problem = 'liczba jako tekst bez `zaznaczaj`';
+          if (!atrybuty.has('zaznaczaj') && !NUMERY.test(opis) && !CZEKAJA.has(plik) && plik !== POLE_NIP) problem = 'liczba jako tekst bez `zaznaczaj`';
           else if (atrybuty.has('zaznaczaj') && !wspolne) problem = `<${znacznik}> zamiast wspólnego pola`;
           else if (!atrybuty.has('zaznaczaj')) { ts.forEachChild(n, odwiedz); return; }
         } else if (!wspolne) {
@@ -103,6 +106,7 @@ describe('pola liczb idą przez wspólne pole', () => {
     ['pole z innej biblioteki', "<NumberField type={'number'} />"],
     ['liczba z formularza bez typu', "<Input {...register('cena', { valueAsNumber: true })} />"],
     ['ilość dni jako tekst', '<Input id="dni" inputMode="numeric" />'],
+    ['ilość dni przy obsłudze kodu', '<Input id="dni" inputMode="numeric" onChange={ustawKod} />'],
   ])('nowe pole obok wspólnego zatrzymuje test: %s', (_nazwa, jsx) => {
     expect(pola('nowe.tsx', `const x = ${jsx};`).filter((p) => p.problem)).toHaveLength(1);
   });
