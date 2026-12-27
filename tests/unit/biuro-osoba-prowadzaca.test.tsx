@@ -182,6 +182,20 @@ describe('właściciel biura', () => {
     expect(m.revalidate.mock.calls).toEqual([['/biuro/klienci'], ['/biuro/klient/[tenantId]', 'page']]);
   });
 
+  it('przy zaznaczonej części pole „wszyscy” ma kreskę, a ptaszek dopiero przy całości', async () => {
+    await otworz(2, zespol(ANNA));
+    const znak = () => [wszyscy().getAttribute('aria-checked'), wszyscy().querySelector('path')?.getAttribute('d')];
+    await kliknij(pola()[0]);
+    const [czesc, kreska] = znak();
+    await kliknij(pola()[1]);
+    const [calosc, ptaszek] = znak();
+    expect([czesc, calosc]).toEqual(['mixed', 'true']);
+    expect(kreska).toBeTruthy();
+    expect(kreska).not.toBe(ptaszek);
+    // Zaznaczony wiersz ma ten sam ptaszek.
+    expect(pola()[0]!.querySelector('path')?.getAttribute('d')).toBe(ptaszek);
+  });
+
   it('45 działalności dla trzech osób, zaznaczanych po jednej, to 51 kliknięć', async () => {
     await otworz(45, zespol(ANNA));
     const osoby = ['Anna Nowak (Ty)', 'Ola Żak', 'Piotr Lis'];
