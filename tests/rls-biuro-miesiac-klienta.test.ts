@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, oznaczKwoteZaplacona, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneKwoty, czytajZatwierdzoneKwoty, oznaczKwoteZaplacona, potwierdzKwotyProgramu, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { listaKontrolna, type IdWiersza } from '@/lib/biuro/lista-kontrolna';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
@@ -705,7 +705,7 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     });
 
     describe('dokumenty z chwili zatwierdzenia (Z-149)', () => {
-      const KWOTY = [{ rodzaj: 'zus_spoleczne', kwota_gr: 120_000, termin: '2026-12-21' }, { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21' }];
+      const KWOTY = [{ rodzaj: 'zus_spoleczne', kwota_gr: 120_000, termin: '2026-12-21' }, { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21' }] as const;
       const wejscie = (p_dokumenty: unknown) => ({ p_tenant: A1, p_miesiac: '2026-11-01', p_kwoty: KWOTY, p_dokumenty });
       const jako = async (osoba: (typeof OSOBY)[number]) => {
         m.osoba = osoba;
@@ -808,7 +808,10 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
         await zmien('biuro_klienci', { biuro_id: BIURO_B }, 'tenant_id', A1);
         try {
           const nowa = { koszty: [{ id: randomUUID(), kwota_gr: 1, waluta: 'PLN' }], sprzedaz: [] };
-          expect((await (await jako('pracownik-b')).rpc('biuro_zatwierdz_miesiac_z_dokumentami', wejscie(nowa))).error).toBeNull();
+          // Nowe biuro nic jeszcze nie wpisało, więc to kwoty programu: idą z numerami zapisu serwera (Z-178).
+          const policzone = await potwierdzKwotyProgramu(admin, { userId: id['pracownik-b'], tenantId: A1, miesiac: '2026-11' }, KWOTY);
+          if (!policzone.ok) throw new Error(policzone.powod);
+          expect((await (await jako('pracownik-b')).rpc('biuro_zatwierdz_miesiac_z_dokumentami', { ...wejscie(nowa), p_kwoty: policzone.kwoty })).error).toBeNull();
           const wiersze = await admin.from('biuro_miesiace').select('biuro_id, zatwierdzone_dokumenty').eq('tenant_id', A1);
           expect(wiersze.data).toEqual([{ biuro_id: BIURO_B, zatwierdzone_dokumenty: { ...nowa, zatwierdzono_o: expect.any(String) } }]);
           expect(JSON.stringify(wiersze.data)).not.toContain(dawny);

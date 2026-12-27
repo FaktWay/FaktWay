@@ -248,7 +248,10 @@ describe.skipIf(!hasDatabase)('Z-130: konto biura z drugim krokiem w sesji bez n
     expect((await dodajKoszt(poKroku, 'Dopisany po kroku')).error).toBeNull();
     expect((await poKroku.from('invoices').update({ payment_due_date: '2026-11-25' }).eq('tenant_id', FIRMA).select('id')).data).toHaveLength(1);
     for (const [funkcja, parametry] of ZAPISY) {
-      expect((await poKroku.rpc(funkcja, parametry)).error, funkcja).toBeNull();
+      // Kwotę programu baza przyjmuje tylko z numerem zapisu serwera (Z-178), nowym przy każdym zatwierdzeniu.
+      const policzone = 'p_kwoty' in parametry ? await potwierdzKwotyProgramu(admin, { userId: id.pracownik, tenantId: FIRMA, miesiac: MIESIAC.slice(0, 7) }, KWOTY) : null;
+      const wejscie = policzone?.ok ? { ...parametry, p_kwoty: policzone.kwoty } : parametry;
+      expect((await poKroku.rpc(funkcja, wejscie)).error, funkcja).toBeNull();
     }
     const { data } = await poKroku.rpc('biuro_wyslij_kwoty', { p_tenants: [FIRMA], p_miesiac: MIESIAC });
     expect(data).toEqual([{ tenant_id: FIRMA, wynik: 'wyslano' }]);

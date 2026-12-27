@@ -20,7 +20,7 @@ vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({
 }));
 
 import { zapiszKontroleJpk } from '@/lib/biuro/kontrola-jpk-zapis';
-import { wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
+import { wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { BIURO_ID, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA } from '@/lib/demo/biuro/dane';
 import { zalozBiuroDemo } from '@/lib/demo/biuro/zalozenie';
 import { approveFloProposal } from '@/lib/flo/approve-proposal';
@@ -36,6 +36,7 @@ import { runBiuroDemoReset } from '@/lib/jobs/runners/biuro-demo-reset';
 import { kluczLogo, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+import { zatwierdzZSerwera } from './helpers/zatwierdz-z-serwera';
 import { KONFIGURACJA_MAGAZYNU, bladMagazynu, klientMagazynu, nowyMagazyn, type Magazyn } from './helpers/magazyn-atrapa';
 import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
 
@@ -134,7 +135,7 @@ async function pokaz(): Promise<void> {
     { rodzaj: 'zus_spoleczne', kwota_gr: 42_086, termin: '2026-12-21' },
     { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21' },
   ] as const;
-  expect(await zatwierdzMiesiacKlienta(sesjaBiura, KLIENT, MIESIAC, kwoty, { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 1 });
+  expect(await zatwierdzZSerwera(admin, sesjaBiura, KLIENT, MIESIAC, kwoty, { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 1 });
   expect(await wyslijKwotyKlientom(sesjaBiura, [KLIENT], MIESIAC)).toEqual({ ok: true, wyniki: new Map([[KLIENT, 'wyslano']]) });
   expect(await zapiszKontroleJpk(sesjaBiura, KLIENT, MIESIAC, {
     ocena: {

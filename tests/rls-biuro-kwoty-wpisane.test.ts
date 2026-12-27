@@ -7,10 +7,11 @@ import { potwierdzKwotyProgramu, wyslijKwotyKlientom, zatwierdzMiesiacKlienta, t
 import { biezacyMiesiac } from '@/lib/biuro/stan-miesiaca';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+import { zatwierdzZSerwera } from './helpers/zatwierdz-z-serwera';
 
 /**
  * 00271 na prawdziwej bazie (Z-103): kwoty składek wpisane z programu biura i odmowy
- * `biuro_zatwierdz_miesiac` wywołanego wprost, z pominięciem akcji. Na końcu 00296 (Z-178): kwoty programu potwierdzone przez serwer.
+ * `biuro_zatwierdz_miesiac` wywołanego wprost, z pominięciem akcji. Na końcu 00296 i krok 2 (Z-178): kwoty programu potwierdzone przez serwer.
  *
  * FIRMA (działalność) i SPOLKA to klienci biura A. `pracownik-b` pracuje w biurze B i ma w FIRMIE
  * aktywne membership, tak jak pracownik poprzedniego biura, któremu nikt go jeszcze nie odebrał.
@@ -85,8 +86,12 @@ const kwoty = (zus: number, zdrowotna: number): KwotaDoZatwierdzenia[] => [
   { rodzaj: 'zus_spoleczne', kwota_gr: zus, termin: '2026-12-21' },
   { rodzaj: 'zdrowotna', kwota_gr: zdrowotna, termin: '2026-12-21' },
 ];
-const zatwierdzWprost = (p_kwoty: unknown, tenant: string = FIRMA, miesiac = MIESIAC) =>
-  sesje['pracownik-a'].rpc('biuro_zatwierdz_miesiac', { p_tenant: tenant, p_miesiac: `${miesiac}-01`, p_kwoty });
+/** Z numerami zapisu serwera, więc odmowa dotyczy tego, co sprawdza test, a nie braku potwierdzenia (Z-178). */
+const zatwierdzWprost = async (lista: KwotaDoZatwierdzenia[], tenant: string = FIRMA, miesiac = MIESIAC) => {
+  const policzone = await potwierdzKwotyProgramu(admin, { userId: id['pracownik-a'], tenantId: tenant, miesiac }, lista);
+  if (!policzone.ok) throw new Error(policzone.powod);
+  return sesje['pracownik-a'].rpc('biuro_zatwierdz_miesiac', { p_tenant: tenant, p_miesiac: `${miesiac}-01`, p_kwoty: policzone.kwoty });
+};
 async function zatwierdzone() {
   const { data, error } = await admin.from('biuro_kwoty').select('wersja, rodzaj, kwota_gr, zrodlo').eq('tenant_id', FIRMA).order('wersja').order('rodzaj');
   if (error) throw error;
@@ -132,8 +137,8 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
       ['miesiąc, który trwa', () => zatwierdzWprost(kwoty(1, 1).map((k) => ({ ...k, termin: '2099-01-20' })), FIRMA, biezacyMiesiac())],
       ['sam ZUS', () => zatwierdzWprost(kwoty(1, 1).slice(0, 1))],
       ['sama zdrowotna', () => zatwierdzWprost(kwoty(1, 1).slice(1))],
-      ['nieznane źródło', () => zatwierdzWprost(kwoty(1, 1).map((k) => ({ ...k, zrodlo: 'inne' })))],
-      ['ta sama składka dwa razy', () => zatwierdzWprost([kwoty(1, 1)[0], kwoty(1, 1)[0]])],
+      ['nieznane źródło', () => zatwierdzWprost(kwoty(1, 1).map((k) => ({ ...k, zrodlo: 'inne' as 'program' })))],
+      ['ta sama składka dwa razy', () => zatwierdzWprost([kwoty(1, 1)[0]!, kwoty(1, 1)[0]!])],
     ])('odmowa: %s', async (_opis, wywolaj) => {
       expect((await wywolaj()).error?.code).toBe('22023');
       const { data } = await admin.from('biuro_miesiace').select('id').in('tenant_id', FIRMY);
@@ -165,7 +170,7 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
           SELECT pg_sleep(1);
           COMMIT;`);
         await new Promise((r) => setTimeout(r, 400));
-        expect(await zatwierdzMiesiacKlienta(sesje['pracownik-a'], FIRMA, MIESIAC, kwoty(42_086, 100), { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'zmienione' });
+        expect(await zatwierdzZSerwera(admin, sesje['pracownik-a'], FIRMA, MIESIAC, kwoty(42_086, 100), { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'zmienione' });
         await zmiana;
       } finally {
         await boss.stop({ graceful: false, close: true });
@@ -180,9 +185,17 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
     it.each<[string, KwotaDoZatwierdzenia[]]>([
       ['inna kwota niż wpisana', kwoty(42_086, 49_835)],
       ['wpisana podana jako kwota programu', kwoty(42_086, 85_894).map((k) => ({ ...k, zrodlo: 'program' }))],
-      ['kwota programu podana jako wpisana', kwoty(42_086, 85_894).map((k) => ({ ...k, zrodlo: 'biuro' }))],
     ])('kwota zmieniona między odczytem a zapisem, %s: odmowa bez śladu', async (_opis, lista) => {
       await wpisz('pracownik-a', 85_894);
+      expect(await zatwierdzZSerwera(admin, sesje['pracownik-a'], FIRMA, MIESIAC, lista, { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'zmienione' });
+      expect(await zatwierdzone()).toEqual([]);
+    });
+
+    it('kwota programu podana jako wpisana: odmowa bez śladu, także z zapisem serwera', async () => {
+      await wpisz('pracownik-a', 85_894);
+      const policzone = await potwierdzKwotyProgramu(admin, { userId: id['pracownik-a'], tenantId: FIRMA, miesiac: MIESIAC }, kwoty(42_086, 85_894));
+      if (!policzone.ok) throw new Error(policzone.powod);
+      const lista = policzone.kwoty.map((k) => ({ ...k, zrodlo: 'biuro' as const }));
       expect(await zatwierdzMiesiacKlienta(sesje['pracownik-a'], FIRMA, MIESIAC, lista, { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'zmienione' });
       expect(await zatwierdzone()).toEqual([]);
     });
@@ -265,7 +278,7 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
       expect((await sesje['pracownik-b'].from('biuro_kwoty_wpisane').select('*')).data).toEqual([]);
       // Nowe biuro zatwierdza kwotę programu, choć poprzednie wpisało inną.
       const zProgramu = kwoty(42_086, 49_835).map((k) => ({ ...k, zrodlo: 'program' as const }));
-      expect(await zatwierdzMiesiacKlienta(sesje['pracownik-b'], FIRMA, MIESIAC, zProgramu, { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 1 });
+      expect(await zatwierdzZSerwera(admin, sesje['pracownik-b'], FIRMA, MIESIAC, zProgramu, { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 1 });
       expect(await wycofajKwoteBiura(sesje['pracownik-b'], gdzie())).toEqual({ ok: true });
       expect((await wBazie())[0]).toMatchObject({ wycofano_o: null });
       expect(await wpisz('pracownik-b', 90_000)).toEqual({ ok: true });
@@ -288,7 +301,7 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
     expect(await wBazie()).toEqual([]);
   });
 
-  describe('kwota programu potwierdzona przez serwer (00296, Z-178)', () => {
+  describe('kwota programu potwierdzona przez serwer (00296 i krok 2, Z-178)', () => {
     type Gdzie = { osoba?: Osoba; tenantId?: string; miesiac?: string };
     const BEZ = { koszty: [], sprzedaz: [] };
     const DWIE = [['zus_spoleczne', 42_086], ['zdrowotna', 49_835]] as const;
@@ -417,17 +430,45 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
       expect(await potwierdzenia()).toHaveLength(2);
     });
 
-    it.each<[string, Record<string, unknown>]>([
+    describe.each<[string, Record<string, unknown>]>([
       ['biuro_zatwierdz_miesiac', {}],
       ['biuro_zatwierdz_miesiac_z_dokumentami', { p_dokumenty: BEZ }],
       ['biuro_zatwierdz_miesiac_sprawdzony', { p_dokumenty: BEZ, p_sprawdzone: [] }],
-    ])('poprzednie wydanie (%s bez potwierdzenia) po samej 00296 zatwierdza w obu źródłach', async (funkcja, reszta) => {
-      const stare = (p_kwoty: unknown) => sesje['pracownik-a'].rpc(funkcja, { p_tenant: FIRMA, p_miesiac: `${MIESIAC}-01`, p_kwoty, ...reszta });
-      expect(await stare(Z_PROGRAMU)).toMatchObject({ data: 1, error: null });
-      expect(await stare(Z_PROGRAMU)).toMatchObject({ data: 1, error: null });
-      for (const [rodzaj, gr] of DWIE) await wpisz('pracownik-a', gr, rodzaj);
-      expect(await stare(zeZrodlem('biuro', 'biuro'))).toMatchObject({ data: 1, error: null });
-      expect(await zatwierdzone()).toEqual([[1, 'zdrowotna', 49_835, 'biuro'], [1, 'zus_spoleczne', 42_086, 'biuro']]);
+    ])('%s bez potwierdzenia, tak jak woła poprzednie wydanie (krok 2)', (funkcja, reszta) => {
+      const wprost = (p_kwoty: unknown) => sesje['pracownik-a'].rpc(funkcja, { p_tenant: FIRMA, p_miesiac: `${MIESIAC}-01`, p_kwoty, ...reszta });
+      const wpiszBiura = async (zus: Zrodlo, zdrowotna: Zrodlo) => {
+        if (zus === 'biuro') expect(await wpisz('pracownik-a', 42_086, 'zus_spoleczne')).toEqual({ ok: true });
+        if (zdrowotna === 'biuro') expect(await wpisz('pracownik-a', 49_835)).toEqual({ ok: true });
+      };
+      const stan = async () => ({ kwoty: await zatwierdzone(), miesiace: (await admin.from('biuro_miesiace').select('*').eq('tenant_id', FIRMA)).data });
+
+      it.each<[string, Zrodlo, Zrodlo]>([
+        ['społeczne z programu', 'program', 'biuro'],
+        ['zdrowotna z programu', 'biuro', 'program'],
+        ['obie z programu', 'program', 'program'],
+      ])('%s: odmowa przy pierwszym i ponownym zatwierdzeniu tych samych kwot, nic się nie zapisuje', async (_opis, zus, zdrowotna) => {
+        await wpiszBiura(zus, zdrowotna);
+        const lista = zeZrodlem(zus, zdrowotna);
+        const bezZrodla = lista.map(({ zrodlo: _zrodlo, ...k }) => k);
+        for (const p_kwoty of [lista, bezZrodla]) expect((await wprost(p_kwoty)).error?.message).toBe('amounts_changed');
+        expect(await stan()).toEqual({ kwoty: [], miesiace: [] });
+
+        expect(await zatwierdz(await potwierdz(lista))).toEqual({ ok: true, wersja: 1 });
+        const przed = await stan();
+        for (const p_kwoty of [lista, bezZrodla]) expect((await wprost(p_kwoty)).error?.message).toBe('amounts_changed');
+        expect(await stan()).toEqual(przed);
+      });
+
+      it('obie kwoty z programu biura: zatwierdza jak dotąd, a niezgodne z wpisanymi odrzuca', async () => {
+        await wpiszBiura('biuro', 'biuro');
+        const lista = zeZrodlem('biuro', 'biuro');
+        for (const nr of [0, 1]) {
+          expect((await wprost(lista.map((k, i) => (i === nr ? { ...k, kwota_gr: k.kwota_gr + 1 } : k)))).error?.message).toBe('amounts_changed');
+        }
+        expect(await zatwierdzone()).toEqual([]);
+        for (let i = 0; i < 2; i++) expect(await wprost(lista)).toMatchObject({ data: 1, error: null });
+        expect(await zatwierdzone()).toEqual([[1, 'zdrowotna', 49_835, 'biuro'], [1, 'zus_spoleczne', 42_086, 'biuro']]);
+      });
     });
   });
 });

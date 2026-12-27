@@ -22,7 +22,7 @@ vi.mock('@/lib/feature-flags/global-flags', async (oryginal) => ({
 import { czytajFakturyFirmy } from '@/lib/biuro/kontrola-jpk-dane';
 import { porownajZJpk } from '@/lib/biuro/kontrola-jpk';
 import { kwotyKlienta } from '@/lib/biuro/kwoty-miesiaca';
-import { czytajWyslaneKwoty, wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
+import { czytajWyslaneKwoty, wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta, type DaneKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { ocenJpk } from '@/lib/biuro/ocena-jpk';
 import { wyjatki } from '@/lib/biuro/wyjatki';
@@ -38,6 +38,7 @@ import { dokumentyBiezace, dokumentyFirmy } from '@/lib/demo/biuro/dokumenty';
 import { autaFirmy, PYTANIA_FIRM } from '@/lib/demo/biuro/pytania';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+import { zatwierdzZSerwera } from './helpers/zatwierdz-z-serwera';
 import { klientFirmyZSesji, policzStany, stanyBiura } from './helpers/stany-biura';
 
 const hasDatabase = Boolean(
@@ -269,7 +270,7 @@ describe.skipIf(!hasDatabase)('pytania, bank, konto klienta i JPK biura demo', {
         { rodzaj: 'zus_spoleczne', kwota_gr: 42_086, termin: '2026-12-21' },
         { rodzaj: 'zdrowotna', kwota_gr: 49_835, termin: '2026-12-21' },
       ]);
-      expect(await zatwierdzMiesiacKlienta(pracownik, KLIENT, MIESIAC, kwoty, { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 1 });
+      expect(await zatwierdzZSerwera(admin, pracownik, KLIENT, MIESIAC, kwoty, { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 1 });
       expect(await wyslijKwotyKlientom(pracownik, [KLIENT], MIESIAC)).toEqual({ ok: true, wyniki: new Map([[KLIENT, 'wyslano']]) });
       expect(await czytajWyslaneKwoty(await sesja(KLIENT_EMAIL, KLIENT), KLIENT, MIESIAC)).toMatchObject({ ok: true, kwoty });
     } finally {
