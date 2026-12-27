@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 
 import { normalizujNip } from '@/lib/accountant/uprawnienia-ksef';
 import { UUID, awaria, odmowa, przeszkodaZapisu, type KlientAdmina, type Odmowa, type Slad, type WynikZapisu } from '@/lib/admin/biura';
-import { policzPytania, stanPytan, wpisyPytan, zamknijPytaniaPrzyOdpieciu, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
+import { policzPytania, stanPytan, ukladPokazu, wpisyPytan, zamknijPytaniaPrzyOdpieciu, type StanPytan, type WpisRodzaju } from '@/lib/admin/biuro-pytania';
 import { requireAdmin } from '@/lib/auth/admin-guard';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
 import { hasConfiguredKsefProof } from '@/lib/ksef/claim-environment';
@@ -67,6 +67,8 @@ export interface FirmaBiura {
   modul: boolean;
   /** Pięć rodzajów pytań do klienta razem (Z-127). */
   pytania: StanPytan;
+  /** Pytania są ustawione tak, jak ustawia je skrypt biura demo (Z-176). Znaczy coś tylko w biurze demo. */
+  ukladPokazu: boolean;
   /** Ile pytań do klienta zamknie ich wyłączenie (Z-152). `null`: nie udało się odczytać. */
   czekajacePytania: number | null;
   /** Jak wyżej przy odpięciu firmy: razem z odpowiedziami, których zapis się przerwał. */
@@ -119,6 +121,7 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
       // Bez wiersza firmy: usunięto ją na stałe między odczytami, a powiązanie znika razem z nią (kaskada w 00243).
       const firma = dane.get(p.tenant_id);
       if (!firma) return [];
+      const wpisy = pytania.filter((w) => w.tenant_id === p.tenant_id);
       return {
         tenantId: p.tenant_id,
         nazwa: firma.name,
@@ -127,7 +130,8 @@ export async function firmyBiura(biuroId: string): Promise<FirmaBiura[]> {
         podpietaOd: dzien(p.created_at),
         zDostepem: zDostepem.get(p.tenant_id)?.size ?? 0,
         modul: zModulem.has(p.tenant_id),
-        pytania: stanPytan(pytania.filter((w) => w.tenant_id === p.tenant_id)),
+        pytania: stanPytan(wpisy),
+        ukladPokazu: ukladPokazu(wpisy),
         czekajacePytania: ile ? ile.czekaja : null,
         pytaniaPrzyOdpieciu: ile ? ile.czekaja + ile.przerwane : null,
         usunieta: firma.deleted_at !== null,

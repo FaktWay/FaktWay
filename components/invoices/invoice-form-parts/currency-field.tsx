@@ -7,6 +7,8 @@ import { previewInvoiceRateAction, type InvoiceRatePreview } from '@/components/
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { formatIsoDatePl } from '@/lib/format/iso-date';
+import { formatPlRate } from '@/lib/format/pl';
 import { WALUTY_FORMULARZA } from '@/lib/invoices/waluty-wylacznik-wspolne';
 import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
 
@@ -86,7 +88,7 @@ export function CurrencyField({ form }: { form: UseFormReturn<InvoiceFormValues>
             inputMode="decimal"
             step="0.000001"
             min="0"
-            placeholder={preview && preview !== 'loading' && preview.ok ? String(preview.rate) : 'kurs z NBP'}
+            placeholder={preview && preview !== 'loading' && preview.ok ? formatPlRate(preview.rate) : 'kurs z NBP'}
             {...fieldErrorProps('invoice-exchange-rate', !!errors.exchangeRateManual)}
             {...form.register('exchangeRateManual', {
               setValueAs: (v) => (v === '' || v === null || v === undefined ? undefined : Number(v)),
@@ -101,7 +103,7 @@ export function CurrencyField({ form }: { form: UseFormReturn<InvoiceFormValues>
               : preview === 'loading'
                 ? 'Pobieramy kurs z NBP…'
                 : preview && preview.ok
-                  ? `Kurs NBP ${preview.rate} z tabeli ${preview.tableNo} z dnia ${preview.tableDate} (ostatni dzień roboczy przed dniem sprzedaży). Zmień go tylko wtedy, gdy obowiązek podatkowy powstał innego dnia.`
+                  ? `Kurs NBP ${formatPlRate(preview.rate)} z tabeli ${preview.tableNo} z dnia ${formatIsoDatePl(preview.tableDate)} (ostatni dzień roboczy przed dniem sprzedaży). Zmień go tylko wtedy, gdy obowiązek podatkowy powstał innego dnia.`
                   : preview && !preview.ok
                     ? preview.error
                     : 'Kurs pobierzemy z NBP przy zapisie.'}
