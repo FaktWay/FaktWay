@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,10 +20,12 @@ import type { InvoiceFormValues } from '@/lib/schemas/invoice-form';
 let container: HTMLDivElement;
 let root: Root;
 let form: UseFormReturn<InvoiceFormValues>;
+const zapamietaj = (f: UseFormReturn<InvoiceFormValues>) => { form = f; };
 
 function Pole({ currency }: { currency: string }) {
-  form = useForm<InvoiceFormValues>({ defaultValues: { currency, issueDate: '2026-12-24' } as Partial<InvoiceFormValues> });
-  return <CurrencyField form={form} />;
+  const f = useForm<InvoiceFormValues>({ defaultValues: { currency, issueDate: '2026-12-24' } as Partial<InvoiceFormValues> });
+  useEffect(() => zapamietaj(f), [f]);
+  return <CurrencyField form={f} />;
 }
 
 async function pokaz(currency: string, rate: number) {
