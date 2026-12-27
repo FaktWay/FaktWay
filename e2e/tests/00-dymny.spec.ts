@@ -100,8 +100,13 @@ test.describe('Zestaw dymny', { tag: '@dymny' }, () => {
     const doZaplaty = page.locator('#tresc').getByText('Do zapłaty', { exact: true }).first().locator('..');
     await expect(doZaplaty).toContainText('184,50');
 
-    // Drugie kliknięcie w to samo pole stawia kursor (tu przed pierwszą cyfrą): 150 → 250.
-    await cena.click({ position: { x: 14, y: 14 } });
+    // Drugie kliknięcie w to samo pole stawia kursor, więc cyfra dochodzi do kwoty, a nie zastępuje jej.
+    await cena.click();
+    await page.keyboard.type('7');
+    await expect(cena).toHaveValue(/^(7150|1750|1570|1507)$/);
+    // I da się poprawić jedną cyfrę: 150 → 250.
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Home');
     await page.keyboard.press('Delete');
     await page.keyboard.type('2');
     await expect(cena).toHaveValue('250');
