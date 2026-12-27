@@ -14,10 +14,14 @@ import {
 } from '@/lib/flo/functions/expense-rules';
 
 import { readSellerHistory } from '@/lib/flo/functions/expense-review';
+import { classifyByExactName } from '@/lib/categorization/name-rule';
+import { classifyByNip } from '@/lib/categorization/rule-engine';
+import { ruleKeyOf } from '@/lib/flo/fingerprint';
 import { withPlnConfirmation } from '@/lib/expenses/ocr-currency-review';
 import { costInPln } from '@/lib/ocr/currency';
 
 import { createFakeDb } from './flo-fake-db';
+import { memoryClient } from './helpers/baza-w-pamieci';
 
 /**
  * W-03 — pytanie o regułę po potwierdzeniu kategorii (plan FLO 2, K1.8).
@@ -425,6 +429,32 @@ describe('dwaj sprzedawcy o tej samej nazwie i różnych NIP (Z-175)', () => {
     ['odpowiedź przy koszcie bez NIP', null, [koszt('k1', DRUGI, 100), koszt('k2', DRUGI, 120)]],
   ])('%s: decyduje jak dotąd, pytania nie ma', async (_opis, nipOdpowiedzi, koszty) => {
     expect(await zapytaj(nipOdpowiedzi, ...koszty)).toEqual({ outcome: 'answered', nowe: [] });
+  });
+
+  // Zgoda na stronie zapisuje regułę pod `ruleKeyOf`: przy koszcie z NIP jest to sam NIP, bez nazwy, więc drugiego sprzedawcy nie obejmuje.
+  describe('„Tak, zawsze tak księguj” na stronie przy pierwszym', () => {
+    const REGULA = {
+      id: 'r-1', tenant_id: TENANT, ...ruleKeyOf({ sellerName: 'Apteka', sellerNip: PIERWSZY }),
+      kpir_column: 'col_13', category_label: 'Leki', min_amount: 40, max_amount: 300, hit_count: 0,
+    };
+    const poRegule = async (nip: string) => {
+      const db = createFakeDb({ flo_kind_flags: [alphaFlag()], categorization_rules: [REGULA], expenses: [koszt('p1', PIERWSZY, 5000), koszt('k1', nip, 100), koszt('k2', nip, 120)] });
+      bazaKosztow.client = db.client;
+      const outcome = await proposeRuleAfterReview(TENANT, 'k1', NOW, db.client, { ...productionRuleLearningSources(), readGlobalKill: async () => false });
+      return { outcome, karty: db.tables.flo_proposals };
+    };
+
+    it('drugi dostaje swoje pytanie, a pierwszy nie, bo regułę już ma', async () => {
+      expect(await poRegule(DRUGI)).toMatchObject({ outcome: 'created', karty: [{ payload: { sellerNip: DRUGI, minAmount: 40, maxAmount: 300 } }] });
+      expect(await poRegule(PIERWSZY)).toEqual({ outcome: 'rule_exists', karty: [] });
+    });
+
+    it('reguła pierwszego nie opisuje kosztów drugiego', async () => {
+      bazaKosztow.client = memoryClient({ categorization_rules: [{ ...REGULA }], kpir_global_rules: [] });
+      expect(await classifyByNip(TENANT, PIERWSZY, 100)).toMatchObject({ category_label: 'Leki', method: 'learned' });
+      expect(await classifyByNip(TENANT, DRUGI, 100)).toBeNull();
+      expect(await classifyByExactName(TENANT, 'Apteka', 100)).toBeNull();
+    });
   });
 
   it('koszt bez NIP liczy się do historii obu sprzedawców, jak dotąd', async () => {

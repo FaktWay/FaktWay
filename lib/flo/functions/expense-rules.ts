@@ -306,7 +306,8 @@ function inniSprzedawcy(a: { sellerNip?: unknown }, b: { sellerNip?: unknown }):
 /**
  * Czy klient odpowiedział już „Zawsze tak” o tego sprzedawcę i tę samą kategorię. Sprzedawcę poznajemy po NIP-ie albo po nazwie,
  * bo NIP bywa odczytany dopiero przy następnym koszcie. Ta sama nazwa z innym NIP to inny sprzedawca, więc pytanie powstaje.
- * Zgoda dana na stronie się tu nie liczy: tworzy regułę, więc o niej mówi `hasRuleFor`.
+ * Zgoda dana na stronie się tu nie liczy: tworzy regułę, więc o niej mówi `hasRuleFor`. Reguła od kosztu z NIP jest zapisana pod samym
+ * NIP (`ruleKeyOf`), więc innego sprzedawcy o tej nazwie nie obejmuje.
  */
 async function answeredAlways(tenantId: string, expense: ReviewedExpense, db: FloDbClient): Promise<boolean> {
   type Card = Pick<FloProposalRow, 'id' | 'payload' | 'executed_at'>;

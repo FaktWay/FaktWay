@@ -423,6 +423,9 @@ describe('firma zwolniona podmiotowo poprawia VAT z 0,00 zł (Z-175)', () => {
     expect(kpirCostAmount(wBazie() as never)).toBe(123);
     expect(await zakupyJpk()).toEqual([]);
     expect(m.tables.audit_logs).toEqual([]);
+    // Pola w firmie zwolnionej nie ma, a kwotę z samego żądania serwer odrzuca.
+    expect(await zmien({ vat_deductible_amount: 23 })).toMatchObject({ success: false, reason: 'refused' });
+    expect(wBazie().vat_deductible_amount).toBe(0);
     // Następna poprawka liczy się z proporcji, więc zero zostaje.
     await zmien({ vat_amount: 24 });
     expect(wBazie()).toMatchObject({ vat_amount: 24, vat_deductible_amount: 0 });
@@ -475,7 +478,7 @@ describe('firma zwolniona podmiotowo poprawia VAT z 0,00 zł (Z-175)', () => {
     expect(m.tables.audit_logs).toEqual([]);
     expect(m.toast.error).toHaveBeenLastCalledWith(expect.stringContaining('Spróbuj ponownie za chwilę'));
     // Poprawka, przy której zwolnienie o niczym nie decyduje, zapisuje się dalej: inne pole i VAT kosztu, który VAT już miał.
-    expect(await zmien({ category_label: 'Druk' })).toEqual({ success: true });
+    expect(await zmien({ category_label: 'Druk', vat_amount: 0 })).toEqual({ success: true }); // formularz wysyła VAT zawsze
     expect(wBazie()).toMatchObject({ category_label: 'Druk', vat_deductible_amount: 0 });
     m.tables.expenses = [{ ...wiersz, vat_amount: 24, vat_deductible_amount: 24 }];
     expect(await zmien({ vat_amount: 30 })).toEqual({ success: true });

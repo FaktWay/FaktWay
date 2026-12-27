@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hasCategory } from '@/lib/categorization';
+import { countExpensesToReview } from '@/lib/dashboard/expense-stats';
 import { fakePostgrest } from '@/lib/demo/fake-postgrest';
 import { readOcrJobStatus } from '@/lib/expenses/ocr-status';
 import type { FloProposalRow } from '@/lib/flo/db-types';
@@ -1015,7 +1016,8 @@ describe('uwagi do odczytu z prawdziwego zadania', () => {
     await runProcessOcr(event, ctx);
     const koszt = { source: 'ocr_photo', ksef_invoice_id: null, polaczonaKopia: false, ...h.tables.expenses![0]! } as unknown as Parameters<typeof czyPytanieDoKlienta>[1];
     expect(czyPytanieDoKlienta(onlyCard(), koszt, new Date())).toBe(true);
-    // Kafel „Do opisania” i lista wydatków liczą się z tej kolumny, także w firmie bez biura.
+    // Kafel „Do opisania” (`countExpensesToReview`) i lista wydatków liczą się z `is_reviewed`, także w firmie bez biura: uwaga niczego tu nie zmienia.
+    expect(await countExpensesToReview(fakePostgrest(h.tables) as unknown as Parameters<typeof countExpensesToReview>[0], TENANT)).toBe(1);
     expect(h.tables.expenses![0]).toMatchObject({ issue_date: '2023-12-03', is_reviewed: false });
   });
 

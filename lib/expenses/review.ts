@@ -98,7 +98,7 @@ export interface ExpenseReviewOptions {
  * - `refused`: zasada zapisu (waluta, kurs, niespójne powiązanie z KSeF), `error` mówi co zrobić;
  * - `conflict`: koszt KSeF zmienił się w międzyczasie albo koszt OCR ma już
  *   potwierdzone złote, a żądanie przyszło z ekranu sprzed tamtego zapisu;
- * - `write_failed`: zapis w bazie nieudany;
+ * - `write_failed`: zapis nieudany albo wstrzymany, bo nie dało się odczytać zwolnienia z VAT (telefon: 503 i ponowna próba);
  * - `ksef`: koszt z KSeF przy `refuseKsef`.
  */
 export type ExpenseReviewRefusal = 'not_found' | 'read_failed' | 'invalid' | 'refused' | 'conflict' | 'write_failed' | 'ksef';
