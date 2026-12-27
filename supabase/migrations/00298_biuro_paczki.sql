@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS public.biuro_paczki (
   CONSTRAINT biuro_paczki_koniec_check CHECK (
     (stan IN ('czeka', 'trwa')) = (wygasa_o IS NULL) AND (wygasa_o IS NULL) = (zakonczono_o IS NULL)
   ),
-  CONSTRAINT biuro_paczki_gotowa_check CHECK (stan <> 'gotowa' OR pliki <> '[]'::jsonb),
+  CONSTRAINT biuro_paczki_gotowa_check CHECK (stan <> 'gotowa' OR (pliki <> '[]'::jsonb AND NOT pliki @> '[{"rozmiar": null}]'::jsonb)),
   CONSTRAINT biuro_paczki_blad_check CHECK ((stan = 'blad') = (blad IS NOT NULL)),
   CONSTRAINT biuro_paczki_usunieto_check CHECK (pliki_usunieto_o IS NULL OR pliki_usunieto_o >= wygasa_o)
 );
@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS public.biuro_paczki_klienci (
   CONSTRAINT biuro_paczki_klienci_raz UNIQUE (paczka_id, tenant_id),
   CONSTRAINT biuro_paczki_klienci_stan_check CHECK (stan IN ('czeka', 'gotowy', 'pominiety', 'blad', 'bez_dostepu')),
   CONSTRAINT biuro_paczki_klienci_powod_check CHECK ((stan IN ('pominiety', 'blad', 'bez_dostepu')) = (powod IS NOT NULL)),
+  CONSTRAINT biuro_paczki_klienci_dlugosc_check CHECK (char_length(powod) BETWEEN 1 AND 1000),
   CONSTRAINT biuro_paczki_klienci_plik_check CHECK ((stan = 'gotowy') = (plik IS NOT NULL)),
   CONSTRAINT biuro_paczki_klienci_braki_check CHECK (jsonb_typeof(braki) = 'array')
 );
@@ -73,7 +74,7 @@ CREATE INDEX IF NOT EXISTS idx_biuro_paczki_klienci_firma ON public.biuro_paczki
 -- p_klienci: [{tenant_id, powod}] w kolejności listy; `powod` null znaczy, że klient wchodzi do paczki. Powód
 -- ustala serwer (stanFirmy), a baza pilnuje tego, co wie sama: dostępu, zatwierdzenia i kompletu dokumentów.
 CREATE OR REPLACE FUNCTION public.biuro_zlec_paczke(p_miesiac DATE, p_klienci JSONB)
-RETURNS TABLE (paczka_id UUID, nowa BOOLEAN)
+RETURNS TABLE (paczka_id UUID, nowa BOOLEAN, za_miesiac DATE)
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
@@ -84,6 +85,7 @@ DECLARE
   v_biuro UUID;
   v_biur INTEGER;
   v_id UUID;
+  v_miesiac DATE;
 BEGIN
   IF EXTRACT(DAY FROM p_miesiac) IS DISTINCT FROM 1 THEN
     RAISE EXCEPTION 'invalid_month' USING ERRCODE = '22023';
@@ -116,13 +118,14 @@ BEGIN
 
   -- Zlecenia jednej osoby po kolei: dwa kliknięcia naraz nie założą dwóch.
   PERFORM pg_advisory_xact_lock(hashtextextended('biuro_paczki:' || v_user::text, 0));
-  -- Próba zadania trwa najwyżej 4 godziny, więc starsze zlecenie utknęło i nie może blokować następnego.
+  -- Zadanie ma do 3 prób po najwyżej 4 godziny, więc po dobie nic już tego zlecenia nie składa. Krótszy próg zamknąłby
+  -- trwające, a plik zapisany po sprzątaniu zostałby na zawsze.
   UPDATE public.biuro_paczki AS p
      SET stan = 'blad', blad = 'Przygotowanie paczki przerwało się. Zleć ją ponownie.', zakonczono_o = now(), wygasa_o = now()
-   WHERE p.user_id = v_user AND p.stan IN ('czeka', 'trwa') AND p.utworzono_o < now() - INTERVAL '6 hours';
-  SELECT p.id INTO v_id FROM public.biuro_paczki AS p WHERE p.user_id = v_user AND p.stan IN ('czeka', 'trwa');
+   WHERE p.user_id = v_user AND p.stan IN ('czeka', 'trwa') AND p.utworzono_o < now() - INTERVAL '24 hours';
+  SELECT p.id, p.miesiac INTO v_id, v_miesiac FROM public.biuro_paczki AS p WHERE p.user_id = v_user AND p.stan IN ('czeka', 'trwa');
   IF v_id IS NOT NULL THEN
-    RETURN QUERY SELECT v_id, FALSE;
+    RETURN QUERY SELECT v_id, FALSE, v_miesiac;
     RETURN;
   END IF;
 
@@ -153,7 +156,7 @@ BEGIN
   SELECT kl.tenant_id, v_user, 'biuro.package_requested', 'tenant', kl.tenant_id, jsonb_build_object('miesiac', p_miesiac)
     FROM public.biuro_paczki_klienci AS kl
    WHERE kl.paczka_id = v_id AND kl.stan = 'czeka';
-  RETURN QUERY SELECT v_id, TRUE;
+  RETURN QUERY SELECT v_id, TRUE, p_miesiac;
 END;
 $$;
 
@@ -274,7 +277,7 @@ COMMENT ON TABLE public.biuro_paczki IS
 COMMENT ON TABLE public.biuro_paczki_klienci IS
   '00298: klienci zlecenia paczki, także pominięci (z powodem). Stan zapisuje zadanie biuro.month-package.requested.';
 COMMENT ON FUNCTION public.biuro_zlec_paczke(DATE, JSONB) IS
-  '00298: zakłada zlecenie paczki zakończonego miesiąca [{tenant_id, powod}] albo oddaje to, które ta osoba już ma (nowa = false).';
+  '00298: zakłada zlecenie paczki zakończonego miesiąca [{tenant_id, powod}] albo oddaje to, które ta osoba już ma (nowa = false, za_miesiac mówi, za który miesiąc).';
 COMMENT ON FUNCTION public.biuro_pobierz_paczke(UUID, INTEGER) IS
   '00298: klucz pliku dla osoby, która zleciła, dopóki ma dostęp do każdej firmy z paczki; zapisuje pobranie w dzienniku firm z tego pliku.';
 

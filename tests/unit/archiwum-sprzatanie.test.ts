@@ -409,9 +409,13 @@ describe('pliki paczek miesiąca biura (Z-181)', () => {
   });
 
   it('utknięte zlecenie dostaje koniec, a jego plik znika w następnym przebiegu', async () => {
-    wstaw([paczkaBiura(1, { stan: 'trwa', wygasa_o: null, zakonczono_o: null, utworzono_o: iso(NOW - 7 * HOUR) })]);
+    const trwa = (godzin: number) => ({ stan: 'trwa', wygasa_o: null, zakonczono_o: null, utworzono_o: iso(NOW - godzin * HOUR) });
+    wstaw([paczkaBiura(1, trwa(25)), paczkaBiura(2, trwa(13))]);
     await runDocumentArchiveCleanup(ctx);
+    // Trzy próby po 4 godziny: to zadanie może jeszcze zapisać plik.
+    expect(wierszBiura(2).stan).toBe('trwa');
     expect(wierszBiura(1)).toMatchObject({ stan: 'blad', wygasa_o: iso(NOW), pliki_usunieto_o: null });
+    db.tables.biuro_paczki = [wierszBiura(1)];
     vi.setSystemTime(NOW + DAY);
     await runDocumentArchiveCleanup(ctx);
     expect(deletedKeys()).toEqual([klucz(1)]);

@@ -16,8 +16,8 @@ const NA_STRONIE = 100;
 const STRON = 10;
 /** Tyle błędów magazynu i koniec: najpewniej nie działa. */
 const BLEDOW = 3;
-/** Próba zadania trwa najwyżej 4 godziny; ten sam próg ma `biuro_zlec_paczke`. */
-const UTKNELO_MS = 6 * 3600 * 1000;
+/** Zadanie ma do 3 prób po najwyżej 4 godziny (`QUEUE_POLICY`), więc po dobie nikt już pliku nie dopisze. Ten sam próg ma `biuro_zlec_paczke`. */
+const UTKNELO_MS = 24 * 3600 * 1000;
 
 export interface SprzatanieBiura {
   usuniete: number;
