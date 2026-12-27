@@ -118,7 +118,7 @@ function opisPytan({ pytania, ukladPokazu, czekajacePytania: ile }: FirmaBiura, 
   if (pytania === 'wylaczone' && ile) return `wyłączone, ale nie są zamknięte zadane wcześniej pytania: ${ile}`;
   if (pytania === 'wylaczone' && ile === null) return 'wyłączone, ale nie udało się sprawdzić, czy zadane wcześniej pytania są zamknięte';
   const pokaz = demo && ukladPokazu;
-  const opis = pokaz ? 'pytanie o brakujący dokument wyłącza pokaz, a cztery pozostałe rodzaje są włączone' : OPIS_PYTAN[pytania];
+  const opis = pokaz ? 'pytanie o brakujący dokument jest na pokaz celowo wyłączone, a cztery pozostałe rodzaje są włączone' : OPIS_PYTAN[pytania];
   if ((pytania !== 'wlaczone' && !pokaz) || flagi === 'wlaczone') return opis;
   return `${opis}, ale ${flagi === 'nieznane' ? 'nie udało się sprawdzić, czy klient je dostaje' : 'klient ich jeszcze nie dostaje'}`;
 }

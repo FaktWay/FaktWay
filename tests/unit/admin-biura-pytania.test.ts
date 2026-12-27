@@ -402,18 +402,22 @@ describe('stan flag globalnych (Z-160)', () => {
 
 describe('układ pytań biura pokazowego (Z-176)', () => {
   const NIEPELNA = 'zmiana niepełna: część pytań jest włączona inaczej niż reszta';
-  const POKAZ = 'pytanie o brakujący dokument wyłącza pokaz, a cztery pozostałe rodzaje są włączone';
+  const POKAZ = 'pytanie o brakujący dokument jest na pokaz celowo wyłączone, a cztery pozostałe rodzaje są włączone';
   /** Wpisy z listy, z której zapisuje je skrypt: zmiana listy bez zmiany zdania psuje pierwszy test. */
   const zeSkryptu = (tenant: string) => RODZAJE_PYTAN_DEMO.forEach((r) => ustaw(tenant, r.enabled, [r.kind]));
   const flagi = (enabled: boolean) =>
     (db.tables.global_feature_flags = ['biuroEnabled', 'pytaniaKlientaEnabled'].map((flag) => ({ flag, enabled })));
 
   it('układ ze skryptu ma własne zdanie, a przy wyłączonych flagach mówi też, że klient pytań nie dostaje', async () => {
+    // Zdanie mówi o czterech włączonych.
+    expect(RODZAJE_PYTAN_DEMO.filter((r) => r.enabled)).toHaveLength(4);
     zeSkryptu(POKAZOWA);
     flagi(true);
     expect(await wiersz('Firma Pokazowa', DEMO)).toContain(`>${POKAZ}<`);
     flagi(false);
     expect(await wiersz('Firma Pokazowa', DEMO)).toContain(`>${POKAZ}, ale klient ich jeszcze nie dostaje<`);
+    db.failures['global_feature_flags:select'] = AWARIA;
+    expect(await wiersz('Firma Pokazowa', DEMO)).toContain(`>${POKAZ}, ale nie udało się sprawdzić, czy klient je dostaje<`);
   });
 
   it.each([
@@ -430,7 +434,7 @@ describe('układ pytań biura pokazowego (Z-176)', () => {
     zeSkryptu(FIRMA);
     flagi(true);
     expect(await wiersz('Pracownia Testowa')).toContain(NIEPELNA);
-    expect(await wiersz('Pracownia Testowa')).not.toContain('wyłącza pokaz');
+    expect(await wiersz('Pracownia Testowa')).not.toContain('celowo wyłączone');
   });
 });
 
