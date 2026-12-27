@@ -3,12 +3,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const akcje = vi.hoisted(() => ({ saveAdvanceAction: vi.fn(), saveAndSendAdvanceAction: vi.fn() }));
+
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('@/components/invoices/advance-actions', () => ({
-  saveAdvanceAction: vi.fn(),
-  saveAndSendAdvanceAction: vi.fn(),
-}));
+vi.mock('@/components/invoices/advance-actions', () => akcje);
 vi.mock('@/components/invoices/final-actions', () => ({
   saveFinalAction: vi.fn(),
   saveAndSendFinalAction: vi.fn(),
@@ -105,6 +104,18 @@ describe('A-01: błędy pól w formularzu faktury zaliczkowej', () => {
     await wpisz('advance-amount', '0');
     await zapisz();
     sprawdzPowiazanie(['internalNumber-error', 'advance-bank-account-error', 'advance-amount-error']);
+  });
+
+  it('obie kwoty startują puste, a bez nich formularz mówi, co wpisać, i niczego nie zapisuje (Z-179)', async () => {
+    await render(<AdvanceInvoiceForm initialSeller={seller} tenantId={TENANT} />);
+    const pole = (id: string) => host.querySelector<HTMLInputElement>(`#${id}`)!;
+    expect([pole('total-contract-amount').value, pole('advance-amount').value]).toEqual(['', '']);
+
+    await zapisz();
+    sprawdzPowiazanie(['total-contract-amount-error', 'advance-amount-error']);
+    expect(document.getElementById('total-contract-amount-error')!.textContent).toBe('Wpisz wartość umowy.');
+    expect(document.getElementById('advance-amount-error')!.textContent).toBe('Wpisz kwotę zaliczki.');
+    expect(akcje.saveAdvanceAction).not.toHaveBeenCalled();
   });
 });
 

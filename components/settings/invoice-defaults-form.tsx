@@ -106,6 +106,7 @@ export function InvoiceDefaultsForm({ initial, canEdit }: { initial: InvoiceDefa
           <Input
             id="invoice-defaults-days"
             inputMode="numeric"
+            zaznaczaj
             placeholder={String(DEFAULT_PAYMENT_DAYS)}
             value={days}
             readOnly={!canEdit}

@@ -25,6 +25,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { PoleZakresu } from '@/components/ui/pole-zakresu';
 import { Separator } from '@/components/ui/separator';
 import { etykietaPaczki } from '@/lib/exports/co-pilot-formats';
 import { exportScopeFor, UnknownExportFormatError } from '@/lib/exports/export-scope';
@@ -371,20 +372,13 @@ export function CoPilotSettingsForm({
         </FieldContent>
         <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
           <span className="text-muted-foreground text-sm">Wysyłaj</span>
-          <Input
+          <PoleZakresu
             id="co-pilot-send-day"
-            type="number"
             min={1}
             max={28}
             disabled={saveDisabled}
             value={settings.send_day_of_month}
-            onChange={(e) => {
-              const n = Number.parseInt(e.target.value, 10);
-              setSettings({
-                ...settings,
-                send_day_of_month: Number.isNaN(n) ? 5 : n,
-              });
-            }}
+            onValue={(n) => setSettings({ ...settings, send_day_of_month: n })}
             className="w-20 text-center"
           />
           <span className="text-muted-foreground text-sm whitespace-nowrap">dnia każdego miesiąca o 8:00</span>
