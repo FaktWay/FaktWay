@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS public.biuro_paczki (
   CONSTRAINT biuro_paczki_stan_check CHECK (stan IN ('czeka', 'trwa', 'gotowa', 'blad')),
   CONSTRAINT biuro_paczki_pliki_check CHECK (jsonb_typeof(pliki) = 'array'),
   CONSTRAINT biuro_paczki_koniec_check CHECK (
-    (stan IN ('czeka', 'trwa')) = (wygasa_o IS NULL) AND (wygasa_o IS NULL) = (zakonczono_o IS NULL)
+    (wygasa_o IS NULL) = (stan IN ('czeka', 'trwa')) AND (wygasa_o IS NULL) = (zakonczono_o IS NULL)
   ),
   CONSTRAINT biuro_paczki_gotowa_check CHECK (stan <> 'gotowa' OR (
     pliki <> '[]'::jsonb
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS public.biuro_paczki_klienci (
   braki JSONB NOT NULL DEFAULT '[]'::jsonb,
   CONSTRAINT biuro_paczki_klienci_raz UNIQUE (paczka_id, tenant_id),
   CONSTRAINT biuro_paczki_klienci_stan_check CHECK (stan IN ('czeka', 'gotowy', 'pominiety', 'blad', 'bez_dostepu')),
-  CONSTRAINT biuro_paczki_klienci_powod_check CHECK ((stan IN ('pominiety', 'blad', 'bez_dostepu')) = (powod IS NOT NULL)),
+  CONSTRAINT biuro_paczki_klienci_powod_check CHECK ((powod IS NOT NULL) = (stan IN ('pominiety', 'blad', 'bez_dostepu'))),
   CONSTRAINT biuro_paczki_klienci_dlugosc_check CHECK (char_length(powod) BETWEEN 1 AND 1000),
   CONSTRAINT biuro_paczki_klienci_plik_check CHECK ((stan = 'gotowy') = (plik IS NOT NULL)),
   CONSTRAINT biuro_paczki_klienci_braki_check CHECK (jsonb_typeof(braki) = 'array')
