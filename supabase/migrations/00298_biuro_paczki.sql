@@ -36,7 +36,10 @@ CREATE TABLE IF NOT EXISTS public.biuro_paczki (
   CONSTRAINT biuro_paczki_koniec_check CHECK (
     (stan IN ('czeka', 'trwa')) = (wygasa_o IS NULL) AND (wygasa_o IS NULL) = (zakonczono_o IS NULL)
   ),
-  CONSTRAINT biuro_paczki_gotowa_check CHECK (stan <> 'gotowa' OR (pliki <> '[]'::jsonb AND NOT pliki @> '[{"rozmiar": null}]'::jsonb)),
+  CONSTRAINT biuro_paczki_gotowa_check CHECK (stan <> 'gotowa' OR (
+    pliki <> '[]'::jsonb
+    AND jsonb_array_length(jsonb_path_query_array(pliki, '$[*].rozmiar ? (@.type() == "number")')) = jsonb_array_length(pliki)
+  )),
   CONSTRAINT biuro_paczki_blad_check CHECK ((stan = 'blad') = (blad IS NOT NULL)),
   CONSTRAINT biuro_paczki_usunieto_check CHECK (pliki_usunieto_o IS NULL OR pliki_usunieto_o >= wygasa_o)
 );
@@ -158,7 +161,9 @@ BEGIN
       JOIN public.moi_klienci_biura() AS f ON f.tenant_id::text = e.value ->> 'tenant_id'
       LEFT JOIN public.biuro_miesiace AS bm ON bm.tenant_id = f.tenant_id AND bm.miesiac = p_miesiac
      WHERE e.value ->> 'powod' IS NULL
-       -- Zatwierdzenie poprzedniego biura nie wystarcza, tak samo jak na stronie klienta.
+       -- Zatwierdzone kwoty to decyzja biura, więc poprzednie biuro nie wystarcza. Komplet dokumentów spółki to stan jej
+       -- dokumentów i celowo zostaje po zmianie biura: tak samo pokazuje go lista (biuro_stan_miesiaca, 00254), a warunek
+       -- na biuro odrzucałby tu firmę, którą lista ma za kompletną.
        AND CASE WHEN f.rodzaj = 'spolka' THEN bm.dokumenty_komplet_o WHEN bm.biuro_id = f.biuro_id THEN bm.zatwierdzono_o END IS NULL
   ) THEN
     RAISE EXCEPTION 'month_not_approved' USING ERRCODE = 'P0001';

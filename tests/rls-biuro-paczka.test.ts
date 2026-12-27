@@ -167,11 +167,14 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
     expect((await ok(admin.from('biuro_paczki').select('id').eq('biuro_id', BIURO))).data).toEqual([]);
   });
 
-  it('zatwierdzenie poprzedniego biura nie wystarcza', async () => {
-    const biuroMiesiaca = (biuro_id: string) => ok(admin.from('biuro_miesiace').update({ biuro_id }).eq('tenant_id', JAN).eq('miesiac', MIESIAC));
+  it('zatwierdzenie poprzedniego biura nie wystarcza, a komplet dokumentów spółki zostaje, tak jak na liście', async () => {
+    const biuroMiesiaca = (biuro_id: string) => ok(admin.from('biuro_miesiace').update({ biuro_id }).in('tenant_id', [JAN, SPOLKA]).eq('miesiac', MIESIAC));
     await biuroMiesiaca(INNE_BIURO);
     try {
       expect((await zlec('pracownik', wchodzi(JAN))).error?.message).toBe('month_not_approved');
+      const lista = await ok(sesje.pracownik.rpc('biuro_stan_miesiaca', { p_miesiac: MIESIAC, p_ksef_environment: 'test' }));
+      expect((lista.data as { tenant_id: string; dokumenty_komplet_o: string | null }[]).find((w) => w.tenant_id === SPOLKA)!.dokumenty_komplet_o).not.toBeNull();
+      expect((await zlec('pracownik', wchodzi(SPOLKA))).error).toBeNull();
     } finally {
       await biuroMiesiaca(BIURO);
     }
@@ -210,7 +213,7 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
     const teraz = new Date().toISOString();
     const plik = (rozmiar: number | null) => ({ nr: 1, klucz: kluczPliku(BIURO, p, 'x.zip'), nazwa: 'x.zip', rozmiar });
     const oznacz = (pliki: unknown[]) => admin.from('biuro_paczki').update({ stan: 'gotowa', pliki, zakonczono_o: teraz, wygasa_o: teraz }).eq('id', p);
-    for (const pliki of [[], [plik(1), { ...plik(null), nr: 2 }]]) expect((await oznacz(pliki)).error?.code).toBe('23514');
+    for (const pliki of [[], [plik(1), { ...plik(null), nr: 2 }], [{ nr: 1 }], [{ ...plik(1), rozmiar: '1' }]]) expect((await oznacz(pliki)).error?.code).toBe('23514');
     expect((await oznacz([plik(1)])).error).toBeNull();
   });
 
