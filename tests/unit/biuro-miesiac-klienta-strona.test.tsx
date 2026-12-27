@@ -242,7 +242,7 @@ describe('kto prowadzi klienta (Z-180)', () => {
     await otworz({ osoby: [ja(), osoba(5, 'Piotr Lis')] });
     expect(czesc()!.textContent).toContain('Bez osoby prowadzącej');
     await kliknij(przycisk('Biorę', czesc()!));
-    expect(m.zapisz).toHaveBeenCalledExactlyOnceWith('biuro_przypisz_osobe', { p_firmy: [T], p_osoba: id(2), p_tylko_wolne: true });
+    expect(m.zapisz).toHaveBeenCalledExactlyOnceWith('biuro_przypisz_osobe', { p_firmy: [T], p_zastane: [null], p_osoba: id(2) });
 
     await otworz({ osoby: [ja({ firmy: [T] }), osoba(5, 'Piotr Lis')] });
     expect([czesc()!.textContent, przyciski()]).toEqual([expect.stringContaining('Prowadzi: Ty'), ['Oddaję']]);
@@ -257,7 +257,7 @@ describe('kto prowadzi klienta (Z-180)', () => {
     zapisane('zajete', id(5));
     await otworz({ osoby: [ja(), osoba(5, 'Piotr Lis')] });
     await kliknij(przycisk('Biorę', czesc()!));
-    expect(czesc()!.textContent).toMatch(/Bez zmian, bo prowadzi już ktoś inny: .+ \(Piotr Lis\)\./);
+    expect(czesc()!.querySelector('[role="status"]')!.textContent).toMatch(/^Bez zmian, bo prowadzi już ktoś inny: .+ \(Piotr Lis\)\.$/);
   });
 
   it('właściciel biura wybiera osobę także przy kliencie, którego ktoś prowadzi', async () => {

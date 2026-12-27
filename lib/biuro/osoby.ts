@@ -86,8 +86,8 @@ export interface WynikFirmy {
 
 const KLIENTOW = ['klienta', 'klientów', 'klientów'] as const;
 
-/** Co się stało, zdanie po zdaniu. Firmy, których zapis nie objął, są wymienione z nazwy. */
-export function zdaniaPoZapisie(wyniki: readonly WynikFirmy[], osoba: string | null, osoby: readonly OsobaBiura[], nazwaFirmy: (tenantId: string) => string): string[] {
+/** Co się stało, zdanie po zdaniu. Firmy, których zapis nie objął, są wymienione z nazwy. `jeden`: na stronie klienta zapis widać obok. */
+export function zdaniaPoZapisie(wyniki: readonly WynikFirmy[], osoba: string | null, osoby: readonly OsobaBiura[], nazwaFirmy: (tenantId: string) => string, jeden: boolean): string[] {
   const kto = (id: string | null) => osoby.find((o) => o.id === id)?.nazwa ?? 'inna osoba';
   const ja = osoby.some((o) => o.ja && o.id === osoba);
   const te = (wynik: WynikFirmy['wynik']) => wyniki.filter((w) => w.wynik === wynik);
@@ -95,9 +95,12 @@ export function zdaniaPoZapisie(wyniki: readonly WynikFirmy[], osoba: string | n
   const zajete = te('zajete');
   const bezDostepu = te('bez_dostepu').map((w) => nazwaFirmy(w.tenantId));
   const zdania: string[] = [];
-  if (zapisane > 0) {
-    const ile = countLabel(zapisane, KLIENTOW);
-    zdania.push(osoba === null ? `Bez osoby prowadzącej: ${ile}.` : ja ? `Prowadzisz ${ile} z tej listy.` : `${kto(osoba)} prowadzi ${ile} z tej listy.`);
+  if (zapisane > 0 && !jeden) {
+    zdania.push(
+      osoba === null
+        ? `${countLabel(zapisane, ['klient został', 'klienci zostali', 'klientów zostało'])} bez osoby prowadzącej.`
+        : `Przypisano ${countLabel(zapisane, KLIENTOW)}. Prowadzi: ${ja ? 'Ty' : kto(osoba)}.`,
+    );
   }
   if (zajete.length > 0) {
     zdania.push(`Bez zmian, bo prowadzi już ktoś inny: ${zajete.map((w) => `${nazwaFirmy(w.tenantId)} (${kto(w.osoba)})`).join(', ')}.`);

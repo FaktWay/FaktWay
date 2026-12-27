@@ -10,11 +10,13 @@ import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-contex
 
 const wejscieSchema = z.object({
   /** Granica jak w `biuro_przypisz_osobe` (00300). */
-  firmy: z.array(z.uuid()).min(1).max(1000),
+  firmy: z.array(z.object({
+    tenantId: z.uuid(),
+    /** Kto prowadził ją na ekranie; gdy w międzyczasie wziął ją ktoś inny, zostaje przy nim. */
+    zastana: z.uuid().nullable(),
+  })).min(1).max(1000),
   /** `null`: klient zostaje bez osoby. */
   osoba: z.uuid().nullable(),
-  /** Firma, którą ktoś w międzyczasie wziął, zostaje przy nim. */
-  tylkoWolne: z.boolean(),
 });
 
 export type WynikPrzypisania = { success: true; wyniki: WynikFirmy[] } | { success: false; error: string };
@@ -34,9 +36,9 @@ export async function przypiszOsobeAction(wejscie: z.input<typeof wejscieSchema>
     const { supabase } = await requireVerifiedUser();
     if (!(await maDostepDoBiura())) return { success: false, error: 'Panel biura jest niedostępny. Odśwież stronę.' };
     const { data, error } = await (supabase as unknown as KlientRpc).rpc('biuro_przypisz_osobe', {
-      p_firmy: dane.data.firmy,
+      p_firmy: dane.data.firmy.map((f) => f.tenantId),
+      p_zastane: dane.data.firmy.map((f) => f.zastana),
       p_osoba: dane.data.osoba,
-      p_tylko_wolne: dane.data.tylkoWolne,
     });
     if (error) {
       console.error('[biuro] osoba prowadząca:', error.message);

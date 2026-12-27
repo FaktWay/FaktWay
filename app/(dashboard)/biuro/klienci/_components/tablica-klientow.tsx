@@ -227,6 +227,7 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, miesiac, trw
           widoczni={widoczne.length}
           zaznaczeni={zaznaczeniWidoczni}
           ukryci={zaznaczeni.length - zaznaczeniWidoczni}
+          wstrzymane={stan !== null && liczymy}
           onWszyscy={(tak) => zaznacz(widoczne.map((w) => w.tenant_id), tak)}
         >
           <PrzypiszOsobe

@@ -115,7 +115,7 @@ const odpowiedz = (inaczej: Record<number, { wynik: string; osoba: string | null
   m.zapis.mockImplementation(async (_n: string, { p_firmy, p_osoba }: { p_firmy: string[]; p_osoba: string | null }) => ({
     data: p_firmy.map((tenant_id) => ({ tenant_id, ...(inaczej[Number(tenant_id.slice(-12))] ?? { wynik: 'zapisano', osoba: p_osoba }) })), error: null,
   }));
-const wyslane = () => m.zapis.mock.calls.map(([nazwa, a]) => [nazwa, (a.p_firmy as string[]).map((f) => Number(f.slice(-12))), a.p_osoba, a.p_tylko_wolne]);
+const wyslane = () => m.zapis.mock.calls.map(([nazwa, a]) => [nazwa, (a.p_firmy as string[]).map((f) => Number(f.slice(-12))), a.p_osoba, a.p_zastane]);
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-23T12:00:00Z'), toFake: ['Date'] });
@@ -174,9 +174,11 @@ describe('właściciel biura', () => {
     await kliknij(wszyscy());
     expect(pasek()!.textContent).toContain('Zaznaczono 2 klientów');
     await przypisz('Piotr Lis');
-    expect(wyslane()).toEqual([['biuro_przypisz_osobe', [5, 6], PIOTR, true]]);
-    expect(zdania()).toEqual(['Piotr Lis prowadzi 2 klientów z tej listy.']);
+    expect(wyslane()).toEqual([['biuro_przypisz_osobe', [5, 6], PIOTR, [null, null]]]);
+    expect(zdania()).toEqual(['Przypisano 2 klientów. Prowadzi: Piotr Lis.']);
     expect(zaznaczone()).toEqual([]);
+    // Przycisk zniknął z zaznaczeniem, więc klawiatura zostaje przy wyniku.
+    expect(document.activeElement?.textContent).toBe('Przypisano 2 klientów. Prowadzi: Piotr Lis.');
     expect(m.revalidate.mock.calls).toEqual([['/biuro/klienci'], ['/biuro/klient/[tenantId]', 'page']]);
   });
 
@@ -198,8 +200,8 @@ describe('właściciel biura', () => {
     await kliknij(pola()[0]);
     expect(pasek()!.textContent).toContain('Zaznaczono 2 klientów, w tym 1 poza filtrami');
     await przypisz('Bez osoby prowadzącej');
-    expect(wyslane()).toEqual([['biuro_przypisz_osobe', [1, 5], null, false]]);
-    expect(zdania()).toEqual(['Bez osoby prowadzącej: 2 klientów.']);
+    expect(wyslane()).toEqual([['biuro_przypisz_osobe', [1, 5], null, [null, null]]]);
+    expect(zdania()).toEqual(['2 klienci zostali bez osoby prowadzącej.']);
   });
 
   it('firma, która zniknęła z listy, wypada z zaznaczonych', async () => {
@@ -211,14 +213,14 @@ describe('właściciel biura', () => {
     expect(wyslane()[0]![1]).toEqual([1, 2]);
   });
 
-  it('osoba bez dostępu: firmy, do których go brakuje, są wymienione, a zmiana prowadzonego klienta nie jest „Biorę”', async () => {
+  it('osoba bez dostępu: firmy, do których go brakuje, są wymienione, a baza dostaje, kogo widać przy każdej', async () => {
     odpowiedz({ 2: { wynik: 'bez_dostepu', osoba: null }, 3: { wynik: 'bez_dostepu', osoba: PIOTR } });
     await otworz(3, zespol(ANNA, { [PIOTR]: [3] }));
     await kliknij(wszyscy());
     await przypisz('Ola Żak');
-    expect(wyslane()[0]![3]).toBe(false);
+    expect(wyslane()[0]![3]).toEqual([null, null, PIOTR]);
     expect(zdania()).toEqual([
-      'Ola Żak prowadzi 1 klienta z tej listy.',
+      'Przypisano 1 klienta. Prowadzi: Ola Żak.',
       'Nie przypisano, bo Ola Żak nie ma dostępu do tych firm: Firma 02, Firma 03. Dostęp daje właściciel firmy zaproszeniem.',
     ]);
   });
@@ -233,7 +235,7 @@ describe('pracownik', () => {
     await kliknij(pola()[2]);
     expect(przyciski()).toEqual(['Biorę', 'Oddaję']);
     await kliknij(przycisk('Oddaję'));
-    expect(wyslane()).toEqual([['biuro_przypisz_osobe', [1], null, false]]);
+    expect(wyslane()).toEqual([['biuro_przypisz_osobe', [1], null, [PIOTR]]]);
   });
 
   it('klient wzięty chwilę wcześniej zostaje przy tamtej osobie, a ekran mówi przy której', async () => {
@@ -242,8 +244,8 @@ describe('pracownik', () => {
     await kliknij(pola()[0]);
     await kliknij(pola()[2]);
     await kliknij(przycisk('Biorę'));
-    expect(wyslane()).toEqual([['biuro_przypisz_osobe', [1, 3], PIOTR, true]]);
-    expect(zdania()).toEqual(['Prowadzisz 1 klienta z tej listy.', 'Bez zmian, bo prowadzi już ktoś inny: Firma 03 (Ola Żak).']);
+    expect(wyslane()).toEqual([['biuro_przypisz_osobe', [1, 3], PIOTR, [null, null]]]);
+    expect(zdania()).toEqual(['Przypisano 1 klienta. Prowadzi: Ty.', 'Bez zmian, bo prowadzi już ktoś inny: Firma 03 (Ola Żak).']);
   });
 });
 
@@ -257,11 +259,11 @@ it('kliknięcie w pole i obok niego nie otwiera klienta, a w resztę wiersza tak
 });
 
 describe('akcja', () => {
-  const wejscie = { firmy: [uuid(1)], osoba: PIOTR, tylkoWolne: false };
+  const wejscie = { firmy: [{ tenantId: uuid(1), zastana: null }], osoba: PIOTR };
 
   it.each([
     ['bez firm', { ...wejscie, firmy: [] }],
-    ['zły identyfikator firmy', { ...wejscie, firmy: ['x'] }],
+    ['zły identyfikator firmy', { ...wejscie, firmy: [{ tenantId: 'x', zastana: null }] }],
     ['zła osoba', { ...wejscie, osoba: 'x' }],
   ])('%s: odmowa bez zapisu', async (_opis, zle) => {
     expect(await przypiszOsobeAction(zle)).toEqual({ success: false, error: 'Nieprawidłowe dane. Odśwież stronę.' });

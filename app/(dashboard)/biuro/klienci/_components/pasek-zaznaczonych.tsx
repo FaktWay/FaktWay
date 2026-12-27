@@ -8,12 +8,14 @@ import { countLabel } from '@/lib/i18n/plural';
 const KLIENTOW = ['klienta', 'klientów', 'klientów'] as const;
 
 /** Zaznaczanie na liście klientów (Z-180): wszyscy widoczni naraz i czynności dla zaznaczonych (`children`). */
-export function PasekZaznaczonych({ widoczni, zaznaczeni, ukryci, onWszyscy, children }: {
+export function PasekZaznaczonych({ widoczni, zaznaczeni, ukryci, wstrzymane, onWszyscy, children }: {
   /** Ilu klientów jest teraz na liście i ilu z nich jest zaznaczonych. */
   widoczni: number;
   zaznaczeni: number;
   /** Zaznaczeni, których chowają filtry. Czynności obejmują też ich. */
   ukryci: number;
+  /** Stany się jeszcze liczą, więc filtr stanu pokazuje więcej klientów, niż do niego pasuje. */
+  wstrzymane: boolean;
   onWszyscy: (zaznacz: boolean) => void;
   children: ReactNode;
 }) {
@@ -24,7 +26,7 @@ export function PasekZaznaczonych({ widoczni, zaznaczeni, ukryci, onWszyscy, chi
         <Checkbox
           checked={widoczni > 0 && zaznaczeni === widoczni}
           indeterminate={zaznaczeni > 0 && zaznaczeni < widoczni}
-          disabled={widoczni === 0}
+          disabled={widoczni === 0 || wstrzymane}
           onCheckedChange={(v) => onWszyscy(v)}
         />
         Zaznacz wszystkich widocznych

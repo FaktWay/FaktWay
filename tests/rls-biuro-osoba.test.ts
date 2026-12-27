@@ -42,7 +42,7 @@ const sesje = {} as Record<Osoba, SupabaseClient>;
 const email = (o: Osoba) => `rls-biuro-osoba-${o}-${RUN}@ksef-saas.test`;
 
 interface Wynik { tenant_id: string; wynik: string; osoba: string | null }
-interface OsobaBiura { biuro_id: string; user_id: string; nazwa: string | null; rola: string; ja: boolean; firmy: string[] }
+interface OsobaBiura { biuro_id: string; user_id: string; nazwa: string | null; rola: string; ja: boolean; widok: string | null; firmy: string[] }
 
 async function zaloguj(osoba: Osoba): Promise<SupabaseClient> {
   const c = createClient(environment!.url, environment!.anonKey, {
@@ -58,13 +58,15 @@ async function zapisz(tabela: string, wiersze: Record<string, unknown>[]) {
   if (error) throw new Error(`${tabela}: ${error.message}`);
 }
 
-async function przypisz(c: SupabaseClient, firmy: readonly string[], osoba: string | null, tylkoWolne = false): Promise<Wynik[]> {
-  const { data, error } = await c.rpc('biuro_przypisz_osobe', { p_firmy: firmy, p_osoba: osoba, p_tylko_wolne: tylkoWolne });
+/** `zastane`: kogo widział wołający; domyślnie to, co jest teraz w bazie, czyli świeża strona. */
+async function przypisz(c: SupabaseClient, firmy: readonly string[], osoba: string | null, zastane?: readonly (string | null)[]): Promise<Wynik[]> {
+  const p_zastane = zastane ?? (await Promise.all(firmy.map(prowadzi)));
+  const { data, error } = await c.rpc('biuro_przypisz_osobe', { p_firmy: firmy, p_zastane, p_osoba: osoba });
   if (error) throw new Error(`${error.code} ${error.message}`);
   return data as Wynik[];
 }
 const odmowa = async (c: SupabaseClient, firmy: readonly string[], osoba: string | null) =>
-  (await c.rpc('biuro_przypisz_osobe', { p_firmy: firmy, p_osoba: osoba })).error?.code;
+  (await c.rpc('biuro_przypisz_osobe', { p_firmy: firmy, p_zastane: firmy.map(() => null), p_osoba: osoba })).error?.code;
 
 /** Kto prowadzi firmę, wprost z tabeli. */
 async function prowadzi(firma: string): Promise<string | null> {
@@ -179,7 +181,7 @@ describe.skipIf(!hasDatabase)('Z-180: osoba prowadząca klienta', () => {
 
   it('pracownik bierze firmę bez osoby i oddaje swoją, a cudzej nie przejmuje i nie zwalnia', async () => {
     expect(await przypisz(sesje.ola, [F1], id.ola)).toEqual([{ tenant_id: F1, wynik: 'zapisano', osoba: id.ola }]);
-    // Bez `p_tylko_wolne` też: pracownik nigdy nie przejmuje.
+    // Także gdy widział, że firma jest zajęta: pracownik nigdy nie przejmuje.
     expect(await przypisz(sesje.piotr, [F1, F2], id.piotr)).toEqual([
       { tenant_id: F1, wynik: 'zajete', osoba: id.ola },
       { tenant_id: F2, wynik: 'zapisano', osoba: id.piotr },
@@ -231,15 +233,32 @@ describe.skipIf(!hasDatabase)('Z-180: osoba prowadząca klienta', () => {
 
   it('dwa „Biorę” naraz dają jedną osobę, a drugie wywołanie mówi, kto prowadzi', async () => {
     for (const firma of [F1, F2, F3]) {
-      // Właścicielka mogłaby przypisać każdego, więc „Biorę” musi iść z `p_tylko_wolne`.
+      // Właścicielka może zmienić każdego, ale obie widziały klienta bez osoby.
       const [a, b] = await Promise.all([
-        przypisz(sesje.wlascicielka, [firma], id.wlascicielka, true),
-        przypisz(sesje.piotr, [firma], id.piotr, true),
+        przypisz(sesje.wlascicielka, [firma], id.wlascicielka, [null]),
+        przypisz(sesje.piotr, [firma], id.piotr, [null]),
       ]);
       expect([a[0]!.wynik, b[0]!.wynik].sort()).toEqual(['zajete', 'zapisano']);
       const wygral = await prowadzi(firma);
       expect([a[0]!.osoba, b[0]!.osoba]).toEqual([wygral, wygral]);
     }
+  });
+
+  it('kogo ktoś przypisał po otwarciu strony, ten zostaje, a reszta z tego wywołania się zapisuje', async () => {
+    await przypisz(sesje.wlascicielka, [F2], id.piotr);
+    // Na ekranie właścicielki F1 jest wolna, a F2 prowadzi Piotr. W międzyczasie F1 bierze Ola.
+    await przypisz(sesje.ola, [F1], id.ola);
+    expect(await przypisz(sesje.wlascicielka, [F2, F1], id.wlascicielka, [id.piotr, null])).toEqual([
+      { tenant_id: F1, wynik: 'zajete', osoba: id.ola },
+      { tenant_id: F2, wynik: 'zapisano', osoba: id.wlascicielka },
+    ]);
+    expect(await przypisz(sesje.wlascicielka, [F1], null, [null])).toEqual([{ tenant_id: F1, wynik: 'zajete', osoba: id.ola }]);
+    // Kto oddał klienta, nikomu go nie blokuje.
+    await przypisz(sesje.ola, [F1], null);
+    expect(await przypisz(sesje.wlascicielka, [F1], id.piotr, [id.ola])).toEqual([{ tenant_id: F1, wynik: 'zapisano', osoba: id.piotr }]);
+    // Listy różnej długości to błąd wywołania, a nie „nikogo nie widziano”.
+    const krzywe = await sesje.wlascicielka.rpc('biuro_przypisz_osobe', { p_firmy: [F1, F2], p_zastane: [null], p_osoba: null });
+    expect(krzywe.error?.code).toBe('22023');
   });
 
   it('osoby bez dostępu do firmy przypisać się nie da, a pozostałe firmy z tego wywołania się zapisują', async () => {
@@ -272,7 +291,7 @@ describe.skipIf(!hasDatabase)('Z-180: osoba prowadząca klienta', () => {
       expect(await prowadzi(F2)).toBe(id.ola);
       // Klient jest dalej na liście pozostałych.
       expect((await dostep('piotr')).firmy).toContain(F1);
-      expect(await przypisz(sesje.piotr, [F1], id.piotr, true)).toMatchObject([{ wynik: 'zapisano' }]);
+      expect(await przypisz(sesje.piotr, [F1], id.piotr, [null])).toMatchObject([{ wynik: 'zapisano' }]);
     } finally {
       await dajDostep('ola', [F1]);
     }
@@ -311,16 +330,29 @@ describe.skipIf(!hasDatabase)('Z-180: osoba prowadząca klienta', () => {
     await przypisz(sesje.wlascicielka, [F1, BEZ_OLI], id.piotr);
     const wedlugNazwy = (await osoby(sesje.ola)).sort((a, b) => a.nazwa!.localeCompare(b.nazwa!));
     expect(wedlugNazwy).toEqual([
-      { biuro_id: BIURO_A, user_id: id.ola, nazwa: 'Osoba ola', rola: 'pracownik', ja: true, firmy: [] },
-      { biuro_id: BIURO_A, user_id: id.piotr, nazwa: 'Osoba piotr', rola: 'pracownik', ja: false, firmy: [F1] },
-      { biuro_id: BIURO_A, user_id: id.wlascicielka, nazwa: 'Osoba wlascicielka', rola: 'wlasciciel', ja: false, firmy: [] },
+      { biuro_id: BIURO_A, user_id: id.ola, nazwa: 'Osoba ola', rola: 'pracownik', ja: true, widok: null, firmy: [] },
+      { biuro_id: BIURO_A, user_id: id.piotr, nazwa: 'Osoba piotr', rola: 'pracownik', ja: false, widok: null, firmy: [F1] },
+      { biuro_id: BIURO_A, user_id: id.wlascicielka, nazwa: 'Osoba wlascicielka', rola: 'wlasciciel', ja: false, widok: null, firmy: [] },
     ]);
   });
 
   it('widok panelu zapisuje się tylko na własnym koncie i ma tylko dwie wartości', async () => {
-    const zmien = (o: Osoba, biuro_widok: string) => sesje.ola.from('users').update({ biuro_widok }).eq('id', id[o]).select('biuro_widok');
-    expect(await zmien('ola', 'moi')).toMatchObject({ data: [{ biuro_widok: 'moi' }], error: null });
+    const zmien = (o: Osoba, biuro_widok: string) => sesje.ola.from('users').update({ biuro_widok }).eq('id', id[o]).select('id');
+    expect(await zmien('ola', 'moi')).toMatchObject({ data: [{ id: id.ola }], error: null });
     expect(await zmien('piotr', 'moi')).toMatchObject({ data: [], error: null });
     expect((await zmien('ola', 'inny')).error?.code).toBe('23514');
+    // Każdy czyta tylko swój wybór, a kolumny wprost nie czyta nikt.
+    expect((await sesje.piotr.from('users').select('biuro_widok')).error?.code).toBe('42501');
+    const widok = async (o: Osoba) => (await osoby(sesje[o])).map((w) => w.widok).filter((w) => w !== null);
+    expect([await widok('ola'), await widok('piotr')]).toEqual([['moi'], []]);
+  });
+
+  // Ostatni: po nim nie ma już biura A.
+  it('usunięcie firmy i całego biura z przypisanymi osobami się udaje, a firmy klientów zostają', async () => {
+    await przypisz(sesje.wlascicielka, [F1, F2, F3], id.ola);
+    expect((await admin.from('tenants').delete().eq('id', F3)).error).toBeNull();
+    expect((await admin.from('biura').delete().eq('id', BIURO_A)).error).toBeNull();
+    expect((await admin.from('biuro_klienci').select('id').eq('biuro_id', BIURO_A)).data).toEqual([]);
+    expect((await admin.from('tenants').select('id').in('id', [F1, F2, F3])).data).toHaveLength(2);
   });
 });

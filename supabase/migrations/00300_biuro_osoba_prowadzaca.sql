@@ -34,7 +34,8 @@ COMMENT ON COLUMN public.biuro_klienci.osoba IS
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS biuro_widok TEXT;
 ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_biuro_widok_check;
 ALTER TABLE public.users ADD CONSTRAINT users_biuro_widok_check CHECK (biuro_widok IN ('moi', 'wszyscy'));
-GRANT SELECT (biuro_widok), UPDATE (biuro_widok) ON public.users TO authenticated;
+-- Sam zapis: swój wybór oddaje biuro_osoby(), a SELECT pokazałby go każdemu ze wspólną firmą (00058).
+GRANT UPDATE (biuro_widok) ON public.users TO authenticated;
 
 COMMENT ON COLUMN public.users.biuro_widok IS
   '00300: ostatnio wybrany widok panelu biura: moi albo wszyscy; NULL to wszyscy.';
@@ -78,7 +79,7 @@ CREATE TRIGGER trg_memberships_osoba_odebrana
 -- a dwie osoby z biura mogą jej nie mieć. Oddaje tylko biura zalogowanego (moje_biura ma
 -- warunek drugiego kroku) i tylko te firmy, które zalogowany sam widzi.
 CREATE OR REPLACE FUNCTION public.biuro_osoby()
-RETURNS TABLE (biuro_id UUID, user_id UUID, nazwa TEXT, rola TEXT, ja BOOLEAN, firmy UUID[])
+RETURNS TABLE (biuro_id UUID, user_id UUID, nazwa TEXT, rola TEXT, ja BOOLEAN, widok TEXT, firmy UUID[])
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
@@ -86,6 +87,8 @@ SET search_path = ''
 AS $$
   WITH widoczne AS MATERIALIZED (SELECT m.tenant_id FROM public.moi_klienci_biura() AS m)
   SELECT p.biuro_id, p.user_id, u.name::text, p.rola, p.user_id = auth.uid(),
+         -- Wybrany widok tylko o sobie: cudzy nikomu nie jest potrzebny.
+         CASE WHEN p.user_id = auth.uid() THEN u.biuro_widok END,
          ARRAY(
            SELECT k.tenant_id
              FROM public.biuro_klienci AS k
@@ -100,13 +103,13 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION public.biuro_osoby() IS
-  '00300: osoby z biur zalogowanego i klienci, których prowadzą (tylko ci, których zalogowany widzi).';
+  '00300: osoby z biur zalogowanego i klienci, których prowadzą (tylko ci, których zalogowany widzi); widok tylko zalogowanego.';
 
 -- ─── Zapis ──────────────────────────────────────────────────────
 
--- Jedno wywołanie dla wielu firm. p_osoba NULL zdejmuje osobę. p_tylko_wolne: „Biorę”, czyli
--- firma, którą ktoś już prowadzi, zostaje przy nim. Właściciel biura przypisuje każdego.
--- Pracownik tylko bierze wolną firmę dla siebie i oddaje swoją.
+-- Jedno wywołanie dla wielu firm. p_osoba NULL zdejmuje osobę. p_zastane: kogo wołający widział przy każdej
+-- z p_firmy (NULL: nikogo). Gdy od otwarcia strony firmę wziął ktoś inny, zostaje przy nim, także wobec właściciela.
+-- Właściciel biura przypisuje każdego. Pracownik tylko bierze wolną firmę dla siebie i oddaje swoją.
 --
 -- Wynik osobno dla każdej firmy, a `osoba` to ta, która prowadzi po wywołaniu:
 --   zapisano     zmieniono;
@@ -117,8 +120,8 @@ COMMENT ON FUNCTION public.biuro_osoby() IS
 -- odmowa całego wywołania (42501).
 CREATE OR REPLACE FUNCTION public.biuro_przypisz_osobe(
   p_firmy UUID[],
-  p_osoba UUID,
-  p_tylko_wolne BOOLEAN DEFAULT FALSE
+  p_zastane UUID[],
+  p_osoba UUID
 )
 RETURNS TABLE (tenant_id UUID, wynik TEXT, osoba UUID)
 LANGUAGE plpgsql
@@ -137,7 +140,7 @@ DECLARE
   v_zmiany JSONB := '{}'::jsonb;
 BEGIN
   SELECT COALESCE(array_agg(DISTINCT f ORDER BY f), '{}') INTO v_firmy FROM unnest(p_firmy) AS f WHERE f IS NOT NULL;
-  IF cardinality(v_firmy) NOT BETWEEN 1 AND 1000 THEN
+  IF cardinality(v_firmy) NOT BETWEEN 1 AND 1000 OR cardinality(p_zastane) IS DISTINCT FROM cardinality(p_firmy) THEN
     RAISE EXCEPTION 'invalid_clients' USING ERRCODE = '22023';
   END IF;
 
@@ -180,7 +183,7 @@ BEGIN
       wynik := 'bez_dostepu';
     -- Pracownik oddaje tylko swoją firmę i bierze tylko wolną.
     ELSIF v_wiersz.zastana IS NOT NULL AND (
-      p_tylko_wolne IS TRUE
+      v_wiersz.zastana IS DISTINCT FROM p_zastane[array_position(p_firmy, v_wiersz.firma)]
       OR ((v_wiersz.zastana <> v_user OR p_osoba IS NOT NULL) AND NOT v_wiersz.biuro = ANY (v_wlasciciel))
     ) THEN
       wynik := 'zajete';
@@ -208,13 +211,13 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.biuro_przypisz_osobe(UUID[], UUID, BOOLEAN) IS
+COMMENT ON FUNCTION public.biuro_przypisz_osobe(UUID[], UUID[], UUID) IS
   '00300: ustawia albo zdejmuje osobę prowadzącą klientów biura. Nie zmienia dostępu do firm.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.biuro_osoby() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.biuro_przypisz_osobe(UUID[], UUID, BOOLEAN) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.biuro_przypisz_osobe(UUID[], UUID[], UUID) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.biuro_osoby() TO authenticated;
-GRANT EXECUTE ON FUNCTION public.biuro_przypisz_osobe(UUID[], UUID, BOOLEAN) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.biuro_przypisz_osobe(UUID[], UUID[], UUID) TO authenticated;
 
 NOTIFY pgrst, 'reload schema';

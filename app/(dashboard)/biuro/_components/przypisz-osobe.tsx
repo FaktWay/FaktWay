@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RiArrowDownSLine } from '@remixicon/react';
 
 import { przypiszOsobeAction } from '@/app/actions/biuro-osoba';
@@ -29,6 +29,11 @@ export function PrzypiszOsobe({ firmy, osoby, onZapisane, jeden = false }: {
 }) {
   const [zapisuje, setZapisuje] = useState(false);
   const [zdania, setZdania] = useState<readonly string[]>([]);
+  const wynik = useRef<HTMLDivElement>(null);
+  // Po zapisie przycisk znika razem z zaznaczeniem: fokus przechodzi na zdania, żeby klawiatura nie wracała na początek strony.
+  useEffect(() => {
+    if (zdania.length > 0 && document.activeElement === document.body) wynik.current?.focus();
+  }, [zdania, zapisuje]);
   const ja = osoby.find((o) => o.ja);
   if (!ja) return null;
 
@@ -37,15 +42,13 @@ export function PrzypiszOsobe({ firmy, osoby, onZapisane, jeden = false }: {
   const nieMoje = firmy.filter((f) => (jeden ? !kto.has(f.tenantId) : !kto.get(f.tenantId)?.ja));
 
   const zapisz = async (te: readonly FirmaDoPrzypisania[], osoba: string | null) => {
-    // Na ekranie nikt ich nie prowadzi, więc kto w międzyczasie kliknął „Biorę”, zostaje.
-    const tylkoWolne = osoba !== null && te.every((f) => !kto.has(f.tenantId));
     const nazwy = new Map(te.map((f) => [f.tenantId, f.nazwa]));
     setZapisuje(true);
     setZdania([]);
     try {
-      const wynik = await przypiszOsobeAction({ firmy: te.map((f) => f.tenantId), osoba, tylkoWolne });
+      const wynik = await przypiszOsobeAction({ firmy: te.map((f) => ({ tenantId: f.tenantId, zastana: kto.get(f.tenantId)?.id ?? null })), osoba });
       if (!wynik.success) return setZdania([wynik.error]);
-      setZdania(zdaniaPoZapisie(wynik.wyniki, osoba, osoby, (id) => nazwy.get(id) ?? 'firma'));
+      setZdania(zdaniaPoZapisie(wynik.wyniki, osoba, osoby, (id) => nazwy.get(id) ?? 'firma', jeden));
       onZapisane?.();
     } catch {
       setZdania(['Nie udało się zapisać. Sprawdź połączenie i spróbuj ponownie.']);
@@ -92,7 +95,7 @@ export function PrzypiszOsobe({ firmy, osoby, onZapisane, jeden = false }: {
   return (
     <>
       {przyciski}
-      <div role="status" className="basis-full text-sm [overflow-wrap:anywhere] empty:hidden">
+      <div ref={wynik} tabIndex={-1} role="status" className="basis-full text-sm outline-none [overflow-wrap:anywhere] empty:hidden">
         {zdania.map((z) => (
           <p key={z}>{z}</p>
         ))}

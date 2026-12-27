@@ -138,7 +138,7 @@ const ZAPISY: [string, Record<string, unknown>][] = [
   ['biuro_zatwierdz_miesiac', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_kwoty: KWOTY }],
   ['biuro_zatwierdz_miesiac_z_dokumentami', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_kwoty: KWOTY, p_dokumenty: { koszty: [], sprzedaz: [] } }],
   ['biuro_zatwierdz_miesiac_sprawdzony', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_kwoty: KWOTY, p_dokumenty: { koszty: [], sprzedaz: [] }, p_sprawdzone: [] }],
-  ['biuro_przypisz_osobe', { p_firmy: [FIRMA], p_osoba: null }],
+  ['biuro_przypisz_osobe', { p_firmy: [FIRMA], p_zastane: [null], p_osoba: null }],
   ['biuro_zmien_dane', { p_biuro: BIURO, p_nazwa: 'Biuro po zmianie', p_logo_storage_key: null }],
 ];
 
