@@ -115,7 +115,7 @@ beforeEach(() => {
   mocks.odczytyStanow.mockReset();
   mocks.pojazdy = { data: [], error: null };
   mocks.rpc.mockReset().mockImplementation(async (nazwa: string) =>
-    nazwa === 'moje_biura' ? { data: ['biuro-1'], error: null } : nazwa === 'biuro_pojazdy_z_ue' ? mocks.pojazdy : mocks.stan,
+    nazwa === 'moje_biura' ? { data: ['biuro-1'], error: null } : nazwa === 'biuro_pojazdy_z_ue' ? mocks.pojazdy : nazwa === 'biuro_osoby' ? { data: [], error: null } : mocks.stan,
   );
   mocks.refresh.mockReset().mockImplementation(() => void renderuj());
   host = document.body.appendChild(document.createElement('div'));
@@ -332,8 +332,8 @@ describe('starsze miesiące', () => {
     expect(nazwy()).toEqual(['Beta']);
     expect(podsumowanie()).toEqual(['2 działalności: 1 gotowa, 0 czeka na odpowiedź, 1 do Twojej decyzji']);
     expect(wywolaniaStanu()).toHaveLength(1);
-    // Poza `moje_biura` (dostęp do panelu) i samochodami z UE (Z-093) nie ma żadnego innego zapytania.
-    expect(new Set(mocks.rpc.mock.calls.map(([nazwa]) => nazwa))).toEqual(new Set(['moje_biura', 'biuro_stan_miesiaca', 'biuro_pojazdy_z_ue']));
+    // Poza `moje_biura` (dostęp do panelu), samochodami z UE (Z-093) i osobami biura (Z-180) nie ma żadnego innego zapytania.
+    expect(new Set(mocks.rpc.mock.calls.map(([nazwa]) => nazwa))).toEqual(new Set(['moje_biura', 'biuro_stan_miesiaca', 'biuro_pojazdy_z_ue', 'biuro_osoby']));
   });
 });
 
@@ -758,13 +758,13 @@ describe('terminy miesiąca z ekranu', () => {
       expect(poTerminie()?.textContent).toBe(`Termin składek za listopad 2026 minął 21.12.2026. Działalności: ${zdanie}.`);
     });
 
-    it('nie dokłada odczytów: te same trzy funkcje bazy i jedno liczenie stanów, także po terminie', async () => {
+    it('nie dokłada odczytów: te same cztery funkcje bazy i jedno liczenie stanów, także po terminie', async () => {
       for (const dzien of ['2026-12-18', '2026-12-22']) {
         mocks.rpc.mockClear();
         mocks.odczytyStanow.mockClear();
         dnia(dzien);
         await otworz(firmy12z45());
-        expect(mocks.rpc.mock.calls.map(([nazwa]) => nazwa).sort()).toEqual(['biuro_pojazdy_z_ue', 'biuro_stan_miesiaca', 'moje_biura']);
+        expect(mocks.rpc.mock.calls.map(([nazwa]) => nazwa).sort()).toEqual(['biuro_osoby', 'biuro_pojazdy_z_ue', 'biuro_stan_miesiaca', 'moje_biura']);
         expect(mocks.odczytyStanow.mock.calls).toEqual([['2026-11']]);
       }
     });

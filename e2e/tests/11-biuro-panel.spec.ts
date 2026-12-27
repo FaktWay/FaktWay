@@ -161,6 +161,23 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await expect(wiersz(czekajaca).locator('[data-etap="dokumenty"]')).toHaveText('Dokumenty: zrobione');
   });
 
+  test('„Moi” zostaje po odświeżeniu i na „Dziś”, a „Wszyscy” przywraca całą listę (Z-180)', async () => {
+    const widok = (nazwa: string) => tresc().getByRole('navigation', { name: 'Czyi klienci' }).getByRole('link', { name: nazwa, exact: true });
+    await kliknij(widok('Moi'));
+    await expect(tresc().getByText('Klienci bez osoby prowadzącej w widoku „Moi”: 5.', { exact: true })).toBeVisible();
+    await expect(widok('Moi')).toHaveAttribute('aria-current', 'page');
+    // Zapis przy koncie: adres z menu nie niesie widoku.
+    await expect.poll(async () => {
+      await page.goto('/biuro/klienci');
+      return tresc().locator('tbody tr').count();
+    }).toBe(25);
+    await kliknij(menu().getByRole('link', { name: 'Dziś', exact: true }));
+    await expect(tresc().getByText(/^Sprawy Twoich klientów/)).toBeVisible();
+    await kliknij(menu().getByRole('link', { name: 'Klienci', exact: true }));
+    await kliknij(widok('Wszyscy'));
+    await expect(tresc().getByText('Liczba klientów: 60', { exact: true })).toBeVisible();
+  });
+
   test('zmiana miesiąca zmienia dane i zostaje po przejściu na „Dziś”', async () => {
     const poprzedni = shiftMonth(dane.miesiac, -1);
     await wybierz('Miesiąc rozliczenia', monthLabel(poprzedni));

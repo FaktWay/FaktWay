@@ -8,8 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { RODZAJE, STANY, adresKlienta, filtrZAdresu, filtryDoAdresu } from '@/lib/biuro/adresy';
-import { ktoProwadzi, NIEZNANE_OSOBY, prowadzacy, type OsobyBiura } from '@/lib/biuro/osoby';
+import { RODZAJE, STANY, adresKlienta, filtrZAdresu, filtryDoAdresu, type Widok } from '@/lib/biuro/adresy';
+import { opisyOsob, type OsobyBiura } from '@/lib/biuro/osoby';
 import { NIEZNANY, type Etap, type EtapyFirmy, type StanFirmy, type StanyKlientow } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { szukajFirm } from '@/lib/dashboard/szukaj-firm';
@@ -50,12 +50,15 @@ const bezStanow = (miesiac: string): Stany => ({ miesiac, policzone: null, kompl
  * Stany (Z-117) dochodzą po chwili. Czekamy na nie w efekcie, a nie przez `use`: strona wstrzymana
  * na kilka sekund wstrzymałaby też filtry, bo Next zmienia adres w tym samym przejściu.
  */
-export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, miesiac, trwa }: {
+export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, widok: czyi, widokWysylki = czyi, miesiac, trwa }: {
   wiersze: Wiersze;
   stany: Promise<StanyKlientow>;
   /** Zdanie o kwotach, które ma klient, według firmy; `null`: nie udało się ich odczytać. */
   uKlientow: Readonly<Record<string, string>> | null;
   osoby: OsobyBiura;
+  /** „Moi” albo „Wszyscy” (Z-180); wiersze są już z tego widoku. */
+  widok: Widok | null;
+  widokWysylki?: Widok | null;
   miesiac: string;
   trwa: boolean;
 }) {
@@ -111,7 +114,8 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, miesiac, trw
   const zapamietaj = (zmien: (z: Stany) => Partial<Stany>) => setZapamietane((z) => (z.miesiac === miesiac ? { ...z, ...zmien(z) } : z));
   /** Komplet, który obowiązuje teraz, i stan, o ile policzono go z tym kompletem; `null`: jeszcze liczymy. */
   const zeStanem = (w: BiuroStanMiesiacaRow): { komplet: boolean; s: StanFirmy | null } => {
-    const s = policzone ? (policzone.stany[w.tenant_id] ?? NIEZNANY) : null;
+    // Firmy, której nie było w poprzednim widoku, stary wynik nie zna: jej stan dopiero się liczy.
+    const s = policzone ? (policzone.stany[w.tenant_id] ?? (policzone.dla === stany ? NIEZNANY : null)) : null;
     // Wiersz bywa nowszy od stanów (właśnie przyszedł), a stany policzone z tego odczytu są nowsze od wiersza.
     const zSerwera = (policzone?.dla === stany ? s?.komplet : null) ?? w.dokumenty_komplet_o !== null;
     const teraz = komplet[w.tenant_id] ?? zSerwera;
@@ -143,7 +147,7 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, miesiac, trw
 
   // Z-180: w biurze jednoosobowym nie ma nazwisk ani zaznaczania. Zaznaczenie zostaje przy zmianie filtrów, a firma, która zniknęła z listy, wypada z niego.
   const kilkaOsob = (osoby?.length ?? 0) > 0;
-  const kto = prowadzacy(osoby);
+  const opisy = opisyOsob(wiersze, osoby, czyi);
   const [zaznaczone, setZaznaczone] = useState<ReadonlySet<string>>(new Set());
   const zaznaczeni = kilkaOsob ? wiersze.filter((w) => zaznaczone.has(w.tenant_id)) : [];
   const zaznaczeniWidoczni = widoczne.filter((w) => zaznaczone.has(w.tenant_id)).length;
@@ -155,11 +159,11 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, miesiac, trw
     });
 
   // Strona klienta oddaje je w „Wszyscy klienci” (Z-173).
-  const filtry = filtryDoAdresu({ stan, rodzaj, szukaj: wpis });
+  const filtry = filtryDoAdresu({ stan, rodzaj, szukaj: wpis, widok: czyi });
   const pozycje = widoczne.map((w) => ({
     w,
     href: adresKlienta(w.tenant_id, miesiac, filtry),
-    prowadzi: kilkaOsob ? ktoProwadzi(kto.get(w.tenant_id)) : null,
+    prowadzi: opisy?.[w.tenant_id] ?? null,
     zaznaczenie: kilkaOsob ? (
       <Checkbox
         aria-label={`Zaznacz: ${w.nazwa}`}
@@ -209,6 +213,7 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, miesiac, trw
         {!trwa && wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? (
           <WyslijKlientom
             miesiac={miesiac}
+            widok={widokWysylki}
             onWyslane={(wynik) => {
               zapamietaj((z) => ({ wyslane: [...z.wyslane, ...wynik.wyslane.map((f) => f.tenantId)] }));
               setBezPowiadomienia({ miesiac, firmy: wynik.bezPowiadomienia.map((f) => f.tenantId) });
@@ -221,7 +226,6 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, miesiac, trw
         <p className="text-sm">Nie udało się sprawdzić, jakie kwoty mają klienci i czy je zapłacili. Odśwież stronę za chwilę.</p>
       ) : null}
 
-      {osoby === null ? <p className="text-sm">{NIEZNANE_OSOBY}</p> : null}
       {kilkaOsob && osoby ? (
         <PasekZaznaczonych
           widoczni={widoczne.length}
@@ -242,7 +246,7 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, miesiac, trw
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>Żaden klient nie pasuje</EmptyTitle>
-            <EmptyDescription>Zmień filtry albo wpisz inną nazwę lub NIP, z kreskami lub bez.</EmptyDescription>
+            <EmptyDescription>Zmień filtry albo wpisz inną nazwę lub NIP, z kreskami lub bez.{czyi === 'moi' ? ' W widoku „Moi” nie ma klientów innych osób.' : ''}</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
             <Button type="button" variant="outline" className="max-lg:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]" onClick={wyczysc}>

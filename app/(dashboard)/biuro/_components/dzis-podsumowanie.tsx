@@ -1,6 +1,6 @@
 import Link from 'next/link';
 
-import { adresGotowych } from '@/lib/biuro/adresy';
+import { adresGotowych, type Widok } from '@/lib/biuro/adresy';
 import type { StanNaLiscie, StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { countLabel, plural } from '@/lib/i18n/plural';
@@ -31,12 +31,12 @@ function liczbyStanow(firmy: Firmy, zawsze: readonly StanKlienta[]): string[] {
 }
 
 /** Liczba gotowych stoi zawsze pierwsza i otwiera ich listę (Z-173); przy zerze i w miesiącu, który trwa, jest samym tekstem. */
-function ZdanieDzialalnosci({ firmy, miesiac, trwa }: { firmy: Firmy; miesiac: string; trwa: boolean }) {
+function ZdanieDzialalnosci({ firmy, miesiac, trwa, widok }: { firmy: Firmy; miesiac: string; trwa: boolean; widok: Widok | null }) {
   const [pierwsza, ...reszta] = liczbyStanow(firmy, [trwa ? 'trwa' : 'gotowy', 'czeka', 'do_decyzji']);
   return (
     <p>
       {countLabel(firmy.length, ['działalność', 'działalności', 'działalności'])}:{' '}
-      {ile(firmy, 'gotowy') > 0 ? <Link href={adresGotowych(miesiac)} prefetch={false} className="underline underline-offset-4">{pierwsza}</Link> : pierwsza}
+      {ile(firmy, 'gotowy') > 0 ? <Link href={adresGotowych(miesiac, widok)} prefetch={false} className="underline underline-offset-4">{pierwsza}</Link> : pierwsza}
       {`, ${reszta.join(', ')}`}
     </p>
   );
@@ -55,12 +55,12 @@ function zdanieSpolek(firmy: Firmy, trwa: boolean): string {
 }
 
 /** Po jednym zdaniu na rodzaj klienta; rodzaju, którego biuro nie prowadzi, nie ma. */
-export function DzisPodsumowanie({ firmy, miesiac, trwa }: { firmy: Firmy; miesiac: string; trwa: boolean }) {
+export function DzisPodsumowanie({ firmy, miesiac, trwa, widok }: { firmy: Firmy; miesiac: string; trwa: boolean; widok: Widok | null }) {
   const dzialalnosci = firmy.filter((w) => w.rodzaj === 'dzialalnosc');
   const spolki = firmy.filter((w) => w.rodzaj === 'spolka');
   return (
     <div data-podsumowanie className="flex flex-col gap-1 text-base font-medium">
-      {dzialalnosci.length > 0 ? <ZdanieDzialalnosci firmy={dzialalnosci} miesiac={miesiac} trwa={trwa} /> : null}
+      {dzialalnosci.length > 0 ? <ZdanieDzialalnosci firmy={dzialalnosci} miesiac={miesiac} trwa={trwa} widok={widok} /> : null}
       {spolki.length > 0 ? <p>{zdanieSpolek(spolki, trwa)}</p> : null}
     </div>
   );

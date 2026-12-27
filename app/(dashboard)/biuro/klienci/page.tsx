@@ -1,8 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { filtrZAdresu, PARAMETR_WIDOKU, WIDOKI, type ParametryAdresu, type Widok } from '@/lib/biuro/adresy';
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { czytajWyslaneKlientow } from '@/lib/biuro/kwoty-zapis';
-import { czytajOsobyBiura } from '@/lib/biuro/osoby';
+import { czytajOsobyBiura, prowadzacy, widokStrony, zWidoku } from '@/lib/biuro/osoby';
 import { miesiacBiura, miesiacTrwa } from '@/lib/biuro/stan-miesiaca';
 import { czytajKlientowBezDostepu, czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { czytajStanyKlientow } from '@/lib/biuro/stany-klientow';
@@ -14,25 +15,27 @@ import { createClient } from '@/lib/supabase/server';
 
 import { BrakListy } from '../_components/brak-listy';
 import { zdanieOKwotachKlienta } from '../_components/co-ma-klient';
+import { PustyWidok, WyborWidoku } from '../_components/widok-moi';
 import { TablicaKlientow } from './_components/tablica-klientow';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Klienci' };
 
 /** Kogo pokazuje lista. „Wszyscy” tylko wtedy, gdy baza potwierdziła, że nikogo nie brakuje (Z-080). */
-function KtoJestNaLiscie({ bezDostepu, miesiac }: { bezDostepu: number | null; miesiac: string }) {
-  if (bezDostepu === 0) return <p>Wszyscy klienci biura, {miesiac}.</p>;
+function KtoJestNaLiscie({ bezDostepu, miesiac, widok }: { bezDostepu: number | null; miesiac: string; widok: Widok | null }) {
+  const moi = widok === 'moi' ? 'Twoi klienci' : null;
+  if (bezDostepu === 0) return <p>{moi ?? 'Wszyscy klienci biura'}, {miesiac}.</p>;
   if (bezDostepu === null) {
     return (
       <>
-        <p>Klienci biura, {miesiac}.</p>
+        <p>{moi ?? 'Klienci biura'}, {miesiac}.</p>
         <p>Nie udało się sprawdzić, czy to wszyscy klienci, więc lista może być niepełna.</p>
       </>
     );
   }
   return (
     <>
-      <p>Klienci, do których masz dostęp, {miesiac}.</p>
+      <p>{moi ?? 'Klienci, do których masz dostęp'}, {miesiac}.</p>
       <p>
         Na liście brakuje {countLabel(bezDostepu, ['klienta', 'klientów', 'klientów'])} biura, do{' '}
         {plural(bezDostepu, ['którego', 'których', 'których'])} nie masz dostępu. Dostęp daje właściciel firmy zaproszeniem.
@@ -42,13 +45,13 @@ function KtoJestNaLiscie({ bezDostepu, miesiac }: { bezDostepu: number | null; m
 }
 
 /** Klienci biura: tablica miesiąca (Z-028). */
-export default async function KlienciBiuraPage({ searchParams }: { searchParams: Promise<{ miesiac?: string | string[] }> }) {
+export default async function KlienciBiuraPage({ searchParams }: { searchParams: Promise<ParametryAdresu> }) {
   // Bez `getPageContext`: panel nie potrzebuje firmy, a pracownik biura może nie mieć żadnej.
   await wymagajDostepuDoBiura();
-  const [supabase, { miesiac }] = await Promise.all([createClient(), searchParams]);
+  const [supabase, parametry] = await Promise.all([createClient(), searchParams]);
   // Jedna chwila na całą stronę: tablica w przeglądarce dostaje gotową odpowiedź, czy miesiąc trwa.
   const teraz = new Date();
-  const wybrany = miesiacBiura(miesiac, teraz);
+  const wybrany = miesiacBiura(parametry.miesiac, teraz);
   const klient = supabase as unknown as KlientRpc;
   const [wynik, bezDostepu, wyslane, osoby] = await Promise.all([
     czytajStanMiesiaca(klient, wybrany),
@@ -56,7 +59,11 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
     czytajWyslaneKlientow(supabase as unknown as SupabaseClient, wybrany),
     czytajOsobyBiura(klient),
   ]);
-  const wiersze = wynik.ok ? wynik.wiersze : [];
+  const wszystkie = wynik.ok ? wynik.wiersze : [];
+  // Lista, liczby i stany są tylko dla wybranego widoku (Z-180).
+  const widok = widokStrony(osoby, parametry[PARAMETR_WIDOKU]);
+  const wiersze = zWidoku(wszystkie, osoby, widok);
+  const kto = prowadzacy(osoby);
   const dzis = todayInWarsaw(teraz);
   // Zdania układa serwer: dzień w Polsce i jedna chwila na całą stronę. Spółce kwot się nie wysyła.
   const uKlientow = wyslane.ok
@@ -74,10 +81,12 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
         <h1 className="text-2xl font-semibold">Klienci</h1>
         <div className="text-muted-foreground text-sm">
           {/* Bez listy nie ma o czym pisać, kogo na niej brakuje. */}
-          {wynik.ok ? <KtoJestNaLiscie bezDostepu={bezDostepu} miesiac={monthLabel(wybrany)} /> : <p>Klienci biura, {monthLabel(wybrany)}.</p>}
+          {wynik.ok ? <KtoJestNaLiscie bezDostepu={bezDostepu} widok={widok} miesiac={monthLabel(wybrany)} /> : <p>Klienci biura, {monthLabel(wybrany)}.</p>}
         </div>
       </div>
       <BrakListy wynik={wynik} bezDostepu={bezDostepu} />
+      {wszystkie.length > 0 ? <WyborWidoku osoby={osoby} widok={widok} bezOsoby={wiersze.filter((w) => !kto.has(w.tenant_id)).length} /> : null}
+      {wszystkie.length > 0 && wiersze.length === 0 ? <PustyWidok /> : null}
       {wiersze.length > 0 ? (
         <TablicaKlientow
           wiersze={wiersze}
@@ -85,6 +94,9 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
           stany={czytajStanyKlientow(supabase as unknown as SupabaseClient, wiersze, wybrany, teraz)}
           uKlientow={uKlientow}
           osoby={osoby}
+          widok={widok}
+          // Gdy nie wiadomo, kto kogo prowadzi, wysłanie z „Moi” ma odmówić, a nie pójść do wszystkich.
+          widokWysylki={osoby === null ? filtrZAdresu(WIDOKI, parametry[PARAMETR_WIDOKU]) : widok}
           miesiac={wybrany}
           trwa={miesiacTrwa(wybrany, teraz)}
         />

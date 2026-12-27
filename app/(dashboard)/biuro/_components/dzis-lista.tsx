@@ -59,7 +59,7 @@ function opisPozaLista(firmy: readonly FirmaZeStanem[], trwa: boolean): string {
 }
 
 /** Lista pracy bez wierszy: miesiąc trwa, działalności czekają na zatwierdzenie albo naprawdę nie ma nic. */
-function PustaLista({ firmy, miesiac, trwa, inneSprawy }: Omit<DzisListaProps, 'dzis'>) {
+function PustaLista({ firmy, miesiac, trwa, inneSprawy, filtry }: Omit<DzisListaProps, 'dzis' | 'osoby'>) {
   // Spółek się nie zatwierdza (Z-035), więc na nic nie czekają.
   const dzialalnosci = firmy.filter((w) => w.rodzaj === 'dzialalnosc');
   const doZatwierdzenia = dzialalnosci.filter((w) => w.s.stan === 'gotowy').length;
@@ -76,7 +76,7 @@ function PustaLista({ firmy, miesiac, trwa, inneSprawy }: Omit<DzisListaProps, '
     const czeka = plural(doZatwierdzenia, ['czeka', 'czekają', 'czeka']);
     tytul = `${countLabel(doZatwierdzenia, ['działalność', 'działalności', 'działalności'])} ${czeka} na zatwierdzenie`;
     opis = (
-      <Link href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}&stan=gotowy&rodzaj=dzialalnosc`} prefetch={false}>
+      <Link href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}&stan=gotowy&rodzaj=dzialalnosc${filtry}`} prefetch={false}>
         Pokaż na liście klientów
       </Link>
     );
@@ -91,19 +91,28 @@ function PustaLista({ firmy, miesiac, trwa, inneSprawy }: Omit<DzisListaProps, '
   );
 }
 
+interface WspolneWiersza {
+  miesiac: string;
+  /** Wybrany widok jako koniec adresu (Z-180). */
+  filtry: string;
+  /** Zdanie o osobie prowadzącej według firmy (`opisyOsob`). */
+  osoby: Readonly<Record<string, string>> | null;
+}
+
 /** Firma z linkiem do jej miesiąca i jednym zdaniem. */
-function Wiersz({ w, miesiac, zdanie, doKontroliJpk = false }: { w: BiuroStanMiesiacaRow; miesiac: string; zdanie: string; doKontroliJpk?: boolean }) {
+function Wiersz({ w, miesiac, filtry, osoby, zdanie, doKontroliJpk = false }: WspolneWiersza & { w: BiuroStanMiesiacaRow; zdanie: string; doKontroliJpk?: boolean }) {
   return (
     <li className="hover:bg-muted/50 relative flex flex-col gap-0.5 px-4 py-3">
       <Link
-        href={`/biuro/klient/${w.tenant_id}?${PARAMETR_MIESIACA}=${miesiac}`}
+        href={`/biuro/klient/${w.tenant_id}?${PARAMETR_MIESIACA}=${miesiac}${filtry}`}
         prefetch={false}
         className="text-sm font-medium break-words outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring"
       >
         {w.nazwa}
       </Link>
       <p className="text-muted-foreground text-sm">{zdanie}</p>
-      {doKontroliJpk ? <p className="text-sm"><LinkKontroliJpk tenantId={w.tenant_id} nazwa={w.nazwa} miesiac={miesiac} /></p> : null}
+      {osoby?.[w.tenant_id] ? <p data-prowadzi className="text-muted-foreground text-sm [overflow-wrap:anywhere]">{osoby[w.tenant_id]}</p> : null}
+      {doKontroliJpk ? <p className="text-sm"><LinkKontroliJpk tenantId={w.tenant_id} nazwa={w.nazwa} miesiac={miesiac} filtry={filtry} /></p> : null}
     </li>
   );
 }
@@ -112,22 +121,21 @@ const LINK = 'text-muted-foreground hover:text-foreground w-fit py-1 text-sm und
 const KOLUMNA = 'flex min-w-0 flex-col gap-6 xl:flex-1';
 
 /** Zanim stany się policzą: same firmy, bez żadnego stanu. */
-export function DzisLiczymy({ wiersze, miesiac }: { wiersze: readonly BiuroStanMiesiacaRow[]; miesiac: string }) {
+export function DzisLiczymy({ wiersze, ...wspolne }: WspolneWiersza & { wiersze: readonly BiuroStanMiesiacaRow[] }) {
   return (
     <div className={KOLUMNA}>
       <section aria-labelledby="dzis-liczymy" className="flex flex-col gap-2">
         <h2 id="dzis-liczymy" className="text-sm font-medium">
           Klienci <span className="text-muted-foreground font-normal">({wiersze.length})</span>
         </h2>
-        <DzisGrupa id="liczymy" nazwa="Klienci" pozycje={wiersze.map((w) => <Wiersz key={w.tenant_id} w={w} miesiac={miesiac} zdanie={LICZYMY} />)} />
+        <DzisGrupa id="liczymy" nazwa="Klienci" pozycje={wiersze.map((w) => <Wiersz key={w.tenant_id} w={w} {...wspolne} zdanie={LICZYMY} />)} />
       </section>
     </div>
   );
 }
 
-interface DzisListaProps {
+interface DzisListaProps extends WspolneWiersza {
   firmy: readonly FirmaZeStanem[];
-  miesiac: string;
   /** Z serwera (`miesiacTrwa`). */
   trwa: boolean;
   /** RRRR-MM-DD w Warszawie. */
@@ -140,7 +148,7 @@ interface DzisListaProps {
  * Lista pracy biura. Firma bez otwartych spraw nie zajmuje wiersza, jest tylko
  * w liczbie pod listą. Zatwierdzona z nową sprawą wraca na listę.
  */
-export function DzisLista({ firmy: wszystkie, miesiac, trwa, dzis, inneSprawy }: DzisListaProps) {
+export function DzisLista({ firmy: wszystkie, miesiac, trwa, dzis, inneSprawy, filtry, osoby }: DzisListaProps) {
   const grupy = GRUPY.map((g) => {
     const firmy = wszystkie.filter((w) => w.s.stan === g.id);
     return { ...g, firmy: g.id === 'czeka' ? firmy.sort(odNajstarszego) : firmy };
@@ -150,9 +158,9 @@ export function DzisLista({ firmy: wszystkie, miesiac, trwa, dzis, inneSprawy }:
 
   return (
     <div className={KOLUMNA}>
-      {grupy.length === 0 ? <PustaLista firmy={wszystkie} miesiac={miesiac} trwa={trwa} inneSprawy={inneSprawy} /> : null}
+      {grupy.length === 0 ? <PustaLista firmy={wszystkie} miesiac={miesiac} trwa={trwa} inneSprawy={inneSprawy} filtry={filtry} /> : null}
       {grupy.map((g) => (
-        <section key={`${miesiac}-${g.id}`} aria-labelledby={`dzis-${g.id}`} className="flex flex-col gap-2">
+        <section key={`${miesiac}${filtry}-${g.id}`} aria-labelledby={`dzis-${g.id}`} className="flex flex-col gap-2">
           <h2 id={`dzis-${g.id}`} className="text-sm font-medium">
             {g.nazwa} <span className="text-muted-foreground font-normal">({g.firmy.length})</span>
           </h2>
@@ -160,19 +168,19 @@ export function DzisLista({ firmy: wszystkie, miesiac, trwa, dzis, inneSprawy }:
             id={g.id}
             nazwa={g.nazwa}
             pozycje={g.firmy.map((w) => (
-              <Wiersz key={w.tenant_id} w={w} miesiac={miesiac} zdanie={g.id === 'czeka' ? zdaniePytan(w, dzis) : czegoBrakuje(w, w.s)} doKontroliJpk={w.s.doKontroliJpk} />
+              <Wiersz key={w.tenant_id} w={w} miesiac={miesiac} filtry={filtry} osoby={osoby} zdanie={g.id === 'czeka' ? zdaniePytan(w, dzis) : czegoBrakuje(w, w.s)} doKontroliJpk={w.s.doKontroliJpk} />
             ))}
           />
           {/* Kwoty wysyła się wszystkim naraz, a przycisk jest tylko na liście klientów. */}
           {g.id === 'do_wyslania' ? (
-            <Link href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}&stan=do_wyslania`} prefetch={false} className={LINK}>
+            <Link href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}&stan=do_wyslania${filtry}`} prefetch={false} className={LINK}>
               Wyślij z listy klientów
             </Link>
           ) : null}
         </section>
       ))}
       {pozaLista.length > 0 ? (
-        <Link href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}`} prefetch={false} className={LINK}>
+        <Link href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}${filtry}`} prefetch={false} className={LINK}>
           {opisPozaLista(pozaLista, trwa)}
         </Link>
       ) : null}
