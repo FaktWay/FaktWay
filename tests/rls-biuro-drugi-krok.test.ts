@@ -2,6 +2,8 @@ import { PgBoss } from 'pg-boss';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { potwierdzKwotyProgramu, type KwotaDoZatwierdzenia } from '@/lib/biuro/kwoty-zapis';
+
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 import { totpCode } from './helpers/totp';
 
@@ -121,7 +123,7 @@ const ODCZYTY: [string, Record<string, unknown>, unknown][] = [
 ];
 
 /** Zapisy biura w kolejności, w której z drugim krokiem wszystkie się udają. */
-const KWOTY = [
+const KWOTY: KwotaDoZatwierdzenia[] = [
   { rodzaj: 'zus_spoleczne', kwota_gr: 0, termin: '2026-12-21' },
   { rodzaj: 'zdrowotna', kwota_gr: 0, termin: '2026-12-21' },
 ];
@@ -218,6 +220,11 @@ describe.skipIf(!hasDatabase)('Z-130: konto biura z drugim krokiem w sesji bez n
     for (const [funkcja, parametry] of ZAPISY) {
       expect((await bezKroku.rpc(funkcja, parametry)).error?.code, funkcja).toBe('42501');
     }
+    // Kwoty zapisane przez serwer dla tej osoby (00296) nie zastępują drugiego kroku.
+    const policzone = await potwierdzKwotyProgramu(admin, { userId: id.pracownik, tenantId: FIRMA, miesiac: MIESIAC.slice(0, 7) }, KWOTY);
+    if (!policzone.ok) throw new Error(policzone.powod);
+    const zPotwierdzeniem = { p_tenant: FIRMA, p_miesiac: MIESIAC, p_kwoty: policzone.kwoty };
+    expect((await bezKroku.rpc('biuro_zatwierdz_miesiac', zPotwierdzeniem)).error?.code).toBe('42501');
     const wyslane = await bezKroku.rpc('biuro_wyslij_kwoty', { p_tenants: [FIRMA], p_miesiac: MIESIAC });
     expect(wyslane.data).toEqual([{ tenant_id: FIRMA, wynik: 'brak_dostepu' }]);
     // Ta funkcja odmawia, gdy firma JEST na liście klientów biura, więc sama pusta lista by ją otworzyła.

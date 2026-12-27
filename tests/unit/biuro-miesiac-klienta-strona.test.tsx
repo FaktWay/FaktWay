@@ -38,6 +38,7 @@ const m = vi.hoisted(() => ({
   ustawCiasteczko: vi.fn(),
   przelacz: vi.fn(),
   zapisz: vi.fn(),
+  policzone: vi.fn(),
   sesja: vi.fn(),
   push: vi.fn(),
   blad: vi.fn(),
@@ -77,7 +78,13 @@ vi.mock('@/app/actions/biuro-miesiac', async (orig) => {
 vi.mock('sonner', () => ({ toast: { error: m.blad, success: () => {} } }));
 vi.mock('@/app/actions/organizations', () => ({ setActiveOrganizationAction: m.przelacz }));
 vi.mock('@/lib/feature-flags/global-flags', async (orig) => ({ ...(await orig<object>()), getGlobalFlag: async () => m.flaga }));
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.baza }));
+// Policzone kwoty (00296) zapisuje tylko klient serwera: ten sam zapis klientem z sesji trafiłby do `m.baza` i test by go nie zobaczył.
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => {
+    const baza = m.baza as { from: (tabela: string) => unknown };
+    return { ...baza, from: (tabela: string) => (tabela === 'biuro_kwoty_policzone' ? { insert: m.policzone } : baza.from(tabela)) };
+  },
+}));
 vi.mock('@/lib/ksiegowosc/ten-miesiac-dane', async (orig) => ({ ...(await orig<object>()), czytajTenMiesiac: m.tenMiesiac }));
 vi.mock('@/lib/audit/log', () => ({ logAuditWithResult: m.dziennik }));
 vi.mock('@/lib/ksiegowosc/wylacznik', async (orig) => {
@@ -199,6 +206,7 @@ beforeEach(() => {
   m.przelacz.mockResolvedValue({ success: true });
   m.dziennik.mockReset().mockResolvedValue(true);
   m.zapisz.mockResolvedValue({ data: null, error: null });
+  m.policzone.mockReset().mockResolvedValue({ error: null });
   m.sesja.mockReset().mockImplementation(async () => ({ supabase: m.baza, user: { id: id(2), email: null } }));
   m.tenMiesiac.mockReset().mockResolvedValue(wyliczenie());
   host = document.createElement('div');
@@ -1010,7 +1018,14 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
   const zapisaneKwoty = () => m.zapisz.mock.calls.filter(([nazwa]) => nazwa === 'biuro_zatwierdz_miesiac_sprawdzony').map(([, argumenty]) => {
     // Listę dokumentów sprawdza osobny test niżej.
     const { p_dokumenty: _dokumenty, p_sprawdzone: _sprawdzone, ...kwoty } = argumenty as Row;
-    return kwoty;
+    // Kwota programu ma numer zapisu serwera z tą samą osobą, firmą, miesiącem i kwotą, a kwota biura numeru nie ma (00296).
+    const policzone = m.policzone.mock.calls.flatMap(([wiersze]) => wiersze as Row[]);
+    const p_kwoty = (kwoty.p_kwoty as Row[]).map(({ potwierdzenie, ...k }) => {
+      if (k.zrodlo === 'biuro') expect(potwierdzenie).toBeUndefined();
+      else expect(policzone).toContainEqual({ id: potwierdzenie, user_id: id(2), tenant_id: kwoty.p_tenant, miesiac: kwoty.p_miesiac, rodzaj: k.rodzaj, kwota_gr: k.kwota_gr });
+      return k;
+    });
+    return { ...kwoty, p_kwoty };
   });
   const sekcjaZatwierdzenia = () => sekcja('Zatwierdzenie miesiąca')!;
   const zaznacz = async (odpowiedz: 'Tak' | 'Nie', ktore = 0) => {
@@ -1463,6 +1478,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
     ['klient, który nie pracuje w biurze', () => ustawBaze({ tabele: gotowy(), biura: [] }), 'Panel biura jest niedostępny. Odśwież stronę.'],
     ['odmowa bazy', () => m.zapisz.mockResolvedValue({ data: null, error: { code: '42501', message: 'insufficient_role' } }), 'Nie masz już dostępu do tej firmy. Odśwież stronę.'],
     ['awaria bazy', () => m.zapisz.mockResolvedValue({ data: null, error: { message: 'awaria' } }), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
+    ['awaria zapisu policzonych kwot', () => m.policzone.mockResolvedValue({ error: { code: 'XX000', message: 'awaria' } }), 'Nie udało się zapisać. Spróbuj ponownie za chwilę.'],
     ['brak drugiego składnika', () => m.sesja.mockRejectedValue(new ActionAuthError('Wymagana weryfikacja dwuetapowa')), 'Wymagana weryfikacja dwuetapowa'],
   ])('%s: odmowa z komunikatem', async (_opis, ustaw, error) => {
     ustawBaze({ tabele: gotowy() });
@@ -1564,6 +1580,13 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       const w = await zatwierdz(o);
       return w.success ? 'zatwierdzone' : w.error;
     };
+
+    it('obie kwoty z programu biura: zatwierdzenie niczego nie zapisuje kluczem serwera (Z-178)', async () => {
+      ustawBaze({ tabele: gotowy({ biuro_kwoty_wpisane: [wpisana('zus_spoleczne', 42_086), wpisana('zdrowotna', 49_835)] }) });
+      expect(await wynikAkcji()).toBe('zatwierdzone');
+      expect(zapisaneKwoty()[0]!.p_kwoty).toEqual(DWIE_KWOTY.p_kwoty.map((k) => ({ ...k, zrodlo: 'biuro' })));
+      expect(m.policzone).not.toHaveBeenCalled();
+    });
 
     it('skala: „brak” zdrowotnej blokuje, a po wpisaniu 858,94 zł idzie ona do zatwierdzenia z terminem z kalendarza', async () => {
       m.tenMiesiac.mockResolvedValue(skala());

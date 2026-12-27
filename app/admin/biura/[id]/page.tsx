@@ -113,14 +113,14 @@ const ZDANIE_O_FLAGACH: Record<StanFlagBiura, string> = {
 };
 
 /** Klient dostaje pytania dopiero przy obu flagach (`czyPytaniaWlaczone`, lib/api/mobile/pytania.ts). */
-function opisPytan({ pytania, czekajacePytania: ile }: FirmaBiura, flagi: StanFlagBiura): string {
+function opisPytan({ pytania, ukladPokazu, czekajacePytania: ile }: FirmaBiura, flagi: StanFlagBiura, demo: boolean): string {
   // Przerwane wyłączenie albo odpowiedź, której zapis się nie udał: karta wróciła do klienta (Z-152).
   if (pytania === 'wylaczone' && ile) return `wyłączone, ale nie są zamknięte zadane wcześniej pytania: ${ile}`;
   if (pytania === 'wylaczone' && ile === null) return 'wyłączone, ale nie udało się sprawdzić, czy zadane wcześniej pytania są zamknięte';
-  if (pytania !== 'wlaczone' || flagi === 'wlaczone') return OPIS_PYTAN[pytania];
-  return flagi === 'nieznane'
-    ? 'włączone, ale nie udało się sprawdzić, czy klient je dostaje'
-    : 'włączone, ale klient ich jeszcze nie dostaje';
+  const pokaz = demo && ukladPokazu;
+  const opis = pokaz ? 'pytanie o brakujący dokument jest na pokaz celowo wyłączone, a cztery pozostałe rodzaje są włączone' : OPIS_PYTAN[pytania];
+  if ((pytania !== 'wlaczone' && !pokaz) || flagi === 'wlaczone') return opis;
+  return `${opis}, ale ${flagi === 'nieznane' ? 'nie udało się sprawdzić, czy klient je dostaje' : 'klient ich jeszcze nie dostaje'}`;
 }
 
 function ListaFirm({ biuroId, demo, firmy, flagi }: { biuroId: string; demo: boolean; firmy: FirmaBiura[]; flagi: StanFlagBiura }) {
@@ -156,7 +156,7 @@ function ListaFirm({ biuroId, demo, firmy, flagi }: { biuroId: string; demo: boo
                   {demo || f.usunieta || f.rodzaj === 'spolka' ? null : <PrzelacznikModulu biuroId={biuroId} firma={f} />}
                 </td>
                 <td className="px-4 py-3">
-                  {opisPytan(f, flagi)}
+                  {opisPytan(f, flagi, demo)}
                   {demo || f.usunieta ? null : <PrzelacznikPytan biuroId={biuroId} firma={f} />}
                 </td>
                 {demo ? null : (

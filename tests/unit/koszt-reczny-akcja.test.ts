@@ -219,6 +219,12 @@ describe('koszt wpisany ręcznie: zapis', () => {
     }
   });
 
+  it('data sprzed roku: wpis ręczny nie jest pytaniem do klienta, bo datę wpisał człowiek (Z-175)', async () => {
+    expect(await createManualExpenseAction({ ...OK, issueDate: '2025-11-10' }, TENANT)).toMatchObject({ success: true });
+    expect(wiersze()).toMatchObject([{ issue_date: '2025-11-10', is_reviewed: true }]);
+    expect(tables.flo_proposals).toEqual([]);
+  });
+
   it('puste pola opcjonalne zapisuje jako NULL, nie jako pusty tekst', async () => {
     await createManualExpenseAction({ ...OK, sellerNip: '', documentNumber: '  ', notes: '' }, TENANT);
     expect(wiersze()[0]).toMatchObject({ seller_nip: null, document_number: null, notes: null });

@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hasCategory } from '@/lib/categorization';
+import { countExpensesToReview } from '@/lib/dashboard/expense-stats';
 import { fakePostgrest } from '@/lib/demo/fake-postgrest';
 import { readOcrJobStatus } from '@/lib/expenses/ocr-status';
 import type { FloProposalRow } from '@/lib/flo/db-types';
 import { assertFresh } from '@/lib/flo/fingerprint';
 import { buildMissingDocsProposal } from '@/lib/flo/functions/expense-missing';
+import { czyPytanieDoKlienta } from '@/lib/flo/functions/pytanie-klienta';
 import { toProposalView } from '@/lib/flo/proposals';
 import type { JobContext } from '@/lib/jobs/registry';
 import { onProcessOcrExhausted, runProcessOcr } from '@/lib/jobs/runners/process-ocr';
@@ -991,6 +993,32 @@ describe('uwagi do odczytu z prawdziwego zadania', () => {
     Object.assign(h.tables.expenses![0]!, { issue_date: '2026-05-31', ocr_extracted_data: { currency: 'PLN', ocr_confidence: 0.95 } });
     await runProcessOcr(event, ctx);
     expect(onlyCard().payload.issues).toEqual(['unusual_date']);
+  });
+
+  // Liczone od 3 stycznia granice byłyby inne: 1 lipca 2026 r. i 3 stycznia 2027 r. Obie oceny by się wtedy odwróciły.
+  it.each<[string, string[]]>([['2026-06-01', []], ['2026-12-11', ['unusual_date']]])('zdjęcie z 10 grudnia z datą %s, zadanie ponowione 3 stycznia: ocena %j, jak w dniu wysłania (Z-175)', async (issue_date, oczekiwane) => {
+    jobRow().created_at = '2026-12-10T12:00:00.000Z';
+    vi.setSystemTime(new Date('2027-01-03T12:00:00.000Z'));
+    h.extract.mockImplementation(async () => receipt({ issue_date }));
+    await runProcessOcr(event, ctx);
+    expect(onlyCard().payload.issues).toEqual(oczekiwane);
+    // Ponowienie z zapisanego kosztu, który nie ma jeszcze oceny.
+    h.tables.flo_proposals = [];
+    Object.assign(h.tables.expenses![0]!, { ocr_extracted_data: { currency: 'PLN', ocr_confidence: 0.95 } });
+    await runProcessOcr(event, ctx);
+    expect(onlyCard().payload.issues).toEqual(oczekiwane);
+  });
+
+  it('paragon z 3 grudnia 2026 r. odczytany z rokiem 2023 jest pytaniem do klienta, a koszt zostaje „Do opisania” (Z-175)', async () => {
+    jobRow().created_at = '2026-12-10T12:00:00.000Z';
+    vi.setSystemTime(new Date('2026-12-10T12:00:00.000Z'));
+    h.extract.mockImplementation(async () => receipt({ issue_date: '2023-12-03' }));
+    await runProcessOcr(event, ctx);
+    const koszt = { source: 'ocr_photo', ksef_invoice_id: null, polaczonaKopia: false, ...h.tables.expenses![0]! } as unknown as Parameters<typeof czyPytanieDoKlienta>[1];
+    expect(czyPytanieDoKlienta(onlyCard(), koszt, new Date())).toBe(true);
+    // Kafel „Do opisania” (`countExpensesToReview`) i lista wydatków liczą się z `is_reviewed`, także w firmie bez biura: uwaga niczego tu nie zmienia.
+    expect(await countExpensesToReview(fakePostgrest(h.tables) as unknown as Parameters<typeof countExpensesToReview>[0], TENANT)).toBe(1);
+    expect(h.tables.expenses![0]).toMatchObject({ issue_date: '2023-12-03', is_reviewed: false });
   });
 
   it.each<[string, Row, string]>([

@@ -10,13 +10,14 @@ import { zapiszAutaKlienta } from '@/lib/biuro/auta-dane';
 import { dokumentyDoZapisu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import { kwotaZPola, wpiszKwoteBiura, wycofajKwoteBiura } from '@/lib/biuro/kwota-biura';
-import { odmowa, RODZAJE_KWOT, zatwierdzMiesiacKlienta, type Odmowa } from '@/lib/biuro/kwoty-zapis';
+import { odmowa, potwierdzKwotyProgramu, RODZAJE_KWOT, zatwierdzMiesiacKlienta, type Odmowa } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { kwotyDoZapisu, odmowaZOdpowiedzi, przeszkody, pytaniaDoBiura, skrotMiesiaca } from '@/lib/biuro/zatwierdzenie';
 import { kluczeDoZatwierdzenia } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { faktySchema } from '@/lib/ksiegowosc/pojazd-z-ue-fakty';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-context';
 
 const firmaIMiesiac = {
@@ -207,7 +208,10 @@ export async function zatwierdzMiesiacAction(wejscie: z.input<typeof zatwierdzen
     const dokumenty = dokumentyDoZapisu({ koszty: dane.koszty.dane.miesiac, faktury: dane.sprzedaz.dane.faktury });
     // Kwoty swoich klientów ustala biuro, więc baza pilnuje tu granicy dostępu (przypisanie klienta i membership, 00245),
     // z firmy podanej w argumencie i osoby z sesji, nie z aktywnej firmy w nagłówku. Akcja chroni przed pomyłką.
-    const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, kwotyDoZapisu(dane), dokumenty, kluczeDoZatwierdzenia(dane));
+    // Klucz serwera zapisuje tylko to, co serwer policzył (00296); dostęp sprawdza zatwierdzenie z sesji.
+    const policzone = await potwierdzKwotyProgramu(createAdminClient() as unknown as SupabaseClient, { userId: user.id, tenantId, miesiac }, kwotyDoZapisu(dane));
+    if (!policzone.ok) return { success: false, error: BLAD_ZAPISU };
+    const zapis = await zatwierdzMiesiacKlienta(supabase as unknown as SupabaseClient, tenantId, miesiac, policzone.kwoty, dokumenty, kluczeDoZatwierdzenia(dane));
     // Kwotę wpisano albo wycofano (00271) albo sprawdzoną pozycję cofnięto (00292) między odczytem a zapisem.
     if (!zapis.ok && zapis.powod === 'zmienione') {
       revalidatePath(strona);

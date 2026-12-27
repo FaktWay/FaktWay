@@ -191,7 +191,7 @@ Kroki niżej podają listopad 2026. Przy innym miesiącu dokumenty i pytania są
 ### Aplikacja klienta
 
 Kroki klienta z tabeli wyżej (1, 9 i 11) w aplikacji na iPhone'a, na przemian z panelem. Zrzuty są z symulatora
-iPhone 17e z 25 grudnia 2026 r., dlatego terminy z 21 grudnia już na nich minęły.
+iPhone 17e z 25 grudnia 2026 r., a zrzuty Pulpitu z 27 grudnia, dlatego terminy z 21 grudnia już na nich minęły.
 
 #### Przygotowanie aplikacji
 
@@ -223,7 +223,6 @@ Gdy iPhone zapyta, czy zachować hasło, albo aplikacja zaproponuje Face ID, wyb
 
 **A2. Pulpit** ma na górze znak biura, a niżej „2 pytania od biura”. Po przewinięciu w dół, w „Nadchodzące”, stoi „Biuro jeszcze nie wysłało kwot za listopad 2026”.
 Karta wyniku liczy bieżący miesiąc: sprzedaż 7850,00 zł, koszty 896,00 zł i wynik 6954,00 zł, zawsze te same.
-Zrzuty Pulpitu niżej są sprzed tej zmiany i mają na karcie 0,00 zł.
 
 <img src="biuro-demo/02-pulpit.jpg" width="260" alt="Pulpit z dwoma pytaniami"> <img src="biuro-demo/02-pulpit-ciemny.jpg" width="260" alt="Pulpit w trybie ciemnym">
 
@@ -283,7 +282,7 @@ kliknij „Zatwierdź ponownie”, a potem „Wyślij klientom”. Klient widzi 
   a po wysłaniu starszego dopisuje, że na nowszy biuro jeszcze nie wysłało kwot. Zrób reset za ostatni zakończony miesiąc albo wybierz starszy ikoną kalendarza w „Księgowości”.
 - **„Kwoty na tym ekranie były nieaktualne”:** biuro zmieniło kwotę, gdy klient miał otwarty arkusz. Zapłata się nie zapisała: sprawdź nową kwotę i zapisz ją jeszcze raz.
 - **W „Więcej” przy KSeF jest „Niepołączony”:** aplikacja i dane demo mają inne `KSEF_ENV` albo firma nie należy do biura demo. Ustaw jedno środowisko i zrób reset.
-  Firma demo ma napis o połączeniu bez daty, bo certyfikatu nie ma, choć ekran „KSeF” pisze „Certyfikat wgrany”. Faktury z niej nie wyślesz: serwer odmawia. Nie próbuj tego na pokazie.
+  Firma demo ma na ekranie „KSeF” samo „Skonfigurowano połączenie”, bez daty, bo certyfikatu nie ma. Faktury z niej nie wyślesz: serwer odmawia. Nie próbuj tego na pokazie.
 - **Aplikacja odmawia logowania albo nie ma pytań:** patrz „Gdy krok się nie uda” wyżej.
 
 ### Ten sam pokaz jako test

@@ -14,6 +14,7 @@ import { StanPusty } from '@/komponenty/stan-pusty';
 import { SzkieletListy } from '@/komponenty/szkielet';
 import { Tekst } from '@/komponenty/tekst';
 import { dataPelna } from '@/lib/format';
+import { opisPolaczeniaKsef } from '@/lib/ksef-opis';
 import { useKontoFirmy } from '@/stan/dane';
 import { NAZWA_STANU_KSEF, useUstawienia, type StanUstawien } from '@/stan/ustawienia';
 import { useKolory } from '@/wyglad/kolory';
@@ -53,18 +54,11 @@ function EkranKsefZBazy({ ustawienia }: { ustawienia: StanUstawien }) {
   }
   const { ksef, firma } = dane;
   const polaczono = ksef.stan === 'polaczono';
-  const opis = polaczono
-    ? ksef.certyfikatDo
-      ? `Certyfikat ważny do ${dataPelna(ksef.certyfikatDo)}`
-      : 'Certyfikat wgrany'
-    : ksef.stan === 'do_potwierdzenia'
-      ? 'Certyfikat wgrany, ale trzeba go potwierdzić ponownie'
-      : 'Podłącz KSeF, aby móc wysyłać faktury';
   const wlasciciel = rola === 'owner';
   const akcja = polaczono ? 'Odnów certyfikat' : ksef.stan === 'do_potwierdzenia' ? 'Wgraj certyfikat ponownie' : 'Podłącz KSeF';
   return (
     <EkranListy onOdswiez={ustawienia.odswiez}>
-      <NaglowekKwoty podpis="Połączenie z KSeF" wartosc={NAZWA_STANU_KSEF[ksef.stan]} styl="title1" status={opis} statusKolor={polaczono ? 'sukces' : 'ostrzezenie'} />
+      <NaglowekKwoty podpis="Połączenie z KSeF" wartosc={NAZWA_STANU_KSEF[ksef.stan]} styl="title1" status={opisPolaczeniaKsef(ksef)} statusKolor={polaczono ? 'sukces' : 'ostrzezenie'} />
       <Sekcja naglowek="Połączenie">
         <Wiersz tytul="NIP" wartosc={firma.nip || 'Brak'} />
         {polaczono && ksef.certyfikatDo ? <Wiersz tytul="Certyfikat ważny do" wartosc={dataPelna(ksef.certyfikatDo)} /> : null}
