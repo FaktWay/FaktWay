@@ -22,10 +22,11 @@ import {
   type PlnConfirmationCategoryBefore,
 } from '@/lib/expenses/ocr-currency-review';
 import { odliczeniePoZmianieVat } from '@/lib/expenses/odliczenie-vat';
-import { AKCJA_ODLICZENIA, odmowaOdliczenia } from '@/lib/expenses/odliczenie-vat-dane';
+import { AKCJA_ODLICZENIA, czyDecyzjaCzlowieka, odmowaOdliczenia, pozycjeKosztu } from '@/lib/expenses/odliczenie-vat-dane';
 import { odmowaZmianyKosztu } from '@/lib/expenses/srodek-trwaly-dane';
 import { closeFoundDocsAfterSave } from '@/lib/flo/functions/expense-missing-close';
 import { closeReviewCard } from '@/lib/flo/functions/expense-review-close';
+import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { Constants, type Database, type Json } from '@/types/database';
@@ -97,7 +98,7 @@ export interface ExpenseReviewOptions {
  * - `refused`: zasada zapisu (waluta, kurs, niespójne powiązanie z KSeF), `error` mówi co zrobić;
  * - `conflict`: koszt KSeF zmienił się w międzyczasie albo koszt OCR ma już
  *   potwierdzone złote, a żądanie przyszło z ekranu sprzed tamtego zapisu;
- * - `write_failed`: zapis w bazie nieudany;
+ * - `write_failed`: zapis nieudany albo wstrzymany, bo nie dało się odczytać zwolnienia z VAT (telefon: 503 i ponowna próba);
  * - `ksef`: koszt z KSeF przy `refuseKsef`.
  */
 export type ExpenseReviewRefusal = 'not_found' | 'read_failed' | 'invalid' | 'refused' | 'conflict' | 'write_failed' | 'ksef';
@@ -291,6 +292,10 @@ const refuse = (reason: ExpenseReviewRefusal, error: string): ExpenseReviewResul
 
 const MISSING = 'Wydatek nie istnieje';
 
+const VAT_READ_FAILED =
+  'Nie udało się odczytać ustawień VAT firmy, więc zmiany nie zapisaliśmy. Spróbuj ponownie za chwilę, ' +
+  'a jeśli to się powtórzy, napisz na pomoc@faktway.pl.';
+
 export async function reviewExpense(
   { supabase, userId, tenantId }: ExpenseReviewContext,
   expenseId: string,
@@ -470,20 +475,39 @@ export async function reviewExpense(
   // Formularz wysyła VAT zawsze: odliczenie liczymy od nowa tylko przy
   // faktycznej zmianie, inaczej JPK_V7M odliczałby odczyt OCR.
   const vatBefore = Number(existing.vat_amount ?? 0);
-  const obcaWaluta = !isKsefExpense && ocrForeignCurrency(existing.ocr_extracted_data) !== null;
   if (updates.vat_amount !== undefined && updates.vat_amount !== vatBefore) {
     // Dokument OCR w walucie obcej: VAT nie idzie do odliczenia automatycznie
     // (`lib/ocr/currency.ts`, `vatDeductible: 0`), także po ręcznej poprawce.
     // Bez tego poprawka z 0 dawała pełne odliczenie (`before.vat === 0`).
+    const obcaWaluta = !isKsefExpense && ocrForeignCurrency(existing.ocr_extracted_data) !== null;
+    // Z VAT 0,00 zł nie widać proporcji, więc koszt liczy się jak nowy: firma zwolniona podmiotowo nie odlicza nic (Z-175).
+    // Nieudany odczyt zwolnienia to odmowa, bo pełne odliczenie zaniżyłoby koszt w KPiR. Kto widzi koszt, widzi też firmę (ta sama
+    // reguła członkostwa, 00037), więc biuro przy koszcie klienta stałej odmowy nie dostanie.
+    let zwolniona = false;
+    if (vatBefore === 0 && !obcaWaluta) {
+      try {
+        zwolniona = isSubjectiveVatExemption(await readTenantVatExemption(supabase, tenantId));
+      } catch {
+        console.error('[expenses] poprawka VAT z 0,00 zł bez zapisu: nie można odczytać zwolnienia z VAT');
+        return refuse('write_failed', VAT_READ_FAILED);
+      }
+    }
+    // Pozycje dokumentu rozstrzygają o noclegu i gastronomii u czynnego podatnika; koszt z KSeF ma je w pliku.
+    const pozycje = vatBefore === 0 && !zwolniona ? await pozycjeKosztu(supabase, tenantId, existing) : [];
     patch.vat_deductible_amount = odliczeniePoZmianieVat(
       { vat: vatBefore, deductible: Number(existing.vat_deductible_amount ?? 0) },
       updates.vat_amount,
-      obcaWaluta,
+      {
+        obcaWaluta,
+        zwolniona,
+        dokument: { sprzedawca: updates.seller_name ?? existing.seller_name, pozycje },
+      },
     );
   }
 
   // Z-156: kwota od człowieka zastępuje wyliczoną, także przy kosztach w walucie, gdy są już w złotych.
   const odliczenie = updates.vat_deductible_amount;
+  const bezDecyzji = patch.vat_deductible_amount ?? Number(existing.vat_deductible_amount ?? 0);
   if (odliczenie !== undefined) {
     const odmowa = await odmowaOdliczenia(supabase, tenantId, { ...existing, id: expenseId }, {
       kwota: odliczenie,
@@ -502,11 +526,16 @@ export async function reviewExpense(
   const refusal = await odmowaZmianyKosztu(supabase, tenantId, beforeSave, { ...beforeSave, ...patch });
   if (refusal) return refuse('refused', refusal);
 
-  // Ślad decyzji przed zapisem kosztu, tylko gdy kwota różni się od tej, którą program policzyłby sam. Nieudany wpis to odmowa.
-  // Kolejność celowa: wpis o zapisie, który się potem nie udał, niczego nie zmienia, a kwota od człowieka bez wpisu wyglądałaby jak z programu.
-  // `review_ksef_expense` przyjmuje `vat_deductible_amount` od migracji 00127.
-  const bezDecyzji = odliczeniePoZmianieVat({ vat: vatBefore, deductible: Number(existing.vat_deductible_amount ?? 0) }, updates.vat_amount ?? vatBefore, obcaWaluta);
-  if (odliczenie !== undefined && odliczenie !== bezDecyzji) {
+  // Ślad decyzji przed zapisem kosztu, tylko gdy kwota nie wynika z samej zmiany VAT i różni się od tej, którą program wpisałby sam.
+  // Nieudany wpis to odmowa. Kolejność celowa: wpis o zapisie, który się potem nie udał, niczego nie zmienia, a kwota od człowieka
+  // bez wpisu wyglądałaby jak z programu. `review_ksef_expense` przyjmuje `vat_deductible_amount` od migracji 00127.
+  const vat = updates.vat_amount ?? vatBefore;
+  if (
+    odliczenie !== undefined &&
+    await czyDecyzjaCzlowieka(supabase, tenantId, existing, {
+      kwota: odliczenie, vat, sprzedawca: updates.seller_name ?? existing.seller_name, zProporcji: vat === vatBefore ? null : bezDecyzji,
+    })
+  ) {
     const zapisany = await logAuditWithResult({
       action: AKCJA_ODLICZENIA, tenantId, userId, entityType: 'expense', entityId: expenseId,
       metadata: { vatDeductibleAmount: odliczenie, before: Number(existing.vat_deductible_amount ?? 0) },

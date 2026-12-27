@@ -14,7 +14,7 @@
  * Kwoty: złote, każda z najwyżej dwoma miejscami po przecinku, netto + VAT = brutto w groszach
  * (`roundToCents`), bez kwot ujemnych. VAT do odliczenia liczy ta sama reguła co przy odczycie i w
  * przeglądzie kosztu (`vatDeductionForDocument`: odlicza tylko faktura w dniu
- * jej wystawienia; cały VAT, chyba że człowiek wpisał kwotę), a firma zwolniona podmiotowo z VAT nie odlicza nic
+ * jej wystawienia; od noclegu i gastronomii 0,00 zł, chyba że człowiek wpisał kwotę), a firma zwolniona podmiotowo z VAT nie odlicza nic
  * (`isSubjectiveVatExemption`, jak w `process-ocr.ts`). Koszt w KPiR liczy
  * dotychczasowa `kpirCostAmount`. Rodzaj „simplified_invoice” (paragon z NIP
  * jako faktura uproszczona) pochodzi tylko z odczytu dokumentu: ręcznie wpisuje
@@ -32,6 +32,7 @@ import { isCalendarDate } from '@/lib/api/v1/pagination';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { isSubjectiveVatExemption, readTenantVatExemption } from '@/lib/invoices/vat-exemption';
 import { documentKey, nip10 } from '@/lib/expenses/document-identity';
+import { odliczenieNowegoKosztu } from '@/lib/categorization/bez-odliczenia-vat';
 import { bladOdliczenia } from '@/lib/expenses/odliczenie-vat';
 import { vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { roundToCents, validateNipChecksum } from '@/lib/xml/invoice-calculator';
@@ -212,8 +213,10 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     Sentry.captureException(error, { tags: { area: 'expenses.manual' }, extra: { tenantId } });
     return { success: false, error: VAT_READ_FAILED };
   }
+  // Pozycji ręczny wpis nie ma, więc nocleg i gastronomię widać z nazwy sprzedawcy (Z-156).
   const wpisane = typeof v.vatDeductibleAmount === 'number' ? v.vatDeductibleAmount : null;
-  const odliczenie = wpisane ?? v.vatAmount;
+  const zProgramu = odliczenieNowegoKosztu(v.vatAmount, { sprzedawca: v.sellerName });
+  const odliczenie = wpisane ?? zProgramu;
   const deduction = vatDeductionForDocument({ documentType: v.documentType, issueDate: v.issueDate, grossAmount: v.grossAmount });
   const odlicza = !vatExempt && deduction.deductible;
   const row: Database['public']['Tables']['expenses']['Insert'] = {
@@ -254,5 +257,5 @@ export async function createManualExpense(ctx: ManualExpenseContext, input: unkn
     p_is_deductible: v.isDeductible,
   });
   if (error || typeof data !== 'string' || data === '') return { success: false, error: saveFailedMessage(error) };
-  return { success: true, expenseId: data, duplicate: false, row, ...(odlicza && wpisane !== null && wpisane !== v.vatAmount ? { odliczenieWpisane: true as const } : {}) };
+  return { success: true, expenseId: data, duplicate: false, row, ...(odlicza && wpisane !== null && wpisane !== zProgramu ? { odliczenieWpisane: true as const } : {}) };
 }

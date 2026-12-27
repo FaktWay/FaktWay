@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import type { DaneKlienta, KorektaBezPrzyczyny, KosztKlienta, NieWiem } from '@/lib/biuro/miesiac-klienta-dane';
 import { BEZ_WYLICZENIA } from '@/lib/biuro/kwoty-miesiaca';
+import { listaKontrolna } from '@/lib/biuro/lista-kontrolna';
 import { kluczOpisanegoKosztu, sprzedazDoSprawdzenia, wyjatki } from '@/lib/biuro/wyjatki';
+import { przeszkody } from '@/lib/biuro/zatwierdzenie';
 
 import { blad, dane, id, koszt, ok, SKLADKI, wyliczenie, WYNIK_RYCZALTU, zapis } from './helpers/miesiac-klienta';
 
@@ -115,6 +117,18 @@ describe('sprzedaż jest do obejrzenia tylko wtedy, gdy zdrowotną ma podać pro
 describe('wyjatki', () => {
   it('koszt opisany, od znanego dostawcy i o zwykłej kwocie nie jest wyjątkiem', () => {
     expect(wynik([koszt(1)])).toEqual({ otwarte: [], bledy: [] });
+  });
+
+  it('czytelne zdjęcie bez uwag nie jest „do opisania”, a „Nowy dostawca” i „Nietypowa kwota” działają przy nim jak dotąd (Z-162)', () => {
+    const zdjecie = { opisany: false, bezUwag: true } as const;
+    const koszty = [koszt(1, zdjecie), koszt(2, { ...zdjecie, nip: '1234567890' }), koszt(3, { ...zdjecie, bruttoGr: 200_000 })];
+    expect(wynik(koszty).otwarte.map((w) => w.tytul.split(':')[0])).toEqual(['Nowy dostawca', 'Nietypowa kwota']);
+
+    // Zakup powyżej 10 000 zł czeka na decyzję o środku trwałym (Z-106) i wstrzymuje zatwierdzenie, choć zdjęcie jest bez uwag.
+    const d = dane({ koszty: ok({ miesiac: [koszt(4, { ...zdjecie, bruttoGr: 1_230_000, srodekTrwaly: { stan: 'czeka', korekta: false } })], historia: PIEC }) });
+    expect(wyjatki(d).otwarte).toMatchObject([{ tytul: 'Czeka na decyzję: Hurtownia Testowa', czekaNaDecyzje: true }]);
+    expect(przeszkody(d).join(' ')).toContain('1 pozycja z listy „Do obejrzenia”');
+    expect(listaKontrolna(d).find((w) => w.id === 'koszty')!.zdanie).toBe('1 koszt na 12 300,00 zł brutto, 1 czytelne zdjęcie bez uwag.');
   });
 
   it('koszt do opisania', () => {

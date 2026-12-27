@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   existing: null as Record<string, unknown> | null,
@@ -82,6 +82,13 @@ beforeEach(() => {
     tenantId: 'ten-1',
     role: 'member',
   }));
+});
+
+// Z-156 (R-0108-v1): z VAT 0,00 zł nie widać proporcji, więc rozstrzyga rozpoznanie noclegu i gastronomii.
+it.each([['Hotel Testowy', 0], ['Drukarnia Testowa', 24]])('%s, VAT poprawiony z 0,00 zł na 24,00 zł: %d zł do odliczenia', async (seller_name, oczekiwane) => {
+  mocks.existing = { ...wydatek(0, 0), seller_name, source: 'ocr_photo', ksef_invoice_id: null };
+  expect(await reviewExpenseAction('exp-1', { vat_amount: 24 })).toMatchObject({ success: true });
+  expect(mocks.patches[0]).toMatchObject({ vat_amount: 24, vat_deductible_amount: oczekiwane });
 });
 
 describe('ręczne zatwierdzenie walutowej faktury KSeF', () => {
@@ -264,6 +271,17 @@ describe('ręczne zatwierdzenie walutowej faktury KSeF', () => {
       error: expect.stringContaining('Wydatek zmienił się'),
     });
     expect(mocks.patches).toEqual([]);
+  });
+});
+
+describe('zapis kosztu ze zdjęcia, do którego program nie miał uwag (Z-162)', () => {
+  afterEach(() => void vi.mocked(learnFromCorrection).mockClear());
+  it.each([
+    { gross_amount: 1230 }, { net_amount: 1000 }, { vat_amount: 230 }, { category_label: 'Artykuły spożywcze' }, { kpir_column: 'col_10' }, { seller_name: 'Inny' }, { issue_date: '2026-10-01' },
+  ])('zmiana %j zawsze oznacza koszt jako opisany, więc dawna ocena odczytu już o niczym nie decyduje', async (zmiana) => {
+    mocks.existing = { ...wydatek(23, 23), is_reviewed: false, source: 'ocr_photo', ksef_invoice_id: null, ocr_extracted_data: { currency: 'PLN', uwagi_odczytu: [] } };
+    expect(await reviewExpenseAction('exp-1', zmiana)).toEqual({ success: true });
+    expect(mocks.patches[0]).toMatchObject({ ...zmiana, is_reviewed: true });
   });
 });
 

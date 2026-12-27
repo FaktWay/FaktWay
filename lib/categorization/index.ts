@@ -52,6 +52,24 @@ export const DEFAULT_CATEGORIZATION: Readonly<CategorizationResult> = Object.fre
   method: 'manual',
 });
 
+/** Mniej pewna kategoria to zgadywanie. Dziś taka jest tylko domyślna (0,3): model daje 0,7, podpowiedzi po słowach 0,75, reguły od 0,88. */
+const MIN_CATEGORY_CONFIDENCE = 0.5;
+
+/**
+ * Czy koszt ma kategorię (Z-162). Niepewna, cofnięta (bez kolumny KPiR) i „Pozostałe wydatki” bez zapisanej pewności to jej brak:
+ * taki koszt ogląda człowiek. Pytaj o koszt nieopisany, bo wybór człowieka nie zmienia zapisanej pewności.
+ */
+export function hasCategory(row: {
+  kpir_column: string | null;
+  category_label: string | null;
+  categorization_method: string | null;
+  categorization_confidence: number | string | null;
+}): boolean {
+  if (!row.kpir_column || !row.category_label?.trim()) return false;
+  if (row.categorization_confidence !== null) return Number(row.categorization_confidence) >= MIN_CATEGORY_CONFIDENCE;
+  return row.category_label !== DEFAULT_CATEGORIZATION.category_label;
+}
+
 /** Jak klasyfikator ma traktować kwoty z `data`. */
 export interface CategorizeOptions {
   /**

@@ -114,6 +114,17 @@ function pierwszyRachunek(value: unknown, nazwa: string, problemy: string[]): st
   return null;
 }
 
+/** Nazwy pozycji z pliku KSeF (`P_7`, w zamówieniu `P_7Z`), do rozpoznania noclegu i gastronomii (Z-156). Zły plik to brak pozycji. */
+export function czytajNazwyPozycji(xml: string): string[] {
+  try {
+    const fa = wezel(wezel(wezel(xmlParser.parse(xml, true))?.Faktura)?.Fa);
+    return [...lista(fa?.FaWiersz).map((w) => wezel(w)?.P_7), ...lista(wezel(fa?.Zamowienie)?.ZamowienieWiersz).map((w) => wezel(w)?.P_7Z)]
+      .flatMap((nazwa) => tekst(nazwa) ?? []);
+  } catch {
+    return [];
+  }
+}
+
 /** Odczyt sekcji płatności z pliku FA(3). Nigdy nie rzuca: zły plik to puste warunki z problemem. */
 export function czytajWarunkiPlatnosci(xml: string): WarunkiPlatnosciKosztu {
   let parsed: unknown;

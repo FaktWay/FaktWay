@@ -16,7 +16,7 @@ import { czytajNazwy, czytajPolaczoneKopie, otworzKlienta, zKosztami, type Koszt
 import { miesiacPytania, napisZTelefonu, opisPytania, trescPytania, type OpisPytania } from '@/lib/biuro/tresc-pytania';
 import { czytajZgody, odpowiedzZeZgody, zgodaZamkniecia, type Zgoda } from '@/lib/biuro/zgody-odpowiedzi';
 import type { FloDismissedReason, FloProposalRow } from '@/lib/flo/db-types';
-import { czyPytanieDoKlienta, czytajZgodyPrzerwanych, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
+import { czyPytanieDoKlienta, czytajZgodyPrzerwanych, jakbyZUwaga, NIE_WIEM, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE } from '@/lib/flo/functions/pytanie-klienta';
 import { maWyborOdpowiedzi, toProposalView } from '@/lib/flo/proposals';
 import { warsawMidnightIso } from '@/lib/format/warsaw-date';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
@@ -167,11 +167,13 @@ async function czytajOdpowiedzi(client: SupabaseClient, biuroId: string, tenantI
 
 /**
  * Zamknięta karta pyta jak otwarta. Połączenie kosztu z fakturą z KSeF pomijamy:
- * mogło przyjść po odpowiedzi, a ta ma zostać na liście.
+ * mogło przyjść po odpowiedzi, a ta ma zostać na liście. Tak samo każda
+ * odpowiedź przy koszcie bez uwag, choć od Z-162 to już nie jest pytanie: klient coś zdecydował,
+ * więc biuro ma to widzieć bez względu na to, kiedy powstała karta.
  */
 function bylaPytaniem(karta: FloProposalRow, koszt: KosztKarty | null, teraz: Date): boolean {
   return czyPytanieDoKlienta(
-    { ...karta, status: 'open', expires_at: new Date(teraz.getTime() + 1).toISOString() },
+    { ...jakbyZUwaga(karta), status: 'open', expires_at: new Date(teraz.getTime() + 1).toISOString() },
     koszt && { ...koszt, ksef_invoice_id: null, is_reviewed: false, polaczonaKopia: false },
     teraz,
   );

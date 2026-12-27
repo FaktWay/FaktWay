@@ -3,14 +3,14 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { PgBoss } from 'pg-boss';
 
 import { czytajWpisaneKwoty, wpiszKwoteBiura, wycofajKwoteBiura } from '@/lib/biuro/kwota-biura';
-import { wyslijKwotyKlientom, zatwierdzMiesiacKlienta, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
+import { potwierdzKwotyProgramu, wyslijKwotyKlientom, zatwierdzMiesiacKlienta, type KwotaDoZatwierdzenia, type RodzajKwoty } from '@/lib/biuro/kwoty-zapis';
 import { biezacyMiesiac } from '@/lib/biuro/stan-miesiaca';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
 /**
  * 00271 na prawdziwej bazie (Z-103): kwoty składek wpisane z programu biura i odmowy
- * `biuro_zatwierdz_miesiac` wywołanego wprost, z pominięciem akcji.
+ * `biuro_zatwierdz_miesiac` wywołanego wprost, z pominięciem akcji. Na końcu 00296 (Z-178): kwoty programu potwierdzone przez serwer.
  *
  * FIRMA (działalność) i SPOLKA to klienci biura A. `pracownik-b` pracuje w biurze B i ma w FIRMIE
  * aktywne membership, tak jak pracownik poprzedniego biura, któremu nikt go jeszcze nie odebrał.
@@ -54,7 +54,7 @@ async function zapisz(tabela: string, wiersze: Record<string, unknown>[]) {
   if (error) throw new Error(`${tabela}: ${error.message}`);
 }
 async function wyczysc() {
-  for (const tabela of ['biuro_kwoty_wpisane', 'biuro_kwoty', 'biuro_miesiace']) {
+  for (const tabela of ['biuro_kwoty_wpisane', 'biuro_kwoty', 'biuro_miesiace', 'biuro_kwoty_policzone']) {
     const { error } = await admin.from(tabela).delete().in('tenant_id', FIRMY);
     if (error) throw new Error(`${tabela}: ${error.message}`);
   }
@@ -286,5 +286,148 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
     const anon = createClient(environment!.url, environment!.anonKey, opcje);
     expect((await anon.rpc('biuro_wpisz_kwote', dobre)).error?.code).toBe('42501');
     expect(await wBazie()).toEqual([]);
+  });
+
+  describe('kwota programu potwierdzona przez serwer (00296, Z-178)', () => {
+    type Gdzie = { osoba?: Osoba; tenantId?: string; miesiac?: string };
+    const BEZ = { koszty: [], sprzedaz: [] };
+    const DWIE = [['zus_spoleczne', 42_086], ['zdrowotna', 49_835]] as const;
+    type Zrodlo = 'program' | 'biuro';
+    const zeZrodlem = (zus: Zrodlo, zdrowotna: Zrodlo) => kwoty(42_086, 49_835).map((k, i) => ({ ...k, zrodlo: [zus, zdrowotna][i]! }));
+    const Z_PROGRAMU = zeZrodlem('program', 'program');
+    /** Droga serwera: te same dwa kroki co w `zatwierdzMiesiacAction`. */
+    const potwierdz = async (lista: KwotaDoZatwierdzenia[], { osoba = 'pracownik-a', tenantId = FIRMA, miesiac = MIESIAC }: Gdzie = {}) => {
+      const wynik = await potwierdzKwotyProgramu(admin, { userId: id[osoba], tenantId, miesiac }, lista);
+      if (!wynik.ok) throw new Error(wynik.powod);
+      return wynik.kwoty;
+    };
+    const zatwierdz = (lista: KwotaDoZatwierdzenia[], osoba: Osoba = 'pracownik-a') => zatwierdzMiesiacKlienta(sesje[osoba], FIRMA, MIESIAC, lista, BEZ);
+    const potwierdzenia = async () => (await admin.from('biuro_kwoty_policzone').select('rodzaj').eq('tenant_id', FIRMA)).data;
+    const ZMIENIONE = { ok: false, powod: 'zmienione' };
+
+    it.each<[Zrodlo, Zrodlo]>([['program', 'program'], ['biuro', 'biuro'], ['program', 'biuro'], ['biuro', 'program']])(
+      'społeczne: %s, zdrowotna: %s: zatwierdza, a te same kwoty nie tworzą wersji i nie cofają wysłania',
+      async (zus, zdrowotna) => {
+        const zrodla = { zus_spoleczne: zus, zdrowotna };
+        for (const [rodzaj, gr] of DWIE) if (zrodla[rodzaj] === 'biuro') expect(await wpisz('pracownik-a', gr, rodzaj)).toEqual({ ok: true });
+        const lista = zeZrodlem(zus, zdrowotna);
+        const zapisane = [[1, 'zdrowotna', 49_835, zdrowotna], [1, 'zus_spoleczne', 42_086, zus]];
+
+        expect(await zatwierdz(await potwierdz(lista))).toEqual({ ok: true, wersja: 1 });
+        expect(await zatwierdzone()).toEqual(zapisane);
+        await wyslijKwotyKlientom(sesje['pracownik-a'], [FIRMA], MIESIAC);
+        const wyslano = async () => (await admin.from('biuro_kwoty').select('rodzaj, wyslano_o').eq('tenant_id', FIRMA).order('rodzaj')).data;
+        const przed = await wyslano();
+        expect(przed!.every((k) => k.wyslano_o !== null)).toBe(true);
+
+        expect(await zatwierdz(await potwierdz(lista))).toEqual({ ok: true, wersja: 1 });
+        expect(await zatwierdzone()).toEqual(zapisane);
+        expect(await wyslano()).toEqual(przed);
+        expect(await potwierdzenia()).toEqual([]);
+      },
+    );
+
+    // Jedna składka ma numer zapisu z inną kwotą albo innej składki, a druga swój własny, poprawny.
+    const zCudzymNumerem = async (rodzaj: RodzajKwoty, inne: KwotaDoZatwierdzenia[]) =>
+      (await potwierdz(Z_PROGRAMU)).map((k, i) => (k.rodzaj === rodzaj ? { ...k, potwierdzenie: inne[i]!.potwierdzenie } : k));
+    const inneKwoty = kwoty(42_087, 49_836).map((k) => ({ ...k, zrodlo: 'program' as const }));
+    const ODMOWY: [string, () => Promise<KwotaDoZatwierdzenia[]>][] = [
+      ['inna kwota społecznych', async () => zCudzymNumerem('zus_spoleczne', await potwierdz(inneKwoty))],
+      ['inna kwota zdrowotnej', async () => zCudzymNumerem('zdrowotna', await potwierdz(inneKwoty))],
+      ['inna osoba', async () => potwierdz(Z_PROGRAMU, { osoba: 'drugi-a' })],
+      ['inna firma tej samej osoby', async () => potwierdz(Z_PROGRAMU, { tenantId: SPOLKA })],
+      ['inny miesiąc', async () => potwierdz(Z_PROGRAMU, { miesiac: '2026-10' })],
+      ['numer drugiej składki', async () => zCudzymNumerem('zus_spoleczne', (await potwierdz(kwoty(42_086, 42_086))).reverse())],
+      ['nieistniejący numer', async () => Z_PROGRAMU.map((k) => ({ ...k, potwierdzenie: uuid(999) }))],
+      ['sprzed 6 minut', async () => {
+        const wiersze = DWIE.map(([rodzaj, kwota_gr], i) => ({
+          id: uuid(700 + i), user_id: id['pracownik-a'], tenant_id: FIRMA, miesiac: `${MIESIAC}-01`, rodzaj, kwota_gr, policzono_o: new Date(Date.now() - 6 * 60_000).toISOString(),
+        }));
+        await zapisz('biuro_kwoty_policzone', wiersze);
+        return Z_PROGRAMU.map((k, i) => ({ ...k, potwierdzenie: wiersze[i]!.id }));
+      }],
+    ];
+    it.each(ODMOWY)('%s: odmowa przy pierwszym i ponownym zatwierdzeniu, nic się nie zapisuje', async (_opis, lista) => {
+      expect(await zatwierdz(await lista())).toEqual(ZMIENIONE);
+      expect(await zatwierdzone()).toEqual([]);
+      await wyczysc();
+      // Ponowne zatwierdzenie tych samych kwot.
+      expect(await zatwierdz(await potwierdz(Z_PROGRAMU))).toEqual({ ok: true, wersja: 1 });
+      const przed = (await admin.from('biuro_miesiace').select('*').eq('tenant_id', FIRMA)).data;
+      expect(await zatwierdz(await lista())).toEqual(ZMIENIONE);
+      expect((await admin.from('biuro_miesiace').select('*').eq('tenant_id', FIRMA)).data).toEqual(przed);
+    });
+
+    it('potwierdzenie działa raz, także przy tych samych kwotach, a dwa osobne naraz nie przeszkadzają sobie', async () => {
+      const lista = await potwierdz(Z_PROGRAMU);
+      expect(await zatwierdz(lista)).toEqual({ ok: true, wersja: 1 });
+      expect(await zatwierdz(lista)).toEqual(ZMIENIONE);
+      const [a, b] = [await potwierdz(Z_PROGRAMU), await potwierdz(Z_PROGRAMU)];
+      expect(await Promise.all([zatwierdz(a), zatwierdz(b)])).toEqual([{ ok: true, wersja: 1 }, { ok: true, wersja: 1 }]);
+      const jedna = await potwierdz(Z_PROGRAMU);
+      const naraz = await Promise.all([zatwierdz(jedna), zatwierdz(jedna)]);
+      expect(naraz.filter((w) => w.ok)).toHaveLength(1);
+    });
+
+    it('przeterminowane potwierdzenia, także innych osób, znikają przy następnym zatwierdzeniu, a ważne cudze zostaje', async () => {
+      const dawno = new Date(Date.now() - 6 * 60_000).toISOString();
+      const wiersz = { tenant_id: FIRMA, miesiac: '2026-10-01', rodzaj: 'zdrowotna', kwota_gr: 1, policzono_o: dawno };
+      await zapisz('biuro_kwoty_policzone', [{ ...wiersz, user_id: id['pracownik-a'] }, { ...wiersz, user_id: id['drugi-a'] }]);
+      await potwierdz(Z_PROGRAMU.slice(0, 1), { osoba: 'drugi-a' });
+      expect(await zatwierdz(await potwierdz(Z_PROGRAMU))).toMatchObject({ ok: true });
+      expect((await admin.from('biuro_kwoty_policzone').select('user_id, kwota_gr').eq('tenant_id', FIRMA)).data).toEqual([{ user_id: id['drugi-a'], kwota_gr: 42_086 }]);
+    });
+
+    it('kwota wpisana albo wycofana po policzeniu: ta sama odmowa co dotąd', async () => {
+      const zProgramu = await potwierdz(Z_PROGRAMU);
+      await wpisz('pracownik-a', 49_835);
+      expect(await zatwierdz(zProgramu)).toEqual(ZMIENIONE);
+      const zBiurem = await potwierdz(zeZrodlem('program', 'biuro'));
+      expect(await wycofajKwoteBiura(sesje['pracownik-a'], gdzie())).toEqual({ ok: true });
+      expect(await zatwierdz(zBiurem)).toEqual(ZMIENIONE);
+      expect(await zatwierdzone()).toEqual([]);
+    });
+
+    it.each<Osoba>(['klient', 'pracownik-b'])('%s: odmowa także z potwierdzeniem na swoje nazwisko', async (osoba) => {
+      expect(await zatwierdz(await potwierdz(Z_PROGRAMU, { osoba }), osoba)).toEqual({ ok: false, powod: 'brak_dostepu' });
+      expect(await zatwierdzone()).toEqual([]);
+    });
+
+    it('w dzienniku stoi pracownik i miesiąc, bez kwoty i numeru potwierdzenia', async () => {
+      const wpisyZatwierdzenia = async () => {
+        const { data, error } = await admin.from('audit_logs').select('user_id, metadata').eq('tenant_id', FIRMA).eq('action', 'biuro.month_approved').order('created_at');
+        if (error) throw error;
+        return data;
+      };
+      const od = (await wpisyZatwierdzenia()).length;
+      expect(await zatwierdz(await potwierdz(Z_PROGRAMU, { osoba: 'drugi-a' }), 'drugi-a')).toMatchObject({ ok: true });
+      expect((await wpisyZatwierdzenia()).slice(od)).toEqual([{ user_id: id['drugi-a'], metadata: { miesiac: '2026-11-01' } }]);
+    });
+
+    it.each<Osoba>(['pracownik-a', 'klient'])('%s nie czyta, nie zapisuje i nie kasuje potwierdzeń ani nie woła funkcji sprawdzającej', async (osoba) => {
+      await potwierdz(Z_PROGRAMU, { osoba });
+      const tabela = () => sesje[osoba].from('biuro_kwoty_policzone');
+      const wiersz = { user_id: id[osoba], tenant_id: FIRMA, miesiac: '2026-11-01', rodzaj: 'zdrowotna', kwota_gr: 1 };
+      expect((await tabela().select('id')).error?.code).toBe('42501');
+      expect((await tabela().insert(wiersz)).error?.code).toBe('42501');
+      expect((await tabela().update({ kwota_gr: 1 }).eq('tenant_id', FIRMA)).error?.code).toBe('42501');
+      expect((await tabela().delete().eq('tenant_id', FIRMA)).error?.code).toBe('42501');
+      const wprost = { p_user: id[osoba], p_biuro: BIURO_A, p_tenant: FIRMA, p_miesiac: '2026-11-01', p_kwoty: Z_PROGRAMU };
+      expect((await sesje[osoba].rpc('biuro_sprawdz_policzone', wprost)).error?.code).toBe('42501');
+      expect(await potwierdzenia()).toHaveLength(2);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['biuro_zatwierdz_miesiac', {}],
+      ['biuro_zatwierdz_miesiac_z_dokumentami', { p_dokumenty: BEZ }],
+      ['biuro_zatwierdz_miesiac_sprawdzony', { p_dokumenty: BEZ, p_sprawdzone: [] }],
+    ])('poprzednie wydanie (%s bez potwierdzenia) po samej 00296 zatwierdza w obu źródłach', async (funkcja, reszta) => {
+      const stare = (p_kwoty: unknown) => sesje['pracownik-a'].rpc(funkcja, { p_tenant: FIRMA, p_miesiac: `${MIESIAC}-01`, p_kwoty, ...reszta });
+      expect(await stare(Z_PROGRAMU)).toMatchObject({ data: 1, error: null });
+      expect(await stare(Z_PROGRAMU)).toMatchObject({ data: 1, error: null });
+      for (const [rodzaj, gr] of DWIE) await wpisz('pracownik-a', gr, rodzaj);
+      expect(await stare(zeZrodlem('biuro', 'biuro'))).toMatchObject({ data: 1, error: null });
+      expect(await zatwierdzone()).toEqual([[1, 'zdrowotna', 49_835, 'biuro'], [1, 'zus_spoleczne', 42_086, 'biuro']]);
+    });
   });
 });
