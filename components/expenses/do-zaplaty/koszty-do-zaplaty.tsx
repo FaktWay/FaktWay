@@ -153,7 +153,7 @@ export function KosztyDoZaplaty({
                     ) : null}
                     <div className="min-w-0">
                       <CardTitle className="truncate" title={koszt.sprzedawca}>
-                        <Link href={adresKosztu(koszt.id, miesiacPowrotu)} className="hover:underline">
+                        <Link href={adresKosztu(koszt.id, miesiacPowrotu, 'do-zaplaty')} className="hover:underline">
                           {shortenLegalForm(koszt.sprzedawca)}
                         </Link>
                       </CardTitle>

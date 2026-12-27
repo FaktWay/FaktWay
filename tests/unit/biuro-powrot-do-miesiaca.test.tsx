@@ -524,7 +524,38 @@ describe('„Otwórz dokumenty klienta” (Z-148)', () => {
     expect(przejscie()).toBe(MIESIAC_KLIENTA);
   });
 
-  it('Z-166, „Do zapłaty”: tytuł kosztu też niesie powrót, a bez biura jest zwykłym linkiem', async () => {
+  it.each([
+    ['lista za listopad', '/expenses?miesiac=2026-11', '2026-11', '/expenses?miesiac=2026-11'],
+    ['bieżący miesiąc bez parametru', '/expenses', '2026-12', '/expenses?miesiac=2026-12'],
+    ['„Do opisania”', '/expenses?filter=unreviewed', 'unreviewed', '/expenses?filter=unreviewed'],
+  ])('Z-179, %s: klient wraca na nią po zapisie, po usunięciu i z linku „Wydatki”', async (_opis, adres, lista, cel) => {
+    tabele.expenses![0]!.issue_date = lista === '2026-12' ? '2026-12-02' : '2026-11-10';
+    await otworz(adres);
+    const linki = await linkiDoKosztu('FV/10');
+    expect(linki).toEqual(wszystkie(`${KOSZT}?lista=${lista}`));
+    await otworz(linki.opisz!);
+    expect(powrot()).toBeNull();
+    expect(link('Wydatki')).toBe(cel);
+    await kliknij('Zaakceptuj');
+    expect(przejscie()).toBe(cel);
+    await kliknij('Usuń wydatek');
+    expect(przejscie()).toBe(cel);
+  });
+
+  it.each(['2027-01', '2026-13', 'https://example.com', '//example.com', '2026-11&lista=2026-10'])('Z-179, zły parametr listy %s: zwykła lista', async (lista) => {
+    await otworz(`${KOSZT}?lista=${lista}`);
+    expect(link('Wydatki')).toBe('/expenses');
+    await toZwyklyEkranKosztu();
+  });
+
+  it('Z-179: biuro wraca do miesiąca klienta także wtedy, gdy adres ma oba parametry', async () => {
+    await otworz(`${KOSZT}?miesiac=2026-11&lista=2026-10`);
+    expect(powrot()).toBe(MIESIAC_KLIENTA);
+    await kliknij('Zaakceptuj');
+    expect(przejscie()).toBe(MIESIAC_KLIENTA);
+  });
+
+  it('Z-166, „Do zapłaty”: tytuł kosztu też niesie powrót, a bez biura wraca na „Do zapłaty” (Z-179)', async () => {
     Object.assign(tabele.expenses![0]!, {
       payment_due_date: '2026-12-20', paid_at: null, payment_account: null, payment_split: null, payment_terms: null,
       faktura: { ksef_number: null, internal_number: 'FV/10', currency: 'PLN', ksef_environment: 'test', issue_date: '2026-11-10' },
@@ -532,19 +563,25 @@ describe('„Otwórz dokumenty klienta” (Z-148)', () => {
     await otworz('/expenses?filter=do-zaplaty&powrot=2026-11');
     expect(link('Dostawca 10')).toBe(`${KOSZT}?miesiac=2026-11`);
     await otworz('/expenses?filter=do-zaplaty');
-    expect(link('Dostawca 10')).toBe(KOSZT);
+    expect(link('Dostawca 10')).toBe(`${KOSZT}?lista=do-zaplaty`);
+    await otworz(link('Dostawca 10')!);
+    await kliknij('Zaakceptuj');
+    expect(przejscie()).toBe('/expenses?filter=do-zaplaty');
   });
 
   it.each<[string, string, () => void]>([
     ['klient sam otworzył listę', '/expenses?miesiac=2026-11', () => {}],
     ['klient z adresem od biura', '/expenses?miesiac=2026-11&powrot=2026-11', () => void (m.biura = [])],
-  ])('Z-166, %s: linki i powrót jak dziś', async (_opis, adres, ustaw) => {
+  ])('Z-166, %s: bez miesiąca klienta, a powrót prowadzi na tę listę (Z-179)', async (_opis, adres, ustaw) => {
     ustaw();
     await otworz(adres);
     const linki = await linkiDoKosztu('FV/10');
-    expect(linki).toEqual(wszystkie(KOSZT));
+    expect(linki).toEqual(wszystkie(`${KOSZT}?lista=2026-11`));
     await otworz(linki.szczegoly!);
-    await toZwyklyEkranKosztu();
+    expect(powrot()).toBeNull();
+    expect(link('Wydatki')).toBe('/expenses?miesiac=2026-11');
+    await kliknij('Zaakceptuj');
+    expect(przejscie()).toBe('/expenses?miesiac=2026-11');
   });
 
   it.each<[string, string, () => void]>([

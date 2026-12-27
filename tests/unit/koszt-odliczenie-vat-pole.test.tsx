@@ -333,7 +333,7 @@ describe('formularz kosztu', () => {
       await otworz('EUR');
       await wpisz('expense-vat', '30');
       expect(pole(ODLICZENIE)!.value).toBe(String(pokazane));
-      expect(await zmien({ vat_amount: 30, is_deductible: false, confirmForeignCurrencyReview: true })).toMatchObject({ success: true });
+      expect(await zmien({ vat_amount: 30, gross_amount: 330, is_deductible: false, confirmForeignCurrencyReview: true })).toMatchObject({ success: true });
       expect(wBazie().vat_deductible_amount).toBe(pokazane);
     }
     expect(m.tables.audit_logs).toEqual([]);

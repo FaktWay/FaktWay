@@ -24,6 +24,7 @@ import {
 import { odliczeniePoZmianieVat } from '@/lib/expenses/odliczenie-vat';
 import { AKCJA_ODLICZENIA, czyDecyzjaCzlowieka, odmowaOdliczenia, pozycjeKosztu } from '@/lib/expenses/odliczenie-vat-dane';
 import { odmowaZmianyKosztu } from '@/lib/expenses/srodek-trwaly-dane';
+import { bladSumyKwot } from '@/lib/expenses/suma-kwot';
 import { closeFoundDocsAfterSave } from '@/lib/flo/functions/expense-missing-close';
 import { closeReviewCard } from '@/lib/flo/functions/expense-review-close';
 import { extractedInvoiceSchema } from '@/lib/ocr/schema';
@@ -506,6 +507,18 @@ export async function reviewExpense(
   const beforeSave = { ...existing, id: expenseId };
   const refusal = await odmowaZmianyKosztu(supabase, tenantId, beforeSave, { ...beforeSave, ...patch });
   if (refusal) return refuse('refused', refusal);
+
+  // Z-179: netto i VAT dają brutto. Po odmowie wyżej, bo kto kwot nie może zmienić, nie ma ich też poprawiać. Nie dotyczy faktury
+  // z KSeF w walucie bez potwierdzonych złotych: ma VAT w złotych, a netto i brutto w walucie.
+  if (!excludedWithoutCurrencyReview && !missingKsefFxRate) {
+    const zapisane = { net: Number(existing.net_amount), vat: Number(existing.vat_amount ?? 0), gross: Number(existing.gross_amount) };
+    const blad = bladSumyKwot(zapisane, {
+      net: updates.net_amount ?? zapisane.net,
+      vat: updates.vat_amount ?? zapisane.vat,
+      gross: updates.gross_amount ?? zapisane.gross,
+    });
+    if (blad) return refuse('refused', blad);
+  }
 
   // Ślad decyzji przed zapisem kosztu, tylko gdy kwota nie wynika z samej zmiany VAT i różni się od tej, którą program wpisałby sam.
   // Nieudany wpis to odmowa. Kolejność celowa: wpis o zapisie, który się potem nie udał, niczego nie zmienia, a kwota od człowieka

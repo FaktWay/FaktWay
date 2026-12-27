@@ -81,11 +81,14 @@ export function ExpenseDayCards({
   expenses,
   dayTotals,
   miesiacPowrotu,
+  lista,
 }: {
   expenses: ExpenseRow[];
   dayTotals: ReadonlyMap<string, number>;
   /** Miesiąc „Miesiąca klienta”, z którego biuro otworzyło listę (RRRR-MM). */
   miesiacPowrotu?: string;
+  /** Lista, na którą wraca się z kosztu (Z-179). */
+  lista?: string;
 }) {
   const order: string[] = [];
   const groups = new Map<string, ExpenseRow[]>();
@@ -110,7 +113,7 @@ export function ExpenseDayCards({
           </div>
           <div className="divide-y">
             {(groups.get(date) ?? []).map((expense) => (
-              <ExpenseCard key={expense.id} expense={expense} miesiacPowrotu={miesiacPowrotu} />
+              <ExpenseCard key={expense.id} expense={expense} miesiacPowrotu={miesiacPowrotu} lista={lista} />
             ))}
           </div>
         </section>
@@ -119,13 +122,13 @@ export function ExpenseDayCards({
   );
 }
 
-function ExpenseCard({ expense, miesiacPowrotu }: { expense: ExpenseRow; miesiacPowrotu?: string }) {
+function ExpenseCard({ expense, miesiacPowrotu, lista }: { expense: ExpenseRow; miesiacPowrotu?: string; lista?: string }) {
   const status = expense.is_reviewed ? 'reviewed' : 'unreviewed';
   const seller = shortenLegalForm(expense.seller_name);
   const category = expense.category_label?.trim() || NO_CATEGORY;
 
   return (
-    <Link href={adresKosztu(expense.id, miesiacPowrotu)} className="hover:bg-muted/50 flex items-start gap-3 px-4 py-3 transition-colors">
+    <Link href={adresKosztu(expense.id, miesiacPowrotu, lista)} className="hover:bg-muted/50 flex items-start gap-3 px-4 py-3 transition-colors">
       <Avatar className="after:border-none">
         <AvatarFallback className={REVIEW_STYLES[status]}>
           {expense.is_reviewed ? <RiCheckLine className="size-4" /> : <RiTimeLine className="size-4" />}
