@@ -54,9 +54,6 @@ export interface KlientPaczkiRow {
   braki: BrakKlienta[];
 }
 
-/** Tyle godzin gotowy plik da się pobrać; potem usuwa go `cron.document-archive-cleanup`. */
-export const PACZKA_GODZIN = 24;
-
 /** Argument `biuro_zlec_paczke`: w kolejności listy, `powod` null przy kliencie, który wchodzi. */
 export interface KlientDoZlecenia {
   tenant_id: string;

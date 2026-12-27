@@ -88,10 +88,7 @@ async function zloz(p: string): Promise<string> {
   const nazwa = 'Paczka_2026-11.zip';
   const klucz = kluczPliku(BIURO, p, nazwa);
   await ok(admin.from('biuro_paczki_klienci').update({ stan: 'gotowy', plik: 1, dokumentow: 1 }).eq('paczka_id', p).eq('stan', 'czeka'));
-  const teraz = Date.now();
-  await ok(admin.from('biuro_paczki').update({
-    stan: 'gotowa', pliki: [{ nr: 1, klucz, nazwa, rozmiar: 1 }], zakonczono_o: new Date(teraz).toISOString(), wygasa_o: new Date(teraz + 24 * 3600 * 1000).toISOString(),
-  }).eq('id', p));
+  await ok(admin.from('biuro_paczki').update({ stan: 'gotowa', pliki: [{ nr: 1, klucz, nazwa, rozmiar: 1 }] }).eq('id', p));
   return klucz;
 }
 function rozpakuj(zip: Buffer): Map<string, string | Buffer> {
@@ -189,11 +186,14 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
     expect((await ok(admin.from('biuro_paczki').select('id').eq('biuro_id', BIURO))).data).toEqual([]);
   });
 
-  it('zatwierdzenie poprzedniego biura nie wystarcza', async () => {
-    const biuroMiesiaca = (biuro_id: string) => ok(admin.from('biuro_miesiace').update({ biuro_id }).eq('tenant_id', JAN).eq('miesiac', MIESIAC));
+  it('zatwierdzenie poprzedniego biura nie wystarcza, a komplet dokumentów spółki zostaje, tak jak na liście', async () => {
+    const biuroMiesiaca = (biuro_id: string) => ok(admin.from('biuro_miesiace').update({ biuro_id }).in('tenant_id', [JAN, SPOLKA]).eq('miesiac', MIESIAC));
     await biuroMiesiaca(INNE_BIURO);
     try {
       expect((await zlec('pracownik', wchodzi(JAN))).error?.message).toBe('month_not_approved');
+      const lista = await ok(sesje.pracownik.rpc('biuro_stan_miesiaca', { p_miesiac: MIESIAC, p_ksef_environment: 'test' }));
+      expect((lista.data as { tenant_id: string; dokumenty_komplet_o: string | null }[]).find((w) => w.tenant_id === SPOLKA)!.dokumenty_komplet_o).not.toBeNull();
+      expect((await zlec('pracownik', wchodzi(SPOLKA))).error).toBeNull();
     } finally {
       await biuroMiesiaca(BIURO);
     }
@@ -205,7 +205,12 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
     else await ok(sesje.pracownik.rpc('biuro_zamknij_paczke', { p_paczka: p }));
     const przed = await paczka(p);
     const klucz = kluczPliku(BIURO, p, 'Paczka_2026-11_2.zip');
-    for (const zmiana of [{ stan: 'trwa', blad: null, zakonczono_o: null, wygasa_o: null }, { pliki: [...przed.pliki, { nr: 2, klucz, nazwa: 'x', rozmiar: null }] }]) {
+    const pozniej = new Date(Date.parse(przed.wygasa_o!) + 1000).toISOString();
+    for (const zmiana of [
+      { stan: 'trwa', blad: null, zakonczono_o: null, wygasa_o: null }, { pliki: [...przed.pliki, { nr: 2, klucz, nazwa: 'x', rozmiar: null }] },
+      // Ponowienie z tą samą listą plików i próba przedłużenia pobrania.
+      { pliki: przed.pliki }, { wygasa_o: pozniej },
+    ]) {
       expect((await admin.from('biuro_paczki').update(zmiana).eq('id', p)).error?.message).toBe('package_closed');
     }
     expect(await paczka(p)).toEqual(przed);
@@ -229,10 +234,9 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
 
   it('gotowe zlecenie ma w magazynie każdy swój plik: bez rozmiaru nie da się go oznaczyć', async () => {
     const p = await zlecona(wchodzi(JAN));
-    const teraz = new Date().toISOString();
     const plik = (rozmiar: number | null) => ({ nr: 1, klucz: kluczPliku(BIURO, p, 'x.zip'), nazwa: 'x.zip', rozmiar });
-    const oznacz = (pliki: unknown[]) => admin.from('biuro_paczki').update({ stan: 'gotowa', pliki, zakonczono_o: teraz, wygasa_o: teraz }).eq('id', p);
-    for (const pliki of [[], [plik(1), { ...plik(null), nr: 2 }]]) expect((await oznacz(pliki)).error?.code).toBe('23514');
+    const oznacz = (pliki: unknown[]) => admin.from('biuro_paczki').update({ stan: 'gotowa', pliki }).eq('id', p);
+    for (const pliki of [[], [plik(1), { ...plik(null), nr: 2 }], [{ nr: 1 }], [{ ...plik(1), rozmiar: '1' }]]) expect((await oznacz(pliki)).error?.code).toBe('23514');
     expect((await oznacz([plik(1)])).error).toBeNull();
   });
 
@@ -267,15 +271,23 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
   });
 
   it.each([['firmy z pliku', EWA], ['firmy pominiętej, którą zestawienie wymienia', OTWARTA]])('po odebraniu dostępu do %s pobrania nie ma, a nowe zlecenie jej nie przyjmie', async (_opis, firma) => {
-    const p = await zlecona([...wchodzi(JAN, EWA), { tenant_id: OTWARTA, powod: 'Brakuje.' }]);
+    const lista = [...wchodzi(JAN, EWA), { tenant_id: OTWARTA, powod: 'Brakuje.' }];
+    const p = await zlecona(lista);
     await zloz(p);
     await dostep(firma, 'revoked');
     const { error } = await pobierz('pracownik', p);
     expect([error?.code, error?.message]).toEqual(['42501', 'package_access_lost']);
     expect((await zlec('pracownik', [...wchodzi(JAN), { tenant_id: firma, powod: 'Brakuje.' }])).error?.code).toBe('42501');
     // Firma, której zadanie już nie włożyło, bo dostępu nie było, pobrania nie zamyka.
-    await ok(admin.from('biuro_paczki_klienci').update({ stan: 'bez_dostepu', powod: 'x', plik: null }).eq('paczka_id', p).eq('tenant_id', firma));
-    expect((await pobierz('pracownik', p)).error).toBeNull();
+    // Tego stanu nie da się już dopisać po końcu zlecenia, żeby otworzyć gotowy plik.
+    const bezDostepu = (q: string) => admin.from('biuro_paczki_klienci').update({ stan: 'bez_dostepu', powod: 'x', plik: null }).eq('paczka_id', q).eq('tenant_id', firma);
+    expect((await bezDostepu(p)).error?.message).toBe('package_clients_closed');
+    await dostep(firma, 'active');
+    const druga = await zlecona(lista);
+    await dostep(firma, 'revoked');
+    await ok(bezDostepu(druga));
+    await zloz(druga);
+    expect((await pobierz('pracownik', druga)).error).toBeNull();
   });
 
   it('zadanie pyta o dostęp osoby ze zlecenia, a nie swój', async () => {
@@ -349,6 +361,8 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
     const swieza = await zlecona(wchodzi(JAN));
     await zloz(swieza);
     const gotowa = await paczka(p);
+    // Termin ustala baza, a zapis zadania go nie zmienia.
+    expect(Date.parse(gotowa.wygasa_o!) - Date.parse(gotowa.zakonczono_o!)).toBe(24 * 3600 * 1000);
     const wczoraj = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
     await ok(admin.from('biuro_paczki').update({ wygasa_o: wczoraj }).eq('id', p));
     expect((await pobierz('pracownik', p)).error?.message).toBe('package_expired');

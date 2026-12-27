@@ -1,7 +1,7 @@
 -- ═══════════════════════════════════════════════════════════════
 -- 00298: paczka miesiąca dla biura rachunkowego (zadanie Z-181).
 --
--- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: dwie nowe tabele z wyzwalaczem i pięć nowych funkcji, bez zmiany istniejących
+-- KIEDY WGRAĆ: PRZED wdrożeniem. Addytywna: dwie nowe tabele z wyzwalaczami i sześć nowych funkcji, bez zmiany istniejących
 -- tabel i danych. Potrzebuje 00244 i 00277. Poprzednie wydanie tych tabel nie zna i działa bez zmian.
 --
 -- biuro_paczki: zlecenie (biuro, miesiąc, osoba, stan i pliki ZIP). biuro_paczki_klienci: każdy klient, o którego
@@ -34,9 +34,12 @@ CREATE TABLE IF NOT EXISTS public.biuro_paczki (
   CONSTRAINT biuro_paczki_stan_check CHECK (stan IN ('czeka', 'trwa', 'gotowa', 'blad')),
   CONSTRAINT biuro_paczki_pliki_check CHECK (jsonb_typeof(pliki) = 'array'),
   CONSTRAINT biuro_paczki_koniec_check CHECK (
-    (stan IN ('czeka', 'trwa')) = (wygasa_o IS NULL) AND (wygasa_o IS NULL) = (zakonczono_o IS NULL)
+    (wygasa_o IS NULL) = (stan IN ('czeka', 'trwa')) AND (wygasa_o IS NULL) = (zakonczono_o IS NULL)
   ),
-  CONSTRAINT biuro_paczki_gotowa_check CHECK (stan <> 'gotowa' OR (pliki <> '[]'::jsonb AND NOT pliki @> '[{"rozmiar": null}]'::jsonb)),
+  CONSTRAINT biuro_paczki_gotowa_check CHECK (stan <> 'gotowa' OR (
+    pliki <> '[]'::jsonb
+    AND jsonb_array_length(jsonb_path_query_array(pliki, '$[*].rozmiar ? (@.type() == "number")')) = jsonb_array_length(pliki)
+  )),
   CONSTRAINT biuro_paczki_blad_check CHECK ((stan = 'blad') = (blad IS NOT NULL)),
   CONSTRAINT biuro_paczki_usunieto_check CHECK (pliki_usunieto_o IS NULL OR pliki_usunieto_o >= wygasa_o)
 );
@@ -62,23 +65,37 @@ CREATE TABLE IF NOT EXISTS public.biuro_paczki_klienci (
   braki JSONB NOT NULL DEFAULT '[]'::jsonb,
   CONSTRAINT biuro_paczki_klienci_raz UNIQUE (paczka_id, tenant_id),
   CONSTRAINT biuro_paczki_klienci_stan_check CHECK (stan IN ('czeka', 'gotowy', 'pominiety', 'blad', 'bez_dostepu')),
-  CONSTRAINT biuro_paczki_klienci_powod_check CHECK ((stan IN ('pominiety', 'blad', 'bez_dostepu')) = (powod IS NOT NULL)),
+  CONSTRAINT biuro_paczki_klienci_powod_check CHECK ((powod IS NOT NULL) = (stan IN ('pominiety', 'blad', 'bez_dostepu'))),
   CONSTRAINT biuro_paczki_klienci_dlugosc_check CHECK (char_length(powod) BETWEEN 1 AND 1000),
   CONSTRAINT biuro_paczki_klienci_plik_check CHECK ((stan = 'gotowy') = (plik IS NOT NULL)),
   CONSTRAINT biuro_paczki_klienci_braki_check CHECK (jsonb_typeof(braki) = 'array')
 );
 CREATE INDEX IF NOT EXISTS idx_biuro_paczki_klienci_firma ON public.biuro_paczki_klienci(tenant_id);
 
--- Zlecenie zakończone nie wraca do pracy i nie dostaje nowych plików. Zadanie może ruszyć długo po zamknięciu zlecenia
--- (kolejka stała, worker nie działał), a wtedy sprzątanie mogło już przejść. Klucz pliku musi stać w `pliki`, zanim plik
--- powstanie, więc takie zadanie pada tutaj, przed zapisem do magazynu.
+-- Koniec zlecenia ustala baza: plik gotowej paczki da się pobrać 24 godziny i nikt tego nie przedłuży. Zakończonego nie
+-- zmienia już żaden zapis, także ponowienie z tą samą listą `pliki`; wyjątki to znacznik usunięcia, skrócenie terminu
+-- i wskazania zerowane przez ON DELETE SET NULL. Zadanie zapisuje `pliki` tuż przed każdą wysyłką do magazynu, więc gdy
+-- rusza po zamknięciu zlecenia (kolejka stała, worker nie działał), pada tutaj, zanim zostawi plik, którego nikt nie usunie.
 CREATE OR REPLACE FUNCTION public.biuro_paczki_koniec_jest_koncem()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = ''
 AS $$
+DECLARE
+  c_wolno CONSTANT TEXT[] := ARRAY['pliki_usunieto_o', 'wygasa_o', 'biuro_id', 'user_id'];
 BEGIN
-  IF OLD.stan IN ('gotowa', 'blad') AND (NEW.stan IS DISTINCT FROM OLD.stan OR NEW.pliki IS DISTINCT FROM OLD.pliki) THEN
+  IF OLD.stan IN ('czeka', 'trwa') THEN
+    IF NEW.stan IN ('gotowa', 'blad') THEN
+      NEW.zakonczono_o := now();
+      NEW.wygasa_o := now() + CASE NEW.stan WHEN 'gotowa' THEN INTERVAL '24 hours' ELSE INTERVAL '0' END;
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW IS NOT DISTINCT FROM OLD
+     OR to_jsonb(NEW) - c_wolno IS DISTINCT FROM to_jsonb(OLD) - c_wolno
+     OR NEW.wygasa_o > OLD.wygasa_o
+     OR NEW.biuro_id IS DISTINCT FROM OLD.biuro_id AND NEW.biuro_id IS NOT NULL
+     OR NEW.user_id IS DISTINCT FROM OLD.user_id AND NEW.user_id IS NOT NULL THEN
     RAISE EXCEPTION 'package_closed' USING ERRCODE = 'P0001';
   END IF;
   RETURN NEW;
@@ -88,6 +105,28 @@ DROP TRIGGER IF EXISTS trigger_biuro_paczki_koniec ON public.biuro_paczki;
 CREATE TRIGGER trigger_biuro_paczki_koniec
   BEFORE UPDATE ON public.biuro_paczki
   FOR EACH ROW EXECUTE FUNCTION public.biuro_paczki_koniec_jest_koncem();
+
+-- Od wierszy klientów zależy, kto pobierze plik i czyj dziennik to zapisze, więc po końcu też się nie zmieniają.
+CREATE OR REPLACE FUNCTION public.biuro_paczki_klienci_koniec_jest_koncem()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF NEW.tenant_id IS NULL AND OLD.tenant_id IS NOT NULL THEN
+    RETURN NEW;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.biuro_paczki AS p WHERE p.id = OLD.paczka_id AND p.stan IN ('gotowa', 'blad')) THEN
+    RAISE EXCEPTION 'package_clients_closed' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trigger_biuro_paczki_klienci_koniec ON public.biuro_paczki_klienci;
+CREATE TRIGGER trigger_biuro_paczki_klienci_koniec
+  BEFORE UPDATE ON public.biuro_paczki_klienci
+  FOR EACH ROW EXECUTE FUNCTION public.biuro_paczki_klienci_koniec_jest_koncem();
 
 -- ─── Zlecenie ───────────────────────────────────────────────────
 
@@ -139,9 +178,10 @@ BEGIN
   -- Zlecenia jednej osoby po kolei: dwa kliknięcia naraz nie założą dwóch.
   PERFORM pg_advisory_xact_lock(hashtextextended('biuro_paczki:' || v_user::text, 0));
   -- Zadanie ma do 3 prób po najwyżej 4 godziny, więc krótszy próg zamknąłby trwające. Gdy ruszy dopiero po zamknięciu,
-  -- zatrzyma je trigger_biuro_paczki_koniec.
+  -- zatrzyma je trigger_biuro_paczki_koniec. Gdy długo czekało w kolejce i właśnie wysyła plik, klucz już tu stoi,
+  -- a sprzątanie bierze zlecenie 'blad' dopiero 12 godzin po zamknięciu, czyli po końcu tej próby.
   UPDATE public.biuro_paczki AS p
-     SET stan = 'blad', blad = 'Przygotowanie paczki przerwało się. Zleć ją ponownie.', zakonczono_o = now(), wygasa_o = now()
+     SET stan = 'blad', blad = 'Przygotowanie paczki przerwało się. Zleć ją ponownie.'
    WHERE p.user_id = v_user AND p.stan IN ('czeka', 'trwa') AND p.utworzono_o < now() - INTERVAL '24 hours';
   SELECT p.id, p.miesiac INTO v_id, v_miesiac FROM public.biuro_paczki AS p WHERE p.user_id = v_user AND p.stan IN ('czeka', 'trwa');
   IF v_id IS NOT NULL THEN
@@ -158,7 +198,9 @@ BEGIN
       JOIN public.moi_klienci_biura() AS f ON f.tenant_id::text = e.value ->> 'tenant_id'
       LEFT JOIN public.biuro_miesiace AS bm ON bm.tenant_id = f.tenant_id AND bm.miesiac = p_miesiac
      WHERE e.value ->> 'powod' IS NULL
-       -- Zatwierdzenie poprzedniego biura nie wystarcza, tak samo jak na stronie klienta.
+       -- Zatwierdzone kwoty to decyzja biura, więc poprzednie biuro nie wystarcza. Komplet dokumentów spółki to stan jej
+       -- dokumentów i celowo zostaje po zmianie biura: tak samo pokazuje go lista (biuro_stan_miesiaca, 00254), a warunek
+       -- na biuro odrzucałby tu firmę, którą lista ma za kompletną.
        AND CASE WHEN f.rodzaj = 'spolka' THEN bm.dokumenty_komplet_o WHEN bm.biuro_id = f.biuro_id THEN bm.zatwierdzono_o END IS NULL
   ) THEN
     RAISE EXCEPTION 'month_not_approved' USING ERRCODE = 'P0001';
@@ -189,7 +231,7 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
   UPDATE public.biuro_paczki AS p
-     SET stan = 'blad', blad = 'Nie udało się zacząć przygotowania paczki. Zleć ją ponownie.', zakonczono_o = now(), wygasa_o = now()
+     SET stan = 'blad', blad = 'Nie udało się zacząć przygotowania paczki. Zleć ją ponownie.'
    WHERE p.id = p_paczka AND p.user_id = auth.uid() AND p.stan = 'czeka'
      AND p.biuro_id IN (SELECT public.moje_biura());
 $$;
@@ -275,8 +317,9 @@ CREATE POLICY "biuro_paczki_select" ON public.biuro_paczki FOR SELECT TO authent
 DROP POLICY IF EXISTS "biuro_paczki_klienci_select" ON public.biuro_paczki_klienci;
 CREATE POLICY "biuro_paczki_klienci_select" ON public.biuro_paczki_klienci FOR SELECT TO authenticated
   USING (
-    paczka_id IN (SELECT p.id FROM public.biuro_paczki AS p)
-    AND tenant_id IN (SELECT f.tenant_id FROM public.moi_klienci_biura() AS f)
+    (paczka_id, tenant_id) IN (
+      SELECT p.id, f.tenant_id FROM public.biuro_paczki AS p JOIN public.moi_klienci_biura() AS f ON f.biuro_id = p.biuro_id
+    )
   );
 
 REVOKE ALL ON public.biuro_paczki, public.biuro_paczki_klienci FROM PUBLIC, anon, authenticated, service_role;
@@ -284,7 +327,7 @@ GRANT SELECT ON public.biuro_paczki, public.biuro_paczki_klienci TO authenticate
 GRANT SELECT, UPDATE, DELETE ON public.biuro_paczki, public.biuro_paczki_klienci TO service_role;
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
-REVOKE ALL ON FUNCTION public.biuro_paczki_koniec_jest_koncem() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.biuro_paczki_koniec_jest_koncem(), public.biuro_paczki_klienci_koniec_jest_koncem() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.biuro_zlec_paczke(DATE, JSONB) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.biuro_zamknij_paczke(UUID) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.biuro_paczka_dostep(UUID, UUID) FROM PUBLIC, anon, authenticated, service_role;

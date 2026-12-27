@@ -180,7 +180,6 @@ describe('zadanie paczki', () => {
       ['Firma Testowa 2', '1234567892', 'tak', 'Firma_Testowa_2_1234567892', '', 2, 'nie wysłano', '', '', 'nie wysłano', '', ''],
     ]);
     expect(paczka()).toMatchObject({ stan: 'gotowa', pliki: [{ nr: 1, klucz: KLUCZ, nazwa: 'Paczka_2026-11.zip', rozmiar: h.magazyn.get(KLUCZ)!.length, doLp: 3 }] });
-    expect(Date.parse(paczka().wygasa_o!) - Date.parse(paczka().zakonczono_o!)).toBe(24 * 3600 * 1000);
     // Katalog biura: żadna firma nie otworzy tego klucza zwykłą drogą.
     expect(isTenantStoragePath(KLUCZ, firma(1))).toBe(false);
   });
@@ -439,7 +438,6 @@ describe('podział na pliki i ponowienie', () => {
     Object.assign(paczka(), { stan: 'trwa', wygasa_o: null });
     await onBiuroMonthPackageExhausted(new Error('x'), { paczkaId: PACZKA });
     expect(paczka()).toMatchObject({ stan: 'blad', blad: expect.stringContaining('Zleć ją ponownie') });
-    expect(paczka().wygasa_o).not.toBeNull();
   });
 
   it('zlecenie zamknięte w trakcie zapisu: plik znika od razu i nic nie wraca do gotowych', async () => {

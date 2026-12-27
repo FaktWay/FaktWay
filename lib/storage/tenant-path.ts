@@ -38,12 +38,13 @@ export function isDocumentArchiveFileKey(key: string, tenantId: string, archiveI
 
 /**
  * Plik paczki miesiąca biura (Z-181, 00298): `biura/<biuro>/paczki/<zlecenie>/<nazwa>.zip`. Leży w katalogu biura,
- * bo są w nim dokumenty wielu firm, więc `isTenantStoragePath` go nie przepuszcza dla żadnej z nich.
+ * bo są w nim dokumenty wielu firm, więc `isTenantStoragePath` go nie przepuszcza dla żadnej z nich. `officeId` z wiersza
+ * zlecenia musi się zgadzać z kluczem; `null`: biuro usunięto, więc zostaje sam numer zlecenia.
  */
-export function isOfficePackageFileKey(key: string, packageId: string): boolean {
+export function isOfficePackageFileKey(key: string, packageId: string, officeId: string | null = null): boolean {
   const [root, office, folder, order, name, ...rest] = key.split('/');
   return (
-    root === 'biura' && UUID_RE.test(office ?? '') && folder === 'paczki' && UUID_RE.test(packageId) && order === packageId &&
+    root === 'biura' && UUID_RE.test(office ?? '') && (officeId === null || office === officeId) && folder === 'paczki' && UUID_RE.test(packageId) && order === packageId &&
     rest.length === 0 && /^[A-Za-z0-9_-]+\.zip$/.test(name ?? '')
   );
 }
