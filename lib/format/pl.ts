@@ -25,6 +25,14 @@ export function formatPlMoney(n: number): string {
   });
 }
 
+/**
+ * Kurs waluty: „4,3000”, „0,011023”. Co najmniej cztery miejsca, jak w tabeli NBP, a dalsze
+ * bez ucinania: NBP podaje ich najwyżej osiem, 12 to zapas przed szumem liczby binarnej.
+ */
+export function formatPlRate(rate: number): string {
+  return rate.toLocaleString('pl-PL', { minimumFractionDigits: 4, maximumFractionDigits: 12, useGrouping: false });
+}
+
 /** Liczba całkowita — sztuki, dni, liczniki. */
 export function formatPlInt(n: number): string {
   return n.toLocaleString('pl-PL', { maximumFractionDigits: 0 });

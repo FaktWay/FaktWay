@@ -90,7 +90,7 @@ describe('podpięcie firmy', () => {
   });
 });
 
-const podpieta = { tenantId: 'a', nazwa: 'Pierwsza', nip: NIP, rodzaj: 'dzialalnosc' as const, podpietaOd: '1.12.2026', zDostepem: 1, modul: true, pytania: 'wlaczone' as const, czekajacePytania: 0 as number | null, pytaniaPrzyOdpieciu: 0 as number | null, usunieta: false };
+const podpieta = { tenantId: 'a', nazwa: 'Pierwsza', nip: NIP, rodzaj: 'dzialalnosc' as const, podpietaOd: '1.12.2026', zDostepem: 1, modul: true, pytania: 'wlaczone' as const, ukladPokazu: false, czekajacePytania: 0 as number | null, pytaniaPrzyOdpieciu: 0 as number | null, usunieta: false };
 
 it('okno odpięcia mówi, co zostaje, a rezygnacja niczego nie wywołuje', async () => {
   const okno = vi.spyOn(window, 'confirm').mockReturnValue(false);

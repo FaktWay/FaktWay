@@ -57,7 +57,8 @@ const waznosc = () => new Date(Date.now() + 365 * 86_400_000);
 const NARAZ = 10;
 const FIRMY = FIRMY_DEMO.map((f) => f.id);
 
-const RODZAJE: ReadonlyArray<{ kind: FloProposalKind; enabled: boolean; reason: string }> = [
+/** Zdanie o tym układzie pokazuje operatorowi `app/admin/biura/[id]/page.tsx` (Z-176). */
+export const RODZAJE_PYTAN_DEMO: ReadonlyArray<{ kind: FloProposalKind; enabled: boolean; reason: string }> = [
   ...(['expense.review', 'expense.rule', 'expense.vehicle', 'payment.unknown'] as const).map((kind) => ({ kind, enabled: true, reason: 'Biuro demo: pytania do klientów' })),
   // Stali dostawcy demo spełniają regułę brakującej faktury. Jej karta też jest pytaniem (00254) i zmieniłaby stan „gotowy”.
   { kind: 'expense.missing', enabled: false, reason: 'Biuro demo: stałe stany miesiąca' },
@@ -107,7 +108,7 @@ export async function zadajPytania(
   agentZatrzymany: () => Promise<boolean>,
 ): Promise<void> {
   const db = admin as unknown as FloDbClient;
-  await poKilka(FIRMY.flatMap((tenantId) => RODZAJE.map((r) => ({ tenantId, ...r }))), (r) => setKindForTenant(r, db));
+  await poKilka(FIRMY.flatMap((tenantId) => RODZAJE_PYTAN_DEMO.map((r) => ({ tenantId, ...r }))), (r) => setKindForTenant(r, db));
   // Każdej firmie, bo na pokazie ktoś mógł zmienić nazwy. Prosto do tabeli: skrypt nie ma sesji pracownika biura.
   await poKilka(FIRMY_DEMO, async (f) => {
     const { error } = await admin.from('biuro_klienci').update({ auta: autaFirmy(FIRMY_DEMO.indexOf(f)) }).eq('tenant_id', f.id);
