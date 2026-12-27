@@ -8,6 +8,7 @@ import {
   czytajWyslaneWersje,
   czytajZatwierdzoneKwoty,
   oznaczKwoteZaplacona,
+  potwierdzKwotyProgramu,
   wyslijKwotyKlientom,
   zatwierdzMiesiacKlienta,
 } from '@/lib/biuro/kwoty-zapis';
@@ -58,6 +59,51 @@ describe('kwoty biura: zapis', () => {
     expect(wywolania).toEqual([['biuro_zatwierdz_miesiac_sprawdzony', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [kwota], p_dokumenty: BEZ, p_sprawdzone: [] }]]);
     await zatwierdzMiesiacKlienta(client, T1, '2026-11', [{ ...kwota, zrodlo: 'biuro' }], BEZ);
     expect(wywolania[1]).toEqual(['biuro_zatwierdz_miesiac_sprawdzony', { p_tenant: T1, p_miesiac: '2026-11-01', p_kwoty: [{ ...kwota, zrodlo: 'biuro' }], p_dokumenty: BEZ, p_sprawdzone: [] }]);
+  });
+
+  describe('kwoty programu przed zatwierdzeniem (00296, Z-178)', () => {
+    const [zus, zdrowotna] = [
+      { rodzaj: 'zus_spoleczne' as const, kwota_gr: 42_086, termin: '2026-12-21', zrodlo: 'program' as const },
+      { rodzaj: 'zdrowotna' as const, kwota_gr: 49_835, termin: '2026-12-21', zrodlo: 'biuro' as const },
+    ];
+    const gdzie = { userId: T2, tenantId: T1, miesiac: '2026-11' };
+    const serwer = (odpowiedz: () => Promise<{ error: unknown }>) => {
+      const insert = vi.fn((_wiersze: Record<string, unknown>[]) => odpowiedz());
+      const from = vi.fn((_tabela: string) => ({ insert }));
+      return { client: { from } as unknown as SupabaseClient, from, insert };
+    };
+
+    it('serwer zapisuje tylko kwotę programu, a zatwierdzenie podaje numer tego zapisu', async () => {
+      const { client, from, insert } = serwer(async () => ({ error: null }));
+      const wynik = await potwierdzKwotyProgramu(client, gdzie, [zus, zdrowotna]);
+      if (!wynik.ok) throw new Error(wynik.powod);
+      const { potwierdzenie } = wynik.kwoty[0]!;
+      expect(potwierdzenie).toMatch(/^[0-9a-f-]{36}$/);
+      expect(from).toHaveBeenCalledExactlyOnceWith('biuro_kwoty_policzone');
+      expect(insert).toHaveBeenCalledExactlyOnceWith([{ id: potwierdzenie, user_id: T2, tenant_id: T1, miesiac: '2026-11-01', rodzaj: 'zus_spoleczne', kwota_gr: 42_086 }]);
+
+      const sesja = atrapa({ data: 1 });
+      await zatwierdzMiesiacKlienta(sesja.client, T1, '2026-11', wynik.kwoty, BEZ);
+      expect((sesja.wywolania[0]![1] as { p_kwoty: unknown }).p_kwoty).toEqual([{ ...zus, potwierdzenie }, zdrowotna]);
+      // Ponowienie dostaje nowy numer, bo zużyty już nie działa.
+      const drugi = await potwierdzKwotyProgramu(client, gdzie, [zus, zdrowotna]);
+      expect(drugi.ok && drugi.kwoty[0]!.potwierdzenie).not.toBe(potwierdzenie);
+    });
+
+    it('kwota bez podanego źródła liczy się jako kwota programu', async () => {
+      const { client, insert } = serwer(async () => ({ error: null }));
+      const { zrodlo: _zrodlo, ...bezZrodla } = zus;
+      expect(await potwierdzKwotyProgramu(client, gdzie, [bezZrodla])).toMatchObject({ ok: true, kwoty: [{ potwierdzenie: expect.any(String) }] });
+      expect(insert).toHaveBeenCalledOnce();
+    });
+
+    it.each<[string, () => Promise<{ error: unknown }>, string]>([
+      ['błąd bazy', async () => ({ error: { code: 'XX000', message: 'awaria' } }), 'blad'],
+      ['przerwane połączenie', async () => { throw new Error('ECONNRESET'); }, 'blad'],
+      ['wartość spoza więzów tabeli', async () => ({ error: { code: '23514', message: 'więz' } }), 'odrzucone'],
+    ])('%s: odmowa zamiast kwot bez potwierdzenia', async (_opis, odpowiedz, powod) => {
+      expect(await potwierdzKwotyProgramu(serwer(odpowiedz).client, gdzie, [zus, zdrowotna])).toEqual({ ok: false, powod });
+    });
   });
 
   it.each([null, 0, '1'])('zatwierdzenie: odpowiedź %j zamiast numeru wersji to błąd', async (data) => {
@@ -215,5 +261,36 @@ describe('00271: treść migracji', () => {
     const podpis = `public.${nazwa}(${argumenty})`;
     expect(kod).toContain(`REVOKE ALL ON FUNCTION ${podpis} FROM PUBLIC, anon, authenticated, service_role;`);
     expect(kod).toContain(`GRANT EXECUTE ON FUNCTION ${podpis} TO authenticated;`);
+  });
+});
+
+describe('00296: treść migracji (Z-178)', () => {
+  const plik = readFileSync('supabase/migrations/00296_biuro_kwoty_policzone.sql', 'utf8');
+  const bezKomentarzy = (tekst: string) => tekst.replace(/--.*$/gm, '');
+  const kod = bezKomentarzy(plik);
+  const zatwierdzenie = (sql: string) => /CREATE OR REPLACE FUNCTION public\.biuro_zatwierdz_miesiac\([\s\S]*?\$\$;/.exec(sql)![0];
+
+  it('biuro_zatwierdz_miesiac to treść z 00271 z jednym nowym wywołaniem, po porównaniu z wpisanymi', () => {
+    const WYWOLANIE = 'PERFORM public.biuro_sprawdz_policzone(p_tenant, p_miesiac, v_biuro, p_kwoty);';
+    const linie = (tekst: string) => bezKomentarzy(tekst).split('\n').map((l) => l.trimEnd()).filter(Boolean);
+    const nowe = linie(zatwierdzenie(plik));
+    const dawne = linie(zatwierdzenie(readFileSync('supabase/migrations/00271_biuro_kwota_z_programu.sql', 'utf8')));
+    const miejsce = nowe.indexOf(`  ${WYWOLANIE}`);
+    expect(nowe.slice(0, miejsce).join('\n')).toContain("'amounts_changed'");
+    expect(nowe.slice(0, miejsce).join('\n')).not.toContain('INSERT INTO');
+    expect(nowe.toSpliced(miejsce, 1)).toEqual(dawne);
+  });
+
+  it('do wgrania przed wdrożeniem; tabelę widzi tylko klucz serwera, a funkcji sprawdzającej nie woła nikt z zewnątrz', () => {
+    expect(plik).toContain('-- KIEDY WGRAĆ: PRZED wdrożeniem');
+    expect(kod).toContain('ALTER TABLE public.biuro_kwoty_policzone ENABLE ROW LEVEL SECURITY;');
+    expect(kod).toContain('REVOKE ALL ON public.biuro_kwoty_policzone FROM PUBLIC, anon, authenticated, service_role;');
+    expect(kod).not.toContain('CREATE POLICY');
+    expect(kod).toContain('REVOKE ALL ON FUNCTION public.biuro_sprawdz_policzone(UUID, DATE, UUID, JSONB) FROM PUBLIC, anon, authenticated, service_role;');
+    expect(kod.match(/GRANT [^;]+;/g)).toEqual([
+      'GRANT SELECT, INSERT, DELETE ON public.biuro_kwoty_policzone TO service_role;',
+      'GRANT EXECUTE ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) TO authenticated;',
+    ]);
+    expect(kod.match(/SECURITY DEFINER\s+SET search_path = ''/g)).toHaveLength(2);
   });
 });

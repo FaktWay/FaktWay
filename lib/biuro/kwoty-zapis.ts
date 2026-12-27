@@ -2,8 +2,8 @@
  * Kwoty zatwierdzone przez biuro (Z-025, migracja 00245; Z-046, 00250): zatwierdzenie,
  * wysłanie, „zapłacone” i odczyt.
  *
- * Wszystko klientem z sesji użytkownika: o tym, kto może, decyduje baza
- * z `auth.uid()`. Odmowa i błąd to `{ ok: false }` z powodem, nigdy pusta lista.
+ * Wszystko klientem z sesji użytkownika (poza `potwierdzKwotyProgramu`): o tym, kto może,
+ * decyduje baza z `auth.uid()`. Odmowa i błąd to `{ ok: false }` z powodem, nigdy pusta lista.
  *
  * Typy ręcznie, bo `types/database.ts` powstaje z produkcji dopiero po wgraniu
  * migracji (docs/runbooks/wgrywanie-migracji.md); wzór: `lib/flo/db-types.ts`.
@@ -63,7 +63,10 @@ export interface WczesniejWyslanaRow {
  * Jedna kwota do zatwierdzenia; te same nazwy pól czyta `biuro_zatwierdz_miesiac`. Źródło zapisuje baza ze
  * swoich danych; podane tutaj sprawdza, czy ekran i baza mówią o tej samej kwocie.
  */
-export type KwotaDoZatwierdzenia = Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'termin'> & Partial<Pick<BiuroKwotaRow, 'zrodlo'>>;
+export type KwotaDoZatwierdzenia = Pick<BiuroKwotaRow, 'rodzaj' | 'kwota_gr' | 'termin'> & Partial<Pick<BiuroKwotaRow, 'zrodlo'>> & {
+  /** Numer zapisu z `potwierdzKwotyProgramu`; tylko przy kwocie programu. */
+  potwierdzenie?: string;
+};
 
 export type WynikWysylki = 'wyslano' | 'niezatwierdzony' | 'brak_dostepu';
 const WYNIKI_WYSYLKI: ReadonlySet<unknown> = new Set<WynikWysylki>(['wyslano', 'niezatwierdzony', 'brak_dostepu']);
@@ -98,6 +101,29 @@ export function wyjatek(gdzie: string, e: unknown): Odmowa {
 // ─── Zapis ──────────────────────────────────────────────────────
 
 /**
+ * Zapisuje kluczem serwera kwoty programu, które serwer właśnie policzył, i oddaje listę z ich numerami (00296).
+ * Baza porównuje z tym zapisem zatwierdzaną kwotę. Zapis dotyczy jednej osoby, firmy i miesiąca, jest ważny
+ * 5 minut i działa raz, więc woła się to tuż przed `zatwierdzMiesiacKlienta`, przy każdym zatwierdzeniu od nowa.
+ * O dostępie do firmy dalej decyduje sesja w `zatwierdzMiesiacKlienta`. Kwot biura baza ma już wpisane.
+ */
+export async function potwierdzKwotyProgramu(
+  serwer: SupabaseClient,
+  { userId, tenantId, miesiac }: { userId: string; tenantId: string; miesiac: string },
+  kwoty: readonly KwotaDoZatwierdzenia[],
+): Promise<{ ok: true; kwoty: KwotaDoZatwierdzenia[] } | Odmowa> {
+  const zNumerami = kwoty.map((k) => (k.zrodlo === 'biuro' ? k : { ...k, potwierdzenie: crypto.randomUUID() }));
+  const wiersze = zNumerami.flatMap(({ potwierdzenie, rodzaj, kwota_gr }) =>
+    potwierdzenie ? [{ id: potwierdzenie, user_id: userId, tenant_id: tenantId, miesiac: `${miesiac}-01`, rodzaj, kwota_gr }] : []);
+  if (wiersze.length === 0) return { ok: true, kwoty: zNumerami };
+  try {
+    const { error } = await serwer.from('biuro_kwoty_policzone').insert(wiersze);
+    return error ? odmowa('zapis policzonych kwot', error) : { ok: true, kwoty: zNumerami };
+  } catch (e) {
+    return wyjatek('zapis policzonych kwot', e);
+  }
+}
+
+/**
  * Zapisuje nową wersję obu składek zakończonego miesiąca `RRRR-MM` i zatwierdza go.
  * Zmienione kwoty to kolejna wersja, która czeka na wysłanie. Te same kwoty
  * (drugie kliknięcie, ponowienie) oddają numer dotychczasowej i nie cofają wysłania.
@@ -116,7 +142,7 @@ export async function zatwierdzMiesiacKlienta(
     const { data, error } = await client.rpc('biuro_zatwierdz_miesiac_sprawdzony', {
       p_tenant: tenantId,
       p_miesiac: `${miesiac}-01`,
-      p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin, zrodlo }) => ({ rodzaj, kwota_gr, termin, ...(zrodlo && { zrodlo }) })),
+      p_kwoty: kwoty.map(({ rodzaj, kwota_gr, termin, zrodlo, potwierdzenie }) => ({ rodzaj, kwota_gr, termin, ...(zrodlo && { zrodlo }), ...(potwierdzenie && { potwierdzenie }) })),
       p_dokumenty: dokumenty,
       p_sprawdzone: sprawdzone,
     });
