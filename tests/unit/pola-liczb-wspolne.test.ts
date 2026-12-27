@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 /**
  * Z-179: każde pole liczby w przeglądarce idzie przez wspólny `Input`, bo tam pierwsze wejście
  * zaznacza całą liczbę. Pole zbudowane obok niego znowu dopisywałoby wpisaną kwotę do zera.
+ * Skan czyta atrybuty wpisane wprost w JSX; typu podanego zmienną nie rozpozna (dziś takiego pola liczby nie ma).
  */
 
 const KATALOG = join(__dirname, '../..');
@@ -13,7 +14,7 @@ const WSPOLNE = new Set(['Input', 'InputGroupInput', 'PoleZakresu']);
 /** Oś wykresu ma `type="number"`, a nie jest polem. */
 const NIE_POLA = new Set(['XAxis', 'YAxis']);
 /** Cyfry, które się czyta i poprawia, a nie zastępuje: numery i kody. Pole z ilością dostaje `zaznaczaj`. */
-const NUMERY = /nip|nrs|pesel|kod|code|otp|regon|rachun/i;
+const NUMERY = /\b(nip|nrs|pesel|kod|kodu|code|otp|regon|rachunek|rachunku)\b/i;
 /** Pole z samym NIP-em, któremu `id` nadaje formularz. */
 const POLE_NIP = 'components/validation/nip-validated-input.tsx';
 /** Pola kart FLO mają własny wygląd i zawsze startują puste (`useState('')`), więc nie ma czego zaznaczać. */
@@ -103,6 +104,7 @@ describe('pola liczb idą przez wspólne pole', () => {
     ['pole z innej biblioteki', "<NumberField type={'number'} />"],
     ['liczba z formularza bez typu', "<Input {...register('cena', { valueAsNumber: true })} />"],
     ['ilość dni jako tekst', '<Input id="dni" inputMode="numeric" />'],
+    ['kwota z „kod” w środku słowa', '<Input id="odszkodowanie" inputMode="numeric" />'],
     ['ilość dni przy obsłudze kodu', '<Input id="dni" inputMode="numeric" onChange={ustawKod} />'],
   ])('nowe pole obok wspólnego zatrzymuje test: %s', (_nazwa, jsx) => {
     expect(pola('nowe.tsx', `const x = ${jsx};`).filter((p) => p.problem)).toHaveLength(1);

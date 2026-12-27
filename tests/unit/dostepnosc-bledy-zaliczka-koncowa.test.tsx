@@ -111,10 +111,20 @@ describe('A-01: błędy pól w formularzu faktury zaliczkowej', () => {
     const pole = (id: string) => host.querySelector<HTMLInputElement>(`#${id}`)!;
     expect([pole('total-contract-amount').value, pole('advance-amount').value]).toEqual(['', '']);
 
+    // Wpisana i wyczyszczona kwota (w formularzu `NaN`) też liczy się w podglądzie jako 0,00 zł.
+    await wpisz('advance-amount', '100');
+    expect(host.textContent).toContain('81,30 zł');
+    await wpisz('advance-amount', '');
+    expect(host.textContent).not.toContain('NaN');
+    expect(host.textContent).not.toContain('81,30 zł');
+
     await zapisz();
     sprawdzPowiazanie(['total-contract-amount-error', 'advance-amount-error']);
     expect(document.getElementById('total-contract-amount-error')!.textContent).toBe('Wpisz wartość umowy.');
     expect(document.getElementById('advance-amount-error')!.textContent).toBe('Wpisz kwotę zaliczki.');
+    // Wpisane zero to nie brak kwoty, więc zdanie jest inne.
+    await wpisz('advance-amount', '0');
+    expect(document.getElementById('advance-amount-error')!.textContent).toBe('Kwota musi być większa od zera.');
     expect(akcje.saveAdvanceAction).not.toHaveBeenCalled();
   });
 });

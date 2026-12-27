@@ -190,6 +190,17 @@ describe('P5: faktura zaliczkowa', () => {
     expect(html).toContain('900,00 zł');
   });
 
+  it('bez kwot na start (Z-179): pola puste, a podgląd pokazuje 0,00 zł, nie „NaN” ani kwoty z sufitu', () => {
+    const pusty = renderToStaticMarkup(<AdvanceInvoiceForm initialSeller={seller} tenantId={TENANT} />);
+    for (const name of ['totalContractAmount', 'advanceAmount']) {
+      expect(pusty.match(new RegExp(`<input[^>]*name="${name}"[^>]*>`))?.[0], name).not.toMatch(/ value="[^"]/);
+    }
+    expect(pusty).not.toContain('NaN');
+    const suma = pusty.slice(at(pusty, 'aria-label="Podsumowanie zaliczki"'));
+    expect(suma.match(/-?[\d\s]+,\d{2} zł/g)?.slice(0, 3).map((k) => k.trim())).toEqual(['0,00 zł', '0,00 zł', '0,00 zł']);
+    expect(pusty).toMatch(/Wartość umowy po tej zaliczce[^<]*<strong[^>]*>0,00 zł/);
+  });
+
   it('prawa kolumna i pasek', () => {
     expect(html).toMatch(/data-testid="akcje-formularza"/);
     // Karta akcji (od lg) i pasek na telefonie mówią to samo: wysyłamy ZALICZKĘ
