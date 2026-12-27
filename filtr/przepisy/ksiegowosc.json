@@ -1985,7 +1985,7 @@
     },
     {
       "id": "RP-ZUS-PELNY-01",
-      "regula": "Pełne składki społeczne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia; emerytalna 19,52 %, rentowa 8 %, chorobowa 2,45 % (dobrowolna), wypadkowa według stopy (zmiana od 1 kwietnia). Stopa Funduszu Pracy jest pusta, a bez niej program nie pokazuje pełnych składek.",
+      "regula": "Pełne składki społeczne: podstawa 60 % prognozowanego przeciętnego wynagrodzenia; emerytalna 19,52 %, rentowa 8 %, chorobowa 2,45 % (dobrowolna), wypadkowa według stopy (zmiana od 1 kwietnia). Na 2026 r. dochodzi Fundusz Pracy 1,0 % i Fundusz Solidarnościowy 1,45 %, razem 2,45 %, a od miesiąca po ukończeniu 55 lat (kobieta) albo 60 lat (mężczyzna) już ich nie ma. Na 2027 r. tej stopy nie ma, więc program nie pokazuje pełnych składek.",
       "podstawa": [
         {
           "akt": "ustawa o systemie ubezpieczeń społecznych",
@@ -2000,8 +2000,12 @@
           "przepis": "M.P. 2025 poz. 1206 (9 420 zł na 2026 r.)"
         },
         {
+          "akt": "ustawa budżetowa na rok 2026",
+          "przepis": "art. 25 i 26 (Dz.U. 2026 poz. 62)"
+        },
+        {
           "akt": "ustawa o rynku pracy i służbach zatrudnienia",
-          "przepis": "art. 259 ust. 1 pkt 4 i ust. 2 (t.j. Dz.U. 2026 poz. 1575)"
+          "przepis": "art. 259 ust. 1 pkt 4 i ust. 2, art. 261 (t.j. Dz.U. 2026 poz. 1575)"
         }
       ],
       "obowiazuje": {
@@ -2021,7 +2025,9 @@
         "tests/unit/ksiegowosc-silniki.test.ts > stopa wypadkowa zmienia się od kwietnia",
         "tests/unit/ksiegowosc-parametry.test.ts > pełny ZUS: 1 926,76 zł",
         "tests/filtr/roznicowe/skladki-ryczalt.test.ts > każda składka co do grosza",
-        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > pełne składki: stopa Funduszu Pracy bez reguły",
+        "tests/unit/ksiegowosc-podpis-zus.test.ts > R-0096-v2, sytuacja A",
+        "tests/unit/ksiegowosc-podpis-zus.test.ts > R-0104-v2: pełne z chorobową, listopad 2026",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > pełne: inny tytuł, emerytura, renta albo zwolnienie z Funduszu Pracy",
         "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > sprzedaż 80 000 zł i odpowiedź o wyższej podstawie"
       ],
       "parametry": [
@@ -2049,7 +2055,7 @@
       "interpretacja": null,
       "do_rozstrzygniecia": {
         "kto": "księgowa",
-        "pytanie": "Kiedy i według jakiej stopy płaci się Fundusz Pracy i Fundusz Solidarnościowy w 2027 r. oraz stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.). Do odpowiedzi biuro ma „brak”. Stopa na 2026 r. (R-0096-v2) wejdzie osobnym wpisem. Kwoty 2027 porównać z tabelą ZUS, gdy ją ogłosi (protokół ręczny F14). Prawnik: potwierdzić numery artykułów (art. 22 ust. 1 ustawy o sus i art. 28 ust. 1 ustawy wypadkowej).",
+        "pytanie": "Kiedy i według jakiej stopy płaci się Fundusz Pracy i Fundusz Solidarnościowy w 2027 r. oraz stopa wypadkowa od 1.04.2027 (rozporządzenie sprawdzić w marcu 2027 r.). Do odpowiedzi biuro ma „brak”. Kwoty 2027 porównać z tabelą ZUS, gdy ją ogłosi (protokół ręczny F14). Prawnik: potwierdzić numery artykułów (art. 22 ust. 1 ustawy o sus i art. 28 ust. 1 ustawy wypadkowej).",
         "przypadki": []
       },
       "sprawdzil": {
@@ -2059,7 +2065,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Prognozowane przeciętne wynagrodzenie”, „ZUS pełny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1 (kwoty 2026 r.) i R-0045-v2 (zasady i pierwszy kwartał 2027 r.). Potwierdzone: podstawa, stopy i kwoty 2026 r. bez Funduszu Pracy. Rok 2027 nie ma podpisu, więc nie ma kwot. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak” (Z-099). Odpowiedź inna niż „nie” na pytanie o wyższą podstawę (Z-111) albo o inne tytuły, emeryturę i rentę (Z-150) też daje „brak”."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1 (kwoty 2026 r.), R-0045-v2 (zasady i pierwszy kwartał 2027 r.), R-0096-v2 i R-0104-v2 (Fundusz Pracy i Fundusz Solidarnościowy w 2026 r.). Potwierdzone: podstawa, stopy i kwoty 2026 r.: 1 926,76 zł z chorobową i 1 788,29 zł bez niej, w tym 138,47 zł Funduszu Pracy i Funduszu Solidarnościowego. Rok 2027 nie ma podpisu, więc nie ma kwot. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak” (Z-099). Odpowiedź inna niż „nie” na pytanie o wyższą podstawę (Z-111) albo o inne tytuły, emeryturę, rentę i zwolnienie z Funduszu Pracy (art. 259 ust. 1 pkt 4 lit. a–n) też daje „brak”, tak samo „nie wiem” i brak odpowiedzi o wieku oraz miesiąc, w którym wypada 55 albo 60 lat (Z-150). O zasiłek, świadczenie rehabilitacyjne i wakacje składkowe biuro odpowiada przed zatwierdzeniem miesiąca (Z-103)."
     },
     {
       "id": "RP-ZUS-PREF-01",
@@ -2116,7 +2122,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „ZUS preferencyjny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Te same sumy, bez Funduszu Pracy, ma tabela składek ZUS na 2026 r. Podstawy z kilku tytułów się sumuje (art. 259 ust. 2), więc odpowiedź inna niż „nie” na pytanie o inne tytuły, emeryturę i rentę daje „brak” (Z-150). Tak samo pytanie o wyższą podstawę (Z-111) i o wyłączenia z art. 18a ust. 2 (Z-099). Mały ZUS plus (art. 18c): zawsze „brak”. O zasiłku, wakacjach składkowych i zawieszeniu mówi uwaga przy kwocie, a biuro odpowiada o nie przed zatwierdzeniem miesiąca (Z-103)."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Te same sumy, bez Funduszu Pracy, ma tabela składek ZUS na 2026 r. Podstawy z kilku tytułów się sumuje (art. 259 ust. 2), więc odpowiedź inna niż „nie” na pytanie o inne tytuły, emeryturę, rentę i zwolnienie z Funduszu Pracy daje „brak” (Z-150). Tak samo pytanie o wyższą podstawę (Z-111) i o wyłączenia z art. 18a ust. 2 (Z-099). Mały ZUS plus (art. 18c): zawsze „brak”. O zasiłku, wakacjach składkowych i zawieszeniu mówi uwaga przy kwocie, a biuro odpowiada o nie przed zatwierdzeniem miesiąca (Z-103)."
     },
     {
       "id": "RP-ZUS-ULGA-01",

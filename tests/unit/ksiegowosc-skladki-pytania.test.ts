@@ -313,9 +313,21 @@ describe('Fundusz Pracy (Z-150)', () => {
       ustaw({ ...etap, zus_inne_tytuly: odpowiedz });
       const powod = await brak();
       expect(powod).toContain(odpowiedz === 'tak' ? 'inny tytuł do ubezpieczeń' : TYTULY);
+      // Osoby z art. 259 ust. 1 pkt 4 lit. a–n ustawy o rynku pracy tej składki nie płacą (R-0096-v2, warunek W3).
+      expect(powod).toContain(odpowiedz === 'tak' ? 'z innego powodu niż wiek nie płaci składki na Fundusz Pracy' : 'zwolnienie z Funduszu Pracy');
       expect(powod).toContain(GDZIE);
       expect(powod).not.toMatch(/\d zł/);
     });
+
+  it('pytanie o inne tytuły obejmuje osoby, za które nie płaci się Funduszu Pracy, z przykładami i bez wieku', async () => {
+    const { pytaniaEtapu } = await import('@/lib/ksiegowosc/skladki-pytania');
+    for (const etap of ['pelny', 'preferencyjny'] as const) {
+      const p = pytaniaEtapu(etap).find(({ pole }) => pole === 'inneTytuly')!;
+      expect(p.pytanie).toContain('z innego powodu niż wiek');
+      for (const slowa of ['inny tytuł do ubezpieczeń', 'emerytury lub renty', 'Fundusz Pracy', 'pielęgnacyjne', 'przedemerytalne', 'urlop wychowawczy', 'duchown']) expect(p.pytanie).toContain(slowa);
+      expect(p.pytanie.match(/\?/g)).toHaveLength(1);
+    }
+  });
 
   it('po osiągnięciu wieku emerytura i inne tytuły dalej dają „brak”', async () => {
     ustaw({ ...PELNE, zus_miesiac_wieku: '2026-10', zus_inne_tytuly: 'tak' });

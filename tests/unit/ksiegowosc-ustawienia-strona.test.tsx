@@ -573,6 +573,8 @@ describe('kreator', () => {
     expect(Boolean(poleWieku())).toBe(zusEtap === 'pelny');
     expect(WSZYSTKIE_PYTANIA.filter((p) => grupa(p))).toEqual(pola);
     expect(kontener.textContent).toContain('Firma, która zgłasza do ZUS inne osoby, jest poza zakresem modułu.');
+    // R-0096-v2, warunek W3: osoby, za które nie płaci się Funduszu Pracy, są w pytaniu o inne tytuły.
+    expect(kontener.textContent!.includes('nie płaci się za tę osobę składki na Fundusz Pracy')).toBe(pola.includes('inneTytuly'));
     for (const p of pola) expect([...grupa(p)!.querySelectorAll('label')].map((l) => l.textContent)).toEqual(['Nie', 'Tak', 'Nie wiem']);
 
     potwierdzZakres();
@@ -624,7 +626,7 @@ describe('kreator', () => {
 
   it.each([['2026-10', '10.2026'], ['nie_wiem', 'nie wiem'], [null, 'bez odpowiedzi']])('historia ustawień: miesiąc wieku %s to „%s”', async (miesiacWieku, tekst) => {
     mocks.wersje = [{ ...WERSJA, miesiacWieku }];
-    expect(renderToStaticMarkup(await UstawieniaPodatkowePage())).toContain(`emerytura i renta: nie, miesiąc ukończenia 55 albo 60 lat: ${tekst}`);
+    expect(renderToStaticMarkup(await UstawieniaPodatkowePage())).toContain(`emerytura, renta i zwolnienie z Funduszu Pracy: nie, miesiąc ukończenia 55 albo 60 lat: ${tekst}`);
   });
 
   // Z-111: pytanie o pensję stoi tylko przy ryczałcie, a odpowiedź działa w roku, od którego są ustawienia.

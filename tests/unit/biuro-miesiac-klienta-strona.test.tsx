@@ -890,7 +890,7 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
 
 // Z-150: R-0096-v2 etatu obok nie obejmuje, więc zero z modułu nie idzie do zatwierdzenia.
 it('etat obok: „brak” składek ZUS z powodem i pole na kwotę biura, bez pytania o wakacje składkowe', async () => {
-  const PYTANIE = 'korzystał z wakacji składkowych albo dostał zasiłek';
+  const PYTANIE = 'korzystał z wakacji składkowych albo miał prawo do zasiłku z ZUS lub świadczenia rehabilitacyjnego, choćby za część tego czasu i bez względu na dzień wypłaty?';
   await otworz();
   // Przy kwocie programu to pytanie stoi tymi samymi słowami.
   expect(tekst()).toContain(PYTANIE);

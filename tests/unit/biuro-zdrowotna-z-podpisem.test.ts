@@ -27,6 +27,7 @@ const m = vi.hoisted(() => ({
   przychodGr: 0, majatekGr: 0, wczesniejGr: 0, miesiac: '10', wpisy: [] as [string, 'k7' | 'k13', number][], tabele: {} as Record<string, Record<string, unknown>[]>,
 }));
 const START = { ...m };
+const PELNE = { etap: 'pelny', zusOd: null, chorobowe: true };
 
 /** Wiersz ustawień podatkowych firmy; czyta go prawdziwe `czytajWersjeProfilu`. */
 const ustawienia = () => ({
@@ -152,6 +153,10 @@ describe('kwotę ma tylko pracownik biura', () => {
   it.each([
     ['preferencyjne z chorobową, styczeń 2026', '2026-01', { chorobowe: true }, 45_618, /45618|456,18/],
     ['preferencyjne bez chorobowej, październik 2026', '2026-10', { chorobowe: false }, 42_086, /42086|420,86/],
+    // R-0096-v2 i R-0104-v2: z Funduszem Pracy i Funduszem Solidarnościowym 138,47 zł, a po 55 albo 60 latach bez nich.
+    ['pełne z chorobową, listopad 2026', '2026-11', PELNE, 192_676, /192676|1.926,76/],
+    ['pełne bez chorobowej, styczeń 2026', '2026-01', { ...PELNE, chorobowe: false }, 178_829, /178829|1.788,29/],
+    ['pełne z chorobową po 55 albo 60 latach, październik 2026', '2026-10', { ...PELNE, miesiacWieku: '2026-01' }, 178_829, /178829|1.788,29/],
   ])('składki ZUS %s: kwota na ekranie biura, klient i obcy pracownik bez kwoty', async (_opis, miesiac, z, kwotaGr, zapis) => {
     Object.assign(m, z);
     expect((await odczyt(miesiac, 'pracownik')).zus).toMatchObject({ stan: 'kwota', kwotaGr, uwaga: UWAGA_ZUS });
@@ -272,8 +277,13 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     ['inny tytuł: „nie wiem”', { inneTytuly: 'nie_wiem' }, 'odpowiedź „nie wiem”'],
     ['inny tytuł: bez odpowiedzi', { inneTytuly: null }, 'brakuje odpowiedzi'],
     ['Mały ZUS plus (art. 18c ustawy o sus)', { etap: 'maly_zus_plus' }, 'Mały ZUS plus'],
-    ['pełne składki: stopa Funduszu Pracy bez reguły', { etap: 'pelny', zusOd: null }, 'Fundusz Pracy czeka na potwierdzenie'],
-    ['pełne składki po 55 albo 60 latach, stopa dalej pusta', { etap: 'pelny', zusOd: null, miesiacWieku: '2026-01' }, 'Fundusz Pracy czeka na potwierdzenie'],
+    // Osoba zwolniona z Funduszu Pracy (art. 259 ust. 1 pkt 4 ustawy o rynku pracy) płaci 1 788,29 zł, a nie 1 926,76 zł (R-0096-v2, warunek W3).
+    ['pełne: inny tytuł, emerytura, renta albo zwolnienie z Funduszu Pracy', { ...PELNE, inneTytuly: 'tak' }, 'z innego powodu niż wiek nie płaci składki na Fundusz Pracy'],
+    ['pełne, to samo pytanie: „nie wiem”', { ...PELNE, inneTytuly: 'nie_wiem' }, 'zwolnienie z Funduszu Pracy jest odpowiedź „nie wiem”'],
+    ['pełne, to samo pytanie: bez odpowiedzi', { ...PELNE, inneTytuly: null }, 'brakuje odpowiedzi na pytanie o inne tytuły do ubezpieczeń'],
+    ['pełne, wiek: „nie wiem”', { ...PELNE, miesiacWieku: 'nie_wiem' }, 'odpowiedź „nie wiem”'],
+    ['pełne, wiek: bez odpowiedzi', { ...PELNE, miesiacWieku: null }, 'brakuje odpowiedzi'],
+    ['pełne, miesiąc ukończenia 55 albo 60 lat', { ...PELNE, miesiacWieku: '2026-10' }, 'Na październik 2026 przypada'],
     ['koniec 24 miesięcy preferencji', { zusOd: '2024-10-01' }, 'trwał do 30.09.2026'],
     ['start preferencji w trakcie miesiąca', { zusOd: '2026-10-15' }, 'w trakcie miesiąca'],
   ])('składki ZUS, %s: brak', async (_opis, z, powod) => {
@@ -283,12 +293,12 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
 
   it.each([
     ['preferencyjne, styczeń', '2027-01', {}], ['preferencyjne, marzec', '2027-03', { chorobowe: false }], ['preferencyjne, kwiecień', '2027-04', {}],
-    ['ulga na start, styczeń', '2027-01', { etap: 'ulga_na_start', zusOd: '2026-12-01' }],
+    ['ulga na start, styczeń', '2027-01', { etap: 'ulga_na_start', zusOd: '2026-12-01' }], ['pełne, styczeń', '2027-01', PELNE],
   ])('składki ZUS 2027, %s: brak, bo rok nie ma podpisu', async (_opis, miesiac, z) => {
     Object.assign(m, z);
     const { dane, zus } = await odczyt(miesiac, 'pracownik');
     expect(zus).toMatchObject({ stan: 'brak', stawki: [{ rok: 2027, sekcja: 'zus' }] });
-    expect(JSON.stringify(dane)).not.toMatch(/46985|469,85|43347|433,47/);
+    expect(JSON.stringify(dane)).not.toMatch(/46985|469,85|43347|433,47|192676|1.926,76/);
   });
 
   // Z osobą współpracującą odejmuje się 2 × 17 882,90 zł, zostaje 44 234,20 zł, więc należy się 498,35 zł.

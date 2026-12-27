@@ -147,7 +147,7 @@ export type OdpowiedziBiura = Partial<Record<IdPytania, 'tak' | 'nie'>>;
  * `odmowaZOdpowiedzi` w akcji. Wyjściem jest kwota biura: po jej wpisaniu `pytaniaDoBiura` już o to nie pyta, więc nikt nie musi zmieniać odpowiedzi na „nie”.
  */
 export const BRAK_PO_ZASILKU =
-  'Wakacje składkowe i zasiłek obniżają składki społeczne, nawet do zera, a FaktWay liczy je za cały miesiąc. Możesz wpisać kwotę z programu biura, także 0,00 zł.';
+  'Wakacje składkowe, zasiłek i świadczenie rehabilitacyjne obniżają składki społeczne, nawet do zera, a FaktWay liczy je za cały miesiąc. Możesz wpisać kwotę z programu biura, także 0,00 zł.';
 
 export interface PytanieDoBiura {
   id: IdPytania;
@@ -189,7 +189,7 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
   if (zatwierdzaKwoteProgramu(dane, 'zus_spoleczne')) {
     pytania.push({
       id: 'wakacje_albo_zasilek',
-      tresc: `Czy od ${formatIsoDatePl(from)} do ${formatIsoDatePl(to)} klient korzystał z wakacji składkowych albo dostał zasiłek z ZUS, choćby za część tego czasu?`,
+      tresc: `Czy od ${formatIsoDatePl(from)} do ${formatIsoDatePl(to)} klient korzystał z wakacji składkowych albo miał prawo do zasiłku z ZUS lub świadczenia rehabilitacyjnego, choćby za część tego czasu i bez względu na dzień wypłaty?`,
       gdyTak:
         'Kwoty z FaktWay nie można wtedy zatwierdzić, bo jedno i drugie obniża składki społeczne, nawet do zera. ' +
         'Przy składkach społecznych ZUS wpisz kwotę z programu biura, także 0,00 zł.',

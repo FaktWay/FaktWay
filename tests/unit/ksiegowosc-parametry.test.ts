@@ -270,9 +270,9 @@ describe('liczby 2026 odtwarzają tabele ZUS co do grosza', () => {
     expect(emerytalna + rentowe + wypadkowa + fp).toBe(178_829);
   });
 
-  it('stopa Funduszu Pracy jest pusta w obu latach, dopóki nie wejdzie z podpisem swojej reguły (Z-023)', () => {
-    // Pozostałe testy biorą stopę z `helpers/fundusz-pracy`, więc wartości z pliku pilnuje tylko ten.
-    for (const rok of LATA) expect(rok.zus.liczby.stopaFunduszPracy.wartosc, String(rok.rok)).toBeNull();
+  it('stopa Funduszu Pracy: 2,45 % na 2026 r. (R-0096-v2), a na 2027 r. pusta, bo reguły na ten rok nie ma', () => {
+    // Część testów bierze stopę z `helpers/fundusz-pracy`, więc ma być ta sama co w pliku.
+    expect(LATA.map(({ rok, zus }) => [rok, zus.liczby.stopaFunduszPracy.wartosc])).toEqual([[2026, 245], [2027, null]]);
     expect(STOPA_FUNDUSZU_PRACY_PB).toBe(245);
   });
 
