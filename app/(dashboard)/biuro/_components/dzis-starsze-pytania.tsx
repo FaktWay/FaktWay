@@ -15,7 +15,7 @@ function zMiesiaca(dzien: string): string {
 }
 
 /**
- * Sprawy z pytań do klienta sprzed wybranego miesiąca (Z-168): sama liczba i link do najstarszego z tych miesięcy.
+ * Sprawy sprzed wybranego miesiąca (Z-168, Z-174): sama liczba i link do najstarszego z tych miesięcy.
  * Podsumowanie i lista pracy ich nie liczą. Liczbę daje to samo miejsce co stan klienta (`stany-klientow.ts`).
  */
 export function DzisStarszePytania({ firmy }: { firmy: readonly FirmaZeStanem[] }) {
@@ -29,10 +29,10 @@ export function DzisStarszePytania({ firmy }: { firmy: readonly FirmaZeStanem[] 
   }
 
   const pytania = zeSprawami.reduce((suma, s) => suma + s.pytania, 0);
-  const doObejrzenia = zeSprawami.reduce((suma, s) => suma + s.doObejrzenia, 0);
-  const ile = pytania + doObejrzenia;
+  const dlaBiura = zeSprawami.reduce((suma, s) => suma + s.doObejrzenia + s.doPonownego, 0);
+  const ile = pytania + dlaBiura;
   // „Pytanie” tylko wtedy, gdy na każde klient może jeszcze odpowiedzieć.
-  const [liczba, odNajstarszej] = doObejrzenia > 0 ? [countLabel(ile, ['sprawa', 'sprawy', 'spraw']), 'najstarsza '] : [countLabel(ile, ['pytanie', 'pytania', 'pytań']), 'najstarsze '];
+  const [liczba, odNajstarszej] = dlaBiura > 0 ? [countLabel(ile, ['sprawa', 'sprawy', 'spraw']), 'najstarsza '] : [countLabel(ile, ['pytanie', 'pytania', 'pytań']), 'najstarsze '];
   return (
     <Link
       href={`/biuro?${PARAMETR_MIESIACA}=${najstarszy}`}

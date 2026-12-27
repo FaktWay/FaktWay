@@ -4,7 +4,7 @@
  * w `stan-klienta.ts`, a odczyt listy firm (`biuro_stan_miesiaca`, 00254) w `stan-miesiaca-odczyt.ts`.
  */
 
-import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { shiftMonth } from '@/lib/expenses/month';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 
@@ -32,6 +32,14 @@ export function biezacyMiesiac(teraz: Date = new Date()): string {
 /** Biuro rozlicza miesiąc, który się skończył: poprzedni według Europe/Warsaw. */
 export function domyslnyMiesiacBiura(teraz: Date = new Date()): string {
   return shiftMonth(biezacyMiesiac(teraz), -1);
+}
+
+/**
+ * Czy miesiąc prowadzi biuro powiązane z firmą w tej chwili (Z-065): od pierwszego miesiąca, który biuro rozlicza w dniu powiązania, a wcześniejszy
+ * tylko wtedy, gdy biuro go zatwierdziło albo oznaczyło komplet dokumentów. Jedna reguła dla `miesiacProwadziBiuro` i „Starszych miesięcy”.
+ */
+export function prowadziBiuro(miesiac: string, powiazanoO: string, zapis: Pick<BiuroMiesiacRow, 'zatwierdzono_o' | 'dokumenty_komplet_o'> | null): boolean {
+  return miesiac >= domyslnyMiesiacBiura(new Date(powiazanoO)) || Boolean(zapis?.zatwierdzono_o ?? zapis?.dokumenty_komplet_o);
 }
 
 /** Miesiąc z adresu; zła, powtórzona albo przyszła wartość to domyślny. */
@@ -85,12 +93,14 @@ export interface StanFirmy {
   etapy: EtapyFirmy | null;
 }
 
-/** Sprawy z pytań do klienta z miesięcy przed wybranym (Z-168). Stanu firmy nie zmieniają. */
+/** Sprawy z miesięcy przed wybranym (Z-168, Z-174). Stanu firmy nie zmieniają. */
 export interface StarszeSprawy {
   /** Klient może jeszcze odpowiedzieć. */
   pytania: number;
-  /** Bez odpowiedzi albo z „Nie wiem”: w swoim miesiącu to pozycje „Do obejrzenia”, których biuro nie oznaczyło jako sprawdzone. */
+  /** Pytania bez odpowiedzi albo z „Nie wiem” i koszty do opisania: w swoim miesiącu to pozycje „Do obejrzenia”, których biuro nie oznaczyło jako sprawdzone. */
   doObejrzenia: number;
+  /** Zatwierdzone miesiące, w których potem zmieniły się dokumenty, a nic innego się z nich nie liczy. */
+  doPonownego: number;
   /** RRRR-MM; `null`: nie ma żadnej. */
   najstarszyMiesiac: string | null;
   /** Czegoś nie udało się odczytać, więc spraw może być więcej. */
@@ -106,7 +116,7 @@ export type StanyKlientow = Readonly<Record<string, StanNaLiscie>>;
 
 export const NIEZNANY: StanNaLiscie = {
   stan: 'nieznany', powod: null, doKontroliJpk: false, pozostale: 0, pytania: 0, najstarszePytanie: null, zatwierdzony: false, komplet: null, bezDokumentow: false, etapy: null,
-  starsze: { pytania: 0, doObejrzenia: 0, najstarszyMiesiac: null, niepelne: true },
+  starsze: { pytania: 0, doObejrzenia: 0, doPonownego: 0, najstarszyMiesiac: null, niepelne: true },
 };
 
 /** Bez oznaczonego kompletu spółka czeka na dokumenty zawsze, a działalność tylko bez KSeF: biuro nie widzi wtedy jej faktur. */

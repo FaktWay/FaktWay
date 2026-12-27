@@ -73,10 +73,15 @@ let host: HTMLDivElement;
 let root: Root;
 
 /** Zapytania do bazy od ostatniego wyczyszczenia: wspólne (klient sesji) i firm (klient z firmą w nagłówku). */
-const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string; metoda: string }[] = [];
-const liczace = (czyje: 'wspolne' | 'firmy'): typeof fetch => (adres, opcje) => {
-  zapytania.push({ czyje, adres: adres instanceof Request ? adres.url : String(adres), metoda: opcje?.method ?? 'GET' });
-  return fetch(adres, opcje);
+const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string; metoda: string; koniec: number }[] = [];
+const liczace = (czyje: 'wspolne' | 'firmy'): typeof fetch => async (adres, opcje) => {
+  const zapytanie = { czyje, adres: adres instanceof Request ? adres.url : String(adres), metoda: opcje?.method ?? 'GET', koniec: Number.POSITIVE_INFINITY };
+  zapytania.push(zapytanie);
+  try {
+    return await fetch(adres, opcje);
+  } finally {
+    zapytanie.koniec = performance.now();
+  }
 };
 
 async function pokaz(element: ReactElement) {
@@ -253,8 +258,10 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
     }
   });
 
-  describe('starsze miesiące 5 stycznia (Z-168)', () => {
+  describe('starsze miesiące 5 stycznia (Z-168, Z-174)', () => {
     const WIERSZ = (tekst: string) => [`Starsze miesiące: ${tekst} z listopada 2026`, `/biuro?miesiac=${MIESIAC}`];
+    /** Odczyty Z-174, po jednym na całą listę firm: zapisy biura, zdrowotne z programu biura i dni powiązania. */
+    const NA_LISTE = /\/(biuro_miesiace|biuro_kwoty_wpisane|biuro_klienci)\?/;
     /**
      * Wszystkie odczyty firmy, które Z-168 dodaje albo rozszerza: zgody zamkniętych kart, koszty do przelewów i koszt z KSeF zamiast kopii.
      * Reszta zapytań jest taka sama jak przed zmianą, więc pusta lista znaczy tyle samo zapytań co przedtem (zmierzone 26.12.2026: 2177
@@ -274,13 +281,18 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       await pokaz((await Dzis(adres(miesiac))) as ReactElement);
       const ms = performance.now() - od;
       const link = [...host.querySelectorAll('a')].find((a) => a.textContent!.startsWith('Starsze miesiące'));
-      const firmowe = zapytania.filter((z) => z.czyje === 'firmy').map((z) => decodeURIComponent(z.adres));
+      const firm = zapytania.filter((z) => z.czyje === 'firmy');
+      const firmowe = firm.map((z) => decodeURIComponent(z.adres));
+      const naListe = zapytania.filter((z) => z.czyje === 'wspolne' && NA_LISTE.test(z.adres));
       return {
         ms,
         wiersz: link ? [link.textContent, link.getAttribute('href')] : null,
         firmowe: firmowe.length,
         dodatkowe: firmowe.filter((a) => DODATKOWE.some((wzor) => wzor.test(a))),
-        sprawdzone: zapytania.filter((z) => z.czyje === 'wspolne' && z.adres.includes('/biuro_miesiace?')).length,
+        odczytyListy: [...new Set(naListe.map((z) => NA_LISTE.exec(z.adres)![1]!))].sort(),
+        zapytanListy: naListe.length,
+        // Odczyty listy idą obok odczytów firm, więc strona na nie nie czeka.
+        czekaNaListe: Math.max(...naListe.map((z) => z.koniec)) > Math.max(...firm.map((z) => z.koniec)),
       };
     };
 
@@ -295,11 +307,60 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       for (const { id, ...stan } of przed) expect((await admin.from('flo_proposals').update(stan).eq('id', id)).error).toBeNull();
     });
 
-    it('pytania, na które klienci mogą jeszcze odpowiedzieć: bez żadnego dodatkowego zapytania', async () => {
-      expect(await dzis(MIESIAC)).toMatchObject({ wiersz: null, dodatkowe: [], sprawdzone: 0 });
+    const TRZY_ODCZYTY = { odczytyListy: ['biuro_klienci', 'biuro_kwoty_wpisane', 'biuro_miesiace'], czekaNaListe: false, dodatkowe: [] };
+    /** Koszty z KSeF, których nikt nie opisał: po jednym albo dwa u pięciu działalności „do decyzji”. */
+    const nieopisaneZKsef = async (): Promise<string[]> => {
+      const { data, error } = await admin.from('expenses').select('id').in('tenant_id', FIRMY_DEMO.map((f) => f.id)).eq('source', 'ksef_inbox').eq('is_reviewed', false);
+      if (error) throw error;
+      return data.map((k) => k.id as string);
+    };
+    const opisz = async (ids: string[], is_reviewed: boolean) => expect((await admin.from('expenses').update({ is_reviewed }).in('id', ids)).error).toBeNull();
+
+    it('koszty do opisania z listopada: 7 spraw u 5 działalności więcej, tyle samo zapytań na firmę, trzy odczyty na listę (Z-174)', async () => {
+      const koszty = await nieopisaneZKsef();
+      expect(koszty).toHaveLength(7);
+      const bez: Awaited<ReturnType<typeof dzis>>[] = [];
+      const ze: Awaited<ReturnType<typeof dzis>>[] = [];
+      try {
+        for (let i = 0; i < 3; i += 1) {
+          await opisz(koszty, true);
+          bez.push(await dzis('2026-12'));
+          await opisz(koszty, false);
+          ze.push(await dzis('2026-12'));
+        }
+      } finally {
+        await opisz(koszty, false);
+      }
+      for (const b of bez) expect(b).toMatchObject({ wiersz: WIERSZ('12 pytań u 9 klientów, najstarsze'), ...TRZY_ODCZYTY });
+      for (const z of ze) expect(z).toMatchObject({ wiersz: WIERSZ('19 spraw u 14 klientów, najstarsza'), ...TRZY_ODCZYTY, firmowe: bez[0]!.firmowe });
+      // Każdy odczyt to strona z wierszami i pusta strona, która kończy listę.
+      expect(Math.max(...[...bez, ...ze].map((p) => p.zapytanListy))).toBeLessThanOrEqual(6);
+      const najkrocej = (pomiary: typeof bez) => Math.round(Math.min(...pomiary.map((p) => p.ms)));
+      console.info(`[Z-174] „Dziś” za grudzień: ${najkrocej(bez)} ms bez kosztów do opisania, ${najkrocej(ze)} ms z siedmioma, ${bez[0]!.firmowe} zapytań firm, ${ze[0]!.zapytanListy} zapytań listy.`);
+      expect(najkrocej(ze) - najkrocej(bez)).toBeLessThan(300);
+    });
+
+    it('dokument, który ubył z zatwierdzonego listopada ze zdrowotną z programu biura: jedna sprawa więcej, dopóki nie wróci (Z-174)', async () => {
+      const przedtem = await dzis('2026-12');
+      expect(przedtem.wiersz).toEqual(WIERSZ('19 spraw u 14 klientów, najstarsza'));
+      const { data, error } = await admin.from('expenses').select('id, issue_date').eq('tenant_id', ZMIENIONA.id).eq('source', 'ocr_photo').gte('issue_date', `${MIESIAC}-01`).order('id').limit(1).single();
+      if (error) throw error;
+      const przestaw = async (issue_date: string) => expect((await admin.from('expenses').update({ issue_date }).eq('id', data.id)).error).toBeNull();
+      try {
+        await przestaw('2026-10-28');
+        const po = await dzis('2026-12');
+        expect(po).toMatchObject({ wiersz: WIERSZ('20 spraw u 15 klientów, najstarsza'), ...TRZY_ODCZYTY, firmowe: przedtem.firmowe });
+      } finally {
+        await przestaw(data.issue_date as string);
+      }
+      expect((await dzis('2026-12')).wiersz).toEqual(przedtem.wiersz);
+    });
+
+    it('pytania, na które klienci mogą jeszcze odpowiedzieć: bez żadnego dodatkowego zapytania firmy', async () => {
+      expect(await dzis(MIESIAC)).toMatchObject({ wiersz: null, ...TRZY_ODCZYTY });
       // 10 pytań o przelew i auto i 2 o koszt ze zdjęcia. Karta „Zawsze tak?” nie ma miesiąca, więc liczy się do miesiąca utworzenia
-      // (najwcześniej grudzień 2026), a nie do listopada.
-      expect(await dzis('2026-12')).toMatchObject({ wiersz: WIERSZ('12 pytań u 9 klientów, najstarsze'), dodatkowe: [], sprawdzone: 0 });
+      // (najwcześniej grudzień 2026), a nie do listopada. Do 12 pytań dochodzi 7 kosztów do opisania u 5 innych firm (Z-174).
+      expect(await dzis('2026-12')).toMatchObject({ wiersz: WIERSZ('19 spraw u 14 klientów, najstarsza'), ...TRZY_ODCZYTY });
     });
 
     it('10 spraw bez odpowiedzi: tyle samo zapytań na firmę co bez nich, a całe „Dziś” dłuższe najwyżej o 0,3 s', async () => {
@@ -313,12 +374,9 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
         await karty({ dismissed_reason: null });
         ze.push(await dzis('2026-12'));
       }
-      for (const b of bez) expect(b).toMatchObject({ wiersz: null, dodatkowe: [], sprawdzone: 0 });
-      for (const z of ze) {
-        expect(z).toMatchObject({ wiersz: WIERSZ('10 spraw u 9 klientów, najstarsza'), dodatkowe: [], firmowe: bez[0]!.firmowe });
-        // „Sprawdzone” wszystkich firm to jeden odczyt: strona z wierszami i pusta strona, która kończy listę.
-        expect([1, 2]).toContain(z.sprawdzone);
-      }
+      // Bez pytań zostają same koszty do opisania: 7 z KSeF i 2 zdjęcia, o które klient był pytany (Z-174). Te 2 firmy mają też przelew bez odpowiedzi.
+      for (const b of bez) expect(b).toMatchObject({ wiersz: WIERSZ('9 spraw u 7 klientów, najstarsza'), ...TRZY_ODCZYTY });
+      for (const z of ze) expect(z).toMatchObject({ wiersz: WIERSZ('19 spraw u 14 klientów, najstarsza'), ...TRZY_ODCZYTY, firmowe: bez[0]!.firmowe });
       const najkrocej = (pomiary: typeof bez) => Math.round(Math.min(...pomiary.map((p) => p.ms)));
       console.info(`[Z-168] „Dziś” za grudzień, 45 działalności i 15 spółek: ${najkrocej(bez)} ms bez starszych spraw, ${najkrocej(ze)} ms z 10 sprawami, ${bez[0]!.firmowe} zapytań firm.`);
       expect(najkrocej(ze) - najkrocej(bez)).toBeLessThan(300);
@@ -335,9 +393,9 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       const { klucz } = pozycje[0]!;
       const sesja = m.sesja as SupabaseClient;
       expect((await sesja.rpc('biuro_sprawdz_wyjatek', { p_tenant: firma.id, p_miesiac: `${MIESIAC}-01`, p_klucz: klucz })).error).toBeNull();
-      expect((await dzis('2026-12')).wiersz).toEqual(WIERSZ('9 spraw u 8 klientów, najstarsza'));
+      expect((await dzis('2026-12')).wiersz).toEqual(WIERSZ('18 spraw u 13 klientów, najstarsza'));
       expect((await sesja.rpc('biuro_cofnij_wyjatek', { p_tenant: firma.id, p_miesiac: `${MIESIAC}-01`, p_klucze: [klucz] })).error).toBeNull();
-      expect((await dzis('2026-12')).wiersz).toEqual(WIERSZ('10 spraw u 9 klientów, najstarsza'));
+      expect((await dzis('2026-12')).wiersz).toEqual(WIERSZ('19 spraw u 14 klientów, najstarsza'));
     });
   });
 });

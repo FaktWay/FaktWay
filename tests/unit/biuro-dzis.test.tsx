@@ -312,7 +312,7 @@ describe('starsze miesiące', () => {
   ])('sprawy, na które klient już nie odpowie (%i), razem z pytaniami (%i): zdanie mówi o sprawach (Z-168)', async (pozycje, pytania, koniec) => {
     const w = wiersz();
     const sprawa = (klucz: string | null) => ({ miesiac: '2026-10', klucz });
-    mocks.dane[w.tenant_id] = { starsze: { sprawy: [...Array.from({ length: pozycje }, (_, i) => sprawa(`pytanie:${i}`)), ...Array.from({ length: pytania }, () => sprawa(null))], niepelne: false } };
+    mocks.dane[w.tenant_id] = { starsze: { sprawy: [...Array.from({ length: pozycje }, (_, i) => sprawa(`pytanie:${i}`)), ...Array.from({ length: pytania }, () => sprawa(null))], niepelne: false, fakturyPoprzedniego: [] } };
     await otworz([w]);
     expect(wiersze()).toEqual([[`Starsze miesiące: ${koniec}`, '/biuro?miesiac=2026-10']]);
   });
