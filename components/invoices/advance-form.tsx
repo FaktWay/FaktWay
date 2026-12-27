@@ -218,10 +218,11 @@ export function AdvanceInvoiceForm({
     });
   }
 
-  /** Przy pustym polu i przy zerze tekst ze schematu nie mówi klientowi, co wpisać. */
+  /** Tekst ze schematu przy pustym polu i przy zerze nie jest dla klienta („Invalid input”, „Zaliczka > 0”). */
   const bladKwoty = (pole: 'advanceAmount' | 'totalContractAmount', brak: string) => {
     const blad = form.formState.errors[pole];
-    return blad?.type === 'invalid_type' || blad?.type === 'too_small' ? brak : blad?.message;
+    if (blad?.type === 'invalid_type') return brak;
+    return blad?.type === 'too_small' ? 'Kwota musi być większa od zera.' : blad?.message;
   };
   const bladUmowy = bladKwoty('totalContractAmount', 'Wpisz wartość umowy.');
   const bladZaliczki = bladKwoty('advanceAmount', 'Wpisz kwotę zaliczki.');

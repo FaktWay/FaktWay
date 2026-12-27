@@ -122,6 +122,9 @@ describe('A-01: błędy pól w formularzu faktury zaliczkowej', () => {
     sprawdzPowiazanie(['total-contract-amount-error', 'advance-amount-error']);
     expect(document.getElementById('total-contract-amount-error')!.textContent).toBe('Wpisz wartość umowy.');
     expect(document.getElementById('advance-amount-error')!.textContent).toBe('Wpisz kwotę zaliczki.');
+    // Wpisane zero to nie brak kwoty, więc zdanie jest inne.
+    await wpisz('advance-amount', '0');
+    expect(document.getElementById('advance-amount-error')!.textContent).toBe('Kwota musi być większa od zera.');
     expect(akcje.saveAdvanceAction).not.toHaveBeenCalled();
   });
 });

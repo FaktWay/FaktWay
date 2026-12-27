@@ -14,11 +14,7 @@ const WSPOLNE = new Set(['Input', 'InputGroupInput', 'PoleZakresu']);
 /** Oś wykresu ma `type="number"`, a nie jest polem. */
 const NIE_POLA = new Set(['XAxis', 'YAxis']);
 /** Cyfry, które się czyta i poprawia, a nie zastępuje: numery i kody. Pole z ilością dostaje `zaznaczaj`. */
-const NUMERY = /nip|nrs|pesel|kod|code|otp|regon|rachun/i;
-const CZEKAJA = new Set([
-  // Nadwyżka VAT z poprzedniej deklaracji: `zaznaczaj` dochodzi w drugim PR Z-179, razem z innymi plikami podatkowymi.
-  'components/ksiegowosc/vat-akcje.tsx',
-]);
+const NUMERY = /\b(nip|nrs|pesel|kod|kodu|code|otp|regon|rachunek|rachunku)\b/i;
 /** Pole z samym NIP-em, któremu `id` nadaje formularz. */
 const POLE_NIP = 'components/validation/nip-validated-input.tsx';
 /** Pola kart FLO mają własny wygląd i zawsze startują puste (`useState('')`), więc nie ma czego zaznaczać. */
@@ -50,7 +46,7 @@ function pola(plik: string, kod: string): PoleLiczby[] {
         const opis = ['id', 'name', 'aria-label', 'placeholder', 'autoComplete'].map((a) => atrybuty.get(a) ?? '').join(' ');
         let problem: string | null = null;
         if (cyfry && !zFormularza) {
-          if (!atrybuty.has('zaznaczaj') && !NUMERY.test(opis) && !CZEKAJA.has(plik) && plik !== POLE_NIP) problem = 'liczba jako tekst bez `zaznaczaj`';
+          if (!atrybuty.has('zaznaczaj') && !NUMERY.test(opis) && plik !== POLE_NIP) problem = 'liczba jako tekst bez `zaznaczaj`';
           else if (atrybuty.has('zaznaczaj') && !wspolne) problem = `<${znacznik}> zamiast wspólnego pola`;
           else if (!atrybuty.has('zaznaczaj')) { ts.forEachChild(n, odwiedz); return; }
         } else if (!wspolne) {
@@ -93,6 +89,7 @@ describe('pola liczb idą przez wspólne pole', () => {
     ['components/expenses/expense-edit-form.tsx', 2],
     ['components/settings/invoice-numbering-form.tsx', 1],
     ['components/settings/invoice-defaults-form.tsx', 1],
+    ['components/ksiegowosc/vat-akcje.tsx', 2],
     ['components/settings/accountant-list.tsx', 1],
     ['components/reminders/reminder-settings-form.tsx', 3],
     ['components/exports/co-pilot-settings-form.tsx', 1],
@@ -107,6 +104,7 @@ describe('pola liczb idą przez wspólne pole', () => {
     ['pole z innej biblioteki', "<NumberField type={'number'} />"],
     ['liczba z formularza bez typu', "<Input {...register('cena', { valueAsNumber: true })} />"],
     ['ilość dni jako tekst', '<Input id="dni" inputMode="numeric" />'],
+    ['kwota z „kod” w środku słowa', '<Input id="odszkodowanie" inputMode="numeric" />'],
     ['ilość dni przy obsłudze kodu', '<Input id="dni" inputMode="numeric" onChange={ustawKod} />'],
   ])('nowe pole obok wspólnego zatrzymuje test: %s', (_nazwa, jsx) => {
     expect(pola('nowe.tsx', `const x = ${jsx};`).filter((p) => p.problem)).toHaveLength(1);
