@@ -163,7 +163,8 @@ export default async function LoginPage({
         </form>
         <p className='text-center text-muted-foreground'>
           Nie masz konta?{' '}
-          <Link href='/register' className='text-foreground underline underline-offset-4 hover:text-primary'>
+          {/* Bez doczytywania: po zalogowaniu Next pobrałby ten link jeszcze raz, a proxy przekierowałoby go do panelu. */}
+          <Link href='/register' prefetch={false} className='text-foreground underline underline-offset-4 hover:text-primary'>
             Utwórz konto
           </Link>
         </p>
