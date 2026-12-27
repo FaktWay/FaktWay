@@ -96,6 +96,7 @@
         "supabase/migrations/00166_*.sql",
         "supabase/migrations/00272_*.sql",
         "supabase/migrations/00294_*.sql",
+        "supabase/migrations/00297_*.sql",
         "supabase/migrations/00255_*.sql",
         "supabase/migrations/00253_*.sql"
       ]

@@ -55,9 +55,9 @@ export const PLACA_MINIMALNA_2027 =
   'Rozporządzenie Rady Ministrów z 14.09.2026, Dz.U. 2026 poz. 1213, § 1, ' +
   'https://isap.sejm.gov.pl/isap.nsf/download.xsp/WDU20260001213/O/D20261213.pdf';
 
-/** Stopa bez wartości w obu latach (Z-023): pełnych składek nie pokazujemy, dopóki jej nie ma. */
+/** Stopa na 2027 r. jest bez wartości (Z-023): pełnych składek tego roku nie pokazujemy, dopóki jej nie ma. Stopa na 2026 r. (R-0096-v2) stoi w 2026.ts. */
 export const BRAK_STOPY_FUNDUSZU_PRACY =
-  'Fundusz Pracy i Fundusz Solidarnościowy: stopa na 2026 r. wejdzie osobnym wpisem, z podpisem swojej reguły. Na 2027 r. zatwierdzonej reguły jeszcze nie ma.';
+  'Fundusz Pracy i Fundusz Solidarnościowy: stawkę ustala co roku ustawa budżetowa, a na 2027 r. zatwierdzonej reguły jeszcze nie ma.';
 
 /** Rok bez komunikatu na ten rok: liczba przeniesiona z ustawy, `pewnosc: 'srednia'`. */
 export const BEZ_ZAPOWIEDZI_ZMIAN =
