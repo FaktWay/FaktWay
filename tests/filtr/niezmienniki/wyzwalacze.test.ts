@@ -72,6 +72,7 @@ const SKUTKI: Record<string, { test?: string; uwaga: string }> = {
   pojazd_z_ue_z_odczytu: { test: 'rls-pojazdy-z-ue.test.ts', uwaga: 'sprawa samochodu z innego kraju UE razem z kosztem ze zdjęcia' },
   ksef_inbox_schedule_on_tenant_change: { test: 'rls-skrzynka-harmonogram.test.ts', uwaga: 'harmonogram skrzynki KSeF po zapisaniu poświadczeń' },
   odpowiedzi_ksiegowe_z_szablonu: { test: 'rls-odpowiedzi-ksiegowe.test.ts', uwaga: 'odpowiedź o okres zostaje przy fakturach po usunięciu szablonu, a dawny wzór pyta dalej' },
+  biuro_osoba_bez_dostepu: { test: 'rls-biuro-osoba.test.ts', uwaga: 'kto stracił dostęp do firmy, przestaje ją prowadzić w biurze, a klient zostaje bez osoby' },
   reopen_reviewed_financial_cases_for_payment: { uwaga: 'bez testu na bazie: ponowne otwarcie sprawy finansowej abonamentu po zmianie płatności Stripe' },
 };
 

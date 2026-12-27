@@ -37,6 +37,8 @@ export interface BiuroKlientRow {
   created_at: string;
   /** Nazwy aut klienta, od 0 do 5 (00290). Zapisuje je tylko `biuro_zapisz_auta`. */
   auta: string[];
+  /** Kto w biurze prowadzi klienta (00300); `null`: bez osoby. Zapisuje tylko `biuro_przypisz_osobe`. */
+  osoba: string | null;
 }
 
 /** Wynik `biuro_mojej_firmy()`: jeden wiersz albo pusta lista (firma bez biura). */
