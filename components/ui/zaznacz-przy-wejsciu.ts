@@ -26,7 +26,8 @@ export function useZaznaczPrzyWejsciu(wlaczone: boolean, zdarzenia: ZdarzeniaPol
       zdarzenia.onMouseDown?.(e)
     },
     onFocus: (e: FocusEvent<HTMLInputElement>) => {
-      if (!straciloOkno.current) e.currentTarget.select()
+      // Przejście z innego pola strony (`relatedTarget`) to zawsze wejście, także po powrocie do okna.
+      if (!straciloOkno.current || e.relatedTarget) e.currentTarget.select()
       straciloOkno.current = false
       zdarzenia.onFocus?.(e)
     },

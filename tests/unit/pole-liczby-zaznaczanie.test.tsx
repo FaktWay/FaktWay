@@ -87,6 +87,15 @@ describe('pierwsze wejście w pole liczby zaznacza całą liczbę', () => {
     expect(zaznaczono).toEqual([]);
   });
 
+  it('po powrocie do okna wejście z innego pola zaznacza', async () => {
+    await pokaz(<><Input id="a" type="number" defaultValue={0} /><Input id="b" type="number" defaultValue={0} /></>);
+    await kliknij('a');
+    await act(async () => { pole('a').dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+    zaznaczono = [];
+    await act(async () => { pole('a').dispatchEvent(new FocusEvent('focusin', { bubbles: true, relatedTarget: pole('b') })); });
+    expect(zaznaczono).toEqual(['a']);
+  });
+
   it.each([
     ['liczba', <Input key="p" id="p" type="number" defaultValue={5} />, true],
     ['kwota jako tekst', <Input key="p" id="p" inputMode="decimal" defaultValue="0,00" />, true],

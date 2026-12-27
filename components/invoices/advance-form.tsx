@@ -159,6 +159,7 @@ export function AdvanceInvoiceForm({
     form.setValue('seller', initialSeller as AdvanceFormIn['seller']);
   }, [form, initialSeller]);
 
+  // Puste pole (`undefined` na start, `NaN` po wyczyszczeniu) to w podglądzie 0,00 zł.
   const totalContract =
     Number(useWatch({ control: form.control, name: 'totalContractAmount' })) || 0;
   const advanceAmt = Number(useWatch({ control: form.control, name: 'advanceAmount' })) || 0;

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 /**
  * Z-179: każde pole liczby w przeglądarce idzie przez wspólny `Input`, bo tam pierwsze wejście
  * zaznacza całą liczbę. Pole zbudowane obok niego znowu dopisywałoby wpisaną kwotę do zera.
+ * Skan czyta atrybuty wpisane wprost w JSX; typu podanego zmienną nie rozpozna (dziś takiego pola liczby nie ma).
  */
 
 const KATALOG = join(__dirname, '../..');
