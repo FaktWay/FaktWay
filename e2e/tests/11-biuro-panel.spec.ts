@@ -125,8 +125,8 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     test.setTimeout(120_000);
     await kliknij(tresc().getByRole('link', { name: '31 gotowych', exact: true }));
     await expect(tresc().getByText('Pokazano 31 z 60 klientów', { exact: true })).toBeVisible();
-    // Na szerokim ekranie lista jest tabelą, a pierwszy link wiersza to nazwa firmy.
-    const gotowi = await tresc().locator('tbody tr td:first-child a').allInnerTexts();
+    // Na szerokim ekranie lista jest tabelą, a nazwa firmy stoi za polem do zaznaczania (Z-180).
+    const gotowi = await tresc().locator('tbody tr td:nth-child(2) a').allInnerTexts();
     expect(gotowi).toHaveLength(31);
 
     await kliknij(tresc().getByRole('link', { name: gotowi[0]!, exact: true }));

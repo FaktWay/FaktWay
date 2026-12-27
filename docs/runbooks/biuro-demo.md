@@ -1,8 +1,8 @@
 # Biuro demo na bazie testowej
 
 Skrypt `scripts/demo/biuro-demo.ts` zakłada biuro „Biuro Demo”, konto biura z rolą `wlasciciel`,
-konto jednego klienta i 60 firm: 25 działalności na ryczałcie, 20 na KPiR (12 skala, 8 liniowy) i 15 spółek.
-Konto biura ma w każdej firmie rolę `accountant`, więc widać je w „Moi klienci”. Dane są zmyślone
+dwa konta pracowników, konto jednego klienta i 60 firm: 25 działalności na ryczałcie, 20 na KPiR (12 skala, 8 liniowy) i 15 spółek.
+Każda z trzech osób w biurze ma w każdej firmie rolę `accountant`, więc widać je w „Moi klienci”. Dane są zmyślone
 i przy każdym uruchomieniu takie same.
 
 Do firm skrypt dokłada dokumenty jednego miesiąca i mniejszą historię z trzech poprzednich. Domyślnie to ostatni
@@ -17,6 +17,9 @@ Na ekranach biura wychodzi z tego:
 | 5 działalności | do decyzji biura: koszt od nowego dostawcy albo wyraźnie większy niż zwykle |
 | 12 spółek | dokumenty oznaczone jako kompletne |
 | 3 spółki | brakuje dokumentów |
+
+Firmy prowadzą trzy osoby (Z-180): „Konto Demo” 20, „Zofia Przykładna” 20 i „Tadeusz Wzorek” 15, a 5 firm nie ma osoby.
+Pokaz zaczyna się od widoku „Wszyscy”, więc zgadza się z tabelą. „Moi” ma na koncie biura 25 firm: 20 własnych i 5 bez osoby.
 
 Firmy są oznaczone jako połączone z KSeF, ale nie mają danych logowania, więc nic się za nie z KSeF nie
 łączy. Numery KSeF są zmyślone, a plików XML i zdjęć kosztów nie ma: pobranie
@@ -74,11 +77,12 @@ Skrypt czyta `.env.local`. Zmienna ustawiona w powłoce ma pierwszeństwo.
 |---|---|
 | `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | zakładanie, `--nazwa`, `--logo` |
 | `KSEF_ENV` | dokumenty: `test` albo `demo`, to samo co w aplikacji na tej bazie. Przy innym środowisku aplikacja pokaże firmom dane przykładowe |
-| `BIURO_DEMO_HASLO`, `BIURO_DEMO_HASLO_KLIENTA` | każde uruchomienie poza `--reset`: hasła kont `biuro-demo@ksef-saas.test` i `klient-demo@ksef-saas.test`. Skrypt ich nie wypisuje. Nie zapisuj ich w repo |
+| `BIURO_DEMO_HASLO`, `BIURO_DEMO_HASLO_KLIENTA` | każde uruchomienie poza `--reset`: hasła kont `biuro-demo@ksef-saas.test` i `klient-demo@ksef-saas.test`. Konta pracowników `biuro-demo-2@ksef-saas.test` i `biuro-demo-3@ksef-saas.test` mają hasło konta biura. Skrypt haseł nie wypisuje. Nie zapisuj ich w repo |
 | `DATABASE_URL` | `--reset` (połączenie Postgres z tą samą bazą) |
 | `R2_*` | `--logo` i `--reset`, gdy biuro ma logo |
 
-Baza musi mieć migracje do 00271.
+Baza musi mieć migracje do 00300. Biuro demo założone przed Z-180 nie ma kont pracowników, więc reset z ekranu odmówi
+i poda, którego konta brakuje: uruchom raz skrypt.
 
 ## Polecenia
 
@@ -90,7 +94,7 @@ pnpm tsx scripts/demo/biuro-demo.ts
 
 **To polecenie odtwarza dokumenty od zera.** Z 60 firm demo znikają wszystkie faktury, koszty, pytania,
 odpowiedzi, zatwierdzenia i kwoty, także dodane ręcznie na pokazie, a wraca zestaw z tabeli wyżej.
-Wraca też dostęp kont demo do firm. Znikają wpłaty, operacje bankowe, powiadomienia i reguły kosztów tych firm. Wracają połączenie z KSeF, profil podatkowy i włączone funkcje; inne profile i przełączniki tych firm znikają.
+Wraca też dostęp kont demo do firm, podział firm między osoby i widok „Wszyscy”. Znikają wpłaty, operacje bankowe, powiadomienia i reguły kosztów tych firm. Wracają połączenie z KSeF, profil podatkowy i włączone funkcje; inne profile i przełączniki tych firm znikają.
 Gdy polecenie skończy się błędem w trakcie, część dokumentów może zniknąć: uruchom je jeszcze raz.
 Po podłączeniu firmy demo do KSeF na pokazie zrób `--reset` i załóż biuro od nowa.
 Uruchom je przed każdym pokazem. Firm dopisanych do biura ręcznie nie dotyka.
@@ -114,7 +118,7 @@ polecenie nie zmienia, chyba że ma też `--miesiac` albo plik JPK:
 pnpm tsx scripts/demo/biuro-demo.ts --nazwa "Biuro na pokaz" --logo ./logo.png
 ```
 
-Usunięcie biura demo, obu kont i firm razem z dokumentami:
+Usunięcie biura demo, wszystkich kont i firm razem z dokumentami:
 
 ```bash
 pnpm tsx scripts/demo/biuro-demo.ts --reset

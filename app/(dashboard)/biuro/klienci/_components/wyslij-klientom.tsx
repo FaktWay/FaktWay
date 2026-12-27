@@ -6,6 +6,7 @@ import { BEZ_KONTA } from '@/app/(dashboard)/biuro/_components/co-ma-klient';
 import { podsumujWysylkeAction, wyslijKwotyAction, type WynikAkcjiWysylki } from '@/app/actions/biuro-wysylka';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import type { Widok } from '@/lib/biuro/adresy';
 import type { Podsumowanie, PozycjaPodsumowania, WynikWyslania } from '@/lib/biuro/wysylka';
 import { monthLabel } from '@/lib/expenses/month';
 import { formatPlnPlain } from '@/lib/flo/money';
@@ -28,8 +29,10 @@ type Krok =
  * „Wyślij klientom” (Z-054): najpierw podsumowanie z serwera, wysłanie dopiero po potwierdzeniu.
  * Z `firma` to „Wyślij klientowi” na stronie tego klienta (Z-144): to samo okno, akcje i odmowy, tylko z nim.
  */
-export function WyslijKlientom({ miesiac, onWyslane, firma, zatrzymuje, bezPrzycisku = false }: {
+export function WyslijKlientom({ miesiac, widok, onWyslane, firma, zatrzymuje, bezPrzycisku = false }: {
   miesiac: string;
+  /** Widok listy (Z-180): w „Moi” klientom innych osób nic nie idzie. */
+  widok?: Widok | null;
   onWyslane?: (wynik: WynikWyslania) => void;
   firma?: { tenantId: string; nazwa: string };
   /** Id elementu z powodem, dla którego nie można teraz wysłać. */
@@ -37,15 +40,18 @@ export function WyslijKlientom({ miesiac, onWyslane, firma, zatrzymuje, bezPrzyc
   /** Kwoty już poszły: przycisku nie ma, a otwarte okno zostaje, bo niesie wynik. */
   bezPrzycisku?: boolean;
 }) {
-  const kogo = firma ? { miesiac, tenantId: firma.tenantId } : { miesiac };
+  const kogo = firma ? { miesiac, tenantId: firma.tenantId } : { miesiac, widok: widok ?? undefined };
   const brakOdpowiedzi = firma ? BRAK_ODPOWIEDZI_JEDNEMU : BRAK_ODPOWIEDZI;
   const [otwarte, setOtwarte] = useState(false);
   const [krok, setKrok] = useState<Krok>({ etap: 'sprawdza' });
+  /** Otwarte okno wysyła to, co pokazało, także gdy strona pod nim zmieniła widok. */
+  const kogoWOknie = useRef(kogo);
   /** Odpowiedź na zamknięte już okno nie może nadpisać nowego. */
   const proba = useRef(0);
 
   const otworz = async () => {
     const ta = ++proba.current;
+    kogoWOknie.current = kogo;
     setKrok({ etap: 'sprawdza' });
     setOtwarte(true);
     let nowy: Krok;
@@ -62,7 +68,7 @@ export function WyslijKlientom({ miesiac, onWyslane, firma, zatrzymuje, bezPrzyc
     setKrok({ etap: 'wysyla' });
     let wynik: WynikAkcjiWysylki;
     try {
-      wynik = await wyslijKwotyAction({ ...kogo, skrot });
+      wynik = await wyslijKwotyAction({ ...kogoWOknie.current, skrot });
     } catch {
       setKrok({ etap: 'blad', tekst: brakOdpowiedzi });
       return;
@@ -89,7 +95,11 @@ export function WyslijKlientom({ miesiac, onWyslane, firma, zatrzymuje, bezPrzyc
           <DialogHeader>
             <DialogTitle>Kwoty za {monthLabel(miesiac)}</DialogTitle>
             <DialogDescription className="[overflow-wrap:anywhere]">
-              {firma ? `Dotyczy tylko tego klienta: ${firma.nazwa}.` : 'Dotyczy wszystkich działalności z listy klientów, bez względu na filtry.'}
+              {firma
+                ? `Dotyczy tylko tego klienta: ${firma.nazwa}.`
+                : widok === 'moi'
+                  ? 'Dotyczy Twoich klientów i klientów bez osoby prowadzącej, bez względu na filtry. Klientom innych osób nic nie wyślemy.'
+                  : 'Dotyczy wszystkich działalności z listy klientów, bez względu na filtry.'}
             </DialogDescription>
           </DialogHeader>
           {/* Przewija się tylko treść, więc przy 45 firmach przyciski widać od razu. `tabIndex`: przewijanie z klawiatury. */}
