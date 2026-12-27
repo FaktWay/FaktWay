@@ -32,7 +32,7 @@ export function daneZWiersza(w: BiuroStanMiesiacaRow, miesiac = '2026-11', zmian
     pytania: ok(Array.from({ length: w.pytania_otwarte }, (_, i): PytanieKlienta => ({ id: id(200 + i), kosztId: null, utworzono: w.najstarsze_pytanie_o ?? '' }))),
     zapis: ok(zapis({ tenant_id: w.tenant_id, dokumenty_komplet_o: w.dokumenty_komplet_o, zatwierdzono_o: w.zatwierdzono_o, kwoty_wyslano_o: w.kwoty_wyslano_o })),
     zatwierdzone: ok(w.zatwierdzono_o === null || w.rodzaj === 'spolka' ? null : kwotyZatwierdzone({ wyslano_o: w.kwoty_wyslano_o })),
-    starsze: { sprawy: Array.from({ length: w.starsze_pytania }, () => ({ miesiac: w.najstarszy_miesiac_pytan!.slice(0, 7), klucz: null })), niepelne: false },
+    starsze: { sprawy: Array.from({ length: w.starsze_pytania }, () => ({ miesiac: w.najstarszy_miesiac_pytan!.slice(0, 7), klucz: null })), niepelne: false, fakturyPoprzedniego: [] },
     ...zmiany,
   };
 }

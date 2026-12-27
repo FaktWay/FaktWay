@@ -11,7 +11,7 @@ import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pami
 
 /**
  * Z-166: „Ten miesiąc” klienta biura na stronie pokazuje kwoty wysłane przez biuro. Prawdziwe: strona, odczyt miesiąca
- * z parametrami 2026 (sekcje bez podpisu księgowej, jak na `main`), odczyt kwot, trasa `GET /biuro/kwoty` i słowa aplikacji.
+ * z parametrami 2026 (podpisy z pliku), odczyt kwot, trasa `GET /biuro/kwoty` i słowa aplikacji.
  * Atrapy: baza w pamięci z funkcjami 00246, 00250, 00273 i 00288, wyłącznik modułu, odczyt VAT i przyciski.
  * RLS i same funkcje bazy sprawdza `tests/rls-biuro-kwoty.test.ts`.
  */
@@ -257,7 +257,13 @@ describe('kiedy kwot nie ma', () => {
       const przySkladkach = ['Składki społeczne', 'Składka zdrowotna'].map((nazwa) => s.pozycja(nazwa).includes(zdanie));
       expect(przySkladkach, zdanie).toEqual([zdanie === oczekiwane, zdanie === oczekiwane]);
     }
-    expect(/Stawki na 2026 r\. \((składki ZUS|składka zdrowotna)\) czekają/.test(s.tekst)).toBe(oczekiwane === JAK_DZIS);
+    // Obie sekcje mają podpis, więc powodem jest ukrycie przed klientem, a nie czekanie na księgową.
+    const zBiurem = m.tabele.biuro_klienci!.length > 0 && m.tabele.global_feature_flags!.length > 0;
+    for (const sekcja of ['składki ZUS', 'składka zdrowotna']) {
+      const powod = zBiurem ? `Kwoty z tej części (${sekcja}) pokazujemy tylko biuru rachunkowemu` : `Kwot z tej części (${sekcja}) tutaj nie pokazujemy.`;
+      expect(s.tekst.includes(powod), powod).toBe(oczekiwane === JAK_DZIS);
+      expect(s.tekst).not.toContain(`(${sekcja}) czekają`);
+    }
     expect(s.pozycje).toHaveLength(oczekiwane === JAK_DZIS ? 0 : oczekiwane === NIE_WYSLALO ? 3 : 2);
     // Ani wysłanej, ani zatwierdzonej kwoty.
     expect(s.tekst).not.toMatch(/1200,00|612,20/);

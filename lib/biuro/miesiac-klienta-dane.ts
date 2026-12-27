@@ -23,7 +23,7 @@ import { poczatekPrzychodu, type PrzychodOdStycznia } from '@/lib/biuro/przychod
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { miesiacPytania, opisPytania, trescPytania, type KosztTresci, type OpisPytania } from '@/lib/biuro/tresc-pytania';
-import { kluczDokumentu, kluczKosztu, kluczPytania, PROGI } from '@/lib/biuro/wyjatki';
+import { kluczDokumentu, kluczKosztu, kluczPytania, kosztyDoOpisania, PROGI } from '@/lib/biuro/wyjatki';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { hasCategory } from '@/lib/categorization';
 import { isAlwaysAskCategory } from '@/lib/categorization/always-ask';
@@ -216,17 +216,23 @@ export interface DaneKlienta {
 }
 
 /**
- * Sprawa z pytania do klienta z miesiąca przed wybranym (Z-168): w swoim miesiącu stoi jako pytanie (`klucz: null`)
+ * Sprawa z miesiąca przed wybranym (Z-168, Z-174): w swoim miesiącu stoi jako pytanie do klienta (`klucz: null`)
  * albo jako pozycja „Do obejrzenia” z tym kluczem, którą zamyka „Sprawdzone” zapisane w tamtym miesiącu.
  */
 export interface StarszaSprawa {
   miesiac: string;
   klucz: string | null;
+  /** Koszt bez opisu: zamyka go to samo co na stronie jego miesiąca (`Wyjatek.doOpisania`). */
+  doOpisania?: true;
+  /** Klienta nikt o nią nie pytał, więc liczy się tylko w miesiącu, który prowadzi biuro. Inaczej wróciłyby wszystkie nieopisane koszty sprzed biura. */
+  bezPytania?: true;
 }
 /** `niepelne`: części nie udało się odczytać, więc spraw może być więcej. */
 export interface OdczytStarszych {
   sprawy: StarszaSprawa[];
   niepelne: boolean;
+  /** Przyjęta sprzedaż poprzedniego miesiąca; `null`: nie wiadomo. Wcześniejszej „Dziś” nie czyta. */
+  fakturyPoprzedniego: FakturaMiesiaca[] | null;
 }
 
 /** Z tego wynika stan miesiąca (`stan-klienta.ts`) i to, czy da się go zatwierdzić (`przeszkody`). Kontrola JPK zmienia tylko stan. */
@@ -352,23 +358,41 @@ async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tena
   return {
     stan: { miesiac, rodzaj, biuroId, firma, koszty, sprzedaz, pytania: pytania.ok ? { ok: true, dane: pytania.dane.miesiaca } : pytania, nieWiem, bezKosztu, wyliczenie, kwotyBiura, zapis, zatwierdzone },
     starsze: async () => {
-      const otwarte = pytania.ok ? pytania.dane.starsze.map((m) => ({ miesiac: m, klucz: null })) : [];
-      if (!odpowiedzi.ok) return { sprawy: otwarte, niepelne: true };
-      const { starsze, starszePrzelewy } = odpowiedzi.dane;
+      const otwarte = pytania.ok ? pytania.dane.starsze : [];
+      const { starsze, starszePrzelewy } = odpowiedzi.ok ? odpowiedzi.dane : { starsze: [], starszePrzelewy: [] };
+      const doOpisania = [...(koszty.ok ? starszeDoOpisania(koszty.dane.historia, otwarte) : []), ...(pytania.ok ? pytania.dane.doOpisania : [])];
       const [pozycje, bezRachunku] = await Promise.all([
-        czesc('starsze pozycje', '', async () => kluczeStarszych(client, tenantId, [...starsze, ...(pytania.ok ? pytania.dane.doOpisania : [])], await kopie)),
+        czesc('starsze pozycje', '', async () => kluczeStarszych(client, tenantId, starsze, doOpisania, await kopie)),
         czesc('starsze przelewy', '', async () => (await czytajBezKosztu(client, tenantId, starszePrzelewy, await kopie)).flat().map((p) => ({ miesiac: p.miesiac, klucz: kluczDokumentu(p.kartaId) }))),
       ]);
-      return { sprawy: [...otwarte, ...(pozycje.ok ? pozycje.dane : []), ...(bezRachunku.ok ? bezRachunku.dane : [])], niepelne: !pytania.ok || !pozycje.ok || !bezRachunku.ok };
+      return {
+        sprawy: [...otwarte.map((p) => ({ miesiac: p.miesiac, klucz: null })), ...(pozycje.ok ? pozycje.dane : []), ...(bezRachunku.ok ? bezRachunku.dane : [])],
+        niepelne: [koszty, pytania, odpowiedzi, pozycje, bezRachunku].some((c) => !c.ok),
+        fakturyPoprzedniego: sprzedaz.ok ? sprzedaz.dane.fakturyPoprzedniego : null,
+      };
     },
   };
 }
 
+/** Koszt, który biuro ma opisać w miesiącu przed wybranym. */
+interface StarszyKoszt {
+  miesiac: string;
+  koszt: Pick<KosztKlienta, 'id' | 'bruttoGr'>;
+}
+
+/** Koszty do opisania z historii, każdy liczony tak jak na stronie swojego miesiąca: ta sama reguła i tylko pytania z tamtego miesiąca (Z-174). */
+function starszeDoOpisania(historia: readonly KosztKlienta[], pytania: readonly StarszePytanie[]): StarszyKoszt[] {
+  return [...new Set(historia.map((k) => k.dataWystawienia.slice(0, 7)))].flatMap((miesiac) => {
+    const oKtorePytamy = new Set(pytania.flatMap((p) => (p.miesiac === miesiac ? (p.kosztId ?? []) : [])));
+    return kosztyDoOpisania(historia.filter((k) => k.dataWystawienia.slice(0, 7) === miesiac), oKtorePytamy).map((koszt) => ({ miesiac, koszt }));
+  });
+}
+
 /**
  * Pozycje z wcześniejszych miesięcy z tymi samymi kluczami, które daje im strona tamtego miesiąca (`wyjatki`): pytanie o koszt
- * jest przy pozycji kosztu, tak samo koszt do opisania (Z-162), a gdy koszt z KSeF, z którym połączono kopię, ma datę z innego miesiąca, stoi osobno.
+ * jest przy pozycji kosztu, tak samo koszt do opisania (Z-162, Z-174), a gdy koszt z KSeF, z którym połączono kopię, ma datę z innego miesiąca, stoi osobno.
  */
-async function kluczeStarszych(client: SupabaseClient, tenantId: string, starsze: readonly StarszaKarta[], kopie: Kopie): Promise<StarszaSprawa[]> {
+async function kluczeStarszych(client: SupabaseClient, tenantId: string, starsze: readonly StarszaKarta[], doOpisania: readonly StarszyKoszt[], kopie: Kopie): Promise<StarszaSprawa[]> {
   type Dokument = Pick<KosztKarty, 'id' | 'issue_date' | 'gross_amount'>;
   // Koszt z karty już mamy. Pytamy tylko o koszt z KSeF, gdy karta wskazuje połączoną z nim kopię.
   const zKsef = await readAllByIdInList<Dokument>('koszty z KSeF starszych pytań', starsze.flatMap(({ koszt }) => (koszt && kopie.get(koszt.id)) ?? []), (ids, afterId, limit) => {
@@ -377,27 +401,55 @@ async function kluczeStarszych(client: SupabaseClient, tenantId: string, starsze
     return q.order('id', { ascending: true }).limit(limit).returns<Dokument[]>();
   });
   const poId = new Map(zKsef.map((k) => [k.id, k]));
-  const przyKoszcie = new Map<string, { koszt: Dokument; miesiac: string; karty: { kartaId: string }[] }>();
+  const przyKoszcie = new Map<string, StarszyKoszt & { karty: { kartaId: string }[]; doOpisania?: true }>();
+  for (const k of doOpisania) przyKoszcie.set(k.koszt.id, { ...k, karty: [], doOpisania: true });
   const osobne: StarszaSprawa[] = [];
   for (const { kartaId, koszt, miesiac } of starsze) {
     const dokumentId = dokument(koszt, kopie);
     const wKosztach = dokumentId === koszt?.id ? koszt : poId.get(dokumentId ?? '');
     if (!wKosztach || miesiacWystawienia(wKosztach) !== miesiac) {
-      if (kartaId !== null) osobne.push({ miesiac, klucz: kluczPytania(kartaId) });
+      osobne.push({ miesiac, klucz: kluczPytania(kartaId) });
       continue;
     }
-    const pozycja = przyKoszcie.get(wKosztach.id) ?? { koszt: wKosztach, miesiac, karty: [] };
-    if (kartaId !== null) pozycja.karty.push({ kartaId });
+    const pozycja = przyKoszcie.get(wKosztach.id) ?? { koszt: doKlucza(wKosztach), miesiac, karty: [] };
+    pozycja.karty.push({ kartaId });
     przyKoszcie.set(wKosztach.id, pozycja);
   }
-  return [...osobne, ...[...przyKoszcie.values()].map(({ koszt, miesiac, karty }) => ({ miesiac, klucz: kluczKosztu(doKlucza(koszt), karty) }))];
+  return [
+    ...osobne,
+    ...[...przyKoszcie.values()].map(({ koszt, miesiac, karty, doOpisania: opis }) => ({
+      miesiac, klucz: kluczKosztu(koszt, karty), ...(opis ? { doOpisania: opis } : {}), ...(karty.length === 0 ? { bezPytania: true as const } : {}),
+    })),
+  ];
 }
 
-/** Co biuro oznaczyło jako sprawdzone w tych miesiącach, jednym odczytem dla wszystkich firm. Zasada dostępu (00244) nie patrzy na firmę z nagłówka. */
-export async function czytajSprawdzoneMiesiecy(client: SupabaseClient, firmy: readonly string[], miesiace: readonly string[]): Promise<Pick<BiuroMiesiacRow, 'tenant_id' | 'miesiac' | 'sprawdzone_wyjatki'>[]> {
-  const dni = [...new Set(miesiace)].map((m) => `${m}-01`);
-  return readAllByIdInList<Pick<BiuroMiesiacRow, 'id' | 'tenant_id' | 'miesiac' | 'sprawdzone_wyjatki'>>('sprawdzone w starszych miesiącach', firmy, (ids, afterId, limit) => {
-    let q = client.from('biuro_miesiace').select('id, tenant_id, miesiac, sprawdzone_wyjatki').in('tenant_id', ids).in('miesiac', dni);
+const dniMiesiecy = (miesiace: readonly string[]) => [...new Set(miesiace)].map((m) => `${m}-01`);
+
+export type ZapisStarszego = Pick<BiuroMiesiacRow, 'id' | 'tenant_id' | 'miesiac' | 'sprawdzone_wyjatki' | 'zatwierdzono_o' | 'dokumenty_komplet_o' | 'zatwierdzone_dokumenty'>;
+
+/** Zapisy biura z tych miesięcy, jednym odczytem dla wszystkich firm, tak jak dwa odczyty niżej. Zasady dostępu (00243, 00244, 00271) nie patrzą na firmę z nagłówka.
+ * Firma ma jeden wiersz na miesiąc (UNIQUE w 00244), jedno biuro (UNIQUE w 00243) i jedną obowiązującą zdrowotną (indeks w 00271), także po zmianie biura. */
+export async function czytajZapisyStarszych(client: SupabaseClient, firmy: readonly string[], miesiace: readonly string[]): Promise<ZapisStarszego[]> {
+  return readAllByIdInList<ZapisStarszego>('zapisy starszych miesięcy', firmy, (ids, afterId, limit) => {
+    let q = client.from('biuro_miesiace').select('id, tenant_id, miesiac, sprawdzone_wyjatki, zatwierdzono_o, dokumenty_komplet_o, zatwierdzone_dokumenty').in('tenant_id', ids).in('miesiac', dniMiesiecy(miesiace));
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+}
+
+/** Miesiące, w których składkę zdrowotną wpisało biuro, które teraz prowadzi firmę: cudzej kwoty nie oddaje RLS (00271). */
+export async function czytajZdrowotneBiura(client: SupabaseClient, firmy: readonly string[], miesiace: readonly string[]): Promise<{ tenant_id: string; miesiac: string }[]> {
+  return readAllByIdInList<{ id: string; tenant_id: string; miesiac: string }>('zdrowotne z programu biura', firmy, (ids, afterId, limit) => {
+    let q = client.from('biuro_kwoty_wpisane').select('id, tenant_id, miesiac').in('tenant_id', ids).in('miesiac', dniMiesiecy(miesiace)).eq('rodzaj', 'zdrowotna').is('wycofano_o', null);
+    if (afterId) q = q.gt('id', afterId);
+    return q.order('id', { ascending: true }).limit(limit);
+  });
+}
+
+/** Chwila powiązania każdej firmy z biurem. */
+export async function czytajPowiazania(client: SupabaseClient, firmy: readonly string[]): Promise<Pick<BiuroKlientRow, 'tenant_id' | 'created_at'>[]> {
+  return readAllByIdInList<Pick<BiuroKlientRow, 'id' | 'tenant_id' | 'created_at'>>('powiązania firm z biurem', firmy, (ids, afterId, limit) => {
+    let q = client.from('biuro_klienci').select('id, tenant_id, created_at').in('tenant_id', ids);
     if (afterId) q = q.gt('id', afterId);
     return q.order('id', { ascending: true }).limit(limit);
   });
@@ -648,7 +700,7 @@ const SZKIC = 'draft';
 const STATUSY = ['accepted', ...BEZ_PRZYJECIA];
 
 /** Faktury tego i poprzedniego miesiąca po dacie wystawienia, tylko z bieżącego środowiska KSeF. */
-async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj'], teraz: Date): Promise<DaneKlienta['sprzedaz']> {
+async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac: string, rodzaj: BiuroKlientRow['rodzaj'], teraz: Date): Promise<Odczyt<SprzedazMiesiaca & { fakturyPoprzedniego: FakturaMiesiaca[] }>> {
   const poprzedni = shiftMonth(miesiac, -1);
   const odczyt = await czesc('sprzedaż', 'Nie udało się odczytać faktur sprzedaży.', async () => {
     const srodowisko = requireConfiguredKsefEnvironment();
@@ -700,8 +752,8 @@ async function czytajSprzedaz(client: SupabaseClient, tenantId: string, miesiac:
       nieprzyjete: zMiesiaca(m).length - faktury.length,
     };
   };
-  const faktury = przyjete(miesiac).map((w): FakturaMiesiaca => ({ id: w.id, numer: numerFaktury(w), dataWystawienia: w.issue_date, nettoGr: kwota(w), utworzono: w.created_at }));
-  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), faktury, korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia, ({ szkic }) => ({ szkic })) } };
+  const faktury = (m: string) => przyjete(m).map((w): FakturaMiesiaca => ({ id: w.id, numer: numerFaktury(w), dataWystawienia: w.issue_date, nettoGr: kwota(w), utworzono: w.created_at }));
+  return { ok: true, dane: { miesiac: suma(miesiac), poprzedni: suma(poprzedni), faktury: faktury(miesiac), fakturyPoprzedniego: faktury(poprzedni), korektyBezPrzyczyny: korektyBezPrzyczyny(wiersze, miesiac), bezPrzyjeciaWRoku: dokumenty(bezPrzyjecia, ({ szkic }) => ({ szkic })) } };
 }
 
 /**
@@ -835,7 +887,8 @@ export async function zKosztami<K extends Pick<Karta, 'payload'>>(
 /** Dokument, na którym stoi koszt: połączona kopia to koszt z KSeF. */
 const dokument = (koszt: KosztKarty | null, kopie: Kopie) => koszt && (kopie.get(koszt.id) ?? koszt.id);
 
-async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<{ miesiaca: PytanieKlienta[]; starsze: string[]; doOpisania: StarszaKarta[] }> {
+async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: string, teraz: Date, kopie: Kopie): Promise<{ miesiaca: PytanieKlienta[]; starsze: StarszePytanie[]; doOpisania: StarszyKoszt[] }> {
+  const historiaOd = shiftMonth(miesiac, -PROGI.miesiaceHistorii);
   const karty = await czytajKarty(client, tenantId, RODZAJE_PYTAN_DO_KLIENTA, STANY_CZEKAJACE);
   const zgody = await czytajZgodyPrzerwanych(client, tenantId, karty.map(({ karta }) => karta));
   const czekaNaKlienta = (karta: Karta, koszt: KosztKarty | null) => czyPytanieDoKlienta(karta, koszt && { ...koszt, polaczonaKopia: kopie.has(koszt.id) }, teraz, zgody.get(karta.id));
@@ -845,14 +898,14 @@ async function czytajPytania(client: SupabaseClient, tenantId: string, miesiac: 
   return {
     miesiaca: pytania.filter((p) => p.zMiesiaca === miesiac).map(({ karta, koszt }) => ({ id: karta.id, kosztId: dokument(koszt, kopie), utworzono: karta.created_at })),
     // Usunięcie kosztu unieważnia pytanie o niego (Z-020), więc nie ma do czego wracać.
-    starsze: pytania.flatMap((p) => (p.zMiesiaca < miesiac && (p.koszt !== null || idKosztu(p.karta) === null) ? [p.zMiesiaca] : [])),
-    // Klienta nie pytamy, bo program nie ma uwag, ale koszt bez kategorii ma opisać biuro (Z-162). W swoim miesiącu jest „Kosztem do
-    // opisania”, a tu liczy się tak długo, jak dotąd liczyło się pytanie: dopóki karta jest otwarta. Bez dodatkowego zapytania.
+    starsze: pytania.flatMap((p) => (p.zMiesiaca < miesiac && (p.koszt !== null || idKosztu(p.karta) === null) ? [{ miesiac: p.zMiesiaca, kosztId: dokument(p.koszt, kopie) }] : [])),
+    // Klienta nie pytamy, bo program nie ma uwag, ale koszt bez kategorii ma opisać biuro (Z-162). Koszty z historii liczy
+    // `starszeDoOpisania`. Tu są tylko starsze, których „Dziś” nie czyta: tak długo, jak otwarta jest karta. Bez dodatkowego zapytania.
     doOpisania: zMiesiacem.flatMap(({ karta, koszt, zMiesiaca }) =>
-      zMiesiaca < miesiac && koszt !== null && !koszt.is_reviewed && !oKtorePytamy.has(koszt.id) &&
+      zMiesiaca < historiaOd && koszt !== null && !koszt.is_reviewed && !oKtorePytamy.has(koszt.id) &&
       !czekaNaKlienta(karta, koszt) && czekaNaKlienta(jakbyZUwaga(karta), koszt) &&
       !czytelneZdjecie(koszt, koszt.uwagi, ocrAmountsAwaitingPln({ currency: koszt.currency, fx: koszt.fx, pln_confirmation: koszt.pln_confirmation } as Json) === null)
-        ? [{ kartaId: null, koszt, miesiac: zMiesiaca }]
+        ? [{ koszt: doKlucza(koszt), miesiac: zMiesiaca }]
         : [],
     ),
   };
@@ -907,9 +960,14 @@ async function czytajOdpowiedzi(client: SupabaseClient, tenantId: string, miesia
   return { nieWiem, starsze, przelewy: zMiesiaca(miesiac), starszePrzelewy: starszeMiesiace.map(zMiesiaca) };
 }
 
+/** Otwarte pytanie z miesiąca przed wybranym. */
+interface StarszePytanie {
+  miesiac: string;
+  kosztId: string | null;
+}
+
 interface StarszaKarta {
-  /** `null`: koszt do opisania, bez odpowiedzi klienta. */
-  kartaId: string | null;
+  kartaId: string;
   koszt: KosztKarty | null;
   miesiac: string;
 }

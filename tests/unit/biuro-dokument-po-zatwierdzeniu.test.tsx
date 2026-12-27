@@ -267,6 +267,23 @@ describe('dokumenty, które doszły po zatwierdzeniu i wysłaniu', () => {
     expect(await powody()).toBeNull();
   });
 
+  it('„Dziś” za następny miesiąc: listopad to jedna sprawa, znika po „Zatwierdź ponownie”, a następny dokument ją przywraca (Z-174)', async () => {
+    const starsze = async () => (await czytajStanyKlientow(m.baza as never, [wiersz()], '2026-12', new Date()))[T]!.starsze;
+    const NIC = { pytania: 0, doObejrzenia: 0, doPonownego: 0, najstarszyMiesiac: null, niepelne: false };
+    const LISTOPAD = { ...NIC, doPonownego: 1, najstarszyMiesiac: MIESIAC };
+    await zatwierdzIWyslij();
+    expect(await starsze()).toEqual(NIC);
+    dodajTrzy();
+    expect(await starsze()).toEqual(LISTOPAD);
+    await otworz();
+    await kliknij(przycisk());
+    expect(m.blad).not.toHaveBeenCalled();
+    expect(await starsze()).toEqual(NIC);
+    vi.setSystemTime(new Date('2026-12-12T12:00:00Z'));
+    tabele.invoices!.push(faktura(62, '20.00', { created_at: '2026-12-12T12:00:00Z' }));
+    expect(await starsze()).toEqual(LISTOPAD);
+  });
+
   it('poprawka samej składki społecznej nie chowa kosztu, który doszedł', async () => {
     await zatwierdzIWyslij();
     tabele.expenses!.push(nowy(20, '599.92'));
@@ -480,7 +497,7 @@ describe('odczyty', () => {
     await zatwierdzIWyslij();
     odczyty = [];
     await czytajStanyKlientow(m.baza as never, [wiersz()], MIESIAC, new Date());
-    expect(odczyty.length).toBe(ODCZYTOW_NA_FIRME);
+    expect(odczyty.length).toBe(ODCZYTOW_NA_FIRME + ODCZYTOW_NA_LISTE);
     expect(odczyty.filter((t) => t === 'biuro_kontrole_jpk')).toHaveLength(1);
     // Bez kwot biura dokumentów się nie porównuje, a czyta się je tyle samo razy.
     const dokumentow = () => odczyty.filter((t) => ['expenses', 'invoices', 'expense_ksef_copies'].includes(t)).sort();
@@ -493,3 +510,5 @@ describe('odczyty', () => {
 
 /** 16 zmierzone na kodzie sprzed Z-149 tym samym testem i ostatnia kontrola JPK (Z-167). */
 const ODCZYTOW_NA_FIRME = 17;
+/** Zapisy starszych miesięcy i kwoty biura po jednej pustej stronie, powiązania strona z wierszem i pusta (Z-174): raz na całą listę, a nie na firmę. */
+const ODCZYTOW_NA_LISTE = 4;
