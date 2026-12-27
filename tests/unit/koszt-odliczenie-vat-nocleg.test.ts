@@ -47,6 +47,7 @@ import { kpirCostAmount, type KpirCostInput } from '@/lib/categorization/kpir-co
 import { getCosts } from '@/lib/dashboard/costs';
 import { fetchInvoicesForExport } from '@/lib/exports/data-fetcher';
 import { vatPurchases } from '@/lib/exports/jpk-v7m-generator';
+import { createProposal } from '@/lib/flo/proposals';
 import { runAutoCategorizeInbox } from '@/lib/jobs/runners/auto-categorize-inbox';
 import { runProcessOcr } from '@/lib/jobs/runners/process-ocr';
 import { vatMiesiaca } from '@/lib/ksiegowosc/vat';
@@ -241,4 +242,12 @@ describe('pliku z KSeF nie dało się odczytać przy pierwszym przebiegu', () =>
     expect(await ponowienie('Hotel Testowy', 'Wynajem sali')).toEqual([0, 0]);
     expect(m.tables.expenses![0]!.payment_terms).not.toBeNull();
   });
+});
+
+it('faktura z KSeF z datą sprzed roku nie jest pytaniem do klienta: datę podaje KSeF, a nie odczyt zdjęcia (Z-175)', async () => {
+  vi.mocked(createProposal).mockClear();
+  const koszt = await zeSkrzynki(zakup('Drukarnia Testowa', { issue_date: '2025-11-12' }));
+  expect(koszt).toMatchObject({ issue_date: '2025-11-12' });
+  expect(koszt.ocr_extracted_data ?? {}).not.toHaveProperty('uwagi_odczytu');
+  expect(createProposal).not.toHaveBeenCalled();
 });
