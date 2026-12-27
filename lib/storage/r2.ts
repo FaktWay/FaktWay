@@ -489,6 +489,12 @@ export async function deleteOfficePackageFile(key: string, packageId: string): P
   await deleteObjectIfExists(key);
 }
 
+/** Zapisuje plik paczki miesiąca biura. Ponowienie zadania nadpisuje ten sam klucz, więc drugi plik nie powstaje. */
+export async function uploadOfficePackageFile(key: string, packageId: string, body: Buffer): Promise<void> {
+  if (!isOfficePackageFileKey(key, packageId)) throw new Error('Storage key is not a file of this office package');
+  await uploadToR2(key, body, 'application/zip');
+}
+
 async function deleteObjectIfExists(key: string): Promise<void> {
   const { bucketName } = getR2Config();
   const client = getR2Client();

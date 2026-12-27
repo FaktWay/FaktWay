@@ -76,7 +76,7 @@ export interface ArchiveMissing {
 export interface LaidOutDocuments {
   files: PackagedFile[];
   nip: string;
-  /** Faktury i koszty okresu; koszt z faktury z KSeF liczy się raz, jako faktura. */
+  /** Faktury i koszty okresu; koszt z faktury z KSeF i jego zdjęcie (tylko w paczce biura) liczą się raz, jako faktura. */
   documentsCount: number;
   filesCount: number;
   missing: ArchiveMissing[];
@@ -114,6 +114,8 @@ const PDF_FAILED =
   'nie udało się zrobić wydruku PDF tej faktury, więc nie trafił do paczki. Oryginałem faktury jest plik XML z KSeF. Napisz do nas, sprawdzimy wydruk.';
 const PHOTO_NONE =
   'w FaktWay nie ma zdjęcia ani pliku tego dokumentu. Jeśli jest na papierze, trzeba go dołączyć do dokumentów osobno.';
+/** Faktura przyjęta bez zapisanego środowiska KSeF: plik mógłby ją pominąć po cichu. */
+export const ENVIRONMENT_UNKNOWN = 'nie wiadomo, w którym środowisku KSeF przyjęto część faktur z tego miesiąca, więc plik mógłby być niepełny. Napisz do nas.';
 const JPK_LATER =
   'JPK_PKPIR, JPK_EWP i JPK_ST nie wchodzą jeszcze do paczki: moduł księgowości FaktWay jest w pilotażu, a JPK_ST jeszcze nie powstaje. ' +
   'Na żądanie urzędu przygotuje je program, w którym prowadzone są księgi, albo biuro rachunkowe.';
@@ -320,6 +322,16 @@ async function readKsefCurrencies(db: SupabaseClient, tenantId: string, ids: str
     return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<{ id: string; currency: string | null }>;
   });
   return new Map(rows.map((r) => [r.id, r.currency]));
+}
+
+/** Zdjęcia, które klient połączył z kosztem z KSeF: ten sam dokument, a nie drugi koszt. */
+async function readLinkedCopies(db: SupabaseClient, tenantId: string, ids: string[]): Promise<ReadonlySet<string>> {
+  const rows = await readAllByIdInList<{ id: string; copy_expense_id: string }>('expense_ksef_copies', ids, (values, afterId, limit) => {
+    let query = db.from('expense_ksef_copies').select('id, copy_expense_id').eq('tenant_id', tenantId).eq('status', 'linked').in('copy_expense_id', values);
+    if (afterId !== null) query = query.gt('id', afterId);
+    return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<{ id: string; copy_expense_id: string }>;
+  });
+  return new Set(rows.map((r) => r.copy_expense_id));
 }
 
 /**
@@ -634,6 +646,8 @@ export async function layOutDocuments(
   }
 
   const ksefCurrencies = await readKsefCurrencies(db, tenantId, expenses.flatMap((exp) => (exp.ksef_invoice_id ? [exp.ksef_invoice_id] : [])));
+  // Biuro przepisuje koszty do swojego programu, więc kopię faktury z KSeF widzi oznaczoną. Archiwum firmy zostaje bez zmian.
+  const linkedCopies = order.kind === 'biuro' ? await readLinkedCopies(db, tenantId, expenses.map((exp) => exp.id)) : new Set<string>();
   const expenseRows: string[][] = [];
   let photoCount = 0;
   for (const exp of expenses) {
@@ -669,7 +683,7 @@ export async function layOutDocuments(
       amount(exp.vat_amount),
       amount(exp.gross_amount),
       cell(expenseCurrency(exp, ksefCurrencies)),
-      cell(where),
+      cell(linkedCopies.has(exp.id) ? `${where} (kopia faktury z KSeF, nie drugi koszt)` : where),
     ]);
   }
 
@@ -729,7 +743,7 @@ export async function layOutDocuments(
     },
     { filename: 'CO-JEST-W-PACZCE.txt', content: Buffer.from(`${lines.map(plainText).join('\r\n')}\r\n`, 'utf8') },
   );
-  const documentsCount = documents.length + expenses.filter((exp) => !exp.ksef_invoice_id).length;
+  const documentsCount = documents.length + expenses.filter((exp) => !exp.ksef_invoice_id && !linkedCopies.has(exp.id)).length;
   return { files, nip, documentsCount, filesCount, missing };
 }
 

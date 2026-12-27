@@ -227,10 +227,12 @@ describe('strażnik FIR-01: zakres eksportu ma jedno źródło', () => {
       .filter((file) => file !== 'lib/exports/data-fetcher.ts');
     // Kontrola pozytywna: skaner widzi runner, portal księgowej i ekran VAT
     // modułu księgowości (K6: te same dane co plik JPK_V7M). Od 09.11.2026
-    // także JPK_FA w paczce na kontrolę (krok 6.4 planu kompletnej aplikacji).
+    // także JPK_FA w paczce na kontrolę (krok 6.4 planu kompletnej aplikacji),
+    // a od Z-181 KPiR w paczce miesiąca biura.
     expect(callers).toEqual([
       'app/api/portal/exports/generate/route.ts',
       'lib/archiwum/paczka.ts',
+      'lib/biuro/paczka-klienta.ts',
       'lib/jobs/runners/exports-generate.ts',
       'lib/ksiegowosc/vat-dane.ts',
     ]);

@@ -261,16 +261,9 @@ const HUMAN_EXPORT_ERRORS = [
   ...JPK_SCHEMA_ERROR_MESSAGES,
 ];
 
-/**
- * Po wyczerpaniu prób (Inngest `onFailure`, pg-boss `onExhausted`): eksport
- * „nieudany” z powodem. Do 27.09 zostawał w „generating” na zawsze — Centrum
- * eksportu kręciło się bez końca, a Co-Pilot czekał do limitu czasu.
- */
-export async function onExportsGenerateExhausted(
-  failure: Error,
-  data: { exportJobId: string },
-): Promise<void> {
-  const human =
+/** Czy powód napisano dla człowieka; pyta o to też paczka miesiąca biura (Z-181). */
+export function czytelnyPowodEksportu(failure: Error): boolean {
+  return (
     HUMAN_EXPORT_ERRORS.includes(failure.message) ||
     // W9: odmowa dokumentu ma w treści jego numer — rozpoznawana po początku.
     failure.message.startsWith(JPK_DOCUMENT_REFUSAL_PREFIX) ||
@@ -293,8 +286,20 @@ export async function onExportsGenerateExhausted(
     failure.message.startsWith(ODMOWA_SRODKA_TRWALEGO) ||
     // Z-101: zakup od firmy z zagranicy, w treści jest numer dokumentu.
     failure.message.startsWith(ODMOWA_ZAKUPU_Z_ZAGRANICY) ||
-    Object.values(SUSPENDED_EXPORT_FORMATS).includes(failure.message);
-  const message = human
+    Object.values(SUSPENDED_EXPORT_FORMATS).includes(failure.message)
+  );
+}
+
+/**
+ * Po wyczerpaniu prób (Inngest `onFailure`, pg-boss `onExhausted`): eksport
+ * „nieudany” z powodem. Do 27.09 zostawał w „generating” na zawsze — Centrum
+ * eksportu kręciło się bez końca, a Co-Pilot czekał do limitu czasu.
+ */
+export async function onExportsGenerateExhausted(
+  failure: Error,
+  data: { exportJobId: string },
+): Promise<void> {
+  const message = czytelnyPowodEksportu(failure)
     ? failure.message
     : 'Nie udało się wygenerować pliku. Spróbuj ponownie albo napisz do nas.';
   const { error } = await createAdminClient()

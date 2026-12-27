@@ -1,5 +1,7 @@
-import { DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import ExcelJS from 'exceljs';
+import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { kluczPliku, type KlientDoZlecenia, type KlientPaczkiRow, type PaczkaRow } from '@/lib/biuro/paczka-miesiaca';
@@ -10,8 +12,8 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
 import { totpCode } from './helpers/totp';
 
 /**
- * 00298 na prawdziwej bazie i prawdziwym PostgREST (Z-181): kto zleca i pobiera paczkę miesiąca. Sprzątanie jest
- * prawdziwe, kluczem serwisowym; atrapą jest sam magazyn (S3).
+ * 00298 na prawdziwej bazie i prawdziwym PostgREST (Z-181): kto zleca i pobiera paczkę miesiąca, a w pliku każdy klient
+ * ma tylko swoje dokumenty. Zadanie i sprzątanie są prawdziwe, kluczem serwisowym; atrapą jest sam magazyn (S3).
  */
 
 const m = vi.hoisted(() => ({ client: null as unknown, polecenia: [] as unknown[] }));
@@ -22,6 +24,7 @@ vi.mock('@/lib/storage/r2-client', () => ({
   getR2Client: () => ({ send: async (polecenie: unknown) => { m.polecenia.push(polecenie); return {}; } }),
 }));
 
+import { runBiuroMonthPackage } from '@/lib/jobs/runners/biuro-month-package';
 import { sprzatnijPaczkiBiur } from '@/lib/jobs/runners/biuro-package-cleanup';
 
 const hasDatabase = Boolean(
@@ -40,6 +43,7 @@ const [BIURO, INNE_BIURO, JAN, EWA, SPOLKA, OTWARTA, CUDZA] = [uuid(901), uuid(9
 const FIRMY = [JAN, EWA, SPOLKA, OTWARTA, CUDZA];
 const NAZWY: Record<string, string> = { [JAN]: 'Warsztat Jeden', [EWA]: 'Pracownia Dwa', [SPOLKA]: 'Spolka Trzy', [OTWARTA]: 'Sklep Cztery', [CUDZA]: 'Firma Innego Biura' };
 const NIP = (firma: string) => `945000010${FIRMY.indexOf(firma)}`;
+const FOLDER = (firma: string) => `${NAZWY[firma]!.replaceAll(' ', '_')}_${NIP(firma)}`;
 const MIESIAC = '2026-11-01';
 const RUN = Date.now().toString(36);
 const PASS = 'RlsBiuroPaczka2026Aa!';
@@ -90,17 +94,30 @@ async function zloz(p: string): Promise<string> {
   }).eq('id', p));
   return klucz;
 }
+function rozpakuj(zip: Buffer): Map<string, string | Buffer> {
+  let cd = zip.readUInt32LE(zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 16);
+  const pliki = new Map<string, Buffer>();
+  while (zip.readUInt32LE(cd) === 0x02014b50) {
+    const [rozmiar, nazwa, lokalny] = [zip.readUInt32LE(cd + 20), zip.readUInt16LE(cd + 28), zip.readUInt32LE(cd + 42)];
+    const start = lokalny + 30 + zip.readUInt16LE(lokalny + 26) + zip.readUInt16LE(lokalny + 28);
+    pliki.set(zip.subarray(cd + 46, cd + 46 + nazwa).toString('utf8'), inflateRawSync(zip.subarray(start, start + rozmiar)));
+    cd += 46 + nazwa + zip.readUInt16LE(cd + 30) + zip.readUInt16LE(cd + 32);
+  }
+  return pliki;
+}
+const zapisane = () => m.polecenia.filter((p): p is PutObjectCommand => p instanceof PutObjectCommand);
 const usuniete = () => m.polecenia.filter((p): p is DeleteObjectCommand => p instanceof DeleteObjectCommand).map((p) => p.input.Key);
 
 async function sprzatnij() {
   await ok(admin.from('biuro_paczki').delete().eq('miesiac', MIESIAC).in('biuro_id', [BIURO, INNE_BIURO]));
   await ok(admin.from('biura').delete().in('id', [BIURO, INNE_BIURO]));
-  await ok(admin.from('biuro_miesiace').delete().in('tenant_id', FIRMY));
+  for (const t of ['expenses', 'biuro_miesiace']) await ok(admin.from(t).delete().in('tenant_id', FIRMY));
   await ok(admin.from('memberships').delete().in('organization_id', FIRMY));
 }
 
 describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie', () => {
   beforeAll(async () => {
+    vi.stubEnv('KSEF_ENV', 'test');
     await sprzatnij();
     for (const o of OSOBY) {
       const { data } = await ok(admin.auth.admin.createUser({ email: email(o), password: PASS, email_confirm: true }));
@@ -125,6 +142,10 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
       ...[JAN, EWA, CUDZA].map((tenant_id) => ({ biuro_id: BIURO, tenant_id, miesiac: MIESIAC, zatwierdzono_o: '2026-12-10T10:00:00Z', dokumenty_komplet_o: null })),
       { biuro_id: BIURO, tenant_id: SPOLKA, miesiac: MIESIAC, zatwierdzono_o: null, dokumenty_komplet_o: '2026-12-10T10:00:00Z' },
     ]));
+    await ok(admin.from('expenses').insert(FIRMY.map((tenant_id) => ({
+      tenant_id, created_by: id.pracownik, source: 'manual', seller_name: `Dostawca firmy ${NAZWY[tenant_id]}`, document_number: `K/${tenant_id.slice(-1)}`,
+      issue_date: '2026-11-10', net_amount: 100, vat_amount: 23, gross_amount: 123,
+    }))));
 
     for (const o of OSOBY) sesje[o] = await zaloguj(o);
     const enroll = await sesje.pracownik.auth.mfa.enroll({ factorType: 'totp' });
@@ -143,6 +164,7 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
     if (!hasDatabase) return;
     await sprzatnij();
     for (const o of Object.values(id)) await admin.auth.admin.deleteUser(o);
+    vi.unstubAllEnvs();
   });
 
   it.each(['klient', 'obcy', 'bez-kroku'] as const)('zlecić nie może: %s', async (kto) => {
@@ -246,6 +268,42 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
     } finally {
       await ok(admin.from('biuro_pracownicy').insert({ biuro_id: BIURO, user_id: id.pracownik, rola: 'pracownik' }));
     }
+  });
+
+  it('w folderze klienta są tylko jego dokumenty', async () => {
+    const p = await zlecona([...wchodzi(JAN, EWA, SPOLKA), { tenant_id: OTWARTA, powod: 'Brakuje: odpowiedzi na 1 pytanie.' }]);
+    await runBiuroMonthPackage({ paczkaId: p }, ctx);
+
+    const [zapis] = zapisane();
+    const klucz = `biura/${BIURO}/paczki/${p}/Paczka_2026-11.zip`;
+    expect(zapisane().map((z) => z.input.Key)).toEqual([klucz]);
+    const pliki = rozpakuj(zapis!.input.Body as Buffer);
+    expect(new Set([...pliki.keys()].map((n) => n.split('/')[0]))).toEqual(new Set([...[JAN, EWA, SPOLKA].map(FOLDER), 'zestawienie.xlsx']));
+    for (const firma of [JAN, EWA, SPOLKA]) {
+      const tresc = [...pliki].filter(([n]) => n.startsWith(`${FOLDER(firma)}/`)).map(([, t]) => t.toString()).join('\n');
+      expect(tresc).toContain(`Dostawca firmy ${NAZWY[firma]}`);
+      expect(tresc).toContain(`NIP ${NIP(firma)}`);
+      for (const inna of FIRMY.filter((f) => f !== firma)) {
+        expect(tresc).not.toContain(NAZWY[inna]);
+        expect(tresc).not.toContain(NIP(inna));
+      }
+    }
+    const skoroszyt = new ExcelJS.Workbook();
+    await skoroszyt.xlsx.load(pliki.get('zestawienie.xlsx') as unknown as ArrayBuffer);
+    expect([2, 3, 4, 5].map((nr) => ['A', 'C', 'E'].map((k) => skoroszyt.getWorksheet('Klienci')!.getCell(`${k}${nr}`).value))).toEqual([
+      [NAZWY[JAN], 'tak', ''], [NAZWY[EWA], 'tak', ''], [NAZWY[SPOLKA], 'tak', ''], [NAZWY[OTWARTA], 'nie', 'Brakuje: odpowiedzi na 1 pytanie.'],
+    ]);
+    expect((await pobierz('pracownik', p)).error).toBeNull();
+  });
+
+  it('dostęp odebrany między zleceniem a składaniem: firmy nie ma w pliku, a pozostałe da się pobrać', async () => {
+    const p = await zlecona(wchodzi(JAN, EWA));
+    await dostep(EWA, 'revoked');
+    await runBiuroMonthPackage({ paczkaId: p }, ctx);
+    const pliki = rozpakuj(zapisane()[0]!.input.Body as Buffer);
+    expect([...pliki.keys()].some((n) => n.startsWith(FOLDER(EWA)))).toBe(false);
+    expect((await klienci(p)).map((k) => k.stan)).toEqual(['gotowy', 'bez_dostepu']);
+    expect((await pobierz('pracownik', p)).error).toBeNull();
   });
 
   it('po 24 godzinach pobrania nie ma, a sprzątanie usuwa dokładnie ten plik i zostawia wiersz', async () => {
