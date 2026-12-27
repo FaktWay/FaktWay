@@ -202,24 +202,25 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
       ? currency
       : ocrCurrency ?? 'zł';
 
-  // Z-179: netto i VAT dają brutto, tak samo pilnuje serwer. Faktura z KSeF w walucie bez kursu i potwierdzenia może mieć VAT
-  // w złotych, a netto i brutto w walucie, więc jej kwot nie dodajemy.
-  const kwotyWRoznychWalutach = ksefCurrencyUnknown || (foreignKsef && (!hasKsefRate || !confirmedForeignCurrency));
+  // Z-179: netto i VAT dają brutto, tak samo pilnuje serwer. Kurs przy koszcie zapisuje tylko `costInPln`, razem z netto, VAT
+  // i brutto przeliczonymi na złote. Bez kursu faktura z KSeF w walucie ma VAT w złotych, a netto i brutto w walucie, więc
+  // jej kwot nie dodajemy. Koszt ze zdjęcia w walucie ma wszystkie trzy kwoty w walucie dokumentu.
+  const kwotyWRoznychWalutach = ksefCurrencyUnknown || (foreignKsef && !hasKsefRate);
   const zapisaneKwoty = { net: Number(expense.net_amount), vat: Number(expense.vat_amount), gross: Number(expense.gross_amount) };
-  const bladSumy = kwotyWRoznychWalutach || POLA_KWOT.some(({ pole }) => pusta(form[pole]))
+  // Bez potwierdzenia faktura w walucie zapisuje się poza KPiR jak dotąd, więc reguła jej nie zatrzymuje.
+  const bladSumy = kwotyWRoznychWalutach || (foreignKsef && !confirmedForeignCurrency) || POLA_KWOT.some(({ pole }) => pusta(form[pole]))
     ? null
     : bladSumyKwot(zapisaneKwoty, { net: Number(form.net_amount), vat: vatZPola, gross: bruttoZPola });
 
   /** Brutto liczy się z netto i VAT, dopóki człowiek nie wpisze go sam. */
-  const zBrutto = (nowe: FormState): FormState => {
-    if (bruttoReczne || pusta(nowe.net_amount) || pusta(nowe.vat_amount)) return nowe;
-    const brutto = bruttoPoPoprawce(zapisaneKwoty, Number(nowe.net_amount), Number(nowe.vat_amount));
-    return brutto === null ? nowe : { ...nowe, gross_amount: String(brutto) };
-  };
   const zmienKwote = (pole: PoleKwoty, tekst: string) => {
     const nowe = { ...form, [pole]: tekst };
     if (pole === 'gross_amount') setBruttoReczne(!pusta(tekst));
-    setForm(pole === 'gross_amount' || kwotyWRoznychWalutach ? nowe : zBrutto(nowe));
+    else if (!bruttoReczne && !kwotyWRoznychWalutach && !pusta(nowe.net_amount) && !pusta(nowe.vat_amount)) {
+      const brutto = bruttoPoPoprawce(zapisaneKwoty, Number(nowe.net_amount), Number(nowe.vat_amount));
+      if (brutto !== null) nowe.gross_amount = String(brutto);
+    }
+    setForm(nowe);
   };
 
   const confidence = Number(expense.categorization_confidence ?? 0);
@@ -385,11 +386,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
               <label className="text-foreground flex cursor-pointer items-start gap-2">
                 <Checkbox
                   checked={confirmedForeignCurrency}
-                  onCheckedChange={(checked) => {
-                    setConfirmedForeignCurrency(checked === true);
-                    // Potwierdzone złote: VAT poprawiony wcześniej wchodzi teraz do brutto.
-                    if (checked === true) setForm(zBrutto(form));
-                  }}
+                  onCheckedChange={(checked) => setConfirmedForeignCurrency(checked === true)}
                   className="mt-0.5"
                 />
                 <span>Sprawdziłem XML, kurs i kwoty PLN; świadomie zatwierdzam ten wydatek.</span>

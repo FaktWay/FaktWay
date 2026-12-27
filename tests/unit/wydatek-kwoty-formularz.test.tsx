@@ -9,6 +9,7 @@ vi.mock('sonner', () => ({ toast: m.toast }));
 vi.mock('@/app/actions/expenses', () => ({ deleteExpenseAction: vi.fn(), reviewExpenseAction: m.review }));
 
 import { ExpenseEditForm } from '@/components/expenses/expense-edit-form';
+import { costInPln } from '@/lib/ocr/currency';
 import type { ExpenseRow } from '@/components/expenses/expenses-list';
 
 /** Z-179: kwoty w formularzu zapisanego kosztu. Prawdziwy formularz, atrapa tylko akcji serwera. */
@@ -120,18 +121,32 @@ describe('brutto w zapisanym koszcie', () => {
   });
 });
 
-describe('faktura z KSeF w euro z kursem', () => {
-  it('VAT poprawiony przed potwierdzeniem złotych wchodzi do brutto po zaznaczeniu potwierdzenia', async () => {
-    const fx = { currency: 'EUR', mid: 4.25, tableNo: '219/A/NBP/2026', effectiveDate: '2026-11-10', appliedFor: '2026-11-12' };
-    const ksef = koszt({ source: 'ksef_inbox', ksef_invoice_id: 'f-1', ocr_extracted_data: { source: 'ksef_inbox', currency: 'EUR', fx } });
+describe('faktura z KSeF w euro z kursem: kwoty z prawdziwego przeliczenia (`costInPln`) są w złotych', () => {
+  // Tak wygląda faktura w euro z KSeF: netto i brutto w walucie, a VAT (P_14_xW) w złotych.
+  const zKsef = { currency: 'EUR', net_amount: 100, vat_amount: 97.75, gross_amount: 123 };
+  const kurs = { currency: 'EUR', mid: 4.25, tableNo: '219/A/NBP/2026', effectiveDate: '2026-11-10' };
+  const przeliczone = costInPln(zKsef, '2026-11-12', { found: true, rate: kurs, gapDays: 2 });
+  if (przeliczone.kind !== 'pln') throw new Error('brak przeliczenia');
+  const ksef = koszt({
+    source: 'ksef_inbox', ksef_invoice_id: 'f-1', net_amount: przeliczone.net, vat_amount: przeliczone.vat, gross_amount: przeliczone.gross,
+    ocr_extracted_data: { source: 'ksef_inbox', currency: 'EUR', fx: przeliczone.fx } as never,
+  });
+
+  it('przeliczenie daje 425,00 + 97,75 = 522,75 zł', () => {
+    expect([ksef.net_amount, ksef.vat_amount, ksef.gross_amount]).toEqual([425, 97.75, 522.75]);
+  });
+
+  it('po poprawce VAT brutto liczy się w złotych, a potwierdzenie i jego cofnięcie kwot nie zmienia', async () => {
     await act(async () => root.render(<ExpenseEditForm expense={ksef} photoUrl={null} ksefCurrency="EUR" />));
-    await wpisz('expense-vat', '24');
-    expect(pole('expense-gross').value).toBe('123');
-    const zgoda = [...host.querySelectorAll('label')].find((l) => l.textContent?.includes('Sprawdziłem XML'))!;
-    await act(async () => zgoda.querySelector<HTMLElement>('[role="checkbox"]')!.click());
-    expect(pole('expense-gross').value).toBe('124');
+    await wpisz('expense-vat', '97.70');
+    expect(pole('expense-gross').value).toBe('522.7');
+    const zgoda = [...host.querySelectorAll('label')].find((l) => l.textContent?.includes('Sprawdziłem XML'))!.querySelector<HTMLElement>('[role="checkbox"]')!;
+    for (let i = 0; i < 3; i++) {
+      await act(async () => zgoda.click());
+      expect(pole('expense-gross').value).toBe('522.7');
+    }
     await zapisz();
-    expect(m.review.mock.calls[0]![1]).toMatchObject({ vat_amount: 24, gross_amount: 124, confirmForeignCurrencyReview: true });
+    expect(m.review.mock.calls[0]![1]).toMatchObject({ net_amount: 425, vat_amount: 97.7, gross_amount: 522.7, confirmForeignCurrencyReview: true });
   });
 });
 

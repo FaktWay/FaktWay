@@ -411,7 +411,8 @@ export async function reviewExpense(
   }
 
   // Z-179: netto i VAT dają brutto. Liczone przed klasyfikatorem, żeby kwoty, których nie zapiszemy, do niego nie szły. Reguła nie
-  // dotyczy faktury z KSeF w walucie bez kursu i potwierdzenia: jej kwoty mogą być w dwóch walutach.
+  // dotyczy faktury z KSeF w walucie bez kursu (VAT ma w złotych, a netto i brutto w walucie) ani zapisu poza KPiR bez potwierdzenia.
+  // Z kursem wszystkie trzy kwoty są w złotych i zgodne co do grosza, bo kurs zapisuje tylko `costInPln`, razem z przeliczonymi kwotami.
   const zapisaneKwoty = { net: Number(existing.net_amount), vat: Number(existing.vat_amount ?? 0), gross: Number(existing.gross_amount) };
   const bladSumy = excludedWithoutCurrencyReview || missingKsefFxRate ? null : bladSumyKwot(zapisaneKwoty, {
     net: updates.net_amount ?? zapisaneKwoty.net,

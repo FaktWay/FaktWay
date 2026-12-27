@@ -52,6 +52,7 @@ vi.mock('@/lib/supabase/server', () => ({
 import { reviewExpenseAction } from '@/app/actions/expenses';
 import { learnFromCorrection } from '@/lib/categorization';
 import { deductibleAfterVatChange } from '@/lib/categorization/vat-deduction';
+import { costInPln } from '@/lib/ocr/currency';
 import { requireUserAndActiveOrg } from '@/lib/supabase/auth-context';
 import { createClient } from '@/lib/supabase/server';
 
@@ -323,6 +324,26 @@ describe('netto, VAT i brutto zapisanego kosztu muszą się zgadzać (Z-179)', (
     expect(await reviewExpenseAction('exp-1', kwoty(0, 0, 60))).toEqual({ success: false, error: expect.stringContaining('wpisz ją całą w netto') });
     expect(mocks.patches).toEqual([]);
     expect(await reviewExpenseAction('exp-1', kwoty(60, 0, 60))).toEqual({ success: true });
+  });
+
+  it('faktura z KSeF w euro z kursem: po przeliczeniu (`costInPln`) wszystkie kwoty są w złotych, więc reguła obowiązuje i dobrych nie zatrzymuje', async () => {
+    // Z KSeF: netto i brutto w euro, VAT w złotych.
+    const pln = costInPln({ currency: 'EUR', net_amount: 100, vat_amount: 97.75, gross_amount: 123 }, '2026-09-25', {
+      found: true, rate: { currency: 'EUR', mid: 4.25, tableNo: '187/A/NBP/2026', effectiveDate: '2026-09-24' }, gapDays: 1,
+    });
+    if (pln.kind !== 'pln') throw new Error('brak przeliczenia');
+    expect([pln.net, pln.vat, pln.gross]).toEqual([425, 97.75, 522.75]);
+    mocks.invoiceCurrency = 'EUR';
+    mocks.existing = {
+      ...wydatek(pln.vat, 0), net_amount: pln.net, gross_amount: pln.gross, source: 'ksef_inbox', ksef_invoice_id: 'inv-1', is_deductible: true,
+      updated_at: '2026-10-01T00:00:00Z', issue_date: '2026-09-25', ocr_extracted_data: { source: 'ksef_inbox', currency: 'EUR', fx: pln.fx },
+    };
+    const zapis = (k: object) => reviewExpenseAction('exp-1', { ...k, is_deductible: true, confirmForeignCurrencyReview: true });
+    expect(await zapis(kwoty(pln.net, pln.vat, pln.gross))).toEqual({ success: true });
+    expect(await zapis(kwoty(425, 97.7, 522.7))).toEqual({ success: true });
+    expect(mocks.adminCalls).toHaveLength(2);
+    expect(await zapis(kwoty(425, 97.7, 123))).toMatchObject({ success: false, error: 'Netto i VAT muszą dawać kwotę brutto.' });
+    expect(mocks.adminCalls).toHaveLength(2);
   });
 
   it('faktura z KSeF: w złotych odmowa, a w euro bez potwierdzonych złotych zapis poza KPiR jak dotąd', async () => {

@@ -565,7 +565,10 @@ describe('„Otwórz dokumenty klienta” (Z-148)', () => {
     await otworz('/expenses?filter=do-zaplaty');
     expect(link('Dostawca 10')).toBe(`${KOSZT}?lista=do-zaplaty`);
     await otworz(link('Dostawca 10')!);
+    expect(link('Wydatki')).toBe('/expenses?filter=do-zaplaty');
     await kliknij('Zaakceptuj');
+    expect(przejscie()).toBe('/expenses?filter=do-zaplaty');
+    await kliknij('Usuń wydatek');
     expect(przejscie()).toBe('/expenses?filter=do-zaplaty');
   });
 
