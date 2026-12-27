@@ -143,7 +143,6 @@ export async function runDocumentArchiveCleanup({ logger }: JobContext): Promise
 
   // Po archiwach firm: gdy magazyn przed chwilą nie odpowiadał, paczki biur czekają na ponowienie.
   if (result.storageErrors < CLEANUP_MAX_STORAGE_ERRORS) result.biuro = await sprzatnijPaczkiBiur(client, logger, ARCHIVE_FILE_GRACE_MS);
-  refusedIds.push(...result.biuro.odmowy);
   failedIds.push(...result.biuro.bledy);
 
   if (refusedIds.length > 0) {
@@ -152,6 +151,14 @@ export async function runDocumentArchiveCleanup({ logger }: JobContext): Promise
       level: 'warning',
       tags: { job: 'document-archive-cleanup' },
       extra: { archiveIds: refusedIds },
+    });
+  }
+  if (result.biuro.odmowy.length > 0) {
+    // Osobno, bo to inna tabela (`biuro_paczki`) i inny wiersz w tym samym runbooku.
+    Sentry.captureMessage('Sprzątanie paczek biur: klucz pliku spoza katalogu zlecenia, plik zostaje w magazynie', {
+      level: 'warning',
+      tags: { job: 'document-archive-cleanup' },
+      extra: { paczkaIds: result.biuro.odmowy },
     });
   }
   if (result.truncated) {

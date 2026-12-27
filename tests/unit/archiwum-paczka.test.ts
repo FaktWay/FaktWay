@@ -572,7 +572,7 @@ describe('Z-181: układanie plików oddzielone od pakowania nie zmienia archiwum
     ['archive', false, '9d15906c88722aeb'],
     ['archive', true, '63577f08e158fa7e'],
     ['audit', false, '413e431057c7add3'],
-    ['audit', true, '476a10886689e6db'],
+    ['audit', true, '42f2ca2ca9cadd73'],
   ] as const)('%s, z brakami: %s: te same pliki, nazwy, listy i spis', async (kind, zBrakami, oczekiwany) => {
     h.fetchJpk.mockResolvedValue({ issuer: { nip: '1234567890', name: 'Firma Testowa', address: {} }, issuedInvoices: [{}], receivedInvoices: [], expenses: [] });
     h.jpk.mockReturnValue('<JPK/>');
@@ -580,7 +580,7 @@ describe('Z-181: układanie plików oddzielone od pakowania nie zmienia archiwum
       h.tables.upo_receipts = [];
       h.photo.mockRejectedValueOnce(missingObject());
       h.ksiegi.mockResolvedValue({ wlaczony: true });
-      h.jpk.mockImplementation(() => { throw new JpkDocumentNotSupportedError('Faktura FV/1/2026: nie do pliku.'); });
+      h.jpk.mockImplementation(() => { throw new JpkDocumentNotSupportedError('FV/1/2026', undefined, 'nie wchodzi do pliku.'); });
     }
     const { zip } = await buildArchivePackage({ ...ORDER, kind }, { now: NOW });
     expect(odcisk(zip)).toBe(oczekiwany);

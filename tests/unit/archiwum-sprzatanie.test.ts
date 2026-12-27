@@ -426,7 +426,7 @@ describe('pliki paczek miesiąca biura (Z-181)', () => {
     m.failKeys.set(klucz(4), new Error('SlowDown'));
     await expect(runDocumentArchiveCleanup(ctx)).rejects.toThrow(paczkaId(4));
     expect(deletedKeys()).toEqual([klucz(4)]);
-    expect(m.sentry[0]!.extra).toEqual({ archiveIds: [paczkaId(1), paczkaId(3)] });
+    expect(m.sentry.map((s) => s.extra)).toEqual([{ paczkaIds: [paczkaId(1), paczkaId(3)] }]);
     expect([1, 3, 4].map((n) => wierszBiura(n).pliki_usunieto_o)).toEqual([null, null, null]);
   });
 });
