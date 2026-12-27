@@ -278,8 +278,8 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     ['inny tytuł: bez odpowiedzi', { inneTytuly: null }, 'brakuje odpowiedzi'],
     ['Mały ZUS plus (art. 18c ustawy o sus)', { etap: 'maly_zus_plus' }, 'Mały ZUS plus'],
     // Osoba zwolniona z Funduszu Pracy (art. 259 ust. 1 pkt 4 ustawy o rynku pracy) płaci 1 788,29 zł, a nie 1 926,76 zł (R-0096-v2, warunek W3).
-    ['pełne: inny tytuł, emerytura, renta albo zwolnienie z Funduszu Pracy', { ...PELNE, inneTytuly: 'tak' }, 'z innego powodu niż wiek nie płaci składki na Fundusz Pracy'],
-    ['pełne, to samo pytanie: „nie wiem”', { ...PELNE, inneTytuly: 'nie_wiem' }, 'zwolnienie z Funduszu Pracy jest odpowiedź „nie wiem”'],
+    ['pełne: inny tytuł, emerytura, renta albo zwolnienie ze składki na Fundusz Pracy', { ...PELNE, inneTytuly: 'tak' }, 'jest zwolniony ze składki na Fundusz Pracy'],
+    ['pełne, to samo pytanie: „nie wiem”', { ...PELNE, inneTytuly: 'nie_wiem' }, 'zwolnienie ze składki na Fundusz Pracy jest odpowiedź „nie wiem”'],
     ['pełne, to samo pytanie: bez odpowiedzi', { ...PELNE, inneTytuly: null }, 'brakuje odpowiedzi na pytanie o inne tytuły do ubezpieczeń'],
     ['pełne, wiek: „nie wiem”', { ...PELNE, miesiacWieku: 'nie_wiem' }, 'odpowiedź „nie wiem”'],
     ['pełne, wiek: bez odpowiedzi', { ...PELNE, miesiacWieku: null }, 'brakuje odpowiedzi'],

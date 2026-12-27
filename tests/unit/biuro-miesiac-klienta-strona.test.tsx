@@ -1396,10 +1396,11 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       await zaznacz('Nie', 1);
       await zaznacz('Tak', 0);
       expect(zatwierdzPrzycisk()!.disabled).toBe(true);
-      expect(sekcjaZatwierdzenia().textContent).toContain('Rok z zawieszeniem działalności rozlicz w swoim programie.');
+      expect(sekcjaZatwierdzenia().textContent).toContain('Rok z zawieszeniem albo zakończeniem działalności rozlicz w swoim programie.');
       expect(sekcjaZatwierdzenia().textContent).toContain('Czy od 01.01.2026 do 30.11.2026 klient sprzedał rzecz używaną w firmie');
       // Zawieszenie od listopada poprzedniego roku też zmienia składkę, więc „zawiesił w tym okresie” by nie wystarczyło.
-      expect(sekcjaZatwierdzenia().textContent).toContain('miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej?');
+      // R-0096-v2, warunek W1: przy zakończeniu w trakcie miesiąca podstawa jest proporcjonalna do dni, więc kwota za cały miesiąc byłaby za wysoka.
+      expect(sekcjaZatwierdzenia().textContent).toContain('miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej, albo ją zakończył?');
     });
 
     it('„Tak” o wakacjach składkowych i zasiłku od razu zamienia kwotę programu na „brak” z polem, a „Nie” ją przywraca (Z-150)', async () => {

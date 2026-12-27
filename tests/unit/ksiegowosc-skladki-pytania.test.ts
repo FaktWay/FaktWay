@@ -314,7 +314,7 @@ describe('Fundusz Pracy (Z-150)', () => {
       const powod = await brak();
       expect(powod).toContain(odpowiedz === 'tak' ? 'inny tytuł do ubezpieczeń' : TYTULY);
       // Osoby z art. 259 ust. 1 pkt 4 lit. a–n ustawy o rynku pracy tej składki nie płacą (R-0096-v2, warunek W3).
-      expect(powod).toContain(odpowiedz === 'tak' ? 'z innego powodu niż wiek nie płaci składki na Fundusz Pracy' : 'zwolnienie z Funduszu Pracy');
+      expect(powod).toContain(odpowiedz === 'tak' ? 'jest zwolniony ze składki na Fundusz Pracy' : 'zwolnienie ze składki na Fundusz Pracy');
       expect(powod).toContain(GDZIE);
       expect(powod).not.toMatch(/\d zł/);
     });
@@ -323,8 +323,9 @@ describe('Fundusz Pracy (Z-150)', () => {
     const { pytaniaEtapu } = await import('@/lib/ksiegowosc/skladki-pytania');
     for (const etap of ['pelny', 'preferencyjny'] as const) {
       const p = pytaniaEtapu(etap).find(({ pole }) => pole === 'inneTytuly')!;
-      expect(p.pytanie).toContain('z innego powodu niż wiek');
-      for (const slowa of ['inny tytuł do ubezpieczeń', 'emerytury lub renty', 'Fundusz Pracy', 'pielęgnacyjne', 'przedemerytalne', 'urlop wychowawczy', 'duchown']) expect(p.pytanie).toContain(slowa);
+      // Bez tego zdania każdy klient z preferencyjnymi odpowiadałby „tak”, a miałby „brak” zamiast 456,18 zł: tej składki przy niskiej podstawie nie płaci nikt.
+      expect(p.pytanie).toContain('Wiek i niska podstawa składek się tu nie liczą.');
+      for (const slowa of ['inny tytuł do ubezpieczeń', 'emerytury lub renty', 'Fundusz Pracy', 'pielęgnacyjne', 'przedemerytalne', 'urlopie wychowawczym', 'duchown']) expect(p.pytanie).toContain(slowa);
       expect(p.pytanie.match(/\?/g)).toHaveLength(1);
     }
   });

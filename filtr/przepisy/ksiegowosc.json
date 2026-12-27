@@ -2027,7 +2027,7 @@
         "tests/filtr/roznicowe/skladki-ryczalt.test.ts > każda składka co do grosza",
         "tests/unit/ksiegowosc-podpis-zus.test.ts > R-0096-v2, sytuacja A",
         "tests/unit/ksiegowosc-podpis-zus.test.ts > R-0104-v2: pełne z chorobową, listopad 2026",
-        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > pełne: inny tytuł, emerytura, renta albo zwolnienie z Funduszu Pracy",
+        "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > pełne: inny tytuł, emerytura, renta albo zwolnienie ze składki na Fundusz Pracy",
         "tests/unit/biuro-zdrowotna-z-podpisem.test.ts > sprzedaż 80 000 zł i odpowiedź o wyższej podstawie"
       ],
       "parametry": [
@@ -2065,7 +2065,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „Prognozowane przeciętne wynagrodzenie”, „ZUS pełny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1 (kwoty 2026 r.), R-0045-v2 (zasady i pierwszy kwartał 2027 r.), R-0096-v2 i R-0104-v2 (Fundusz Pracy i Fundusz Solidarnościowy w 2026 r.). Potwierdzone: podstawa, stopy i kwoty 2026 r.: 1 926,76 zł z chorobową i 1 788,29 zł bez niej, w tym 138,47 zł Funduszu Pracy i Funduszu Solidarnościowego. Rok 2027 nie ma podpisu, więc nie ma kwot. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak” (Z-099). Odpowiedź inna niż „nie” na pytanie o wyższą podstawę (Z-111) albo o inne tytuły, emeryturę, rentę i zwolnienie z Funduszu Pracy (art. 259 ust. 1 pkt 4 lit. a–n) też daje „brak”, tak samo „nie wiem” i brak odpowiedzi o wieku oraz miesiąc, w którym wypada 55 albo 60 lat (Z-150). O zasiłek, świadczenie rehabilitacyjne i wakacje składkowe biuro odpowiada przed zatwierdzeniem miesiąca (Z-103)."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1 (kwoty 2026 r.), R-0045-v2 (zasady i pierwszy kwartał 2027 r.), R-0096-v2 i R-0104-v2 (Fundusz Pracy i Fundusz Solidarnościowy w 2026 r.). Potwierdzone: podstawa, stopy i kwoty 2026 r.: 1 926,76 zł z chorobową i 1 788,29 zł bez niej, w tym 138,47 zł Funduszu Pracy i Funduszu Solidarnościowego. Rok 2027 nie ma podpisu, więc nie ma kwot. Stopa wypadkowa 1,67 % jest dla firmy do 9 ubezpieczonych; gdy firma zgłasza inne osoby albo miała co najmniej 10 ubezpieczonych, jest „brak” (Z-099). Odpowiedź inna niż „nie” na pytanie o wyższą podstawę (Z-111) albo o inne tytuły, emeryturę, rentę i zwolnienie ze składki na Fundusz Pracy (art. 259 ust. 1 pkt 4 lit. a–n) też daje „brak”, tak samo „nie wiem” i brak odpowiedzi o wieku oraz miesiąc, w którym wypada 55 albo 60 lat (Z-150). O zasiłek, świadczenie rehabilitacyjne, wakacje składkowe oraz zawieszenie i zakończenie działalności biuro odpowiada przed zatwierdzeniem miesiąca (Z-103)."
     },
     {
       "id": "RP-ZUS-PREF-01",
@@ -2122,7 +2122,7 @@
       "odczyt": "2026-12-23",
       "zrodlo_planu": "§5 „ZUS preferencyjny”",
       "stan": "dziala",
-      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Te same sumy, bez Funduszu Pracy, ma tabela składek ZUS na 2026 r. Podstawy z kilku tytułów się sumuje (art. 259 ust. 2), więc odpowiedź inna niż „nie” na pytanie o inne tytuły, emeryturę, rentę i zwolnienie z Funduszu Pracy daje „brak” (Z-150). Tak samo pytanie o wyższą podstawę (Z-111) i o wyłączenia z art. 18a ust. 2 (Z-099). Mały ZUS plus (art. 18c): zawsze „brak”. O zasiłku, wakacjach składkowych i zawieszeniu mówi uwaga przy kwocie, a biuro odpowiada o nie przed zatwierdzeniem miesiąca (Z-103)."
+      "uwagi": "Dwa klucze księgowej AI: R-0001-v1, R-0046-v1. Potwierdzone: podstawa, 24 miesiące i kwoty 2026 r. (456,18 zł z chorobową, 420,86 zł bez). Te same sumy, bez Funduszu Pracy, ma tabela składek ZUS na 2026 r. Podstawy z kilku tytułów się sumuje (art. 259 ust. 2), więc odpowiedź inna niż „nie” na pytanie o inne tytuły, emeryturę, rentę i zwolnienie ze składki na Fundusz Pracy daje „brak” (Z-150). Tak samo pytanie o wyższą podstawę (Z-111) i o wyłączenia z art. 18a ust. 2 (Z-099). Mały ZUS plus (art. 18c): zawsze „brak”. O zasiłku, wakacjach składkowych i zawieszeniu mówi uwaga przy kwocie, a biuro odpowiada o nie przed zatwierdzeniem miesiąca (Z-103)."
     },
     {
       "id": "RP-ZUS-ULGA-01",

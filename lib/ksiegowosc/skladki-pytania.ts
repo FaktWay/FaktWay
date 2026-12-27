@@ -22,7 +22,8 @@
  *   i Fundusz Solidarnościowy zależy od sumy podstaw ze wszystkich tytułów (art. 259 ust. 2 ustawy z 20.03.2025 r.
  *   o rynku pracy i służbach zatrudnienia, t.j. Dz.U. 2026 poz. 1575), a emeryt i rencista ma w ZUS inne zasady.
  *   W tym samym pytaniu są osoby, za które tej składki się nie płaci z innego powodu niż wiek (art. 259 ust. 1 pkt 4
- *   lit. a–n tej ustawy; R-0096-v2, warunek W3): ogólne kryterium i częste przykłady, a nie cała lista.
+ *   lit. a–n tej ustawy; R-0096-v2, warunek W3): ogólne kryterium i częste przykłady, a nie cała lista. Przy składkach
+ *   preferencyjnych nie płaci jej nikt, bo podstawa jest za niska, więc pytanie mówi, że to się tu nie liczy.
  *   Każda część pytania daje ten sam „brak”, więc pytanie jest jedno.
  * - Miesiąc 55 albo 60 lat (Z-150), tylko przy pełnych: kobieta od 55 lat i mężczyzna od 60 lat tej składki nie płacą
  *   (art. 261 tej ustawy, R-0096-v2 i R-0104-v2). Odpowiedzią jest miesiąc (RRRR-MM), a nie „tak” albo „nie”, więc pytanie
@@ -94,13 +95,14 @@ const WYZSZA_PODSTAWA: PytanieZus = {
 
 const INNE_TYTULY: PytanieZus = {
   pole: 'inneTytuly',
-  nazwa: 'Inne tytuły do ubezpieczeń, emerytura, renta i zwolnienie z Funduszu Pracy',
+  nazwa: 'Inne tytuły do ubezpieczeń, emerytura, renta i zwolnienie ze składki na Fundusz Pracy',
   pytanie:
-    'Czy właściciel ma oprócz tej działalności inny tytuł do ubezpieczeń (etat, także część etatu, zlecenie, spółkę, inną działalność, KRUS), prawo do emerytury lub renty ' +
-    'albo z innego powodu niż wiek nie płaci się za tę osobę składki na Fundusz Pracy (na przykład świadczenie pielęgnacyjne lub przedemerytalne, urlop wychowawczy, osoba duchowna)?',
-  oCo: 'o inne tytuły do ubezpieczeń, emeryturę, rentę i zwolnienie z Funduszu Pracy',
+    'Czy właściciel ma oprócz tej działalności inny tytuł do ubezpieczeń (etat, także część etatu, zlecenie, spółkę, inną działalność, KRUS) albo prawo do emerytury lub renty, ' +
+    'albo jest zwolniony ze składki na Fundusz Pracy, na przykład ma świadczenie pielęgnacyjne lub przedemerytalne, jest na urlopie wychowawczym albo jest osobą duchowną? ' +
+    'Wiek i niska podstawa składek się tu nie liczą.',
+  oCo: 'o inne tytuły do ubezpieczeń, emeryturę, rentę i zwolnienie ze składki na Fundusz Pracy',
   tak:
-    'Według ustawień podatkowych właściciel ma inny tytuł do ubezpieczeń, prawo do emerytury lub renty albo z innego powodu niż wiek nie płaci składki na Fundusz Pracy. ' +
+    'Według ustawień podatkowych właściciel ma inny tytuł do ubezpieczeń, prawo do emerytury lub renty albo jest zwolniony ze składki na Fundusz Pracy. ' +
     'Każda z tych rzeczy może zmienić kwotę składek',
 };
 
