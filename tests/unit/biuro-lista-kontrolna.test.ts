@@ -48,7 +48,7 @@ const PRZYPADKI: Przypadek[] = [
   ['dokumenty', 'spółka bez kompletu', { rodzaj: 'spolka' }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
   ['dokumenty', 'działalność z wygasłym certyfikatem', { firma: firma(false, '2026-11-09T23:30:00Z') }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
   ['dokumenty', 'działalność niepołączona z KSeF', { firma: firma(false) }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
-  ['dokumenty', 'działalność bez KSeF z wysłanymi kwotami (Z-177)', { firma: firma(false), ...zatwierdzone({ wyslanoO: '2026-12-06T10:00:00Z' }) }, 'ok', '5 dokumentów, komplet nieoznaczony. Kwoty są już zatwierdzone i wysłane.'],
+  ['dokumenty', 'działalność bez KSeF z wysłanymi kwotami (Z-177)', { firma: firma(false), ...zatwierdzone({ wyslanoO: '2026-12-06T10:00:00Z' }) }, 'uwaga', '5 dokumentów, komplet nieoznaczony. Kwoty są już wysłane, a faktury z KSeF teraz nie spływają.'],
   ['dokumenty', 'działalność bez KSeF, wysłane kwoty są już inne', { firma: firma(false), ...zatwierdzone({ zdrowotnaGr: 40_000, wyslanoO: '2026-12-06T10:00:00Z' }) }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
   ['dokumenty', 'KSeF bez żadnego dokumentu', pusto, 'uwaga', '0 dokumentów, choć firma jest połączona z KSeF.'],
   ['dokumenty', 'spółka bez dokumentów', { ...pusto, rodzaj: 'spolka' }, 'brak', '0 dokumentów, komplet nieoznaczony.'],

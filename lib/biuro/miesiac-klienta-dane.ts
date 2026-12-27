@@ -205,6 +205,8 @@ export interface DaneKlienta {
   zapis: Odczyt<BiuroMiesiacRow | null>;
   /** `null`: miesiąca nikt jeszcze nie zatwierdził. */
   zatwierdzone: Odczyt<ZatwierdzoneKwoty | null>;
+  /** Biuro cofnęło komplet dokumentów już po zatwierdzeniu (Z-177). Czytane tylko bez KSeF i bez kompletu; poza tym zawsze `false`. */
+  kompletCofniety: Odczyt<boolean>;
   /** `null`: pliku JPK_V7M za ten miesiąc nikt jeszcze nie sprawdzał. */
   kontrolaJpk: Odczyt<KontrolaJpkMiesiaca | null>;
   /** Co ma teraz klient: ostatnia wysłana wersja, także poprzedniego biura (Z-126). Pusta: niczego nie dostał. */
@@ -352,11 +354,18 @@ async function czytajDaneStanu({ client, userId, biuroId, rodzaj }: Klient, tena
     czesc('zatwierdzone kwoty', KWOTY_NIEODCZYTANE, async () => czytajZatwierdzone(client, tenantId, miesiac, await zapisany)),
   ]);
   const nieWiem: DaneStanu['nieWiem'] = odpowiedzi.ok ? { ok: true, dane: odpowiedzi.dane.nieWiem } : odpowiedzi;
-  const bezKosztu: DaneStanu['bezKosztu'] = odpowiedzi.ok
-    ? await czesc('koszty do przelewów', 'Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.', async () => (await czytajBezKosztu(client, tenantId, [odpowiedzi.dane.przelewy], await kopie))[0]!)
-    : odpowiedzi;
+  const kwoty = zatwierdzone.ok ? zatwierdzone.dane : null;
+  const pytajOKomplet = kwoty !== null && firma.ok && !firma.dane.ksefPodlaczony && zapis.ok && !zapis.dane?.dokumenty_komplet_o;
+  const [bezKosztu, kompletCofniety]: [DaneStanu['bezKosztu'], DaneStanu['kompletCofniety']] = await Promise.all([
+    odpowiedzi.ok
+      ? czesc('koszty do przelewów', 'Nie udało się sprawdzić, czy klient dodał rachunki do przelewów.', async () => (await czytajBezKosztu(client, tenantId, [odpowiedzi.dane.przelewy], await kopie))[0]!)
+      : odpowiedzi,
+    pytajOKomplet
+      ? czesc('cofnięty komplet', 'Nie udało się sprawdzić, czy komplet dokumentów cofnięto po zatwierdzeniu.', () => czytajCofnietyKomplet(client, tenantId, miesiac, kwoty.kiedy))
+      : { ok: true, dane: false },
+  ]);
   return {
-    stan: { miesiac, rodzaj, biuroId, firma, koszty, sprzedaz, pytania: pytania.ok ? { ok: true, dane: pytania.dane.miesiaca } : pytania, nieWiem, bezKosztu, wyliczenie, kwotyBiura, zapis, zatwierdzone },
+    stan: { miesiac, rodzaj, biuroId, firma, koszty, sprzedaz, pytania: pytania.ok ? { ok: true, dane: pytania.dane.miesiaca } : pytania, nieWiem, bezKosztu, wyliczenie, kwotyBiura, zapis, zatwierdzone, kompletCofniety },
     starsze: async () => {
       const otwarte = pytania.ok ? pytania.dane.starsze : [];
       const { starsze, starszePrzelewy } = odpowiedzi.ok ? odpowiedzi.dane : { starsze: [], starszePrzelewy: [] };
@@ -807,6 +816,21 @@ async function czytajCofniete(client: SupabaseClient, tenantId: string, szkice: 
     return q.order('id', { ascending: true }).limit(limit);
   });
   return new Set(wpisy.map((w) => w.entity_id));
+}
+
+/** Ostatnie oznaczenie kompletu po zatwierdzeniu z dziennika firmy (`biuro_oznacz_dokumenty`, 00244): sama tabela miesięcy cofnięcia nie pamięta. */
+async function czytajCofnietyKomplet(client: SupabaseClient, tenantId: string, miesiac: string, zatwierdzonoO: string): Promise<boolean> {
+  const { data, error } = await client
+    .from('audit_logs')
+    .select('metadata')
+    .eq('tenant_id', tenantId)
+    .eq('action', 'biuro.documents_marked')
+    .eq('metadata->>miesiac', `${miesiac}-01`)
+    .gt('created_at', zatwierdzonoO)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error) throw new Error(error.message);
+  return (data[0]?.metadata as { komplet?: unknown } | undefined)?.komplet === false;
 }
 
 function korektyBezPrzyczyny(wiersze: readonly WierszSprzedazy[], miesiac: string): KorektaBezPrzyczyny[] {

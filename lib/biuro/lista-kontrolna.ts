@@ -79,8 +79,8 @@ function dokumenty(d: DaneKlienta): Ocena {
   if (d.rodzaj === 'dzialalnosc') {
     if (!d.firma.ok) return ['brak', d.firma.komunikat];
     if (d.firma.dane.ksefPodlaczony) return liczba > 0 ? ['ok', `${ile}, firma jest połączona z KSeF.`] : ['uwaga', '0 dokumentów, choć firma jest połączona z KSeF.'];
-    // Listy mają wtedy etap „Dokumenty” zrobiony (Z-177).
-    if (wyslanyIAktualny(d)) return ['ok', `${ile}, komplet nieoznaczony. Kwoty są już zatwierdzone i wysłane.`];
+    // Nie wstrzymuje miesiąca, ale biuro ma wiedzieć, że nowych faktur nie zobaczy (Z-177).
+    if (wyslanyIAktualny(d)) return ['uwaga', `${ile}, komplet nieoznaczony. Kwoty są już wysłane, a faktury z KSeF teraz nie spływają.`];
   }
   return liczba > 0 ? ['uwaga', `${ile}, komplet nieoznaczony.`] : ['brak', '0 dokumentów, komplet nieoznaczony.'];
 }

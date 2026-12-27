@@ -1205,19 +1205,26 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
     });
 
-    it('po wysłaniu kwot przycisk zostaje bez powodu, a cofnięty komplet da się oznaczyć jeszcze raz (Z-177)', async () => {
+    it('po wysłaniu kwot cofnięty komplet przywraca powód, a ponownie oznaczony go zdejmuje (Z-177)', async () => {
       const kwota = (rodzaj: string, kwota_gr: number, n: number): Row => ({
         id: id(n), biuro_id: id(3), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr, termin: '2026-12-21',
         zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: '2026-12-06T10:00:00Z', zaplacono_o: null, zaplacil: null,
       });
       const miesiac = zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4), kwoty_wyslano_o: '2026-12-06T10:00:00Z', dokumenty_komplet_o: '2026-12-04T10:00:00Z' });
-      const odswiez = await otworzBezKsef(miesiac, { biuro_kwoty: [kwota('zus_spoleczne', 42_086, 70), kwota('zdrowotna', 49_835, 71)] });
+      const audit_logs: Row[] = [];
+      const odswiez = await otworzBezKsef(miesiac, { biuro_kwoty: [kwota('zus_spoleczne', 42_086, 70), kwota('zdrowotna', 49_835, 71)], audit_logs });
+      /** Wpis, który przy tym zapisie dopisuje baza (00244). */
+      const wDzienniku = (komplet: boolean) =>
+        audit_logs.push({ id: id(90 + audit_logs.length), tenant_id: T, action: 'biuro.documents_marked', metadata: { miesiac: '2026-11-01', komplet }, created_at: new Date().toISOString() });
       await kliknij(cofnij());
+      wDzienniku(false);
       await odswiez();
-      expect(sekcjaZatwierdzenia().textContent).not.toContain('Po zatwierdzeniu doszło:');
+      expect(sekcjaZatwierdzenia().textContent).toContain(`Po zatwierdzeniu doszło:${POWOD}`);
       vi.setSystemTime(new Date('2026-12-10T12:01:00Z'));
       await kliknij(oznacz());
+      wDzienniku(true);
       await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).not.toContain('Po zatwierdzeniu doszło:');
       expect(sekcjaZatwierdzenia().textContent).toContain(KOMPLETNE);
     });
 

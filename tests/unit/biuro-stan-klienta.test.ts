@@ -190,6 +190,7 @@ describe('brak KSeF w wysłanym miesiącu (Z-177)', () => {
     ['zatwierdzony i niewysłany', niewyslany, {}, 'do_decyzji', POWOD, 0],
     ['wysłana tylko jedna z dwóch kwot', wyslany, { zatwierdzone: ok(jednaWyslana) }, 'do_decyzji', POWOD, 0],
     ['wysłany, a kwoty są teraz inne', wyslany, { zatwierdzone: ok(kwotyZatwierdzone({ wyslano_o: CZAS, zdrowotna: 40_000 })) }, 'do_ponownego', 'Dane się zmieniły', 1],
+    ['wysłany, a biuro cofnęło potem komplet', wyslany, { kompletCofniety: ok(true) }, 'do_decyzji', POWOD, 0],
     ['wysłany przez poprzednie biuro', wyslany, { zatwierdzone: ok(kwotyZatwierdzone({ wyslano_o: CZAS, biuro_id: 'inne' })) }, 'do_ponownego', 'Te kwoty zatwierdziło poprzednie biuro.', 1],
   ])('powód o KSeF i otwarte „Dokumenty” zostają: %s', (_opis, zmiana, zmiany, stan, powod, pozostale) => {
     expect(policz({ ...bezKsef, ...zmiana }, '2026-11', zmiany)).toMatchObject({ stan, powod: zPrzyczyna(powod), pozostale, etapy: { dokumenty: 'otwarte' } });
@@ -210,7 +211,7 @@ describe('brak KSeF w wysłanym miesiącu (Z-177)', () => {
   });
 
   it('nieudany odczyt zatwierdzenia, kosztów albo zapisu miesiąca nie udaje zamkniętego miesiąca', () => {
-    for (const k of ['zatwierdzone', 'koszty', 'sprzedaz', 'zapis', 'firma'] as const) expect(policz({ ...bezKsef, ...wyslany }, '2026-11', { [k]: awaria }).stan).toBe('nieznany');
+    for (const k of ['zatwierdzone', 'koszty', 'sprzedaz', 'zapis', 'firma', 'kompletCofniety'] as const) expect(policz({ ...bezKsef, ...wyslany }, '2026-11', { [k]: awaria }).stan).toBe('nieznany');
   });
 });
 

@@ -60,6 +60,7 @@ export const dane = (o: Partial<DaneKlienta> = {}): DaneKlienta => ({
   kwotyBiura: ok([]),
   zapis: ok(zapis({ zatwierdzono_o: '2026-12-05T10:00:00Z' })),
   zatwierdzone: ok(null),
+  kompletCofniety: ok(false),
   kontrolaJpk: ok({ wynik: kontrola(), doszlo: 0 }),
   wyslane: ok([]),
   wczesniejZaplacone: ok([]),

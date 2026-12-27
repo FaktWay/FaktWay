@@ -99,11 +99,12 @@ export function kompletBezKsef({ firma, zapis }: Pick<DaneStanu, 'firma' | 'zapi
 
 /**
  * Miesiąc zamknięty: klient ma obie zatwierdzone kwoty i nie trzeba ich zatwierdzać ponownie. KSeF odłączony później nie jest w nim powodem do
- * decyzji (Z-177). Dokumenty biuro potwierdziło już przy zatwierdzeniu: gdy KSeF wtedy nie działał, `przeszkody` nie przepuszczały miesiąca bez
- * kompletu, a zatwierdzenie na serwerze sprawdza je jeszcze raz. Pytania i „Do obejrzenia” liczą się osobno, także w takim miesiącu.
+ * decyzji (plan, Z-177, punkt 4): bez KSeF i bez kompletu nie dałoby się go zatwierdzić, więc dokumenty z tamtej chwili biuro miało. Zostają:
+ * komplet cofnięty po zatwierdzeniu (znowu powód), pytania, „Do obejrzenia”, zmienione dokumenty i kwoty, a na stronie klienta ostrzeżenie o KSeF.
  */
-export function wyslanyIAktualny(dane: ZatwierdzonyMiesiac & Pick<DaneStanu, 'rodzaj'>): boolean {
-  const kwoty = dane.rodzaj === 'dzialalnosc' && dane.zatwierdzone.ok ? (dane.zatwierdzone.dane?.kwoty ?? []) : [];
+export function wyslanyIAktualny(dane: ZatwierdzonyMiesiac & Pick<DaneStanu, 'rodzaj' | 'kompletCofniety'>): boolean {
+  if (dane.rodzaj !== 'dzialalnosc' || !dane.kompletCofniety.ok || dane.kompletCofniety.dane) return false;
+  const kwoty = dane.zatwierdzone.ok ? (dane.zatwierdzone.dane?.kwoty ?? []) : [];
   return kwoty.length > 0 && kwoty.every((k) => k.wyslano_o !== null) && ponowienie(dane) === null;
 }
 
