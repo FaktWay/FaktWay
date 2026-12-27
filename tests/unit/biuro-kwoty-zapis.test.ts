@@ -271,7 +271,7 @@ describe('00296: treść migracji (Z-178)', () => {
   const zatwierdzenie = (sql: string) => /CREATE OR REPLACE FUNCTION public\.biuro_zatwierdz_miesiac\([\s\S]*?\$\$;/.exec(sql)![0];
 
   it('biuro_zatwierdz_miesiac to treść z 00271 z jednym nowym wywołaniem, po porównaniu z wpisanymi', () => {
-    const WYWOLANIE = 'PERFORM public.biuro_sprawdz_policzone(p_tenant, p_miesiac, v_biuro, p_kwoty);';
+    const WYWOLANIE = 'PERFORM public.biuro_sprawdz_policzone(v_user, v_biuro, p_tenant, p_miesiac, p_kwoty);';
     const linie = (tekst: string) => bezKomentarzy(tekst).split('\n').map((l) => l.trimEnd()).filter(Boolean);
     const nowe = linie(zatwierdzenie(plik));
     const dawne = linie(zatwierdzenie(readFileSync('supabase/migrations/00271_biuro_kwota_z_programu.sql', 'utf8')));
@@ -286,7 +286,7 @@ describe('00296: treść migracji (Z-178)', () => {
     expect(kod).toContain('ALTER TABLE public.biuro_kwoty_policzone ENABLE ROW LEVEL SECURITY;');
     expect(kod).toContain('REVOKE ALL ON public.biuro_kwoty_policzone FROM PUBLIC, anon, authenticated, service_role;');
     expect(kod).not.toContain('CREATE POLICY');
-    expect(kod).toContain('REVOKE ALL ON FUNCTION public.biuro_sprawdz_policzone(UUID, DATE, UUID, JSONB) FROM PUBLIC, anon, authenticated, service_role;');
+    expect(kod).toContain('REVOKE ALL ON FUNCTION public.biuro_sprawdz_policzone(UUID, UUID, UUID, DATE, JSONB) FROM PUBLIC, anon, authenticated, service_role;');
     expect(kod.match(/GRANT [^;]+;/g)).toEqual([
       'GRANT SELECT, INSERT, DELETE ON public.biuro_kwoty_policzone TO service_role;',
       'GRANT EXECUTE ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) TO authenticated;',

@@ -36,11 +36,12 @@ ALTER TABLE public.biuro_kwoty_policzone ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.biuro_kwoty_policzone FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, DELETE ON public.biuro_kwoty_policzone TO service_role;
 
--- Woła ją tylko biuro_zatwierdz_miesiac, pod blokadą miesiąca.
+-- Woła ją tylko biuro_zatwierdz_miesiac, pod blokadą miesiąca, z osobą z sesji i jej biurem po sprawdzeniu dostępu.
 CREATE OR REPLACE FUNCTION public.biuro_sprawdz_policzone(
+  p_user UUID,
+  p_biuro UUID,
   p_tenant UUID,
   p_miesiac DATE,
-  p_biuro UUID,
   p_kwoty JSONB
 )
 RETURNS VOID
@@ -49,7 +50,6 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 DECLARE
-  v_user UUID := auth.uid();
   v_brak BOOLEAN;
 BEGIN
   WITH z_programu AS (
@@ -64,7 +64,7 @@ BEGIN
     -- Usunięcie razem ze sprawdzeniem: drugi raz tego samego potwierdzenia nie ma. Późniejsza odmowa cofa też je.
     DELETE FROM public.biuro_kwoty_policzone AS p
      USING z_programu AS z
-     WHERE p.id::text = z.potwierdzenie AND p.user_id = v_user AND p.tenant_id = p_tenant AND p.miesiac = p_miesiac
+     WHERE p.id::text = z.potwierdzenie AND p.user_id = p_user AND p.tenant_id = p_tenant AND p.miesiac = p_miesiac
        AND p.rodzaj = z.rodzaj AND p.kwota_gr = z.kwota_gr AND p.policzono_o > now() - INTERVAL '5 minutes'
     RETURNING p.rodzaj
   )
@@ -76,9 +76,14 @@ BEGIN
   IF v_brak THEN
     RAISE EXCEPTION 'amounts_changed' USING ERRCODE = 'P0001';
   END IF;
-  -- Zostają po zatwierdzeniu, które się nie udało.
+  -- Przeterminowane zostają po zatwierdzeniu, które się nie udało. SKIP LOCKED: sprząta każde zatwierdzenie, więc
+  -- dwa naraz nie czekają na siebie.
   DELETE FROM public.biuro_kwoty_policzone AS p
-   WHERE p.user_id = v_user AND p.policzono_o <= now() - INTERVAL '5 minutes';
+   WHERE p.id IN (
+     SELECT s.id FROM public.biuro_kwoty_policzone AS s
+      WHERE s.policzono_o <= now() - INTERVAL '5 minutes'
+        FOR UPDATE SKIP LOCKED
+   );
 END;
 $$;
 
@@ -155,7 +160,7 @@ BEGIN
     RAISE EXCEPTION 'amounts_changed' USING ERRCODE = 'P0001';
   END IF;
   -- Po porównaniu z wpisanymi: kwota bez wpisu biura jest kwotą programu.
-  PERFORM public.biuro_sprawdz_policzone(p_tenant, p_miesiac, v_biuro, p_kwoty);
+  PERFORM public.biuro_sprawdz_policzone(v_user, v_biuro, p_tenant, p_miesiac, p_kwoty);
 
   INSERT INTO public.biuro_miesiace AS bm
          (biuro_id, tenant_id, miesiac, zatwierdzono_o, zatwierdzil)
@@ -217,14 +222,14 @@ END;
 $$;
 
 COMMENT ON TABLE public.biuro_kwoty_policzone IS
-  '00296: kwoty składek policzone przez serwer dla jednego zatwierdzenia (osoba, firma, miesiąc). Ważne 5 minut, znikają po użyciu. Pisze tylko klucz serwera.';
-COMMENT ON FUNCTION public.biuro_sprawdz_policzone(UUID, DATE, UUID, JSONB) IS
+  '00296: kwoty składek policzone przez serwer dla jednego zatwierdzenia (osoba, firma, miesiąc). Ważne 5 minut, znikają po użyciu, a nieużyte przy następnym zatwierdzeniu w dowolnej firmie. Pisze tylko klucz serwera.';
+COMMENT ON FUNCTION public.biuro_sprawdz_policzone(UUID, UUID, UUID, DATE, JSONB) IS
   '00296: porównuje kwoty programu z zapisem serwera i go zużywa; niezgodność to amounts_changed. Wołana tylko z biuro_zatwierdz_miesiac.';
 COMMENT ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) IS
   '00296: nowa wersja obu składek zakończonego miesiąca działalności [{rodzaj, kwota_gr, termin, zrodlo?, potwierdzenie?}]; oddaje jej numer (te same kwoty: numer dotychczasowej). Tylko pracownik biura z aktywnym membership w firmie.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
-REVOKE ALL ON FUNCTION public.biuro_sprawdz_policzone(UUID, DATE, UUID, JSONB) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.biuro_sprawdz_policzone(UUID, UUID, UUID, DATE, JSONB) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) TO authenticated;
 

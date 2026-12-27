@@ -327,17 +327,17 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
       },
     );
 
-    // Potwierdzenie z jednej drogi podane w innej: numer jest prawdziwy, a kwoty w zatwierdzeniu te, które stoją w `Z_PROGRAMU`.
-    const zNumeramiZ = (inne: KwotaDoZatwierdzenia[], tylko?: RodzajKwoty) =>
-      Z_PROGRAMU.map((k, i) => ({ ...k, ...((!tylko || tylko === k.rodzaj) && { potwierdzenie: inne[i]!.potwierdzenie }) }));
+    // Jedna składka ma numer zapisu z inną kwotą albo innej składki, a druga swój własny, poprawny.
+    const zCudzymNumerem = async (rodzaj: RodzajKwoty, inne: KwotaDoZatwierdzenia[]) =>
+      (await potwierdz(Z_PROGRAMU)).map((k, i) => (k.rodzaj === rodzaj ? { ...k, potwierdzenie: inne[i]!.potwierdzenie } : k));
     const inneKwoty = kwoty(42_087, 49_836).map((k) => ({ ...k, zrodlo: 'program' as const }));
     const ODMOWY: [string, () => Promise<KwotaDoZatwierdzenia[]>][] = [
-      ['inna kwota społecznych', async () => zNumeramiZ(await potwierdz(inneKwoty), 'zus_spoleczne')],
-      ['inna kwota zdrowotnej', async () => zNumeramiZ(await potwierdz(inneKwoty), 'zdrowotna')],
+      ['inna kwota społecznych', async () => zCudzymNumerem('zus_spoleczne', await potwierdz(inneKwoty))],
+      ['inna kwota zdrowotnej', async () => zCudzymNumerem('zdrowotna', await potwierdz(inneKwoty))],
       ['inna osoba', async () => potwierdz(Z_PROGRAMU, { osoba: 'drugi-a' })],
       ['inna firma tej samej osoby', async () => potwierdz(Z_PROGRAMU, { tenantId: SPOLKA })],
       ['inny miesiąc', async () => potwierdz(Z_PROGRAMU, { miesiac: '2026-10' })],
-      ['numer drugiej składki', async () => zNumeramiZ([...(await potwierdz(kwoty(42_086, 42_086)))].reverse(), 'zus_spoleczne')],
+      ['numer drugiej składki', async () => zCudzymNumerem('zus_spoleczne', (await potwierdz(kwoty(42_086, 42_086))).reverse())],
       ['nieistniejący numer', async () => Z_PROGRAMU.map((k) => ({ ...k, potwierdzenie: uuid(999) }))],
       ['sprzed 6 minut', async () => {
         const wiersze = DWIE.map(([rodzaj, kwota_gr], i) => ({
@@ -369,12 +369,13 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
       expect(naraz.filter((w) => w.ok)).toHaveLength(1);
     });
 
-    it('przeterminowane potwierdzenia tej osoby znikają przy jej następnym zatwierdzeniu', async () => {
+    it('przeterminowane potwierdzenia, także innych osób, znikają przy następnym zatwierdzeniu, a ważne cudze zostaje', async () => {
       const dawno = new Date(Date.now() - 6 * 60_000).toISOString();
       const wiersz = { tenant_id: FIRMA, miesiac: '2026-10-01', rodzaj: 'zdrowotna', kwota_gr: 1, policzono_o: dawno };
       await zapisz('biuro_kwoty_policzone', [{ ...wiersz, user_id: id['pracownik-a'] }, { ...wiersz, user_id: id['drugi-a'] }]);
+      await potwierdz(Z_PROGRAMU.slice(0, 1), { osoba: 'drugi-a' });
       expect(await zatwierdz(await potwierdz(Z_PROGRAMU))).toMatchObject({ ok: true });
-      expect((await admin.from('biuro_kwoty_policzone').select('user_id').eq('tenant_id', FIRMA)).data).toEqual([{ user_id: id['drugi-a'] }]);
+      expect((await admin.from('biuro_kwoty_policzone').select('user_id, kwota_gr').eq('tenant_id', FIRMA)).data).toEqual([{ user_id: id['drugi-a'], kwota_gr: 42_086 }]);
     });
 
     it('kwota wpisana albo wycofana po policzeniu: ta sama odmowa co dotąd', async () => {
@@ -411,7 +412,7 @@ describe.skipIf(!hasDatabase)('00271: kwota z programu biura na prawdziwym Postg
       expect((await tabela().insert(wiersz)).error?.code).toBe('42501');
       expect((await tabela().update({ kwota_gr: 1 }).eq('tenant_id', FIRMA)).error?.code).toBe('42501');
       expect((await tabela().delete().eq('tenant_id', FIRMA)).error?.code).toBe('42501');
-      const wprost = { p_tenant: FIRMA, p_miesiac: '2026-11-01', p_biuro: BIURO_A, p_kwoty: Z_PROGRAMU };
+      const wprost = { p_user: id[osoba], p_biuro: BIURO_A, p_tenant: FIRMA, p_miesiac: '2026-11-01', p_kwoty: Z_PROGRAMU };
       expect((await sesje[osoba].rpc('biuro_sprawdz_policzone', wprost)).error?.code).toBe('42501');
       expect(await potwierdzenia()).toHaveLength(2);
     });

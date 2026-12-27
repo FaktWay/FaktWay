@@ -1581,7 +1581,7 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       return w.success ? 'zatwierdzone' : w.error;
     };
 
-    it('obie kwoty z programu biura: zatwierdzenie nie sięga po klucz serwera (Z-178)', async () => {
+    it('obie kwoty z programu biura: zatwierdzenie niczego nie zapisuje kluczem serwera (Z-178)', async () => {
       ustawBaze({ tabele: gotowy({ biuro_kwoty_wpisane: [wpisana('zus_spoleczne', 42_086), wpisana('zdrowotna', 49_835)] }) });
       expect(await wynikAkcji()).toBe('zatwierdzone');
       expect(zapisaneKwoty()[0]!.p_kwoty).toEqual(DWIE_KWOTY.p_kwoty.map((k) => ({ ...k, zrodlo: 'biuro' })));
