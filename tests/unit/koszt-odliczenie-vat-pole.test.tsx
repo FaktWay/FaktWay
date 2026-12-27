@@ -428,6 +428,23 @@ describe('firma zwolniona podmiotowo poprawia VAT z 0,00 zł (Z-175)', () => {
     expect(wBazie()).toMatchObject({ vat_amount: 24, vat_deductible_amount: 0 });
   });
 
+  it('korekta na minus: 0,00 zł odliczenia, a koszt w KPiR maleje o całe brutto', async () => {
+    zwolnienie(ART_113);
+    m.tables.expenses = [koszt({ ...BEZ_VAT, net_amount: -123, gross_amount: -123 })];
+    expect(await zmien({ net_amount: -100, vat_amount: -23 })).toEqual({ success: true });
+    expect(wBazie()).toMatchObject({ vat_amount: -23, vat_deductible_amount: 0 });
+    expect(kpirCostAmount(wBazie() as never)).toBe(-123);
+  });
+
+  it('faktura z KSeF w euro przeliczona kursem: też 0,00 zł odliczenia', async () => {
+    zwolnienie(ART_113);
+    m.tables.invoices![0]!.currency = 'EUR';
+    const fx = { currency: 'EUR', mid: 4.25, tableNo: '219/A/NBP/2026', effectiveDate: '2026-11-10', appliedFor: '2026-11-12' };
+    m.tables.expenses = [koszt({ ...BEZ_VAT, ocr_extracted_data: { source: 'ksef_inbox', currency: 'EUR', fx } })];
+    expect(await zmien({ net_amount: 100, vat_amount: 23, confirmForeignCurrencyReview: true })).toEqual({ success: true });
+    expect(wBazie()).toMatchObject({ vat_amount: 23, vat_deductible_amount: 0 });
+  });
+
   it.each([['czynny podatnik', null], ['zwolnienie przedmiotowe, które odliczenia innych zakupów nie odbiera', 'art. 43 ust. 1 pkt 29 ustawy o VAT']])('%s: odliczenie jak dotąd', async (_opis, podstawa) => {
     zwolnienie(podstawa);
     m.tables.expenses = [zeZdjecia(BEZ_VAT)];
@@ -457,9 +474,12 @@ describe('firma zwolniona podmiotowo poprawia VAT z 0,00 zł (Z-175)', () => {
     expect(wBazie()).toEqual(wiersz);
     expect(m.tables.audit_logs).toEqual([]);
     expect(m.toast.error).toHaveBeenLastCalledWith(expect.stringContaining('Spróbuj ponownie za chwilę'));
-    // Poprawka, przy której zwolnienie o niczym nie decyduje, zapisuje się dalej.
+    // Poprawka, przy której zwolnienie o niczym nie decyduje, zapisuje się dalej: inne pole i VAT kosztu, który VAT już miał.
     expect(await zmien({ category_label: 'Druk' })).toEqual({ success: true });
     expect(wBazie()).toMatchObject({ category_label: 'Druk', vat_deductible_amount: 0 });
+    m.tables.expenses = [{ ...wiersz, vat_amount: 24, vat_deductible_amount: 24 }];
+    expect(await zmien({ vat_amount: 30 })).toEqual({ success: true });
+    expect(wBazie()).toMatchObject({ vat_amount: 30, vat_deductible_amount: 30 });
   });
 });
 

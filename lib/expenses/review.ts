@@ -481,7 +481,8 @@ export async function reviewExpense(
     // Bez tego poprawka z 0 dawała pełne odliczenie (`before.vat === 0`).
     const obcaWaluta = !isKsefExpense && ocrForeignCurrency(existing.ocr_extracted_data) !== null;
     // Z VAT 0,00 zł nie widać proporcji, więc koszt liczy się jak nowy: firma zwolniona podmiotowo nie odlicza nic (Z-175).
-    // Nieudany odczyt zwolnienia to odmowa, bo pełne odliczenie zaniżyłoby koszt w KPiR.
+    // Nieudany odczyt zwolnienia to odmowa, bo pełne odliczenie zaniżyłoby koszt w KPiR. Kto widzi koszt, widzi też firmę (ta sama
+    // reguła członkostwa, 00037), więc biuro przy koszcie klienta stałej odmowy nie dostanie.
     let zwolniona = false;
     if (vatBefore === 0 && !obcaWaluta) {
       try {

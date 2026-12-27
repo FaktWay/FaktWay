@@ -39,7 +39,8 @@ export function bladOdliczenia(kwota: unknown, vat: number): string | null {
  * Odliczenie po zmianie samej kwoty VAT: ta sama proporcja co przed zmianą. Dokument w obcej walucie zostaje przy 0,00 zł,
  * a z VAT 0,00 zł proporcji nie widać, więc koszt liczy się jak nowy: firma zwolniona podmiotowo (`zwolniona`, art. 113) nie odlicza
  * nic (Z-175), a u czynnego podatnika rozstrzyga rozpoznanie, przy noclegu i gastronomii dalej 0,00 zł. Koszt, który VAT już miał,
- * bywa z czasu, gdy firma płaciła VAT, więc dzisiejsze zwolnienie jego proporcji nie zmienia.
+ * bywa z czasu, gdy firma płaciła VAT, więc dzisiejsze zwolnienie jego proporcji nie zmienia. Zwolnienie jest dzisiejsze, a nie z dnia
+ * kosztu, bo `tenants.vat_exemption_basis` nie ma dat; tak samo liczy je nowy koszt.
  */
 export function odliczeniePoZmianieVat(
   przed: { vat: number; deductible: number },
