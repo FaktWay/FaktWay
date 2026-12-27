@@ -46,6 +46,12 @@ import type { EtapZus, Forma, WersjaProfilu } from '@/lib/ksiegowosc/profil';
 export const ODPOWIEDZI = ['nie', 'tak', 'nie_wiem'] as const;
 export type Odpowiedz = (typeof ODPOWIEDZI)[number];
 
+/**
+ * „Nie” na pytanie o inne tytuły w kolumnie `zus_inne_tytuly` (00297): nie ma innego tytułu, emerytury, renty ani zwolnienia ze składki
+ * na Fundusz Pracy. Samo `nie` w tej kolumnie to odpowiedź na wcześniejsze, węższe pytanie, bez zwolnienia, więc `zWiersza` czyta je jako brak odpowiedzi.
+ */
+export const NIE_O_TYTULACH_W_BAZIE = 'bez_tytulow_i_zwolnien';
+
 export const NAZWY_ODPOWIEDZI: Readonly<Record<Odpowiedz, string>> = { nie: 'Nie', tak: 'Tak', nie_wiem: 'Nie wiem' };
 
 export type PoleZus = 'inneOsoby' | 'wylaczenieUlg' | 'wyzszaPodstawa' | 'inneTytuly' | 'najnizszaPensja';
@@ -274,7 +280,9 @@ export function opisOdpowiedzi(w: WersjaProfilu): string[] {
   const nazwaOdpowiedzi = (o: Odpowiedz | null | undefined) => (o ? NAZWY_ODPOWIEDZI[o].toLowerCase() : 'bez odpowiedzi');
   const wiek = w.miesiacWieku && w.miesiacWieku !== 'nie_wiem' ? miesiacDoPola(w.miesiacWieku) : nazwaOdpowiedzi(w.miesiacWieku as 'nie_wiem' | null | undefined);
   return [
-    ...pytaniaUstawien(w.zusEtap, w.forma).map((p) => opis(p.nazwa, nazwaOdpowiedzi(w[p.pole]))),
+    ...pytaniaUstawien(w.zusEtap, w.forma).map((p) =>
+      opis(p.nazwa, nazwaOdpowiedzi(w[p.pole]) + (p.pole === 'inneTytuly' && w.dawneNieOTytulach ? ' (wcześniej „nie” na węższe pytanie, bez zwolnienia ze składki na Fundusz Pracy)' : '')),
+    ),
     ...(pytaOWiek(w.zusEtap) ? [opis(PYTANIE_O_WIEK.nazwa, wiek)] : []),
   ];
 }

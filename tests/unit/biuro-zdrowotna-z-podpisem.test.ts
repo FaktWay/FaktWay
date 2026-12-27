@@ -23,7 +23,7 @@ const FIRMA = 'firma-1';
 type Wiersz = Record<string, unknown>;
 const m = vi.hoisted(() => ({
   forma: 'ryczalt', etap: 'preferencyjny', zusOd: '2026-01-01' as string | null, chorobowe: true, inneOsoby: 'nie' as string | null, wylaczenieUlg: 'nie' as string | null,
-  wyzszaPodstawa: 'nie' as string | null, najnizszaPensja: null as string | null, inneTytuly: 'nie' as string | null, miesiacWieku: '2050-01' as string | null,
+  wyzszaPodstawa: 'nie' as string | null, najnizszaPensja: null as string | null, inneTytuly: 'bez_tytulow_i_zwolnien' as string | null, miesiacWieku: '2050-01' as string | null,
   przychodGr: 0, majatekGr: 0, wczesniejGr: 0, miesiac: '10', wpisy: [] as [string, 'k7' | 'k13', number][], tabele: {} as Record<string, Record<string, unknown>[]>,
 }));
 const START = { ...m };
@@ -280,6 +280,9 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     // Osoba zwolniona z Funduszu Pracy (art. 259 ust. 1 pkt 4 ustawy o rynku pracy) płaci 1 788,29 zł, a nie 1 926,76 zł (R-0096-v2, warunek W3).
     ['pełne: inny tytuł, emerytura, renta albo zwolnienie ze składki na Fundusz Pracy', { ...PELNE, inneTytuly: 'tak' }, 'jest zwolniony ze składki na Fundusz Pracy'],
     ['pełne, to samo pytanie: „nie wiem”', { ...PELNE, inneTytuly: 'nie_wiem' }, 'zwolnienie ze składki na Fundusz Pracy jest odpowiedź „nie wiem”'],
+    // W bazie samo „nie” to odpowiedź na wcześniejsze pytanie, bez zwolnienia ze składki, więc kwoty z niej nie ma (00297).
+    ['pełne, „nie” na wcześniejsze, węższe pytanie', { ...PELNE, inneTytuly: 'nie' }, 'brakuje odpowiedzi na pytanie o inne tytuły do ubezpieczeń'],
+    ['preferencyjne, „nie” na wcześniejsze, węższe pytanie', { inneTytuly: 'nie' }, 'brakuje odpowiedzi na pytanie o inne tytuły do ubezpieczeń'],
     ['pełne, to samo pytanie: bez odpowiedzi', { ...PELNE, inneTytuly: null }, 'brakuje odpowiedzi na pytanie o inne tytuły do ubezpieczeń'],
     ['pełne, wiek: „nie wiem”', { ...PELNE, miesiacWieku: 'nie_wiem' }, 'odpowiedź „nie wiem”'],
     ['pełne, wiek: bez odpowiedzi', { ...PELNE, miesiacWieku: null }, 'brakuje odpowiedzi'],

@@ -203,7 +203,7 @@ describe('zapis profilu podatkowego', () => {
         wiersz: {
           tenant_id: 'firma-1', valid_from: '2027-01-01', forma: 'ryczalt', stawka_domyslna: 1200,
           zus_etap: 'pelny', zus_od: null, chorobowe: false, najem: false, nrs_zus: null,
-          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null, zus_wyzsza_podstawa: 'nie', zus_najnizsza_pensja: null, zus_inne_tytuly: 'nie', zus_miesiac_wieku: '2050-05',
+          zus_inne_osoby: 'nie', zus_wylaczenie_ulg: null, zus_wyzsza_podstawa: 'nie', zus_najnizsza_pensja: null, zus_inne_tytuly: 'bez_tytulow_i_zwolnien', zus_miesiac_wieku: '2050-05',
         },
         opcje: { onConflict: 'tenant_id,valid_from' },
       },
@@ -269,7 +269,7 @@ describe('zapis składek ZUS przez księgową', () => {
     const wynik = await zapisz({ forma: 'skala', stawkaDomyslna: null, nrsZus: '1' } as never);
     expect(wynik).toMatchObject({ success: true, wersja: { forma: 'ryczalt', stawkaDomyslna: 850, najem: true, zusEtap: 'preferencyjny' } });
     expect(mocks.rpc.mock.calls).toEqual([
-      ['skladki_zus_zapisz', { p_od: '2027-03-01', p_etap: 'preferencyjny', p_etap_od: '2027-02-01', p_chorobowe: true, p_inne_osoby: 'nie', p_wylaczenie_ulg: 'nie', p_wyzsza_podstawa: 'nie', p_najnizsza_pensja: null, p_inne_tytuly: 'nie', p_miesiac_wieku: null }],
+      ['skladki_zus_zapisz', { p_od: '2027-03-01', p_etap: 'preferencyjny', p_etap_od: '2027-02-01', p_chorobowe: true, p_inne_osoby: 'nie', p_wylaczenie_ulg: 'nie', p_wyzsza_podstawa: 'nie', p_najnizsza_pensja: null, p_inne_tytuly: 'bez_tytulow_i_zwolnien', p_miesiac_wieku: null }],
     ]);
     expect(mocks.zapisy).toEqual([]);
     expect(mocks.audit).not.toHaveBeenCalled();
@@ -279,7 +279,7 @@ describe('zapis składek ZUS przez księgową', () => {
   it('odpowiedź na pytanie spoza etapu nie idzie do bazy, a drugie kliknięcie to też sukces', async () => {
     mocks.rpc.mockResolvedValue({ data: { status: 'exists', wersja: WIERSZ }, error: null });
     expect(await zapisz({ zusEtap: 'pelny', miesiacWieku: '2026-10' })).toMatchObject({ success: true });
-    expect(mocks.rpc.mock.calls[0]![1]).toMatchObject({ p_etap: 'pelny', p_wylaczenie_ulg: null, p_inne_tytuly: 'nie', p_miesiac_wieku: '2026-10' });
+    expect(mocks.rpc.mock.calls[0]![1]).toMatchObject({ p_etap: 'pelny', p_wylaczenie_ulg: null, p_inne_tytuly: 'bez_tytulow_i_zwolnien', p_miesiac_wieku: '2026-10' });
   });
 
   // Z-111: forma z wersji, która obowiązuje w dniu zapisu, a nie z ostatniej ani z wejścia.

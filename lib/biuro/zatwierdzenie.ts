@@ -137,7 +137,10 @@ export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] 
 
 // ─── Pytania do biura ───────────────────────────────────────────
 
-/** Czego program sam nie rozstrzygnie (`UWAGA_ZDROWOTNEJ`, `UWAGA_ZUS`). Zatwierdzić można tylko po „nie” na każde zadane pytanie. */
+/**
+ * Czego program sam nie rozstrzygnie (`UWAGA_ZDROWOTNEJ`, `UWAGA_ZUS`). Zatwierdzić można tylko po „nie” na każde zadane pytanie.
+ * Odpowiedzi idą tylko do dziennika. Żadne następne zatwierdzenie ich nie czyta, więc zmiana treści pytania nie dotyczy dawnych „nie”.
+ */
 export const ID_PYTAN = ['sprzedaz_albo_zawieszenie', 'wyzsze_skladki', 'wakacje_albo_zasilek'] as const;
 export type IdPytania = (typeof ID_PYTAN)[number];
 export type OdpowiedziBiura = Partial<Record<IdPytania, 'tak' | 'nie'>>;
