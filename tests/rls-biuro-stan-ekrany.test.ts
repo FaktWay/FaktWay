@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { zapiszKontroleJpk } from '@/lib/biuro/kontrola-jpk-zapis';
-import { wyslijKwotyKlientom, zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
+import { wyslijKwotyKlientom } from '@/lib/biuro/kwoty-zapis';
 import { czytajMiesiacKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import type { StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import { wyjatki } from '@/lib/biuro/wyjatki';
@@ -15,6 +15,7 @@ import { FIRMY_DEMO, KONTO_EMAIL } from '@/lib/demo/biuro/dane';
 import { stanDocelowy } from '@/lib/demo/biuro/dokumenty';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+import { zatwierdzZSerwera } from './helpers/zatwierdz-z-serwera';
 import { dokumentyEkranu, klientFirmyZSesji } from './helpers/stany-biura';
 
 /**
@@ -145,7 +146,7 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
     for (const f of [NIEWYSLANA, WYSLANA, ZMIENIONA]) {
       const wynik = await czytajMiesiacKlienta(f.id, MIESIAC, new Date('2026-12-10T12:00:00Z'));
       if (!wynik.ok) throw new Error(wynik.powod);
-      expect(await zatwierdzMiesiacKlienta((await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane), dokumentyEkranu(wynik.dane))).toEqual({ ok: true, wersja: 1 });
+      expect(await zatwierdzZSerwera(admin, (await m.klient(f.id)) as SupabaseClient, f.id, MIESIAC, kwotyDoZapisu(wynik.dane), dokumentyEkranu(wynik.dane))).toEqual({ ok: true, wersja: 1 });
     }
     expect(await wyslijKwotyKlientom(sesja, [WYSLANA.id, ZMIENIONA.id], MIESIAC)).toMatchObject({ ok: true });
     const zmiana = await sesja.rpc('biuro_wpisz_kwote', { p_tenant: ZMIENIONA.id, p_miesiac: `${MIESIAC}-01`, p_rodzaj: 'zdrowotna', p_kwota_gr: 99_999 });

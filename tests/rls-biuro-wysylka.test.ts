@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { zatwierdzMiesiacKlienta } from '@/lib/biuro/kwoty-zapis';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
+import { zatwierdzZSerwera } from './helpers/zatwierdz-z-serwera';
 import { SKLADKI, wyliczenie } from './unit/helpers/miesiac-klienta';
 
 /**
@@ -99,7 +99,7 @@ async function sprzatnij() {
 
 async function zatwierdz(firma: string, zdrowotna = 49_835, osoba: Osoba = 'pracownik') {
   const kwoty = [['zus_spoleczne', 42_086], ['zdrowotna', zdrowotna]] as const;
-  const wynik = await zatwierdzMiesiacKlienta(await sesja(osoba, firma), firma, MIESIAC, kwoty.map(([rodzaj, kwota_gr]) => ({ rodzaj, kwota_gr, termin: '2026-12-21' })), { koszty: [], sprzedaz: [] });
+  const wynik = await zatwierdzZSerwera(admin, await sesja(osoba, firma), firma, MIESIAC, kwoty.map(([rodzaj, kwota_gr]) => ({ rodzaj, kwota_gr, termin: '2026-12-21' })), { koszty: [], sprzedaz: [] });
   if (!wynik.ok) throw new Error(wynik.powod);
 }
 const akcje = () => import('@/app/actions/biuro-wysylka');

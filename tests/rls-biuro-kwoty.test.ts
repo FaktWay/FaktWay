@@ -16,13 +16,14 @@ import {
   czytajWyslaneMiesiace,
   czytajZatwierdzoneKwoty,
   oznaczKwoteZaplacona,
+  potwierdzKwotyProgramu,
   wyslijKwotyKlientom,
-  zatwierdzMiesiacKlienta,
   type BiuroKwotaRow,
   type KwotaDoZatwierdzenia,
 } from '@/lib/biuro/kwoty-zapis';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
+import { zatwierdzZSerwera } from './helpers/zatwierdz-z-serwera';
 
 // Flaga biura jest w bazie wyłączona; trasy aplikacji (Z-046) czytają ją klientem serwisowym.
 vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlagForExecution: async (flaga: string) => flaga === 'biuroEnabled' }));
@@ -140,7 +141,7 @@ async function miesiacWBazie(tenant = A1) {
 }
 
 async function zatwierdz(k: KwotaDoZatwierdzenia[], tenant = A1, miesiac = MIESIAC): Promise<number> {
-  const wynik = await zatwierdzMiesiacKlienta(await jako('pracownik-a'), tenant, miesiac, k, { koszty: [], sprzedaz: [] });
+  const wynik = await zatwierdzZSerwera(admin, await jako('pracownik-a'), tenant, miesiac, k, { koszty: [], sprzedaz: [] });
   if (!wynik.ok) throw new Error(wynik.powod);
   return wynik.wersja;
 }
@@ -228,7 +229,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
   ] as const)('%s nie zatwierdzi ani nie wyśle kwot A1', async (osoba, org) => {
     await zatwierdz(kwoty(1));
     const c = await jako(osoba, org);
-    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(5), { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'brak_dostepu' });
+    expect(await zatwierdzZSerwera(admin, c, A1, MIESIAC, kwoty(5), { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'brak_dostepu' });
     const wynik = await wyslijKwotyKlientom(c, [A1], MIESIAC);
     expect(wynik.ok && Object.fromEntries(wynik.wyniki)).toEqual({ [A1]: 'brak_dostepu' });
     expect((await wBazie()).map((k) => [k.wersja, k.wyslano_o])).toEqual([[1, null], [1, null]]);
@@ -285,7 +286,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     await zatwierdz(kwoty(100));
     await zatwierdz(kwoty(200), A2);
     const biuroB = await jako('pracownik-b');
-    expect(await zatwierdzMiesiacKlienta(biuroB, B1, MIESIAC, kwoty(700), { koszty: [], sprzedaz: [] })).toMatchObject({ ok: true });
+    expect(await zatwierdzZSerwera(admin, biuroB, B1, MIESIAC, kwoty(700), { koszty: [], sprzedaz: [] })).toMatchObject({ ok: true });
     expect(await wyslijKwotyKlientom(biuroB, [B1], MIESIAC)).toMatchObject({ ok: true });
     expect(await tablica('pracownik-a')).toEqual({});
     await wyslij([A1]);
@@ -294,7 +295,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     expect(await tablica('pracownik-a')).toEqual({ [A1]: [[1, 100, true], [1, 43_258, false]] });
     expect(await tablica('pracownik-b')).toEqual({ [B1]: [[1, 700, false], [1, 43_258, false]] });
     // Z-167: wersji z jedną składką baza nie przyjmie (00271), więc jedna składka to zawsze niepełny odczyt.
-    expect(await zatwierdzMiesiacKlienta(await jako('pracownik-a'), A1, MIESIAC, kwoty(100).slice(1), { koszty: [], sprzedaz: [] })).toMatchObject({ ok: false });
+    expect(await zatwierdzZSerwera(admin, await jako('pracownik-a'), A1, MIESIAC, kwoty(100).slice(1), { koszty: [], sprzedaz: [] })).toMatchObject({ ok: false });
     // Strona z jedną składką z dwóch, jak po poprawce wysłanej w trakcie odczytu. Doczytanie tej firmy idzie do bazy tą samą sesją biura.
     const sesja = await jako('pracownik-a');
     let pierwsze = true;
@@ -383,8 +384,10 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     ['null', null],
   ])('odrzuca: %s, i nic nie zapisuje', async (_, p_kwoty) => {
     const c = await jako('pracownik-a');
-    const { error } = await c.rpc('biuro_zatwierdz_miesiac', { p_tenant: A1, p_miesiac: '2026-11-01', p_kwoty });
-    expect(error?.code).toMatch(/^(22023|22008|23505|23514)$/);
+    // Z numerami zapisu serwera, żeby odmowa dotyczyła tego, co w nazwie. Kwoty spoza zakresu serwer nie zapisze, więc odpada już ona (00297).
+    const policzone = Array.isArray(p_kwoty) ? await potwierdzKwotyProgramu(admin, { userId: id['pracownik-a'], tenantId: A1, miesiac: MIESIAC }, p_kwoty) : null;
+    const { error } = await c.rpc('biuro_zatwierdz_miesiac', { p_tenant: A1, p_miesiac: '2026-11-01', p_kwoty: policzone?.ok ? policzone.kwoty : p_kwoty });
+    expect(error?.code).toMatch(policzone?.ok === false ? /^(22023|P0001)$/ : /^(22023|22008|23505|23514)$/);
     expect(await wBazie()).toEqual([]);
     expect((await admin.from('biuro_miesiace').select('id').eq('tenant_id', A1)).data).toEqual([]);
   });
@@ -438,10 +441,10 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
       expect(await cofnij(c, 'koszt:1', MIESIAC)).toBeNull();
       // Klucz zapisany w innym miesiącu liczy się tylko przy przychodzie od stycznia.
       await sprawdzony(c, 'koszt:1', '2026-10');
-      expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), BEZ, ['koszt:2', PRZYCHOD, 'koszt:1'])).toEqual({ ok: false, powod: 'zmienione' });
+      expect(await zatwierdzZSerwera(admin, c, A1, MIESIAC, kwoty(100), BEZ, ['koszt:2', PRZYCHOD, 'koszt:1'])).toEqual({ ok: false, powod: 'zmienione' });
       expect(await wBazie()).toEqual([]);
       expect(await stanMiesiecy()).toEqual([['2026-10-01', [PRZYCHOD, 'koszt:1'], false], ['2026-11-01', ['koszt:2'], false]]);
-      expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), BEZ, ['koszt:2', PRZYCHOD])).toEqual({ ok: true, wersja: 1 });
+      expect(await zatwierdzZSerwera(admin, c, A1, MIESIAC, kwoty(100), BEZ, ['koszt:2', PRZYCHOD])).toEqual({ ok: true, wersja: 1 });
       expect(await cofnij(c, PRZYCHOD, '2026-10')).toBe('month_approved');
     });
 
@@ -451,7 +454,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
         for (let raz = 0; raz < 6; raz++) {
           await wyczysc();
           await sprawdzony(c, klucz, gdzie);
-          const [zatwierdzenie, cofniecie] = await Promise.all([zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), BEZ, [klucz]), cofnij(c, klucz, gdzie)]);
+          const [zatwierdzenie, cofniecie] = await Promise.all([zatwierdzZSerwera(admin, c, A1, MIESIAC, kwoty(100), BEZ, [klucz]), cofnij(c, klucz, gdzie)]);
           const zapisany = (await stanMiesiecy()).find(([m]) => m === `${gdzie}-01`)![1];
           if (zatwierdzenie.ok) expect([cofniecie, zapisany]).toEqual(['month_approved', [klucz]]);
           else expect([zatwierdzenie.powod, cofniecie, zapisany, await wBazie()]).toEqual(['zmienione', null, [], []]);
@@ -461,7 +464,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
 
   it('te same kwoty jeszcze raz: ta sama wersja, wysłanie zostaje; także przy dwóch kliknięciach naraz', async () => {
     const c = await jako('pracownik-a');
-    const naraz = await Promise.all([1, 2, 3].map(() => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(100), { koszty: [], sprzedaz: [] })));
+    const naraz = await Promise.all([1, 2, 3].map(() => zatwierdzZSerwera(admin, c, A1, MIESIAC, kwoty(100), { koszty: [], sprzedaz: [] })));
     expect(naraz).toEqual([1, 2, 3].map(() => ({ ok: true, wersja: 1 })));
     await wyslij();
     const [przed, miesiac] = [await wBazie(), await miesiacWBazie()];
@@ -476,10 +479,10 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
     // Inny termin i powrót do poprzedniego to za każdym razem inne kwoty. Jednej składki bez drugiej baza nie przyjmie (00271).
     const [zus, zdrowotna] = kwoty(100);
     expect(await zatwierdz([zus, { ...zdrowotna, termin: '2026-12-22' }])).toBe(2);
-    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus], { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'odrzucone' });
+    expect(await zatwierdzZSerwera(admin, c, A1, MIESIAC, [zus], { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'odrzucone' });
     expect(await zatwierdz([zus, zdrowotna])).toBe(3);
     // Powtórzony rodzaj nie udaje wersji z dwiema pozycjami.
-    expect(await zatwierdzMiesiacKlienta(c, A1, MIESIAC, [zus, zus], { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'odrzucone' });
+    expect(await zatwierdzZSerwera(admin, c, A1, MIESIAC, [zus, zus], { koszty: [], sprzedaz: [] })).toEqual({ ok: false, powod: 'odrzucone' });
   });
 
   it.skipIf(!hasDirectDb)('„zapłacone” kliknięte w trakcie wysyłania nowej wersji nie trafia do starej', async () => {
@@ -520,7 +523,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
       expect(await wyslijB()).toBe('niezatwierdzony');
       expect((await wBazie()).every((k) => k.wyslano_o === null)).toBe(true);
       // Te same kwoty, ale odpowiada za nie inne biuro: nowa wersja.
-      expect(await zatwierdzMiesiacKlienta(b, A1, MIESIAC, kwoty(100), { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 2 });
+      expect(await zatwierdzZSerwera(admin, b, A1, MIESIAC, kwoty(100), { koszty: [], sprzedaz: [] })).toEqual({ ok: true, wersja: 2 });
       expect(await wyslijB()).toBe('wyslano');
       expect((await wBazie()).map((k) => [k.wersja, k.biuro_id])).toEqual([[1, BIURO_A], [1, BIURO_A], [2, BIURO_B], [2, BIURO_B]]);
     } finally {
@@ -540,7 +543,7 @@ describe.skipIf(!hasDatabase)('00245: kwoty zatwierdzone przez biuro na prawdziw
 
   it('równoległe zatwierdzenia dostają kolejne wersje, a równoległe wysłania jeden wpis', async () => {
     const c = await jako('pracownik-a');
-    const wyniki = await Promise.all([10, 20, 30, 40].map((k) => zatwierdzMiesiacKlienta(c, A1, MIESIAC, kwoty(k), { koszty: [], sprzedaz: [] })));
+    const wyniki = await Promise.all([10, 20, 30, 40].map((k) => zatwierdzZSerwera(admin, c, A1, MIESIAC, kwoty(k), { koszty: [], sprzedaz: [] })));
     expect(wyniki.map((w) => w.ok && w.wersja).sort()).toEqual([1, 2, 3, 4]);
     const wpisy = await ileWpisow('biuro.amounts_sent');
     await Promise.all([1, 2, 3].map(() => wyslij()));

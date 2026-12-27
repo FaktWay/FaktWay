@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -292,5 +293,25 @@ describe('00296: treść migracji (Z-178)', () => {
       'GRANT EXECUTE ON FUNCTION public.biuro_zatwierdz_miesiac(UUID, DATE, JSONB) TO authenticated;',
     ]);
     expect(kod.match(/SECURITY DEFINER\s+SET search_path = ''/g)).toHaveLength(2);
+  });
+});
+
+describe('00297: treść migracji (Z-178, krok 2)', () => {
+  const NR = '00297';
+  const nazwa = `${NR}_biuro_kwota_programu_z_potwierdzeniem.sql`;
+  const czytaj = (plik: string) => readFileSync(`supabase/migrations/${plik}`, 'utf8');
+  const sprawdzenie = (sql: string) => /CREATE OR REPLACE FUNCTION public\.biuro_sprawdz_policzone\([\s\S]*?\$\$;/.exec(sql)![0].replace(/^\s*--.*\n/gm, '');
+
+  it('po wdrożeniu; różni się od 00296 tylko tym, że kwota programu zawsze potrzebuje potwierdzenia', () => {
+    const [krok1, krok2] = [czytaj('00296_biuro_kwoty_policzone.sql'), czytaj(nazwa)];
+    expect(krok2).toContain('-- KIEDY WGRAĆ: PO wdrożeniu');
+    expect(sprawdzenie(krok1)).toContain('z.potwierdzenie IS NOT NULL AND ');
+    expect(sprawdzenie(krok2)).toBe(sprawdzenie(krok1).replace('z.potwierdzenie IS NOT NULL AND ', ''));
+    expect(krok2.replace(/--.*$/gm, '')).not.toMatch(/\bGRANT\b/);
+  });
+
+  it('kontrola przed nocnym wdrożeniem przepuszcza obie razem: 00296 przed, 00297 po', () => {
+    const wynik = spawnSync('node', ['scripts/ops/kontrola-migracji.mjs', '--plik', 'supabase/migrations/00296_biuro_kwoty_policzone.sql', `supabase/migrations/${nazwa}`], { encoding: 'utf8' });
+    expect([wynik.status, wynik.stdout.trim().split('\n')]).toEqual([0, ['00296\tprzed\tOK', `${NR}\tpo\tOK`]]);
   });
 });
