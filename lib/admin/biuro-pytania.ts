@@ -28,6 +28,14 @@ export interface WpisRodzaju {
   enabled: boolean;
 }
 
+/**
+ * Układ firm biura demo: skrypt włącza wszystkie pytania poza pytaniem o brakujący dokument
+ * (`RODZAJE_PYTAN_DEMO`, lib/demo/biuro/pytania.ts). Wypisany osobno, bo zdanie o nim nazywa to
+ * jedno pytanie: gdy skrypt się zmieni, test każe zmienić i zdanie (Z-176).
+ */
+export const ukladPokazu = (wpisy: readonly WpisRodzaju[]): boolean =>
+  wpisy.length === RODZAJE_PYTAN_DO_KLIENTA.length && wpisy.every((w) => w.enabled === (w.kind !== 'expense.missing'));
+
 /** Wpisy o pytaniach do klienta dla podanych firm. */
 export const wpisyPytan = (klient: KlientAdmina, firmy: string[]) =>
   klient
