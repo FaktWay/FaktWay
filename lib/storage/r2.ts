@@ -495,6 +495,22 @@ export async function uploadOfficePackageFile(key: string, packageId: string, bo
   await uploadToR2(key, body, 'application/zip');
 }
 
+/** Link do pobrania pliku paczki miesiąca biura. Wołać po `biuro_pobierz_paczke` (00298): to ona sprawdza dostęp. */
+export async function getSignedOfficePackageUrl(key: string, packageId: string, expiresInSeconds: number): Promise<string> {
+  if (!isOfficePackageFileKey(key, packageId)) throw new Error('Storage key is not a file of this office package');
+  const { bucketName } = getR2Config();
+  return getSignedUrl(
+    getR2Client(),
+    new GetObjectCommand({
+      Bucket: bucketName,
+      Key: key,
+      ResponseCacheControl: 'private, no-store',
+      ResponseContentDisposition: `attachment; filename="${key.slice(key.lastIndexOf('/') + 1)}"`,
+    }),
+    { expiresIn: expiresInSeconds },
+  );
+}
+
 async function deleteObjectIfExists(key: string): Promise<void> {
   const { bucketName } = getR2Config();
   const client = getR2Client();

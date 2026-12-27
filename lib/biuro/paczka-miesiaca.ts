@@ -3,6 +3,9 @@
  * Typy ręcznie, bo `types/database.ts` powstaje z produkcji dopiero po wgraniu migracji (docs/runbooks/wgrywanie-migracji.md).
  */
 
+import { NIEZNANY, type StanFirmy, type StanyKlientow } from '@/lib/biuro/stan-miesiaca';
+import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
+
 export type StanPaczki = 'czeka' | 'trwa' | 'gotowa' | 'blad';
 /** `bez_dostepu`: osoba, która zleciła, straciła dostęp, zanim zadanie doszło do tej firmy. */
 export type StanKlientaPaczki = 'czeka' | 'gotowy' | 'pominiety' | 'blad' | 'bez_dostepu';
@@ -57,10 +60,31 @@ export interface KlientPaczkiRow {
 /** Tyle godzin gotowy plik da się pobrać; potem usuwa go `cron.document-archive-cleanup`. */
 export const PACZKA_GODZIN = 24;
 
+/**
+ * Działalność wchodzi z zatwierdzonym miesiącem, którego nie trzeba zatwierdzać ponownie, a spółka z kompletem
+ * dokumentów, bo jej miesiąca nikt nie zatwierdza. Czego nie udało się sprawdzić, tego w paczce nie ma.
+ */
+export function wchodziDoPaczki(rodzaj: BiuroStanMiesiacaRow['rodzaj'], stan: StanFirmy): boolean {
+  if (stan.etapy === null) return false;
+  return rodzaj === 'spolka' ? stan.komplet === true : stan.etapy.zatwierdzenie === 'zrobione';
+}
+
 /** Argument `biuro_zlec_paczke`: w kolejności listy, `powod` null przy kliencie, który wchodzi. */
 export interface KlientDoZlecenia {
   tenant_id: string;
   powod: string | null;
+}
+
+/** `zdanie`: to samo, które lista pokazuje w „Czego brakuje” (`czegoBrakuje`), więc powód pominięcia jest taki jak na liście. */
+export function klienciPaczki(
+  wiersze: readonly BiuroStanMiesiacaRow[],
+  stany: StanyKlientow,
+  zdanie: (w: BiuroStanMiesiacaRow, s: StanFirmy) => string,
+): KlientDoZlecenia[] {
+  return wiersze.map((w) => {
+    const stan = stany[w.tenant_id] ?? NIEZNANY;
+    return { tenant_id: w.tenant_id, powod: wchodziDoPaczki(w.rodzaj, stan) ? null : zdanie(w, stan) };
+  });
 }
 
 export const nazwaPliku = (miesiac: string, nr: number): string => `Paczka_${miesiac}${nr === 1 ? '' : `_${nr}`}.zip`;
