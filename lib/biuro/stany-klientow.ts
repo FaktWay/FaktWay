@@ -51,7 +51,7 @@ async function czytajZapisyBiura(client: SupabaseClient, firmy: readonly string[
 
 const poMiesiacu = (zapisy: readonly ZapisStarszego[]) => new Map(zapisy.map((z) => [klucz(z.tenant_id, z.miesiac), z]));
 
-/** Pytanie bez odpowiedzi może być z miesiąca sprzed historii kosztów. Dopiero wtedy jest czwarty odczyt. */
+/** Pytanie bez odpowiedzi i koszt z otwartą kartą mogą być z miesiąca sprzed historii kosztów. Dopiero wtedy jest czwarty odczyt. */
 async function zDawnymi(client: SupabaseClient, biuro: ZapisyBiura, wiersze: readonly BiuroStanMiesiacaRow[], dane: readonly (DaneNaLiscie | null)[]): Promise<ZapisyBiura> {
   const dawne = wiersze.flatMap((w, i) =>
     (dane[i]?.starsze.sprawy ?? []).flatMap((s) => (s.klucz === null || biuro.miesiace.includes(s.miesiac) ? [] : [{ firma: w.tenant_id, miesiac: s.miesiac }])),

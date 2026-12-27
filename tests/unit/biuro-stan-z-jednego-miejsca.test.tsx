@@ -784,7 +784,9 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
     });
 
     it('awaria części, która z pytaniami nie ma związku, liczby nie zmienia', async () => {
-      expect((await dzis(DWIE, { pada: ['biuro_kwoty'] })).wiersz).toEqual(wiersz('2 sprawy u 2 klientów, najstarsza z listopada 2026'));
+      // Kwoty tej firmy stan czyta zawsze, a do liczby spraw idą z odczytu całej listy.
+      expect((await dzis(DWIE, { pada: ['biuro_kwoty_wpisane'] })).wiersz).toEqual(wiersz('2 sprawy u 2 klientów, najstarsza z listopada 2026'));
+      expect(zapytaniaFirmy).toContain('biuro_kwoty_wpisane');
     });
 
     it('gdy nie wiadomo o żadnej sprawie, a jednej firmy nie sprawdzono, strona mówi to wprost i nie ma linku', async () => {
