@@ -396,7 +396,7 @@ describe('lista pracy', () => {
       wiersz({ nazwa: 'Czeka długo', ...CZEKA, najstarsze_pytanie_o: '2026-12-01T10:00:00Z' }),
       wiersz({ nazwa: 'Do decyzji', ...DECYZJA }),
       wiersz({ nazwa: 'Gotowa' }),
-      wiersz({ nazwa: 'Zatwierdzona bez KSeF', ...ZATWIERDZONY, ksef_podlaczony: false }),
+      wiersz({ nazwa: 'Zatwierdzona bez KSeF', ...NIEWYSLANY, ksef_podlaczony: false }),
       wiersz({ nazwa: 'Zatwierdzona', ...ZATWIERDZONY }),
     ]);
     expect(nazwy()).toEqual(['Do decyzji', 'Zatwierdzona bez KSeF', 'Czeka długo', 'Czeka krótko', 'Czeka bez daty', 'Bez dokumentów', 'Do wysłania']);

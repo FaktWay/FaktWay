@@ -80,7 +80,10 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
     ['wysłane kwoty bez zatwierdzenia nie znaczą zatwierdzony', { kwoty_wyslano_o: CZAS }, 'gotowy'],
     ['działalność bez KSeF: biuro nie widzi faktur', bezKsef, 'do_decyzji'],
     ['bez KSeF i pytanie', { ...bezKsef, ...pytanie }, 'czeka'],
-    ['bez KSeF, zatwierdzona', { ...bezKsef, ...wyslany }, 'do_decyzji'],
+    ['bez KSeF, zatwierdzona i niewysłana', { ...bezKsef, ...niewyslany }, 'do_decyzji'],
+    ['bez KSeF, zatwierdzona i wysłana (Z-177)', { ...bezKsef, ...wyslany }, 'zatwierdzony'],
+    ['wygasły certyfikat po wysłaniu (Z-177)', { ...wygaslCertyfikat, ...wyslany }, 'zatwierdzony'],
+    ['spółka bez KSeF: dawny zapis wysłania nie zastępuje kompletu', { ...spolka, ...bezKsef, ...wyslany }, 'brak_dokumentow'],
     ['bez KSeF, ale biuro oznaczyło komplet', { ...bezKsef, ...komplet }, 'gotowy'],
     ['wygasły certyfikat KSeF', wygaslCertyfikat, 'do_decyzji'],
     ['wygasły certyfikat, ale biuro oznaczyło komplet', { ...wygaslCertyfikat, ...komplet }, 'gotowy'],
@@ -166,6 +169,43 @@ describe('stanFirmy: jeden wynik, kolejność warunków', () => {
   it('poza zdaniem z powodem, które stoi też na stronie klienta, wynik nie ma żadnej kwoty', () => {
     const { powod: _powod, ...reszta } = stanFirmy(dane({ zatwierdzone: ok(kwotyZatwierdzone()) }), GRUDZIEN_23);
     expect(JSON.stringify(reszta)).not.toMatch(/42086|49835|kwota/i);
+  });
+});
+
+describe('brak KSeF w wysłanym miesiącu (Z-177)', () => {
+  const POWOD = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają.';
+  const zPrzyczyna = (przyczyna: string) => expect.stringContaining(przyczyna);
+
+  it.each([['odłączony KSeF', bezKsef], ['wygasły certyfikat', wygaslCertyfikat]])('%s: miesiąc jest zamknięty, bez powodu i z etapem „Dokumenty”', (_opis, ksef) => {
+    expect(policz({ ...ksef, ...wyslany })).toMatchObject({
+      stan: 'zatwierdzony', powod: null, pozostale: 0, komplet: false,
+      etapy: { dokumenty: 'zrobione', pytania: 'zrobione', przeglad: 'zrobione', zatwierdzenie: 'zrobione', kwoty: 'zrobione' },
+    });
+  });
+
+  const jednaWyslana = kwotyZatwierdzone({ wyslano_o: CZAS });
+  jednaWyslana.kwoty[1]!.wyslano_o = null;
+  it.each<[string, Partial<BiuroStanMiesiacaRow>, Partial<DaneStanu>, StanKlienta, string, number]>([
+    ['niezatwierdzony', {}, {}, 'do_decyzji', POWOD, 0],
+    ['zatwierdzony i niewysłany', niewyslany, {}, 'do_decyzji', POWOD, 0],
+    ['wysłana tylko jedna z dwóch kwot', wyslany, { zatwierdzone: ok(jednaWyslana) }, 'do_decyzji', POWOD, 0],
+    ['wysłany, a kwoty są teraz inne', wyslany, { zatwierdzone: ok(kwotyZatwierdzone({ wyslano_o: CZAS, zdrowotna: 40_000 })) }, 'do_ponownego', 'Dane się zmieniły', 1],
+    ['wysłany przez poprzednie biuro', wyslany, { zatwierdzone: ok(kwotyZatwierdzone({ wyslano_o: CZAS, biuro_id: 'inne' })) }, 'do_ponownego', 'Te kwoty zatwierdziło poprzednie biuro.', 1],
+  ])('powód o KSeF i otwarte „Dokumenty” zostają: %s', (_opis, zmiana, zmiany, stan, powod, pozostale) => {
+    expect(policz({ ...bezKsef, ...zmiana }, '2026-11', zmiany)).toMatchObject({ stan, powod: zPrzyczyna(powod), pozostale, etapy: { dokumenty: 'otwarte' } });
+  });
+
+  it.each<[string, Partial<BiuroStanMiesiacaRow>, StanKlienta, string, object]>([
+    ['nowe pytanie do klienta', pytanie, 'czeka', '1 pytanie do klienta czeka na odpowiedź.', { pytania: 'otwarte' }],
+    ['nowa pozycja „Do obejrzenia”', koszt, 'do_decyzji', '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.', { przeglad: 'otwarte' }],
+  ])('%s w wysłanym miesiącu dalej zmienia stan, tak samo jak przy działającym KSeF', (_opis, sprawa, stan, powod, etap) => {
+    const s = policz({ ...bezKsef, ...wyslany, ...sprawa });
+    expect(s).toMatchObject({ stan, powod, pozostale: 0, etapy: etap });
+    expect(s).toEqual(policz({ ...wyslany, ...sprawa }));
+  });
+
+  it('nieudany odczyt zatwierdzenia, kosztów albo zapisu miesiąca nie udaje zamkniętego miesiąca', () => {
+    for (const k of ['zatwierdzone', 'koszty', 'sprzedaz', 'zapis', 'firma'] as const) expect(policz({ ...bezKsef, ...wyslany }, '2026-11', { [k]: awaria }).stan).toBe('nieznany');
   });
 });
 
