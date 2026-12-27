@@ -204,6 +204,11 @@ describe('brak KSeF w wysłanym miesiącu (Z-177)', () => {
     expect(s).toEqual(policz({ ...wyslany, ...sprawa }));
   });
 
+  it('spółka z wysłanymi kwotami z czasu, gdy była działalnością, dalej czeka na komplet', () => {
+    const zatwierdzone = ok(kwotyZatwierdzone({ wyslano_o: CZAS }));
+    expect(policz({ ...spolka, ...bezKsef, ...wyslany }, '2026-11', { zatwierdzone })).toMatchObject({ stan: 'brak_dokumentow', etapy: { dokumenty: 'otwarte' } });
+  });
+
   it('nieudany odczyt zatwierdzenia, kosztów albo zapisu miesiąca nie udaje zamkniętego miesiąca', () => {
     for (const k of ['zatwierdzone', 'koszty', 'sprzedaz', 'zapis', 'firma'] as const) expect(policz({ ...bezKsef, ...wyslany }, '2026-11', { [k]: awaria }).stan).toBe('nieznany');
   });

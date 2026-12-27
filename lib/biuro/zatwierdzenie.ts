@@ -90,7 +90,7 @@ export const doObejrzeniaCzeka = (n: number) =>
 
 /**
  * Miesiąc zamknięty: klient ma obie zatwierdzone kwoty i nie trzeba ich zatwierdzać ponownie. Certyfikat, który wygasł później, nic w nim
- * nie zmienia (Z-177). Zmieniony dokument, inna kwota i nieudany odczyt dają `ponowienie`, więc taki miesiąc nie jest zamknięty.
+ * nie zmienia (Z-177). Pytania i „Do obejrzenia” liczą się osobno, także w takim miesiącu, a nieudany odczyt daje na listach „nieznany”.
  */
 export function wyslanyIAktualny(dane: ZatwierdzonyMiesiac & Pick<DaneStanu, 'rodzaj'>): boolean {
   const kwoty = dane.rodzaj === 'dzialalnosc' && dane.zatwierdzone.ok ? (dane.zatwierdzone.dane?.kwoty ?? []) : [];

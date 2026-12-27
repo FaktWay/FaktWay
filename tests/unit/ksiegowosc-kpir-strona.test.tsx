@@ -146,6 +146,12 @@ describe('KPiR w zakładce „Ewidencja”', () => {
     expect(zBrakami).toContain('Braki w KPiR za marzec 2026');
     expect(zBrakami).toContain(PO_WYJASNIENIU);
     expect(zBrakami).not.toContain(BEZ_WPISOW);
+    // Z wpisem obok braku zdania nie ma: część pozycji z listy może już być w księdze.
+    mocks.kpir = zKosztami([koszt('2026-03-12', 30_000, null), koszt('2026-03-13', 10_000)]);
+    const zWpisem = await strona();
+    expect(zWpisem).toContain('Braki w KPiR za marzec 2026');
+    expect(zWpisem).not.toContain(PO_WYJASNIENIU);
+    expect(zWpisem).not.toContain(BEZ_WPISOW);
     mocks.kpir = zKosztami([]);
     const pusty = await strona();
     expect(pusty).toContain(BEZ_WPISOW);

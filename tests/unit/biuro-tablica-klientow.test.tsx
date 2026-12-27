@@ -553,10 +553,10 @@ describe('„Dokumenty kompletne”', () => {
     ]);
   });
 
-  it('wysłany miesiąc bez KSeF nie prosi o komplet, ale oznaczony wcześniej da się cofnąć (Z-177)', async () => {
+  it('wysłany miesiąc bez KSeF nie ma powodu, a komplet da się dalej oznaczyć i cofnąć (Z-177)', async () => {
     const WYSLANY = { ksef_podlaczony: false, zatwierdzono_o: CZAS, kwoty_wyslano_o: CZAS };
     await otworz([wiersz(1, WYSLANY), wiersz(2, { ...WYSLANY, dokumenty_komplet_o: CZAS }), wiersz(3, { ...WYSLANY, kwoty_wyslano_o: null })]);
-    expect(wierszeTabeli().map((w) => przycisk(w)?.textContent)).toEqual([undefined, 'Cofnij komplet', 'Dokumenty kompletne']);
+    expect(wierszeTabeli().map((w) => przycisk(w)?.textContent)).toEqual(['Dokumenty kompletne', 'Cofnij komplet', 'Dokumenty kompletne']);
     expect(wierszeTabeli().map(braki)).toEqual(['Miesiąc jest zatwierdzony, kwoty są wysłane.', 'Miesiąc jest zatwierdzony, kwoty są wysłane.', `Miesiąc jest już zatwierdzony. ${BEZ_KSEF}`]);
   });
 

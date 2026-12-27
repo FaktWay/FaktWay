@@ -148,8 +148,8 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, miesiac, trwa }: {
     uKlienta: wyslane.includes(w.tenant_id) ? undefined : uKlientow?.[w.tenant_id],
     bezPowiadomienia: bezPowiadomienia.miesiac === miesiac && bezPowiadomienia.firmy.includes(w.tenant_id),
     przycisk:
-      // Działalność bez KSeF też: papierowe dokumenty to jedyna droga, żeby była gotowa. Etap zrobiony bez kompletu to miesiąc z wysłanymi kwotami (Z-177).
-      w.rodzaj === 'spolka' || (!w.ksef_podlaczony && w.s?.etapy?.dokumenty !== 'zrobione') || w.komplet ? (
+      // Działalność bez KSeF też: papierowe dokumenty to jedyna droga, żeby była gotowa.
+      w.rodzaj === 'spolka' || !w.ksef_podlaczony || w.komplet ? (
         <PrzyciskDokumenty
           tenantId={w.tenant_id}
           nazwa={w.nazwa}
