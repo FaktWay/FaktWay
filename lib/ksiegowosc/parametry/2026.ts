@@ -16,10 +16,10 @@ import {
 } from './zrodla';
 
 /**
- * Parametry 2026. Każda liczba sprawdzona 5.11.2026 w źródle urzędowym
- * (`zrodla.ts`); `sprawdzila: null`, dopóki nie potwierdzi ich księgowa
- * (warunek B4 w sekcji 11 planu). Składki ZUS i zdrowotna: podpis dwóch
- * kluczy księgowej AI i ponowny odczyt źródeł 23 i 25.12.2026.
+ * Parametry 2026 ze źródeł urzędowych (`zrodla.ts`): składki ZUS i zdrowotna
+ * odczytane 23 i 25.12.2026, z podpisem dwóch kluczy księgowej AI, reszta
+ * 5.11.2026; `sprawdzila: null`, dopóki nie potwierdzi ich księgowa (warunek
+ * B4 w sekcji 11 planu).
  *
  * Kontrola spójności: stopy i podstawy ZUS dają co do grosza kwoty z tabeli
  * ZUS (456,18 zł, a pełne 1 926,76 zł dopiero ze stopą Funduszu Pracy 2,45 %,

@@ -86,7 +86,7 @@ describe('składki społeczne: kwoty z przykładów reguł', () => {
   });
 
   it('R-0047-v2: po uldze od 5.05.2026 preferencyjne trwają od grudnia 2026 do listopada 2028', () => {
-    // Lat 2027 i 2028 bez podpisu to nie dotyczy: sprawdzamy samą granicę 24 miesięcy na liczbach 2026.
+    // Sama granica 24 miesięcy, na liczbach 2026.
     const w = (miesiac: string, z: Partial<WersjaProfilu>) => skladkiSpoleczne(miesiac, profil(z), PARAMETRY[2026]!.zus.liczby);
     const ulga = { zusEtap: 'ulga_na_start', zusOd: '2026-05-05' } as const;
     const poUldze = { zusEtap: 'preferencyjny', zusOd: '2026-12-01' } as const;

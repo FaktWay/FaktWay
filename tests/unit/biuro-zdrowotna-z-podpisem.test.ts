@@ -209,8 +209,7 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     expect(await telefon('2026-10')).not.toMatch(/83058|830,58|149504|1.495,04/);
   });
 
-  // Zapas to zawsze pełne składki za tyle miesięcy, ile minęło od stycznia, więc wystarcza też przy niższych (preferencyjne, ulga na start) i po zmianie rodzaju w roku.
-  // W styczniu płaci się składki za grudzień 2025, a te były niższe (podstawa z 2025 r.).
+  // Zapas to pełne składki za każdy miesiąc od stycznia, więc wystarcza też przy niższych i po zmianie rodzaju. W styczniu płaci się za grudzień 2025, a te były niższe.
   it.each([['pelny', null], ['preferencyjny', '2026-01-01'], ['ulga_na_start', '2026-01-01']])('zapas przy obu progach w każdym miesiącu 2026 r., etap %s', async (etap, zusOd) => {
     for (let nr = 1; nr <= 12; nr++) {
       for (const [progGr, kwotaGr] of [[6_000_000, 83_058], [30_000_000, 149_504]] as const) {
@@ -224,11 +223,8 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     }
   });
 
-  /**
-   * Zaległe składki, zapłacone z góry albo za osobę współpracującą odejmuje się w dniu zapłaty, a program o nich nie wie (Z-102). Przychód 77 882,91 zł,
-   * pełne składki 17 882,90 zł i zaległy miesiąc to już poniżej 60 000 zł, więc 498,35 zł zamiast 830,58 zł. Dlatego kwotę spoza zapasu widzi biuro
-   * z uwagą, a zatwierdzić ją (i wysłać klientowi) może dopiero po „nie” na pytanie o takie składki.
-   */
+  // Zaległych i zapłaconych z góry składek program nie zna (Z-102), a mogą zmieścić w progu także przychód tuż za zapasem.
+  // Biuro widzi więc kwotę z uwagą i zatwierdza ją dopiero po „nie” na pytanie o takie składki.
   it.each([[6_000_000 + 1_788_291, 83_058], [30_000_000 + 1_788_291, 149_504]])('przychód %i gr, tuż za zapasem: bez „nie” o zaległych i wyższych składkach kwoty nie da się zatwierdzić', async (przychodGr, kwotaGr) => {
     m.przychodGr = przychodGr;
     const { naEkranie, wyliczenie } = await odczyt('2026-10', 'pracownik');
@@ -247,7 +243,7 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
     expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'brak', powod: expect.stringContaining('najniższej pensji na etacie') });
     m.przychodGr = 240_301;
     expect((await odczyt('2026-10', 'pracownik')).naEkranie).toMatchObject({ stan: 'kwota', kwotaGr: 49_835 });
-    // Liczy się przychód rozliczanego miesiąca (R-0107-v1 pkt 1), a nie od stycznia: wcześniejsze 40 000 zł niczego nie zmienia po obu stronach granicy.
+    // Liczy się przychód rozliczanego miesiąca (R-0107-v1 pkt 1), a nie od stycznia.
     for (const [przychodGr, stan] of [[0, 'brak'], [240_300, 'brak'], [240_301, 'kwota']] as const) {
       Object.assign(m, { przychodGr, wczesniejGr: 4_000_000 });
       expect((await odczyt('2026-10', 'pracownik')).naEkranie, `ze styczniem, ${przychodGr}`).toMatchObject({ stan });
@@ -302,8 +298,7 @@ describe('„brak” zamiast kwoty, także dla pracownika biura', () => {
   });
 
   /**
-   * Podstawa 7 000 zł zamiast najniższej 5 652 zł: składki z chorobową 2 214,80 zł miesięcznie, od stycznia do października 22 148 zł.
-   * Z 80 000 zł sprzedaży zostaje 57 852 zł, więc należy się 498,35 zł, a od najniższej podstawy wyszłoby 830,58 zł.
+   * Podstawa 7 000 zł: składki od stycznia do października to 22 148 zł, zostaje 57 852 zł, więc należy się 498,35 zł.
    */
   it.each(['tak', 'nie_wiem', null])('sprzedaż 80 000 zł i odpowiedź o wyższej podstawie „%s”: brak obu składek zamiast 830,58 zł', async (wyzszaPodstawa) => {
     Object.assign(m, { przychodGr: 8_000_000, etap: 'pelny', zusOd: null, wyzszaPodstawa });
