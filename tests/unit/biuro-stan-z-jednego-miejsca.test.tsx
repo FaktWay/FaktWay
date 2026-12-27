@@ -272,8 +272,9 @@ describe('brak KSeF w miesiącu, którego kwoty klient już ma (Z-177)', () => {
     expect(tablica).toBe('Miesiąc jest zatwierdzony, kwoty są wysłane.');
     expect(strona.przeszkody).toEqual([]);
     expect(strona.zatwierdzenie).not.toContain(PO_ZATWIERDZENIU);
-    expect(strona.zatwierdzenie).not.toContain('Dokumenty kompletne');
-    expect(etapDokumenty()).toContain('kwoty są zatwierdzone i wysłane');
+    // Sam przycisk zostaje, tak jak na liście: komplet dalej można oznaczyć i cofnąć.
+    expect(strona.zatwierdzenie).toContain('Dokumenty kompletne');
+    expect(etapDokumenty()).toContain('Kwoty są już zatwierdzone i wysłane.');
     expect(host.querySelector('[data-certyfikat]') !== null).toBe(wiersz === WYGASL);
     expect(await przyFiltrze(u, 'zatwierdzony')).toBe(true);
     expect(await przyFiltrze(u, 'do_decyzji')).toBe(false);
@@ -293,7 +294,7 @@ describe('brak KSeF w miesiącu, którego kwoty klient już ma (Z-177)', () => {
     expect(dzis.grupa).toBe(grupa);
     expect(tablica).toContain(zdanie);
     expect(strona.zatwierdzenie.includes(POWOD)).toBe(zPowodemKsef);
-    expect(strona.zatwierdzenie.includes('Dokumenty kompletne')).toBe(zPowodemKsef);
+    expect(strona.zatwierdzenie).toContain('Dokumenty kompletne');
   });
 
   it('ten sam dokument na liście z zatwierdzenia nie jest nową sprawą, więc powodu o KSeF też nie ma', async () => {

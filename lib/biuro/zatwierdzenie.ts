@@ -89,23 +89,22 @@ export const doObejrzeniaCzeka = (n: number) =>
   `${countLabel(n, ['pozycja', 'pozycje', 'pozycji'])} z listy „Do obejrzenia” ${plural(n, ['czeka', 'czekają', 'czeka'])} na sprawdzenie.`;
 
 /**
- * Miesiąc zamknięty: klient ma obie zatwierdzone kwoty i nie trzeba ich zatwierdzać ponownie. Certyfikat, który wygasł później, nic w nim
- * nie zmienia (Z-177). Pytania i „Do obejrzenia” liczą się osobno, także w takim miesiącu, a nieudany odczyt daje na listach „nieznany”.
+ * Komplet dokumentów, gdy faktury klienta nie spływają z KSeF; `null`: spływają albo nie wiadomo. Jeden warunek dla powodu w `przeszkody`
+ * i przycisku na stronie klienta (Z-167), więc przy powodzie zawsze jest przycisk; w miesiącu
+ * z wysłanymi kwotami zostaje sam przycisk (Z-177). Przy wygasłym certyfikacie baza też oddaje `ksef_podlaczony = false` (00254).
+ */
+export function kompletBezKsef({ firma, zapis }: Pick<DaneStanu, 'firma' | 'zapis'>): boolean | null {
+  return firma.ok && !firma.dane.ksefPodlaczony && zapis.ok ? Boolean(zapis.dane?.dokumenty_komplet_o) : null;
+}
+
+/**
+ * Miesiąc zamknięty: klient ma obie zatwierdzone kwoty i nie trzeba ich zatwierdzać ponownie. KSeF odłączony później nie jest w nim powodem do
+ * decyzji (Z-177). Dokumenty biuro potwierdziło już przy zatwierdzeniu: gdy KSeF wtedy nie działał, `przeszkody` nie przepuszczały miesiąca bez
+ * kompletu, a zatwierdzenie na serwerze sprawdza je jeszcze raz. Pytania i „Do obejrzenia” liczą się osobno, także w takim miesiącu.
  */
 export function wyslanyIAktualny(dane: ZatwierdzonyMiesiac & Pick<DaneStanu, 'rodzaj'>): boolean {
   const kwoty = dane.rodzaj === 'dzialalnosc' && dane.zatwierdzone.ok ? (dane.zatwierdzone.dane?.kwoty ?? []) : [];
   return kwoty.length > 0 && kwoty.every((k) => k.wyslano_o !== null) && ponowienie(dane) === null;
-}
-
-/**
- * Komplet dokumentów, gdy faktury klienta nie spływają z KSeF; `null`: spływają, nie wiadomo albo miesiąc jest zamknięty bez kompletu. Jeden
- * warunek dla powodu w `przeszkody` i przycisku na stronie klienta (Z-167), więc zawsze stoją razem. Przy wygasłym certyfikacie baza też
- * oddaje `ksef_podlaczony = false` (00254).
- */
-export function kompletBezKsef(dane: DaneStanu): boolean | null {
-  if (!dane.firma.ok || dane.firma.dane.ksefPodlaczony || !dane.zapis.ok) return null;
-  if (dane.zapis.dane?.dokumenty_komplet_o) return true;
-  return wyslanyIAktualny(dane) ? null : false;
 }
 
 /** Powody, dla których miesiąca nie można teraz zatwierdzić, każdy z tym, co zrobić. Nieodczytana część też blokuje. */
@@ -136,7 +135,7 @@ export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] 
     }
   }
 
-  if (dane.firma.ok && kompletBezKsef(dane) === false) {
+  if (dane.firma.ok && kompletBezKsef(dane) === false && !wyslanyIAktualny(dane)) {
     const wygaslO = dane.firma.dane.certyfikatWygaslO;
     lista.push(
       wygaslO === null

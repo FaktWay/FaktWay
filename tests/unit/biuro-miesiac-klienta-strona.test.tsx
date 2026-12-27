@@ -1196,6 +1196,31 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(oznacz()).not.toBeNull();
     });
 
+    it('bez KSeF i bez kompletu zatwierdzenie odmawia, więc w miesiącu z wysłanymi kwotami biuro dokumenty już potwierdziło (Z-177)', async () => {
+      ustawBaze({ tabele: gotowy(), ksef: false });
+      expect(await zatwierdz()).toEqual({ success: false, error: POWOD });
+      expect(zapisaneKwoty()).toEqual([]);
+      ustawBaze({ tabele: gotowy({ biuro_miesiace: [zapisMiesiaca({ dokumenty_komplet_o: '2026-12-02T10:00:00Z' })] }), ksef: false });
+      expect(await zatwierdz()).toEqual({ success: true });
+      expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
+    });
+
+    it('po wysłaniu kwot przycisk zostaje bez powodu, a cofnięty komplet da się oznaczyć jeszcze raz (Z-177)', async () => {
+      const kwota = (rodzaj: string, kwota_gr: number, n: number): Row => ({
+        id: id(n), biuro_id: id(3), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr, termin: '2026-12-21',
+        zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: '2026-12-06T10:00:00Z', zaplacono_o: null, zaplacil: null,
+      });
+      const miesiac = zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4), kwoty_wyslano_o: '2026-12-06T10:00:00Z', dokumenty_komplet_o: '2026-12-04T10:00:00Z' });
+      const odswiez = await otworzBezKsef(miesiac, { biuro_kwoty: [kwota('zus_spoleczne', 42_086, 70), kwota('zdrowotna', 49_835, 71)] });
+      await kliknij(cofnij());
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).not.toContain('Po zatwierdzeniu doszło:');
+      vi.setSystemTime(new Date('2026-12-10T12:01:00Z'));
+      await kliknij(oznacz());
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).toContain(KOMPLETNE);
+    });
+
     it('przycisk jest też przy „Zatwierdź ponownie”', async () => {
       const kwoty = ['zus_spoleczne', 'zdrowotna'].map((rodzaj, i) => ({
         id: id(70 + i), biuro_id: id(9), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr: 40_000, termin: '2026-12-21',
