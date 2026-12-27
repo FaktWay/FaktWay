@@ -473,7 +473,8 @@ describe('kwoty, które ma klient (Z-126)', () => {
     mocks.kwoty = Array.from({ length: 45 }, (_, i) => dwie(i, ZAPLACONO)).flat();
     await otworz(Array.from({ length: 45 }, (_, i) => wiersz(i, WYSLANO)));
     expect(wierszeTabeli().filter((w) => w.querySelector('[data-u-klienta]')?.textContent?.includes('zapłacone częściowo'))).toHaveLength(45);
-    expect(mocks.odczyty).toEqual(['biuro_kwoty']);
+    // Trzy pozostałe odczyty są wspólne z „Dziś” (Z-174): też po jednym na całą listę.
+    expect([...mocks.odczyty].sort()).toEqual(['biuro_klienci', 'biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_miesiace']);
   });
 
   it('ponad stronę wierszy: żadna firma nie ginie', async () => {
