@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- 00297: kwotę składki policzoną przez program potwierdza też baza, krok 2 z 2 (zadanie Z-178).
+-- 00299: kwotę składki policzoną przez program potwierdza też baza, krok 2 z 2 (zadanie Z-178).
 --
 -- KIEDY WGRAĆ: PO wdrożeniu wydania z 00296. Wydanie sprzed 00296 nie podaje `potwierdzenie`, więc po tej migracji
 -- zatwierdza tylko miesiące z samymi kwotami biura. Zapisanych kwot nie rusza.
@@ -60,7 +60,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.biuro_sprawdz_policzone(UUID, UUID, UUID, DATE, JSONB) IS
-  '00297: kwota programu musi mieć zapis serwera, który ta funkcja zużywa; brak albo niezgodność to amounts_changed. Wołana tylko z biuro_zatwierdz_miesiac.';
+  '00299: kwota programu musi mieć zapis serwera, który ta funkcja zużywa; brak albo niezgodność to amounts_changed. Wołana tylko z biuro_zatwierdz_miesiac.';
 
 -- Supabase nadaje EXECUTE rolom jawnie, samo FROM PUBLIC nic nie odbiera (AUD-30).
 REVOKE ALL ON FUNCTION public.biuro_sprawdz_policzone(UUID, UUID, UUID, DATE, JSONB) FROM PUBLIC, anon, authenticated, service_role;

@@ -297,7 +297,7 @@ describe('00296: treść migracji (Z-178)', () => {
 });
 
 describe('krok 2: treść migracji (Z-178)', () => {
-  const NR = '00297';
+  const NR = '00299';
   const nazwa = `${NR}_biuro_kwota_programu_z_potwierdzeniem.sql`;
   const czytaj = (plik: string) => readFileSync(`supabase/migrations/${plik}`, 'utf8');
   const sprawdzenie = (sql: string) => /CREATE OR REPLACE FUNCTION public\.biuro_sprawdz_policzone\([\s\S]*?\$\$;/.exec(sql)![0].replace(/^\s*--.*\n/gm, '');
