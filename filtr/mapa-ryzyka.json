@@ -1287,6 +1287,7 @@
         "supabase/migrations/00290_biuro_auta_klienta.sql",
         "supabase/migrations/00292_biuro_cofnij_wyjatek.sql",
         "supabase/migrations/00296_biuro_kwoty_policzone.sql",
+        "supabase/migrations/00300_biuro_osoba_prowadzaca.sql",
         "lib/biuro/opisany-koszt.ts",
         "lib/biuro/auta.ts",
         "lib/biuro/auta-dane.ts",

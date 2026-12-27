@@ -114,6 +114,7 @@ const ODCZYTY: [string, Record<string, unknown>, unknown][] = [
   ['moi_klienci_biura', {}, []],
   ['biuro_stan_miesiaca', { p_miesiac: MIESIAC, p_ksef_environment: 'test' }, []],
   ['biuro_klienci_bez_dostepu', {}, 0],
+  ['biuro_osoby', {}, []],
   ['biuro_mojej_firmy', {}, []],
   ['biuro_klienta', { p_tenant: FIRMA }, []],
   ['my_organizations_summary', { p_ksef_environment: 'test' }, []],
@@ -137,6 +138,7 @@ const ZAPISY: [string, Record<string, unknown>][] = [
   ['biuro_zatwierdz_miesiac', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_kwoty: KWOTY }],
   ['biuro_zatwierdz_miesiac_z_dokumentami', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_kwoty: KWOTY, p_dokumenty: { koszty: [], sprzedaz: [] } }],
   ['biuro_zatwierdz_miesiac_sprawdzony', { p_tenant: FIRMA, p_miesiac: MIESIAC, p_kwoty: KWOTY, p_dokumenty: { koszty: [], sprzedaz: [] }, p_sprawdzone: [] }],
+  ['biuro_przypisz_osobe', { p_firmy: [FIRMA], p_osoba: null }],
   ['biuro_zmien_dane', { p_biuro: BIURO, p_nazwa: 'Biuro po zmianie', p_logo_storage_key: null }],
 ];
 
@@ -321,7 +323,13 @@ const SPIS_FUNKCJI: Record<string, string> = {
  * wspólnej funkcji zatrzymuje w nich dostęp do danych firmy. Nową funkcję dopisz po takim samym sprawdzeniu.
  */
 const PRZECZYTANE_RECZNIE = [
-  'approve_join_request', 'biuro_klienci_bez_dostepu', 'biuro_pojazd_z_ue_zapisz_fakty', 'biuro_zmien_dane',
+  'approve_join_request', 'biuro_klienci_bez_dostepu',
+  // Z-180: osoby tylko z biur z moje_biura(), a firmy tylko z moi_klienci_biura(), więc bez kodu nie ma ani jednych, ani drugich.
+  'biuro_osoby',
+  'biuro_pojazd_z_ue_zapisz_fakty',
+  // Z-180: każda firma musi być w moi_klienci_biura(), zanim funkcja przeczyta role i członkostwo wskazanej osoby.
+  'biuro_przypisz_osobe',
+  'biuro_zmien_dane',
   'change_membership_role',
   // Bez kodu get_current_tenant_id() oddaje NULL i funkcja przerywa, zanim przeczyta członkostwo (Z-077).
   'dubel_kosztu_zapisz',

@@ -43,8 +43,8 @@ const MIESIAC = '2026-11';
 const CZAS = '2026-12-05T10:00:00Z';
 const BIURO = id(900);
 const NAZWA = 'Następny gotowy klient';
-/** Zapytania przy otwarciu strony klienta A: tyle samo co na `main` przed Z-173. Zmieniasz świadomie, gdy strona naprawdę czyta coś nowego. */
-const ZAPYTAN_STRONY_KLIENTA = 29;
+/** Zapytania przy otwarciu strony klienta A: 29 jak przed Z-173 i jedno o osoby biura (Z-180). Zmieniasz świadomie, gdy strona naprawdę czyta coś nowego. */
+const ZAPYTAN_STRONY_KLIENTA = 30;
 
 type Litera = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
 const LITERY: readonly Litera[] = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
