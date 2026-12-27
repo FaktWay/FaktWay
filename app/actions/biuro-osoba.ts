@@ -25,8 +25,10 @@ const BLAD_ZAPISU = 'Nie udało się zapisać. Spróbuj ponownie za chwilę.';
 const ODMOWA = 'Nie zapisano. Nie masz już dostępu do któregoś z tych klientów albo Twoja rola w biurze się zmieniła. Odśwież stronę.';
 
 /**
- * Kto prowadzi klientów (Z-180). Kto kogo może przypisać, decyduje baza (`biuro_przypisz_osobe`, 00300), która
- * pisze też dziennik biura. Ponowienie nic nie zmienia. Dostępu do firm to nie rusza.
+ * Kto prowadzi klientów (Z-180). Kto kogo może przypisać, decyduje baza (`biuro_przypisz_osobe`, 00300, już na `main`):
+ * każda firma musi być w `moi_klienci_biura()` zalogowanego, pracownik przypisuje i zwalnia tylko siebie, a wskazana
+ * osoba musi pracować w biurze tej firmy i mieć do niej dostęp. Baza pisze też dziennik biura, a ponowienie nic nie zmienia.
+ * Tę akcję z podrobionymi żądaniami na prawdziwej bazie sprawdza `tests/rls-biuro-osoba.test.ts`.
  */
 export async function przypiszOsobeAction(wejscie: z.input<typeof wejscieSchema>): Promise<WynikPrzypisania> {
   const dane = wejscieSchema.safeParse(wejscie);
