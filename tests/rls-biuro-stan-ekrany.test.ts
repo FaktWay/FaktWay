@@ -74,7 +74,12 @@ let root: Root;
 
 /** Zapytania do bazy od ostatniego wyczyszczenia: wspólne (klient sesji) i firm (klient z firmą w nagłówku). */
 const zapytania: { czyje: 'wspolne' | 'firmy'; adres: string; metoda: string }[] = [];
+/** Odczyty Z-174, po jednym na całą listę firm: zapisy biura, zdrowotne z programu biura i dni powiązania. */
+const NA_LISTE = /\/(biuro_miesiace|biuro_kwoty_wpisane|biuro_klienci)\?/;
+/** Pomiar: „Dziś” bez tych odczytów, czyli z tyloma zapytaniami co przed Z-174. */
+let bezOdczytowListy = false;
 const liczace = (czyje: 'wspolne' | 'firmy'): typeof fetch => (adres, opcje) => {
+  if (czyje === 'wspolne' && bezOdczytowListy && NA_LISTE.test(String(adres))) return Promise.resolve(Response.json([]));
   zapytania.push({ czyje, adres: adres instanceof Request ? adres.url : String(adres), metoda: opcje?.method ?? 'GET' });
   return fetch(adres, opcje);
 };
@@ -255,8 +260,6 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
 
   describe('starsze miesiące 5 stycznia (Z-168, Z-174)', () => {
     const WIERSZ = (tekst: string) => [`Starsze miesiące: ${tekst} z listopada 2026`, `/biuro?miesiac=${MIESIAC}`];
-    /** Odczyty Z-174, po jednym na całą listę firm: zapisy biura, zdrowotne z programu biura i dni powiązania. */
-    const NA_LISTE = /\/(biuro_miesiace|biuro_kwoty_wpisane|biuro_klienci)\?/;
     /**
      * Wszystkie odczyty firmy, które Z-168 dodaje albo rozszerza: zgody zamkniętych kart, koszty do przelewów i koszt z KSeF zamiast kopii.
      * Reszta zapytań jest taka sama jak przed zmianą, więc pusta lista znaczy tyle samo zapytań co przedtem (zmierzone 26.12.2026: 2177
@@ -315,14 +318,19 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       expect(koszty).toHaveLength(7);
       const bez: Awaited<ReturnType<typeof dzis>>[] = [];
       const ze: Awaited<ReturnType<typeof dzis>>[] = [];
+      const jakPrzedtem: Awaited<ReturnType<typeof dzis>>[] = [];
       try {
         for (let i = 0; i < 3; i += 1) {
           await opisz(koszty, true);
           bez.push(await dzis('2026-12'));
           await opisz(koszty, false);
           ze.push(await dzis('2026-12'));
+          bezOdczytowListy = true;
+          jakPrzedtem.push(await dzis('2026-12'));
+          bezOdczytowListy = false;
         }
       } finally {
+        bezOdczytowListy = false;
         await opisz(koszty, false);
       }
       for (const b of bez) expect(b).toMatchObject({ wiersz: WIERSZ('12 pytań u 9 klientów, najstarsze'), ...TRZY_ODCZYTY });
@@ -330,8 +338,9 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
       // Każdy odczyt to strona z wierszami i pusta strona, która kończy listę.
       expect(Math.max(...[...bez, ...ze].map((p) => p.zapytanListy))).toBeLessThanOrEqual(6);
       const najkrocej = (pomiary: typeof bez) => Math.round(Math.min(...pomiary.map((p) => p.ms)));
-      console.info(`[Z-174] „Dziś” za grudzień: ${najkrocej(bez)} ms bez kosztów do opisania, ${najkrocej(ze)} ms z siedmioma, ${bez[0]!.firmowe} zapytań firm, ${ze[0]!.zapytanListy} zapytań listy.`);
-      expect(najkrocej(ze) - najkrocej(bez)).toBeLessThan(300);
+      console.info(`[Z-174] „Dziś” za grudzień: ${najkrocej(jakPrzedtem)} ms bez odczytów listy, ${najkrocej(bez)} ms z nimi, ${najkrocej(ze)} ms z nimi i siedmioma kosztami, ${bez[0]!.firmowe} zapytań firm, ${ze[0]!.zapytanListy} zapytań listy.`);
+      for (const p of jakPrzedtem) expect(p).toMatchObject({ zapytanListy: 0, firmowe: bez[0]!.firmowe });
+      expect(najkrocej(ze) - najkrocej(jakPrzedtem)).toBeLessThan(300);
     });
 
     it('dokument, który ubył z zatwierdzonego listopada ze zdrowotną z programu biura: jedna sprawa więcej, dopóki nie wróci (Z-174)', async () => {
