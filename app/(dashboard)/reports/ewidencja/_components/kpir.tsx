@@ -99,7 +99,10 @@ function KpirMiesiaca({ kpir, od, doDnia, tytul }: { kpir: Kpir; od: string; doD
                   <li key={`${b.dzien}-${b.dokument}-${b.komunikat}`}>{b.komunikat}</li>
                 ))}
               </ul>
-              <p className="mt-2">Dopóki są braki, KPiR nie pokazuje sum za ten miesiąc, zaliczki PIT nie liczymy, a plik JPK_PKPIR nie powstaje.</p>
+              <p className="mt-2">
+                {/* Z wpisami to zdanie bywa nieprawdą: Fundusz Pracy ma w księdze wiersz także wtedy, gdy podział składek jest brakiem (FZ-027). */}
+                {wiersze.length === 0 ? 'Dokumenty z tej listy mogą wejść do KPiR dopiero po wyjaśnieniu. ' : null}Dopóki są braki, KPiR nie pokazuje sum za ten miesiąc, zaliczki PIT nie liczymy, a plik JPK_PKPIR nie powstaje.
+              </p>
             </AlertDescription>
           </Alert>
         ) : null}
@@ -108,7 +111,8 @@ function KpirMiesiaca({ kpir, od, doDnia, tytul }: { kpir: Kpir; od: string; doD
             {zdanie}
           </p>
         ))}
-        {wiersze.length === 0 ? (
+        {/* Przy samych brakach nie wiadomo, czy wpisów nie ma (Z-177), tak jak w Ewidencji (Z-167). */}
+        {wiersze.length === 0 && braki.length > 0 ? null : wiersze.length === 0 ? (
           <p className="text-muted-foreground text-sm">W tym miesiącu KPiR nie ma wpisów.</p>
         ) : (
           <Table aria-label="Wiersze KPiR">

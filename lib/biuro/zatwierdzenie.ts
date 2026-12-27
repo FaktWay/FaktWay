@@ -90,10 +90,22 @@ export const doObejrzeniaCzeka = (n: number) =>
 
 /**
  * Komplet dokumentów, gdy faktury klienta nie spływają z KSeF; `null`: spływają albo nie wiadomo. Jeden warunek dla powodu w `przeszkody`
- * i przycisku na stronie klienta (Z-167), więc zawsze stoją razem. Przy wygasłym certyfikacie baza też oddaje `ksef_podlaczony = false` (00254).
+ * i przycisku na stronie klienta (Z-167), więc przy powodzie zawsze jest przycisk; w miesiącu
+ * z wysłanymi kwotami zostaje sam przycisk (Z-177). Przy wygasłym certyfikacie baza też oddaje `ksef_podlaczony = false` (00254).
  */
 export function kompletBezKsef({ firma, zapis }: Pick<DaneStanu, 'firma' | 'zapis'>): boolean | null {
   return firma.ok && !firma.dane.ksefPodlaczony && zapis.ok ? Boolean(zapis.dane?.dokumenty_komplet_o) : null;
+}
+
+/**
+ * Miesiąc zamknięty: klient ma obie zatwierdzone kwoty i nie trzeba ich zatwierdzać ponownie. KSeF odłączony później nie jest w nim powodem do
+ * decyzji (plan, Z-177, punkt 4): bez KSeF i bez kompletu nie dałoby się go zatwierdzić, więc dokumenty z tamtej chwili biuro miało. Zostają:
+ * komplet cofnięty po zatwierdzeniu (znowu powód), pytania, „Do obejrzenia”, zmienione dokumenty i kwoty, a na stronie klienta ostrzeżenie o KSeF.
+ */
+export function wyslanyIAktualny(dane: ZatwierdzonyMiesiac & Pick<DaneStanu, 'rodzaj' | 'kompletCofniety'>): boolean {
+  if (dane.rodzaj !== 'dzialalnosc' || !dane.kompletCofniety.ok || dane.kompletCofniety.dane) return false;
+  const kwoty = dane.zatwierdzone.ok ? (dane.zatwierdzone.dane?.kwoty ?? []) : [];
+  return kwoty.length > 0 && kwoty.every((k) => k.wyslano_o !== null) && ponowienie(dane) === null;
 }
 
 /** Powody, dla których miesiąca nie można teraz zatwierdzić, każdy z tym, co zrobić. Nieodczytana część też blokuje. */
@@ -124,7 +136,7 @@ export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] 
     }
   }
 
-  if (dane.firma.ok && kompletBezKsef(dane) === false) {
+  if (dane.firma.ok && kompletBezKsef(dane) === false && !wyslanyIAktualny(dane)) {
     const wygaslO = dane.firma.dane.certyfikatWygaslO;
     lista.push(
       wygaslO === null
