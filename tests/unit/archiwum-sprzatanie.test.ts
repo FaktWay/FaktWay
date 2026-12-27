@@ -374,6 +374,63 @@ describe('cron.document-archive-cleanup: partia z limitem', () => {
   });
 });
 
+describe('pliki paczek miesiąca biura (Z-181)', () => {
+  const BIURO = '00298298-0000-4000-8000-0000000000b1';
+  const paczkaId = (n: number) => `00298298-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const klucz = (n: number, plik = 'Paczka_2026-11.zip') => `biura/${BIURO}/paczki/${paczkaId(n)}/${plik}`;
+  const paczkaBiura = (n: number, patch: Row = {}): Row => ({
+    id: paczkaId(n), biuro_id: BIURO, stan: 'gotowa', utworzono_o: iso(NOW - 2 * DAY), zakonczono_o: iso(NOW - 2 * DAY), wygasa_o: iso(NOW - DAY),
+    pliki: [{ nr: 1, klucz: klucz(n), nazwa: 'Paczka_2026-11.zip', rozmiar: 10 }], blad: null, pliki_usunieto_o: null, ...patch,
+  });
+  const wstaw = (wiersze: Row[]) => {
+    m.db = historyClient((db = historyDb({ biuro_paczki: wiersze })));
+  };
+  const wierszBiura = (n: number) => db.tables.biuro_paczki!.find((r) => r.id === paczkaId(n))!;
+
+  it('usuwa dokładnie pliki wygasłych zleceń, także nieudanego; ważne, trwające i świeżo wygasłe zostają, a wiersz nigdy nie znika', async () => {
+    wstaw([
+      paczkaBiura(1, { pliki: [1, 2].map((nr) => ({ nr, klucz: klucz(1, `Paczka_2026-11_${nr}.zip`), nazwa: 'x', rozmiar: 10 })) }),
+      // Nieudane zlecenie zapisało klucz, zanim padło, więc plik mógł powstać.
+      paczkaBiura(2, { stan: 'blad', blad: 'x', pliki: [{ nr: 1, klucz: klucz(2), nazwa: 'x', rozmiar: null }] }),
+      paczkaBiura(3, { wygasa_o: iso(NOW + HOUR) }),
+      paczkaBiura(4, { wygasa_o: iso(NOW - 30 * 60_000) }),
+      paczkaBiura(5, { stan: 'trwa', wygasa_o: null, zakonczono_o: null, utworzono_o: iso(NOW - HOUR) }),
+      paczkaBiura(6, { pliki_usunieto_o: iso(NOW - HOUR) }),
+    ]);
+    const wynik = await runDocumentArchiveCleanup(ctx);
+    expect(deletedKeys()).toEqual([klucz(1, 'Paczka_2026-11_1.zip'), klucz(1, 'Paczka_2026-11_2.zip'), klucz(2)]);
+    expect(wynik.biuro).toEqual({ usuniete: 2, odmowy: [], bledy: [] });
+    expect(db.tables.biuro_paczki).toHaveLength(6);
+    expect([1, 2, 3, 4, 5].map((n) => wierszBiura(n).pliki_usunieto_o !== null)).toEqual([true, true, false, false, false]);
+
+    m.sent = [];
+    await runDocumentArchiveCleanup(ctx);
+    expect(deletedKeys()).toEqual([]);
+  });
+
+  it('utknięte zlecenie dostaje koniec, a jego plik znika w następnym przebiegu', async () => {
+    wstaw([paczkaBiura(1, { stan: 'trwa', wygasa_o: null, zakonczono_o: null, utworzono_o: iso(NOW - 7 * HOUR) })]);
+    await runDocumentArchiveCleanup(ctx);
+    expect(wierszBiura(1)).toMatchObject({ stan: 'blad', wygasa_o: iso(NOW), pliki_usunieto_o: null });
+    vi.setSystemTime(NOW + DAY);
+    await runDocumentArchiveCleanup(ctx);
+    expect(deletedKeys()).toEqual([klucz(1)]);
+  });
+
+  it('klucz spoza katalogu zlecenia: nic nie usuwa i ostrzega; błąd magazynu ponawia zadanie bez znacznika', async () => {
+    wstaw([
+      paczkaBiura(1, { pliki: [{ nr: 1, klucz: klucz(2), nazwa: 'x', rozmiar: 1 }] }),
+      paczkaBiura(3, { pliki: [{ nr: 1, klucz: `biura/${BIURO}/logo/${paczkaId(3)}.png`, nazwa: 'x', rozmiar: 1 }] }),
+      paczkaBiura(4),
+    ]);
+    m.failKeys.set(klucz(4), new Error('SlowDown'));
+    await expect(runDocumentArchiveCleanup(ctx)).rejects.toThrow(paczkaId(4));
+    expect(deletedKeys()).toEqual([klucz(4)]);
+    expect(m.sentry[0]!.extra).toEqual({ archiveIds: [paczkaId(1), paczkaId(3)] });
+    expect([1, 3, 4].map((n) => wierszBiura(n).pliki_usunieto_o)).toEqual([null, null, null]);
+  });
+});
+
 describe('harmonogram i migracja 00190', () => {
   it('cron raz na dobę o 04:30 (Warszawa), po retencji faktur i kopii; strażnik kolejek pilnuje przerwy 26 h', () => {
     const def = CRON_JOBS.find((c) => c.queue === 'cron.document-archive-cleanup');
