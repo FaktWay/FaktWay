@@ -23,7 +23,7 @@ const doPola = (gr: number) => `${Math.floor(gr / 100)},${String(gr % 100).padSt
  * Kwoty działalności. Składki układa `skladkiZBiurem`, a kwoty podatku dochodowego i VAT
  * tu nie dochodzą. Błąd odczytu to powód przy obu składkach, nie pusta sekcja.
  */
-export function Kwoty({ tenantId, nazwa, dane }: { tenantId: string; nazwa: string; dane: Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'wyliczenie' | 'kwotyBiura' | 'zatwierdzone' | 'wyslane' | 'wczesniejZaplacone' | 'klientMaKonto'> }) {
+export function Kwoty({ tenantId, nazwa, filtry, dane }: { tenantId: string; nazwa: string; filtry: string; dane: Pick<DaneKlienta, 'miesiac' | 'biuroId' | 'wyliczenie' | 'kwotyBiura' | 'zatwierdzone' | 'wyslane' | 'wczesniejZaplacone' | 'klientMaKonto'> }) {
   const skladki = skladkiZBiurem(dane);
   // Pusto jest tylko u spółki, a jej strona tej sekcji nie ma.
   if (skladki.length === 0) return null;
@@ -37,7 +37,7 @@ export function Kwoty({ tenantId, nazwa, dane }: { tenantId: string; nazwa: stri
         <OtworzFirme
           organizationId={tenantId}
           nazwa={nazwa}
-          cel={adresEwidencji(s.doZatwierdzenia.miesiacBraku, dane.miesiac)}
+          cel={adresEwidencji(s.doZatwierdzenia.miesiacBraku, dane.miesiac, filtry)}
           tekst="Otwórz Ewidencję"
           etykieta={`Otwórz Ewidencję: ${nazwa}, ${monthLabel(s.doZatwierdzenia.miesiacBraku)}`}
         />

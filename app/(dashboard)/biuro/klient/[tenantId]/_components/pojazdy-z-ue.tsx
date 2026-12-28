@@ -1,7 +1,7 @@
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { adresZPowrotem } from '@/lib/biuro/adresy';
 import type { SprawaPojazdu } from '@/lib/biuro/pojazdy-z-ue-fakty';
-import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { SPRAWY_BIURA, terminyPojazdu, ZDANIE_14_DNI, type Ustalenia } from '@/lib/ksiegowosc/pojazd-z-ue-terminy';
 
@@ -46,6 +46,7 @@ interface Props {
   tenantId: string;
   /** RRRR-MM: z nim koszt ma powrót do tej strony (`lib/biuro/powrot.ts`). */
   miesiac: string;
+  filtry: string;
   nazwa: string;
 }
 
@@ -64,7 +65,7 @@ export function PojazdyZUe({ sprawy, ...firma }: Props & { sprawy: readonly Spra
   return <ZostawPrzyBledzie blad={blad}>{sprawy?.length ? <Sprawy {...firma} sprawy={sprawy} /> : null}</ZostawPrzyBledzie>;
 }
 
-function Sprawy({ tenantId, miesiac, nazwa, sprawy }: Props & { sprawy: readonly SprawaPojazdu[] }) {
+function Sprawy({ tenantId, miesiac, filtry, nazwa, sprawy }: Props & { sprawy: readonly SprawaPojazdu[] }) {
   return (
     <section aria-labelledby="pojazdy-z-ue" className="flex flex-col gap-2">
       <h2 id="pojazdy-z-ue" className="text-sm font-medium">Samochód z innego kraju UE</h2>
@@ -81,7 +82,7 @@ function Sprawy({ tenantId, miesiac, nazwa, sprawy }: Props & { sprawy: readonly
             <OtworzFirme
               organizationId={tenantId}
               nazwa={nazwa}
-              cel={`/expenses/${s.expenseId}?${PARAMETR_MIESIACA}=${miesiac}`}
+              cel={adresZPowrotem(`/expenses/${s.expenseId}`, miesiac, filtry)}
               tekst="Otwórz koszt"
               etykieta={`Otwórz koszt za samochód: ${s.dokument}`}
             />

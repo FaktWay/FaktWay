@@ -154,12 +154,12 @@ export type CaptureState =
  */
 export function useExpenseCapture({
   onFileChosen,
-  miesiacPowrotu,
+  parametrPowrotu,
 }: {
   /** Plik wybrany — np. zamknięcie arkusza z wyborem źródła. */
   onFileChosen?: () => void;
-  /** Miesiąc „Miesiąca klienta”, do którego biuro wraca z rozpoznanego kosztu (RRRR-MM). */
-  miesiacPowrotu?: string;
+  /** Powrót biura: `dokument` z `powrotZListy`, np. `miesiac=2026-11&stan=czeka`. */
+  parametrPowrotu?: string;
 } = {}) {
   const router = useRouter();
   const firma = useFirmaKarty();
@@ -293,7 +293,7 @@ export function useExpenseCapture({
           toast.success('Wydatek rozpoznany!');
           // Powrót po czasie: klient robi już coś innego, więc go nie przenosimy.
           if (resumed === 'stay') router.refresh();
-          else router.push(adresKosztu(status.job.expense_id, miesiacPowrotu));
+          else router.push(adresKosztu(status.job.expense_id, parametrPowrotu));
         }
         setState({ kind: 'idle' });
         return;
@@ -354,7 +354,7 @@ export function useExpenseCapture({
       clearTimeout(timers.refresh);
       clearTimeout(timers.retry);
     };
-  }, [processingJobId, resumed, retry, router, miesiacPowrotu]);
+  }, [processingJobId, resumed, retry, router, parametrPowrotu]);
 
   const handleFile = (file: File) => {
     onFileChosen?.();

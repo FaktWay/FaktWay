@@ -155,12 +155,12 @@ const baseColumns: ColumnDef<ExpenseRow>[] = [
   }
 ]
 
-/** „Akcje” na końcu wiersza; z `miesiacPowrotu` linki do kosztu niosą powrót do „Miesiąca klienta” (Z-166). */
-const actionsColumn = (miesiacPowrotu?: string, lista?: string): ColumnDef<ExpenseRow> => ({
+/** „Akcje” na końcu wiersza; z `parametrPowrotu` linki do kosztu niosą powrót do „Miesiąca klienta” (Z-166). */
+const actionsColumn = (parametrPowrotu?: string, lista?: string): ColumnDef<ExpenseRow> => ({
   id: 'actions',
   header: () => 'Akcje',
   cell: ({ row }) => (
-    <ExpenseRowActions expense={row.original} label={shortenLegalForm(row.original.seller_name)} miesiacPowrotu={miesiacPowrotu} lista={lista} />
+    <ExpenseRowActions expense={row.original} label={shortenLegalForm(row.original.seller_name)} parametrPowrotu={parametrPowrotu} lista={lista} />
   ),
   size: 100,
   enableHiding: false,
@@ -192,10 +192,10 @@ const acceptanceColumn: ColumnDef<ExpenseRow> = {
  */
 export function expensesColumnsFor(
   expenses: ReadonlyArray<Pick<ExpenseRow, 'acceptance'>>,
-  miesiacPowrotu?: string,
+  parametrPowrotu?: string,
   lista?: string
 ): ColumnDef<ExpenseRow>[] {
-  return [...baseColumns, ...(showAcceptanceColumn(expenses) ? [acceptanceColumn] : []), actionsColumn(miesiacPowrotu, lista)]
+  return [...baseColumns, ...(showAcceptanceColumn(expenses) ? [acceptanceColumn] : []), actionsColumn(parametrPowrotu, lista)]
 }
 
 export const expenseColumns = expensesColumnsFor([])
@@ -209,18 +209,18 @@ export function searchExpenseText(expense: ExpenseRow): string {
 export function ExpensesTable({
   expenses,
   listVariant,
-  miesiacPowrotu,
+  parametrPowrotu,
   lista
 }: {
   expenses: ExpenseRow[]
   listVariant: 'month' | 'unreviewed'
-  /** Miesiąc „Miesiąca klienta”, z którego biuro otworzyło listę (RRRR-MM); idzie do każdego linku do kosztu. */
-  miesiacPowrotu?: string
+  /** Powrót biura: `dokument` z `powrotZListy`, np. `miesiac=2026-11&stan=czeka`; idzie do każdego linku do kosztu. */
+  parametrPowrotu?: string
   /** Ta lista (`RRRR-MM` albo widok): idzie do linków do kosztów, żeby z kosztu wrócić tutaj (Z-179). */
   lista?: string
 }) {
   const withAcceptance = showAcceptanceColumn(expenses)
-  const columns = useMemo(() => expensesColumnsFor(expenses, miesiacPowrotu, lista), [expenses, miesiacPowrotu, lista])
+  const columns = useMemo(() => expensesColumnsFor(expenses, parametrPowrotu, lista), [expenses, parametrPowrotu, lista])
   const filters = useMemo(
     () => [
       { columnId: 'source', allLabel: 'Wszystkie źródła', labels: SOURCE_LABELS },
@@ -247,7 +247,7 @@ export function ExpensesTable({
       searchId='expense-search'
       searchPlaceholder='Szukaj: sprzedawca, NIP, numer…'
       searchText={searchExpenseText}
-      action={<CaptureButton triggerClassName='max-lg:hidden' miesiacPowrotu={miesiacPowrotu} />}
+      action={<CaptureButton triggerClassName='max-lg:hidden' parametrPowrotu={parametrPowrotu} />}
       emptyState={<ExpensesEmptyState variant={listVariant} />}
       renderCards={(pageRows, filteredRows) => {
         const dayTotals = new Map<string, number>()
@@ -260,7 +260,7 @@ export function ExpensesTable({
           dayTotals.set(date, roundToCents((dayTotals.get(date) ?? 0) + Number(row.original.gross_amount)))
         }
 
-        return <ExpenseDayCards expenses={pageRows.map(row => row.original)} dayTotals={dayTotals} miesiacPowrotu={miesiacPowrotu} lista={lista} />
+        return <ExpenseDayCards expenses={pageRows.map(row => row.original)} dayTotals={dayTotals} parametrPowrotu={parametrPowrotu} lista={lista} />
       }}
     />
   )

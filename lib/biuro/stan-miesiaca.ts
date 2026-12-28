@@ -16,17 +16,17 @@ export const PARAMETR_MIESIACA = 'miesiac' as const;
 /** Miesiąc powrotu z „Ewidencji” i „Wydatków” (Z-148): te listy mają w adresie własny miesiąc. */
 export const PARAMETR_POWROTU = 'powrot';
 
-const zMiesiacem = (sciezka: string, miesiacPowrotu?: string) => (miesiacPowrotu ? `${sciezka}?${PARAMETR_MIESIACA}=${miesiacPowrotu}` : sciezka);
+const zParametrem = (sciezka: string, parametr?: string) => (parametr ? `${sciezka}?${parametr}` : sciezka);
 
 /**
- * Adres kosztu z listy. Z miesiącem powrotu strona kosztu prowadzi do „Miesiąca klienta” (Z-166), a bez niego na listę,
- * z której koszt otwarto (Z-179). Bez obu adres jest zwykły.
+ * Adres kosztu z listy. Z parametrem powrotu (`dokument` z `powrotZListy`: miesiąc i filtry listy klientów) strona kosztu prowadzi
+ * do „Miesiąca klienta” (Z-166), a bez niego na listę, z której koszt otwarto (Z-179). Bez obu adres jest zwykły.
  */
-export const adresKosztu = (id: string, miesiacPowrotu?: string, lista?: ListaKosztow): string =>
-  !miesiacPowrotu && lista ? `/expenses/${id}?${PARAMETR_LISTY}=${lista}` : zMiesiacem(`/expenses/${id}`, miesiacPowrotu);
+export const adresKosztu = (id: string, parametrPowrotu?: string, lista?: ListaKosztow): string =>
+  zParametrem(`/expenses/${id}`, parametrPowrotu ?? (lista && `${PARAMETR_LISTY}=${lista}`));
 
 /** Formularz kosztu wpisywanego ręcznie, z tym samym powrotem. */
-export const adresNowegoKosztu = (miesiacPowrotu?: string): string => zMiesiacem('/expenses/new', miesiacPowrotu);
+export const adresNowegoKosztu = (parametrPowrotu?: string): string => zParametrem('/expenses/new', parametrPowrotu);
 
 const MIESIAC = /^20\d{2}-(0[1-9]|1[0-2])$/;
 
