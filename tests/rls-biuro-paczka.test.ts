@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { czytajWyslaneKlientow } from '@/lib/biuro/kwoty-zapis';
 import { kluczPliku, type KlientDoZlecenia, type KlientPaczkiRow, type PaczkaRow } from '@/lib/biuro/paczka-miesiaca';
 import { biezacyMiesiac } from '@/lib/biuro/stan-miesiaca';
 import type { JobContext } from '@/lib/jobs/registry';
@@ -343,6 +344,32 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
       [NAZWY[JAN], 'tak', ''], [NAZWY[EWA], 'tak', ''], [NAZWY[SPOLKA], 'tak', ''], [NAZWY[OTWARTA], 'nie', 'Brakuje: odpowiedzi na 1 pytanie.'],
     ]);
     expect((await pobierz('pracownik', p)).error).toBeNull();
+  });
+
+  it('kwoty w zestawieniu są te same, które pracownik biura widzi na liście, także po zmianie biura; innej firmy nie ma', async () => {
+    const wersja = (tenant_id: string, biuro_id: string, nr: number, gr: number, wyslano: string | null) => (['zus_spoleczne', 'zdrowotna'] as const).map((rodzaj, i) => ({
+      tenant_id, biuro_id, miesiac: MIESIAC, wersja: nr, rodzaj, kwota_gr: gr + i, termin: '2026-12-21', zatwierdzono_o: '2026-12-10T10:00:00Z', wyslano_o: wyslano,
+    }));
+    try {
+      await ok(admin.from('biuro_kwoty').insert([
+        // Klient ma kwoty od poprzedniego biura, a nowe biuro zatwierdziło swoje i jeszcze ich nie wysłało.
+        ...wersja(JAN, INNE_BIURO, 1, 10_000, '2026-12-10T11:00:00Z'), ...wersja(JAN, BIURO, 2, 20_000, null),
+        ...wersja(EWA, BIURO, 1, 30_000, '2026-12-10T11:00:00Z'), ...wersja(CUDZA, INNE_BIURO, 1, 90_000, '2026-12-10T11:00:00Z'),
+      ]));
+      const p = await zlecona(wchodzi(JAN, EWA));
+      await runBiuroMonthPackage({ paczkaId: p }, ctx);
+      const skoroszyt = new ExcelJS.Workbook();
+      await skoroszyt.xlsx.load(rozpakuj(zapisane()[0]!.input.Body as Buffer).get('zestawienie.xlsx') as unknown as ArrayBuffer);
+      const arkusz = skoroszyt.getWorksheet('Klienci')!;
+      const wPliku = [2, 3].map((nr) => ['G', 'J'].map((k) => arkusz.getCell(`${k}${nr}`).value));
+      expect(wPliku).toEqual([[100, 100.01], [300, 300.01]]);
+      const lista = await czytajWyslaneKlientow(sesje.pracownik, '2026-11');
+      if (!lista.ok) throw new Error(lista.powod);
+      expect([JAN, EWA].map((f) => lista.firmy.get(f)!.map((k) => k.kwota_gr / 100).sort((a, b) => a - b))).toEqual(wPliku);
+      expect(arkusz.rowCount).toBe(3);
+    } finally {
+      await ok(admin.from('biuro_kwoty').delete().in('tenant_id', FIRMY));
+    }
   });
 
   it('dostęp odebrany między zleceniem a składaniem: firmy nie ma w pliku, a pozostałe da się pobrać', async () => {

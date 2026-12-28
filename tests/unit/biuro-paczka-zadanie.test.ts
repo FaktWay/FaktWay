@@ -89,7 +89,7 @@ function dodajFirme(n: number, { rodzaj = 'dzialalnosc', forma = 'skala' }: { ro
   const id = firma(n);
   const t = db.tables;
   t.tenants!.push({ id, name: `Firma Testowa ${n}`, nip: `123456789${n}` });
-  t.biuro_klienci!.push({ id: `bk-${n}`, tenant_id: id, rodzaj });
+  t.biuro_klienci!.push({ id: `bk-${n}`, biuro_id: BIURO, tenant_id: id, rodzaj });
   t.tax_profiles!.push({ tenant_id: id, valid_from: '2026-01-01', forma });
   t.invoices!.push({
     id: `f${n}`, tenant_id: id, direction: 'outgoing', internal_number: `FV/${n}`, ksef_number: `KSEF-${n}`, ksef_status: 'accepted', ksef_environment: 'test',
@@ -182,6 +182,14 @@ describe('zadanie paczki', () => {
     expect(paczka()).toMatchObject({ stan: 'gotowa', pliki: [{ nr: 1, klucz: KLUCZ, nazwa: 'Paczka_2026-11.zip', rozmiar: h.magazyn.get(KLUCZ)!.length, doLp: 3 }] });
     // Katalog biura: żadna firma nie otworzy tego klucza zwykłą drogą.
     expect(isTenantStoragePath(KLUCZ, firma(1))).toBe(false);
+  });
+
+  it('rodzaj klienta pochodzi z biura, które zleciło paczkę, a nie z wpisu innego biura', async () => {
+    dodajFirme(1);
+    db.tables.biuro_klienci!.push({ id: 'zz-inne', biuro_id: 'inne-biuro', tenant_id: firma(1), rodzaj: 'spolka' });
+    zlec([{ n: 1 }]);
+    await sklad();
+    expect([...zip().keys()].some((n) => n.includes('KPiR_'))).toBe(true);
   });
 
   it('ryczałt i spółka: bez KPiR i bez braku z tego powodu; spis mówi dlaczego', async () => {
@@ -287,11 +295,15 @@ describe('zadanie paczki', () => {
 
   it('zdjęcie połączone z kosztem z KSeF jest oznaczone jako kopia i nie liczy się jako drugi dokument', async () => {
     dodajFirme(1);
-    db.tables.expense_ksef_copies!.push({ id: 'kopia', tenant_id: firma(1), copy_expense_id: 'k1', ksef_expense_id: 'inny', status: 'linked' });
-    zlec([{ n: 1 }]);
+    db.tables.expense_ksef_copies!.push({ id: 'kopia', tenant_id: firma(1), copy_expense_id: 'k1', ksef_expense_id: 'oryginal', status: 'linked' });
+    db.tables.expenses!.push({ id: 'oryginal', tenant_id: firma(1), issue_date: '2026-11-08', document_number: 'FZ/1', source: 'ksef_inbox', ksef_invoice_id: 'fz1', gross_amount: 12.3 });
+    dodajFirme(2);
+    db.tables.expense_ksef_copies!.push({ id: 'kopia2', tenant_id: firma(2), copy_expense_id: 'k2', ksef_expense_id: 'z-pazdziernika', status: 'linked' });
+    zlec([{ n: 1 }, { n: 2 }]);
     await sklad();
     expect(zip().get('Firma_Testowa_1_1234567891/koszty.csv')!.toString()).toContain('koszty/2026-11-09_PAR_1.jpg (kopia faktury z KSeF, nie drugi koszt)');
-    expect(klient(1).dokumentow).toBe(1);
+    expect(zip().get('Firma_Testowa_2_1234567892/koszty.csv')!.toString()).toContain('koszty/2026-11-09_PAR_2.jpg (kopia faktury z KSeF z innego miesiąca, nie drugi koszt)');
+    expect([klient(1).dokumentow, klient(2).dokumentow]).toEqual([1, 1]);
   });
 
   it('nikt nie wszedł: zlecenie nieudane, bez pliku', async () => {

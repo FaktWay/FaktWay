@@ -81,7 +81,7 @@ async function zmienKlienta(client: SupabaseClient, k: KlientPaczkiRow, zmiana: 
 }
 
 /** Nazwa, NIP i folder każdej firmy. Dwie firmy o tej samej nazwie i NIP mają w nazwie folderu numer z listy. */
-async function czytajFirmy(client: SupabaseClient, klienci: readonly KlientPaczkiRow[]): Promise<Map<string, Firma>> {
+async function czytajFirmy(client: SupabaseClient, biuroId: string, klienci: readonly KlientPaczkiRow[]): Promise<Map<string, Firma>> {
   const ids = klienci.flatMap((k) => (k.tenant_id === null ? [] : [k.tenant_id]));
   const [firmy, rodzaje] = await Promise.all([
     readAllByIdInList<{ id: string; name: string | null; nip: string | null }>('tenants', ids, (values, afterId, limit) => {
@@ -90,7 +90,7 @@ async function czytajFirmy(client: SupabaseClient, klienci: readonly KlientPaczk
       return q.order('id', { ascending: true }).limit(limit);
     }),
     readAllByIdInList<Pick<BiuroKlientRow, 'id' | 'tenant_id' | 'rodzaj'>>('biuro_klienci', ids, (values, afterId, limit) => {
-      let q = client.from('biuro_klienci').select('id, tenant_id, rodzaj').in('tenant_id', values);
+      let q = client.from('biuro_klienci').select('id, tenant_id, rodzaj').eq('biuro_id', biuroId).in('tenant_id', values);
       if (afterId) q = q.gt('id', afterId);
       return q.order('id', { ascending: true }).limit(limit);
     }),
@@ -126,6 +126,8 @@ async function zestawienie(client: SupabaseClient, miesiac: string, klienci: rea
       wiersze.push({ nazwa: 'Klient bez dostępu', nip: '', rodzaj: 'dzialalnosc', stan: 'bez_dostepu', powod: BRAK_DOSTEPU, folder: '', plik: null, dokumentow: null, braki: [], kwoty: [] });
       continue;
     }
+    // Ostatnia wersja, którą klient dostał, także gdy wysłało ją poprzednie biuro: tyle samo widzi to biuro na liście
+    // „Klienci” przez RLS (00245, „wszystkie wersje swojego klienta”). Zestawienie i lista mają mówić to samo.
     let kwoty: BiuroKwotaRow[] = [];
     if (firma.rodzaj === 'dzialalnosc') {
       const wyslane = await czytajWyslaneKwoty(client, k.tenant_id!, miesiac);
@@ -158,7 +160,7 @@ export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { lo
   const miesiac = paczka.miesiac.slice(0, 7);
   const pliki = paczka.pliki.filter((p) => p.rozmiar !== null);
   const klienci = await czytajKlientow(client, paczkaId);
-  const firmy = await czytajFirmy(client, klienci);
+  const firmy = await czytajFirmy(client, biuroId, klienci);
   /**
    * Zanim powstał pierwszy plik, takiej firmy w paczce po prostu nie ma. Później stoi już z nazwą i kwotami w zestawieniu
    * skończonego pliku, więc dostaje stan, przy którym baza odmówi pobrania.
