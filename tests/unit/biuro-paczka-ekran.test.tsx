@@ -19,14 +19,14 @@ window.matchMedia ??= ((query: string) => ({
   addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false,
 })) as typeof window.matchMedia;
 
-const m = vi.hoisted(() => ({ wiersze: [] as unknown[], osoby: [] as unknown[], podsumuj: vi.fn(), zlec: vi.fn(), stan: vi.fn(), ponow: vi.fn(), link: vi.fn(), dane: vi.fn() }));
+const m = vi.hoisted(() => ({ wiersze: [] as unknown[], osoby: [] as unknown[], podsumuj: vi.fn(), zlec: vi.fn(), stan: vi.fn(), ponow: vi.fn(), link: vi.fn(), dane: vi.fn(), panel: true }));
 vi.mock('next/navigation', () => ({
   notFound: () => { throw new Error('NOT_FOUND'); },
   usePathname: () => '/biuro/klienci',
   useSearchParams: () => new URLSearchParams(window.location.search),
   useRouter: () => ({ push: () => {}, refresh: () => {}, replace: () => {}, prefetch: () => {} }),
 }));
-vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => true }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async (flaga: string) => flaga === 'biuroEnabled' && m.panel }));
 vi.mock('@/lib/biuro/kwoty-zapis', async (orig) => ({ ...(await orig<object>()), czytajWyslaneKlientow: async () => ({ ok: true, firmy: new Map() }) }));
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
@@ -77,6 +77,7 @@ beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
   m.wiersze = [wiersz(1), wiersz(2), wiersz(3)];
   m.osoby = [];
+  m.panel = true;
   m.stan.mockReset();
   ustawStan(stanem());
   m.dane.mockReset().mockResolvedValue(undefined);
@@ -96,13 +97,20 @@ afterEach(() => {
 });
 
 describe('okno „Pobierz paczkę miesiąca”', () => {
+  it('flaga `biuroEnabled` wyłączona: całej strony z listą nie ma, więc nie ma też przycisku ani pytania o paczkę', async () => {
+    m.panel = false;
+    await expect(otworz()).rejects.toThrow('NOT_FOUND');
+    expect(przycisk('Pobierz paczkę miesiąca')).toBeUndefined();
+    expect(m.stan).not.toHaveBeenCalled();
+  });
+
   it('bez zaznaczenia bierze klientów z widoku, mówi, kto nie wejdzie i dlaczego, a zleca dopiero po potwierdzeniu', async () => {
     m.podsumuj.mockResolvedValue(plan({ bezDostepu: 2 }));
     await otworz(MIESIAC, '&szukaj=Firma');
     await kliknij('Pobierz paczkę miesiąca');
     expect(m.podsumuj).toHaveBeenCalledWith({ miesiac: MIESIAC, firmy: [uuid(1), uuid(2), uuid(3)], biuro: undefined });
     expect(okno()).toContain('Dotyczy wszystkich klientów widocznych na liście.');
-    expect(okno()).toContain('Paczka obejmie 2 klientów:Firma 1, Firma 3');
+    expect(okno()).toContain('Paczka obejmie 2 klientów.Firma 1, Firma 3');
     expect(okno()).toContain('Miesiąc czeka na zatwierdzenie. (1)Firma 2');
     expect(okno()).toContain('Paczka nie obejmie 2 klientów, do których nie masz już dostępu.');
     expect(m.zlec).not.toHaveBeenCalled();
@@ -167,7 +175,7 @@ describe('okno „Pobierz paczkę miesiąca”', () => {
     await kliknij('Pobierz paczkę miesiąca');
     await kliknij('Przygotuj paczkę');
     expect(okno()).toContain('Lista się zmieniła.');
-    expect(okno()).toContain('Paczka obejmie 1 klienta:Firma 1');
+    expect(okno()).toContain('Paczka obejmie 1 klienta.Firma 1');
     await kliknij('Anuluj');
 
     m.podsumuj.mockResolvedValue(plan({ wchodza: [] }));

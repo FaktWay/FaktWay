@@ -142,17 +142,10 @@ export function usePaczkaMiesiaca({ miesiac, firmy, zaznaczone, wstrzymane }: { 
               </DialogDescription>
             </DialogHeader>
             {/* Przewija się tylko treść, więc przyciski widać od razu. `tabIndex`: przewijanie z klawiatury. */}
-            <div data-przewijane tabIndex={0} role="status" aria-label="Klienci w paczce" className="flex min-h-0 flex-col gap-3 overflow-y-auto [overflow-wrap:anywhere]">
-              {krok.etap === 'sprawdza' ? <p>Sprawdzam, kto wejdzie do paczki…</p> : null}
-              {krok.etap === 'zleca' ? <p>Zlecam…</p> : null}
-              {krok.etap === 'blad' ? <p>{krok.tekst}</p> : null}
-              {krok.etap === 'biuro' ? <p>Ci klienci należą do kilku biur, a paczka jest dla jednego. Wybierz biuro.</p> : null}
-              {krok.etap === 'podsumowanie' ? (
-                <>
-                  {krok.uwaga ? <p className="font-medium">{krok.uwaga}</p> : null}
-                  <Podsumowanie dane={krok.dane} />
-                </>
-              ) : null}
+            <div data-przewijane tabIndex={0} role="region" aria-label="Klienci w paczce" className="flex min-h-0 flex-col gap-3 overflow-y-auto [overflow-wrap:anywhere]">
+              {/* Czytnik ogłasza krótkie zdanie, a listę klientów czyta się samemu. */}
+              <div role="status" className="font-medium">{zdanieKroku(krok)}</div>
+              {krok.etap === 'podsumowanie' ? <Podsumowanie dane={krok.dane} /> : null}
             </div>
             <DialogFooter>
               {krok.etap === 'zleca' ? null : (
@@ -207,6 +200,20 @@ export function usePaczkaMiesiaca({ miesiac, firmy, zaznaczone, wstrzymane }: { 
   };
 }
 
+function zdanieKroku(krok: Krok): string {
+  switch (krok.etap) {
+    case 'sprawdza': return 'Sprawdzam, kto wejdzie do paczki…';
+    case 'zleca': return 'Zlecam…';
+    case 'blad': return krok.tekst;
+    case 'biuro': return 'Ci klienci należą do kilku biur, a paczka jest dla jednego. Wybierz biuro.';
+    case 'podsumowanie': {
+      const ilu = krok.dane.wchodza.length;
+      const zdanie = ilu > 0 ? `Paczka obejmie ${countLabel(ilu, KLIENTOW)}.` : 'Nikt z tych klientów nie może teraz wejść do paczki.';
+      return krok.uwaga ? `${krok.uwaga} ${zdanie}` : zdanie;
+    }
+  }
+}
+
 function zdanieGotowej({ miesiac, wygasa, gotowych, wszystkich }: GotowaPaczka): string {
   const srodek = gotowych < wszystkich ? `Weszło ${gotowych} z ${wszystkich}, powody są w zestawieniu.` : `W środku: ${countLabel(gotowych, ['klient', 'klienci', 'klientów'])}.`;
   return `Paczka za ${monthLabel(miesiac)} jest gotowa, do pobrania do ${formatWarsawDateTime(wygasa)}. ${srodek}`;
@@ -216,14 +223,7 @@ function Podsumowanie({ dane: { wchodza, pominieci, bezDostepu } }: { dane: Pods
   const ile = pominieci.reduce((razem, g) => razem + g.firmy.length, 0);
   return (
     <>
-      {wchodza.length > 0 ? (
-        <div>
-          <p className="font-medium">Paczka obejmie {countLabel(wchodza.length, KLIENTOW)}:</p>
-          <p className="text-muted-foreground">{wchodza.join(', ')}</p>
-        </div>
-      ) : (
-        <p className="font-medium">Nikt z tych klientów nie może teraz wejść do paczki.</p>
-      )}
+      {wchodza.length > 0 ? <p className="text-muted-foreground">{wchodza.join(', ')}</p> : null}
       {ile > 0 ? (
         <>
           <p className="font-medium">Paczka pominie {countLabel(ile, KLIENTOW)}:</p>

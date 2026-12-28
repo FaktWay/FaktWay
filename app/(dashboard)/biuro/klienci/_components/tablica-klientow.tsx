@@ -159,6 +159,7 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, widok: czyi,
       return nowe;
     });
 
+  // Osobnej flagi nie ma: bez `biuroEnabled` strona „Klienci” nie powstaje (`wymagajDostepuDoBiura`), a akcje odmawiają.
   const paczka = usePaczkaMiesiaca({
     miesiac,
     firmy: (zaznaczeni.length > 0 ? zaznaczeni : widoczne).map((w) => w.tenant_id),
