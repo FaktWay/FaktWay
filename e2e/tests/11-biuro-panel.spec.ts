@@ -174,6 +174,8 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await kliknij(menu().getByRole('link', { name: 'Dziś', exact: true }));
     await expect(tresc().getByText(/^Sprawy Twoich klientów/)).toBeVisible();
     await kliknij(menu().getByRole('link', { name: 'Klienci', exact: true }));
+    // Przełącznik jest też na „Dziś”: bez czekania na nową stronę kliknięcie trafiłoby jeszcze w poprzednią.
+    await expect(page.getByRole('heading', { level: 1, name: 'Klienci', exact: true })).toBeVisible();
     await kliknij(widok('Wszyscy'));
     await expect(tresc().getByText('Liczba klientów: 60', { exact: true })).toBeVisible();
   });

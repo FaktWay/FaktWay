@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 
 import { getR2Client, getR2Config } from './r2-client';
 import { uploadRequestOptions } from './s3-timeouts';
-import { assertTenantStoragePath, isDocumentArchiveFileKey } from './tenant-path';
+import { assertTenantStoragePath, isDocumentArchiveFileKey, isOfficePackageFileKey } from './tenant-path';
 import { XmlArchiveConflictError } from './xml-archive-conflict';
 
 /**
@@ -480,6 +480,16 @@ export async function deleteDocumentArchiveFile(key: string, tenantId: string, a
     // Celowo bez klucza i identyfikatorów w treści (jak assertTenantStoragePath).
     throw new Error('Storage key is not a file of this document archive');
   }
+  await deleteObjectIfExists(key);
+}
+
+/** Usuwa jeden plik paczki miesiąca biura (Z-181): tylko z katalogu tego zlecenia. */
+export async function deleteOfficePackageFile(key: string, packageId: string): Promise<void> {
+  if (!isOfficePackageFileKey(key, packageId)) throw new Error('Storage key is not a file of this office package');
+  await deleteObjectIfExists(key);
+}
+
+async function deleteObjectIfExists(key: string): Promise<void> {
   const { bucketName } = getR2Config();
   const client = getR2Client();
   try {

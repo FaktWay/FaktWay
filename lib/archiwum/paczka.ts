@@ -60,7 +60,8 @@ export class ArchiveTooLargeError extends Error {
 export interface ArchiveOrderInput {
   id: string;
   tenantId: string;
-  kind: ArchiveKind;
+  /** `biuro`: folder klienta w paczce miesiąca biura (Z-181, `lib/biuro/paczka-miesiaca.ts`). */
+  kind: ArchiveKind | 'biuro';
   periodStart: string;
   periodEnd: string;
 }
@@ -69,6 +70,16 @@ export interface ArchiveMissing {
   dokument: string;
   plik: string;
   powod: string;
+}
+
+/** Pliki jednej firmy przed spakowaniem: dokumenty, listy CSV i spis. */
+export interface LaidOutDocuments {
+  files: PackagedFile[];
+  nip: string;
+  /** Faktury i koszty okresu; koszt z faktury z KSeF liczy się raz, jako faktura. */
+  documentsCount: number;
+  filesCount: number;
+  missing: ArchiveMissing[];
 }
 
 export interface BuiltArchive {
@@ -352,7 +363,7 @@ function isJpkRefusal(error: unknown): error is Error {
 }
 
 /** Część nazwy pliku: tylko litery ASCII, cyfry, kropka i łącznik (bez ścieżek). */
-function safePart(raw: string | null | undefined, fallback: string): string {
+export function safePart(raw: string | null | undefined, fallback: string): string {
   const ascii = (raw ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l').replace(/Ł/g, 'L');
   const cleaned = ascii.replace(/[^A-Za-z0-9.-]+/g, '_').replace(/\.{2,}/g, '.').replace(/^[_.]+|[_.]+$/g, '').slice(0, 60);
   return cleaned || fallback;
@@ -406,14 +417,16 @@ function plainText(line: string): string {
   return line.replace(/\s*[—–]\s*/g, ', ');
 }
 
-interface JpkPart {
+/** Plik dokładany do dokumentów (JPK_FA, KPiR): plik albo brak z powodem i zdanie do spisu. */
+export interface ExtraPart {
+  name: 'JPK_FA' | 'KPiR';
   file?: PackagedFile;
   missing?: ArchiveMissing;
   note: string;
 }
 
 /** JPK_FA tą samą drogą co Centrum eksportu: dane, urząd, adres z GUS, generator, XSD. */
-async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: string): Promise<JpkPart> {
+async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: string): Promise<ExtraPart> {
   const scope = exportScopeFor('jpk_fa');
   try {
     const data = await fetchInvoicesForExport({
@@ -425,7 +438,7 @@ async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: str
       includeExpenses: false,
     });
     if (data.issuedInvoices.length === 0) {
-      return { note: 'JPK_FA: w tym okresie nie ma faktur sprzedaży przyjętych w KSeF, więc plik nie powstał.' };
+      return { name: 'JPK_FA', note: 'JPK_FA: w tym okresie nie ma faktur sprzedaży przyjętych w KSeF, więc plik nie powstał.' };
     }
     const taxOfficeCode = await readTenantTaxOffice(db, order.tenantId);
     const registeredAddress = await readIssuerRegisteredAddress(data.issuer.nip);
@@ -438,22 +451,34 @@ async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: str
     await assertJpkMatchesSchema('JPK_FA', xml);
     const filename = `JPK_FA_${nip}_${order.periodStart}_${order.periodEnd}.xml`;
     return {
+      name: 'JPK_FA',
       file: { filename, content: Buffer.from(xml, 'utf8') },
       note: `${filename}: JPK_FA z faktur sprzedaży przyjętych w KSeF w tym okresie (ten sam generator i ta sama kontrola schematu MF co eksport w FaktWay).`,
     };
   } catch (error) {
     if (!isJpkRefusal(error)) throw error;
     return {
+      name: 'JPK_FA',
       missing: { dokument: 'JPK_FA za okres', plik: 'JPK_FA', powod: error.message },
       note: 'JPK_FA: plik nie powstał, powód jest w części „Braki”.',
     };
   }
 }
 
-export async function buildArchivePackage(
+const TITLES: Record<ArchiveOrderInput['kind'], string> = {
+  archive: 'FaktWay: archiwum dokumentów firmy',
+  audit: 'FaktWay: paczka na kontrolę',
+  biuro: 'FaktWay: dokumenty klienta za miesiąc',
+};
+
+/**
+ * Układa pliki firmy za okres, bez pakowania. Korzystają z niego archiwum firmy i paczka biura.
+ * `extra` dokłada pliki, których archiwum nie ma (KPiR w paczce biura).
+ */
+export async function layOutDocuments(
   order: ArchiveOrderInput,
-  options: { now?: Date; maxSourceBytes?: number } = {},
-): Promise<BuiltArchive> {
+  options: { now?: Date; maxSourceBytes?: number; extra?: (nip: string) => Promise<ExtraPart[]> } = {},
+): Promise<LaidOutDocuments> {
   const now = options.now ?? new Date();
   const maxSourceBytes = options.maxSourceBytes ?? ARCHIVE_MAX_SOURCE_BYTES;
   const environment = requireConfiguredKsefEnvironment();
@@ -649,15 +674,20 @@ export async function buildArchivePackage(
   }
 
   const audit = order.kind === 'audit';
-  const jpk = audit ? await buildJpkFa(db, order, nip) : null;
-  if (jpk?.file) add(jpk.file.filename, jpk.file.content);
-  if (jpk?.missing) missing.push(jpk.missing);
+  const extras = [
+    ...(audit || order.kind === 'biuro' ? [await buildJpkFa(db, order, nip)] : []),
+    ...(options.extra ? await options.extra(nip) : []),
+  ];
+  for (const part of extras) {
+    if (part.file) add(part.file.filename, part.file.content);
+    if (part.missing) missing.push(part.missing);
+  }
   const ksiegi = audit && (await ksiegiDoPobrania(db, order));
   if (ksiegi) missing.push(KSIEGI_MISSING);
   const filesCount = files.length;
 
   const lines: string[] = [
-    audit ? 'FaktWay: paczka na kontrolę' : 'FaktWay: archiwum dokumentów firmy',
+    TITLES[order.kind],
     '',
     `Firma: ${companyName || 'bez nazwy'}, NIP ${nip}`,
     `Okres: od ${archivePlDate(order.periodStart)} do ${archivePlDate(order.periodEnd)}`,
@@ -670,22 +700,22 @@ export async function buildArchivePackage(
     `- koszty: zdjęcia i pliki dokumentów kosztowych (${photoCount})`,
     '- faktury.csv: lista faktur (numer, numer KSeF, daty, kontrahent, kwoty, status, pliki w paczce)',
     '- koszty.csv: lista kosztów (kwoty z walutą, plik dokumentu)',
-    ...(jpk?.file ? [`- ${jpk.file.filename}: JPK_FA za okres`] : []),
+    ...extras.flatMap(({ name, file }) => (file ? [`- ${file.filename}: ${name} za okres`] : [])),
     `Plików dokumentów w paczce: ${filesCount}.`,
     '',
     'Oryginałem faktury z KSeF jest plik XML. PDF to wydruk z danych zapisanych w FaktWay.',
     'Szkice faktur nie wchodzą do paczki.',
     ...(expenses.length > 0 ? [EXPENSES_CURRENCY_NOTE] : []),
     ...(otherEnvironment > 0 ? [`Faktury z innego środowiska KSeF nie wchodzą do paczki (pominięte: ${otherEnvironment}).`] : []),
-    ...(jpk ? ['', 'Pliki JPK', jpk.note, ksiegi ? JPK_KSIEGI_NOTE : JPK_LATER] : []),
+    ...(extras.length > 0 ? ['', audit ? 'Pliki JPK' : 'Pliki do ksiąg', ...extras.map((part) => part.note)] : []),
+    ...(audit ? [ksiegi ? JPK_KSIEGI_NOTE : JPK_LATER] : []),
     '',
     ...(missing.length === 0
       ? ['Braki: nie ma. Każdy dokument z okresu ma swoje pliki.']
       : [`Braki (${missing.length})`, ...missing.map((m) => `- ${m.dokument}, ${m.plik}: ${m.powod}`)]),
   ];
 
-  const zip = await packageZip([
-    ...files,
+  files.push(
     {
       filename: 'faktury.csv',
       content: csv(
@@ -698,11 +728,19 @@ export async function buildArchivePackage(
       content: csv(['Data', 'Numer dokumentu', 'Rodzaj dokumentu', 'Sprzedawca', 'NIP sprzedawcy', 'Netto', 'VAT', 'Brutto', 'Waluta', 'Plik w paczce'], expenseRows),
     },
     { filename: 'CO-JEST-W-PACZCE.txt', content: Buffer.from(`${lines.map(plainText).join('\r\n')}\r\n`, 'utf8') },
-  ]);
+  );
+  const documentsCount = documents.length + expenses.filter((exp) => !exp.ksef_invoice_id).length;
+  return { files, nip, documentsCount, filesCount, missing };
+}
 
+export async function buildArchivePackage(
+  order: ArchiveOrderInput & { kind: ArchiveKind },
+  options: { now?: Date; maxSourceBytes?: number } = {},
+): Promise<BuiltArchive> {
+  const { files, nip, filesCount, missing } = await layOutDocuments(order, options);
   return {
-    fileName: `${audit ? 'Kontrola' : 'Archiwum'}_${nip}_${order.periodStart}_${order.periodEnd}.zip`,
-    zip,
+    fileName: `${order.kind === 'audit' ? 'Kontrola' : 'Archiwum'}_${nip}_${order.periodStart}_${order.periodEnd}.zip`,
+    zip: await packageZip(files),
     filesCount,
     missing,
   };

@@ -10,7 +10,7 @@ import { powodKontroliJpk } from '@/lib/biuro/powod-kontroli-jpk';
 import { etapDokumentow, NIEZNANY, type StanFirmy, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import { brakZasadyBiura } from '@/lib/biuro/widok-kwot';
 import { wyjatki } from '@/lib/biuro/wyjatki';
-import { doObejrzeniaCzeka, powodPonowienia, przeszkody, pytaniaCzekaja, skladkiMiesiaca } from '@/lib/biuro/zatwierdzenie';
+import { doObejrzeniaCzeka, powodPonowienia, przeszkody, pytaniaCzekaja, skladkiMiesiaca, wyslanyIAktualny } from '@/lib/biuro/zatwierdzenie';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 import { miesiacZakonczony, PO_KONCU_MIESIACA } from '@/lib/ksiegowosc/ten-miesiac-dane';
 
@@ -22,7 +22,7 @@ import { miesiacZakonczony, PO_KONCU_MIESIACA } from '@/lib/ksiegowosc/ten-miesi
  */
 function awariaOdczytu(dane: DaneStanu): boolean {
   const czesci: Odczyt<unknown>[] = [dane.koszty, dane.pytania, dane.nieWiem, dane.bezKosztu, dane.zapis];
-  if (dane.rodzaj === 'dzialalnosc') czesci.push(dane.firma, dane.sprzedaz, dane.wyliczenie, dane.kwotyBiura, dane.zatwierdzone);
+  if (dane.rodzaj === 'dzialalnosc') czesci.push(dane.firma, dane.sprzedaz, dane.wyliczenie, dane.kwotyBiura, dane.zatwierdzone, dane.kompletCofniety);
   if (czesci.some((c) => !c.ok && c.awaria)) return true;
   // Moduł oddaje swoją awarię jako „brak” w udanym odczycie. Przy kwocie wpisanej przez biuro nic nie zmienia.
   const wynik = dane.wyliczenie.ok ? dane.wyliczenie.dane : null;
@@ -82,7 +82,8 @@ export function stanFirmy(dane: DaneStanu, teraz: Date): StanFirmy {
     komplet,
     bezDokumentow: !spolka && ksef && komplet === false && dane.koszty.ok && dane.sprzedaz.ok && dane.koszty.dane.miesiac.length + dane.sprzedaz.dane.miesiac.liczba === 0,
     etapy: {
-      dokumenty: etapDokumentow(dane.rodzaj, ksef, komplet === true),
+      // Klient ma już aktualne kwoty, więc na dokumenty nikt nie czeka, także gdy KSeF odłączono później (Z-177).
+      dokumenty: wyslanyIAktualny(dane) ? 'zrobione' : etapDokumentow(dane.rodzaj, ksef, komplet === true),
       pytania: etap(pytania.length === 0),
       przeglad: etap(doObejrzenia === 0),
       // Kwoty do ponownego zatwierdzenia to praca od nowa, także gdy klient ma już poprzednie.

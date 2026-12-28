@@ -1,7 +1,6 @@
-import { liczba, nieznana } from './liczba';
+import { liczba } from './liczba';
 import type { ParametryRoku } from './typy';
 import {
-  BRAK_STOPY_FUNDUSZU_PRACY,
   LIMIT_VAT,
   ODCZYT_SKLADEK,
   ODLICZENIE_ZDROWOTNEJ,
@@ -22,8 +21,8 @@ import {
  * B4 w sekcji 11 planu).
  *
  * Kontrola spójności: stopy i podstawy ZUS dają co do grosza kwoty z tabeli
- * ZUS (456,18 zł, a pełne 1 926,76 zł dopiero ze stopą Funduszu Pracy 2,45 %,
- * której w pliku nie ma), a 9 % podstawy z przeciętnego wynagrodzenia
+ * ZUS (456,18 zł, a pełne 1 926,76 zł z Funduszem Pracy i Funduszem
+ * Solidarnościowym 2,45 %), a 9 % podstawy z przeciętnego wynagrodzenia
  * daje kwoty zdrowotnej na ryczałcie. Pilnuje tego
  * `tests/unit/ksiegowosc-parametry.test.ts`.
  */
@@ -185,7 +184,13 @@ export const PARAMETRY_2026: ParametryRoku = {
         odczyt: ODCZYT_SKLADEK,
         uwagi: 'Rok składkowy od 1.04.2026 do 31.03.2027; ta sama najwyższa stopa 3,33 % i ta sama tabela ZUS na cały 2026 r.',
       }),
-      stopaFunduszPracy: nieznana('pb', BRAK_STOPY_FUNDUSZU_PRACY),
+      stopaFunduszPracy: liczba(245, 'pb', 'Ustawa budżetowa na rok 2026 z 9.01.2026, Dz.U. 2026 poz. 62, art. 25 i 26', 'wysoka', {
+        odczyt: '2026-12-25',
+        uwagi:
+          'Fundusz Pracy „wynosi 1,0 % podstawy wymiaru składek” (art. 25) i Fundusz Solidarnościowy 1,45 % (art. 26), razem 2,45 %. Oblicza się je „łącznie” ' +
+          '(art. 5 ust. 2 ustawy o Funduszu Solidarnościowym, t.j. Dz.U. 2024 poz. 1848). Od podstawy 5 652 zł to 138,47 zł. Stawka jest tylko na 2026 r. Kto jej nie płaci: ' +
+          'art. 259 ust. 1 pkt 4 i art. 261 ustawy o rynku pracy i służbach zatrudnienia (t.j. Dz.U. 2026 poz. 1575); pyta o to lib/ksiegowosc/skladki-pytania.ts.',
+      }),
       ulgaNaStartMiesiecy: liczba(6, 'mies', `${PRAWO_PRZEDSIEBIORCOW}, art. 18 ust. 1`, 'srednia', {
         odczyt: '2026-12-25',
         uwagi:
@@ -201,8 +206,8 @@ export const PARAMETRY_2026: ParametryRoku = {
       }),
     },
     // Dwa klucze: jak w terminy.ts. Numery, wersje i skróty reguł stoją w filtr/wzorce/manifest.json.
-    // Data podpisu to dzień zatwierdzenia późniejszej z tych reguł; dwie pierwsze zatwierdzono 20 grudnia.
+    // Data podpisu to dzień zatwierdzenia dwóch ostatnich z tych reguł; dwie pierwsze zatwierdzono 20 grudnia.
     // Podpis odsłania kwoty tylko pracownikowi biura (Z-018), klientowi dopiero „Wyślij klientom”: tests/unit/biuro-zdrowotna-z-podpisem.test.ts.
-    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0001-v1, R-0046-v1 i R-0047-v2', data: '2026-12-25' },
+    sprawdzila: { kto: 'księgowa AI, dwa klucze, R-0001-v1, R-0046-v1, R-0047-v2 i R-0096-v2', data: '2026-12-25' },
   },
 };

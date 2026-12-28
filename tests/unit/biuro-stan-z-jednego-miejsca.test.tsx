@@ -240,11 +240,95 @@ describe('„Do decyzji” z tym samym pierwszym powodem co na stronie klienta',
     expect(tablica).toBe('Miesiąc jest już zatwierdzony. 1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
   });
 
-  it('brak KSeF po wysłaniu: powód z list stoi też na stronie zatwierdzonego miesiąca', async () => {
-    const { tablica, strona } = await ekrany({ tabele: razem(zatwierdzone(T, WYSLANE), { invoices: [faktura()] }), wiersz: { ksef_podlaczony: false } });
+  it('brak KSeF po zatwierdzeniu, przed wysłaniem: powód z list stoi też na stronie zatwierdzonego miesiąca', async () => {
+    const { tablica, strona } = await ekrany({ tabele: razem(zatwierdzone(T), { invoices: [faktura()] }), wiersz: { ksef_podlaczony: false } });
     expect(strona.przeszkody).toEqual([expect.stringContaining('Firma nie jest połączona z KSeF')]);
     expect(tablica).toBe(`Miesiąc jest już zatwierdzony. ${strona.przeszkody[0]}`);
     expect(strona.zatwierdzenie).toContain('Po zatwierdzeniu doszło:');
+  });
+});
+
+describe('brak KSeF w miesiącu, którego kwoty klient już ma (Z-177)', () => {
+  const POWOD = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają.';
+  const PO_ZATWIERDZENIU = 'Po zatwierdzeniu doszło:';
+  const ODLACZONY = { ksef_podlaczony: false };
+  const WYGASL = { ...ODLACZONY, ksef_certyfikat_wygasl_o: '2026-12-08T10:00:00Z' };
+  const wyslany = (...tabele: MemoryTables[]): Ustawienia => ({ tabele: razem(zatwierdzone(T, WYSLANE), { invoices: [faktura()] }, ...tabele), wiersz: ODLACZONY });
+  /** Zdrowotna z programu biura i lista dokumentów z chwili zatwierdzenia: tylko wtedy nowy dokument wymaga ponownego zatwierdzenia (Z-149). */
+  const zDokumentem = (): MemoryTables => {
+    const t = zatwierdzone(T, WYSLANE);
+    Object.assign(t.biuro_miesiace![0]!, { zatwierdzone_dokumenty: { zatwierdzono_o: CZAS, koszty: [], sprzedaz: [{ id: id(60), kwota_gr: 100_000, waluta: 'PLN' }] } });
+    t.biuro_kwoty!.find((k) => k.rodzaj === 'zdrowotna')!.zrodlo = 'biuro';
+    const wpisana = { id: id(80), biuro_id: BIURO, tenant_id: T, miesiac: '2026-11-01', rodzaj: 'zdrowotna', kwota_gr: 49_835, wpisal: null, wpisano_o: CZAS, wycofal: null, wycofano_o: null };
+    return razem(t, { biuro_kwoty_wpisane: [wpisana] });
+  };
+  const etapDokumenty = () => host.querySelector('[data-wiersz="dokumenty"]')?.textContent ?? '';
+
+  it.each([['wygasły certyfikat', WYGASL], ['odłączony KSeF', ODLACZONY]])('%s: na listach „Zatwierdzony”, na stronie nic nie doszło, a ostrzeżenie o certyfikacie zostaje', async (_opis, wiersz) => {
+    const u = { ...wyslany(), wiersz };
+    const { dzis, tablica, strona } = await ekrany(u);
+    expect(dzis.grupa).toBeNull();
+    expect(dzis.tekst).toContain('Nie ma nic do zrobienia');
+    expect(tablica).toBe('Miesiąc jest zatwierdzony, kwoty są wysłane.');
+    expect(strona.przeszkody).toEqual([]);
+    expect(strona.zatwierdzenie).not.toContain(PO_ZATWIERDZENIU);
+    // Sam przycisk zostaje, tak jak na liście: komplet dalej można oznaczyć i cofnąć.
+    expect(strona.zatwierdzenie).toContain('Dokumenty kompletne');
+    expect(etapDokumenty()).toContain('Kwoty są już wysłane, a faktury z KSeF teraz nie spływają.');
+    expect(host.querySelector('[data-certyfikat]') !== null).toBe(wiersz === WYGASL);
+    expect(await przyFiltrze(u, 'zatwierdzony')).toBe(true);
+    expect(await przyFiltrze(u, 'do_decyzji')).toBe(false);
+  });
+
+  const ZDJECIE = koszt({ source: 'ocr_photo', ksef_invoice_id: null, faktura: null, kpir_column: 'col_13', category_label: 'Paliwo', categorization_method: 'ml_heuristic', categorization_confidence: '0.60',
+    ocr_extracted_data: { currency: 'PLN', uwagi_odczytu: [] }, created_at: '2026-12-08T10:00:00Z' });
+  it.each<[string, Ustawienia, string, string, boolean]>([
+    ['miesiąc niezatwierdzony', { ...wyslany(), tabele: { invoices: [faktura()] } }, 'Do decyzji', POWOD, true],
+    ['zatwierdzony i niewysłany', { ...wyslany(), tabele: razem(zatwierdzone(T), { invoices: [faktura()] }) }, 'Do decyzji', POWOD, true],
+    ['wysłany, a kwoty się zmieniły', { ...wyslany(), tabele: razem(zatwierdzone(T, WYSLANE, 40_000), { invoices: [faktura()] }) }, 'Do ponownego zatwierdzenia', 'Dane się zmieniły', true],
+    ['wysłany, a potem doszedł dokument', { ...wyslany(), tabele: razem(zDokumentem(), { invoices: [faktura()], expenses: [ZDJECIE] }) }, 'Do ponownego zatwierdzenia', 'Po zatwierdzeniu doszedł 1 koszt', true],
+    ['wysłany, a potem przyszło pytanie', wyslany({ flo_proposals: [karta('payment.unknown', { month: MIESIAC })] }), 'Czeka na klienta', '1 pytanie', false],
+    ['wysłany, a potem doszła odrzucona faktura', wyslany({ invoices: [ODRZUCONA] }), 'Do decyzji', '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.', false],
+  ])('prawdziwa sprawa zostaje: %s', async (_opis, u, grupa, zdanie, zPowodemKsef) => {
+    const { dzis, tablica, strona } = await ekrany(u);
+    expect(dzis.grupa).toBe(grupa);
+    expect(tablica).toContain(zdanie);
+    expect(strona.zatwierdzenie.includes(POWOD)).toBe(zPowodemKsef);
+    expect(strona.zatwierdzenie).toContain('Dokumenty kompletne');
+  });
+
+  const wpis = (komplet: boolean, created_at: string, o: Row = {}): Row => ({
+    id: `${created_at}-${komplet}`, tenant_id: T, action: 'biuro.documents_marked', metadata: { miesiac: '2026-11-01', komplet }, created_at, ...o,
+  });
+  const PRZED = '2026-12-04T10:00:00Z';
+  const PO = '2026-12-06T10:00:00Z';
+  it.each<[string, Row[], boolean]>([
+    ['cofnięty po zatwierdzeniu', [wpis(true, PRZED), wpis(false, PO)], true],
+    ['cofnięty, oznaczony i znowu cofnięty', [wpis(false, PO), wpis(true, '2026-12-07T10:00:00Z'), wpis(false, '2026-12-08T10:00:00Z')], true],
+    ['cofnięty przed zatwierdzeniem, gdy KSeF jeszcze działał', [wpis(true, '2026-12-03T10:00:00Z'), wpis(false, PRZED)], false],
+    ['cofnięty w innym miesiącu', [wpis(false, PO, { metadata: { miesiac: '2026-10-01', komplet: false } })], false],
+    ['cofnięty w innej firmie', [wpis(false, PO, { tenant_id: DRUGA })], false],
+  ])('komplet %s: powód o KSeF stoi tylko, gdy biuro samo otworzyło ten miesiąc', async (_opis, audit_logs, otwarty) => {
+    const { dzis, tablica, strona } = await ekrany(wyslany({ audit_logs }));
+    expect(dzis.grupa).toBe(otwarty ? 'Do decyzji' : null);
+    expect(tablica!.includes(POWOD)).toBe(otwarty);
+    expect(strona.przeszkody).toEqual(otwarty ? [expect.stringContaining(POWOD)] : []);
+  });
+
+  it('nieudany odczyt dziennika nie zamyka miesiąca, a firma z działającym KSeF w ogóle o niego nie pyta', async () => {
+    const { dzis, tablica, strona } = await ekrany({ ...wyslany(), pada: ['audit_logs'] });
+    expect(dzis.grupa).toBe('Nie udało się sprawdzić');
+    expect(tablica).toBe('Nie udało się sprawdzić. Odśwież stronę za chwilę.');
+    expect(strona.zatwierdzenie).toContain(POWOD);
+    ustawBaze({ ...wyslany(), wiersz: {} });
+    await Klienci({ searchParams: Promise.resolve({ miesiac: MIESIAC }) }).then((e) => pokaz(e as ReactElement));
+    expect(zapytaniaFirmy).not.toContain('audit_logs');
+  });
+
+  it('ten sam dokument na liście z zatwierdzenia nie jest nową sprawą, więc powodu o KSeF też nie ma', async () => {
+    const { tablica, strona } = await ekrany({ ...wyslany(), tabele: razem(zDokumentem(), { invoices: [faktura()] }) });
+    expect(tablica).toBe('Miesiąc jest zatwierdzony, kwoty są wysłane.');
+    expect(strona.zatwierdzenie).not.toContain(POWOD);
   });
 });
 

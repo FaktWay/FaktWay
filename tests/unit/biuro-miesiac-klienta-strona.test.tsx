@@ -935,7 +935,7 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
 
 // Z-150: R-0096-v2 etatu obok nie obejmuje, więc zero z modułu nie idzie do zatwierdzenia.
 it('etat obok: „brak” składek ZUS z powodem i pole na kwotę biura, bez pytania o wakacje składkowe', async () => {
-  const PYTANIE = 'korzystał z wakacji składkowych albo dostał zasiłek';
+  const PYTANIE = 'korzystał z wakacji składkowych albo miał prawo do zasiłku z ZUS lub świadczenia rehabilitacyjnego, choćby za część tego czasu i bez względu na dzień wypłaty?';
   await otworz();
   // Przy kwocie programu to pytanie stoi tymi samymi słowami.
   expect(tekst()).toContain(PYTANIE);
@@ -1241,6 +1241,38 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(oznacz()).not.toBeNull();
     });
 
+    it('bez KSeF i bez kompletu zatwierdzenie odmawia, więc w miesiącu z wysłanymi kwotami biuro dokumenty już potwierdziło (Z-177)', async () => {
+      ustawBaze({ tabele: gotowy(), ksef: false });
+      expect(await zatwierdz()).toEqual({ success: false, error: POWOD });
+      expect(zapisaneKwoty()).toEqual([]);
+      ustawBaze({ tabele: gotowy({ biuro_miesiace: [zapisMiesiaca({ dokumenty_komplet_o: '2026-12-02T10:00:00Z' })] }), ksef: false });
+      expect(await zatwierdz()).toEqual({ success: true });
+      expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
+    });
+
+    it('po wysłaniu kwot cofnięty komplet przywraca powód, a ponownie oznaczony go zdejmuje (Z-177)', async () => {
+      const kwota = (rodzaj: string, kwota_gr: number, n: number): Row => ({
+        id: id(n), biuro_id: id(3), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr, termin: '2026-12-21',
+        zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: '2026-12-06T10:00:00Z', zaplacono_o: null, zaplacil: null,
+      });
+      const miesiac = zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4), kwoty_wyslano_o: '2026-12-06T10:00:00Z', dokumenty_komplet_o: '2026-12-04T10:00:00Z' });
+      const audit_logs: Row[] = [];
+      const odswiez = await otworzBezKsef(miesiac, { biuro_kwoty: [kwota('zus_spoleczne', 42_086, 70), kwota('zdrowotna', 49_835, 71)], audit_logs });
+      /** Wpis, który przy tym zapisie dopisuje baza (00244). */
+      const wDzienniku = (komplet: boolean) =>
+        audit_logs.push({ id: id(90 + audit_logs.length), tenant_id: T, action: 'biuro.documents_marked', metadata: { miesiac: '2026-11-01', komplet }, created_at: new Date().toISOString() });
+      await kliknij(cofnij());
+      wDzienniku(false);
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).toContain(`Po zatwierdzeniu doszło:${POWOD}`);
+      vi.setSystemTime(new Date('2026-12-10T12:01:00Z'));
+      await kliknij(oznacz());
+      wDzienniku(true);
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).not.toContain('Po zatwierdzeniu doszło:');
+      expect(sekcjaZatwierdzenia().textContent).toContain(KOMPLETNE);
+    });
+
     it('przycisk jest też przy „Zatwierdź ponownie”', async () => {
       const kwoty = ['zus_spoleczne', 'zdrowotna'].map((rodzaj, i) => ({
         id: id(70 + i), biuro_id: id(9), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr: 40_000, termin: '2026-12-21',
@@ -1441,10 +1473,11 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       await zaznacz('Nie', 1);
       await zaznacz('Tak', 0);
       expect(zatwierdzPrzycisk()!.disabled).toBe(true);
-      expect(sekcjaZatwierdzenia().textContent).toContain('Rok z zawieszeniem działalności rozlicz w swoim programie.');
+      expect(sekcjaZatwierdzenia().textContent).toContain('Rok z zawieszeniem albo zakończeniem działalności rozlicz w swoim programie.');
       expect(sekcjaZatwierdzenia().textContent).toContain('Czy od 01.01.2026 do 30.11.2026 klient sprzedał rzecz używaną w firmie');
       // Zawieszenie od listopada poprzedniego roku też zmienia składkę, więc „zawiesił w tym okresie” by nie wystarczyło.
-      expect(sekcjaZatwierdzenia().textContent).toContain('miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej?');
+      // R-0096-v2, warunek W1: przy zakończeniu w trakcie miesiąca podstawa jest proporcjonalna do dni, więc kwota za cały miesiąc byłaby za wysoka.
+      expect(sekcjaZatwierdzenia().textContent).toContain('miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej, albo ją zakończył?');
     });
 
     it('„Tak” o wakacjach składkowych i zasiłku od razu zamienia kwotę programu na „brak” z polem, a „Nie” ją przywraca (Z-150)', async () => {

@@ -41,6 +41,7 @@ vi.mock('@/lib/ksiegowosc/profil', async (orig) => ({
 }));
 
 const { FirmaKarty } = await import('@/components/dashboard/firma-karty');
+const { zWiersza } = await import('@/lib/ksiegowosc/profil');
 const { default: UstawieniaPodatkowePage } = await import('@/app/(dashboard)/reports/ustawienia-podatkowe/page');
 const { UstawieniaPodatkoweForm } = await import('@/components/ksiegowosc/ustawienia-podatkowe-form');
 
@@ -573,6 +574,8 @@ describe('kreator', () => {
     expect(Boolean(poleWieku())).toBe(zusEtap === 'pelny');
     expect(WSZYSTKIE_PYTANIA.filter((p) => grupa(p))).toEqual(pola);
     expect(kontener.textContent).toContain('Firma, która zgłasza do ZUS inne osoby, jest poza zakresem modułu.');
+    // R-0096-v2, warunek W3: osoby, za które nie płaci się Funduszu Pracy, są w pytaniu o inne tytuły.
+    expect(kontener.textContent!.includes('jest zwolniony ze składki na Fundusz Pracy')).toBe(pola.includes('inneTytuly'));
     for (const p of pola) expect([...grupa(p)!.querySelectorAll('label')].map((l) => l.textContent)).toEqual(['Nie', 'Tak', 'Nie wiem']);
 
     potwierdzZakres();
@@ -624,7 +627,25 @@ describe('kreator', () => {
 
   it.each([['2026-10', '10.2026'], ['nie_wiem', 'nie wiem'], [null, 'bez odpowiedzi']])('historia ustawień: miesiąc wieku %s to „%s”', async (miesiacWieku, tekst) => {
     mocks.wersje = [{ ...WERSJA, miesiacWieku }];
-    expect(renderToStaticMarkup(await UstawieniaPodatkowePage())).toContain(`emerytura i renta: nie, miesiąc ukończenia 55 albo 60 lat: ${tekst}`);
+    expect(renderToStaticMarkup(await UstawieniaPodatkowePage())).toContain(`emerytura, renta i zwolnienie ze składki na Fundusz Pracy: nie, miesiąc ukończenia 55 albo 60 lat: ${tekst}`);
+  });
+
+  it.each(['pelny', 'preferencyjny'] as const)('%s, „nie” na wcześniejsze, węższe pytanie: dopisek w historii, nic zaznaczonego i odmowa zapisu bez odpowiedzi (00297)', async (zus_etap) => {
+    const dawna = zWiersza({
+      id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap, zus_od: '2026-01-01', chorobowe: true, nrs_zus: null,
+      zus_inne_osoby: 'nie', zus_wylaczenie_ulg: zus_etap === 'pelny' ? null : 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie', zus_miesiac_wieku: '2050-05',
+    });
+    mocks.wersje = [dawna];
+    expect(renderToStaticMarkup(await UstawieniaPodatkowePage())).toContain(
+      'zwolnienie ze składki na Fundusz Pracy: bez odpowiedzi (wcześniej „nie” na węższe pytanie, bez zwolnienia ze składki na Fundusz Pracy)',
+    );
+    pokaz({ poczatkowa: dawna });
+    expect(grupa('inneTytuly')!.querySelector('[role="radio"][aria-checked="true"]')).toBeNull();
+    expect(grupa('wyzszaPodstawa')!.querySelector('[role="radio"][aria-checked="true"]')).not.toBeNull();
+    potwierdzZakres();
+    kliknij(przycisk('Zapisz'));
+    expect(kontener.querySelector('#blad-inneTytuly')?.textContent).toContain('Brak odpowiedzi na pytanie o inne tytuły');
+    expect(mocks.akcja).not.toHaveBeenCalled();
   });
 
   // Z-111: pytanie o pensję stoi tylko przy ryczałcie, a odpowiedź działa w roku, od którego są ustawienia.
