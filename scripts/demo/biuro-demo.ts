@@ -86,7 +86,7 @@ interface PulaSql extends Sql {
 }
 
 /**
- * Usuwa biuro demo, jego firmy i oba konta w jednej transakcji: albo wszystko, albo nic.
+ * Usuwa biuro demo, jego firmy i konta w jednej transakcji: albo wszystko, albo nic.
  *
  * Połączenie Postgres, a nie klient Supabase: po pierwszym logowaniu firmy demo
  * mają wpisy w `audit_logs`, a te wolno usunąć tylko z flagą ustawioną
@@ -188,7 +188,7 @@ export async function uruchom(argumenty: string[], teraz: Date = new Date()): Pr
         console.error(`Dane usunięte, ale plik logo został w magazynie (${logo}): ${e instanceof Error ? e.message : String(e)}`);
       });
     }
-    return `Usunięte: biuro demo, oba konta i firmy (${firmy}).`;
+    return `Usunięte: biuro demo, konta i firmy (${firmy}).`;
   }
 
   // Brak hasła, zły miesiąc, środowisko albo plik zatrzymuje skrypt przed pierwszym zapisem.

@@ -17,13 +17,15 @@ import { totpCode } from './helpers/totp';
  * ma tylko swoje dokumenty. Zadanie i sprzątanie są prawdziwe, kluczem serwisowym; atrapą jest sam magazyn (S3).
  */
 
-const m = vi.hoisted(() => ({ client: null as unknown, polecenia: [] as unknown[] }));
+const m = vi.hoisted(() => ({ client: null as unknown, polecenia: [] as unknown[], poZapisie: null as null | (() => Promise<void>) }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.client }));
 vi.mock('@/lib/storage/r2-client', () => ({
   getR2Config: () => ({ bucketName: 'faktury-rls' }),
-  getR2Client: () => ({ send: async (polecenie: unknown) => { m.polecenia.push(polecenie); return {}; } }),
+  getR2Client: () => ({ send: async (polecenie: unknown) => { m.polecenia.push(polecenie); await m.poZapisie?.(); return {}; } }),
 }));
+/** Zdjęcie kosztu z samym rozmiarem: od niego zależy podział na pliki. */
+vi.mock('@/lib/storage/expenses', () => ({ downloadExpensePhoto: async () => ({ buffer: Buffer.alloc(5000), mimeType: 'image/jpeg' }) }));
 
 import { runBiuroMonthPackage } from '@/lib/jobs/runners/biuro-month-package';
 import { sprzatnijPaczkiBiur } from '@/lib/jobs/runners/biuro-package-cleanup';
@@ -154,6 +156,7 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
 
   beforeEach(async () => {
     m.polecenia = [];
+    m.poZapisie = null;
     await ok(admin.from('biuro_paczki').delete().eq('biuro_id', BIURO));
     for (const f of FIRMY) await dostep(f, 'active');
   });
@@ -380,6 +383,25 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
     expect([...pliki.keys()].some((n) => n.startsWith(FOLDER(EWA)))).toBe(false);
     expect((await klienci(p)).map((k) => k.stan)).toEqual(['gotowy', 'bez_dostepu']);
     expect((await pobierz('pracownik', p)).error).toBeNull();
+  });
+
+  it('dostęp odebrany po zapisie pierwszego pliku: żadnego pliku nie da się pobrać, bo pierwszy wymienia tę firmę', async () => {
+    const zdjecie = (firma: string, sciezka: string | null) =>
+      ok(admin.from('expenses').update({ source_file_path: sciezka, source_file_mime: sciezka && 'image/jpeg' }).eq('tenant_id', firma));
+    try {
+      for (const f of [JAN, EWA]) await zdjecie(f, `tenants/${f}/expenses/k.jpg`);
+      const p = await zlecona(wchodzi(JAN, EWA, SPOLKA));
+      m.poZapisie = async () => { m.poZapisie = null; await dostep(SPOLKA, 'revoked'); };
+      await runBiuroMonthPackage({ paczkaId: p }, ctx, 9000);
+      expect((await paczka(p)).pliki.map((x) => x.nr)).toEqual([1, 2]);
+      expect((await klienci(p)).map((k) => k.stan)).toEqual(['gotowy', 'gotowy', 'blad']);
+      for (const nr of [1, 2]) expect((await pobierz('pracownik', p, nr)).error?.message).toBe('package_access_lost');
+      const drugi = new ExcelJS.Workbook();
+      await drugi.xlsx.load(rozpakuj(zapisane()[1]!.input.Body as Buffer).get('zestawienie.xlsx') as unknown as ArrayBuffer);
+      expect(drugi.getWorksheet('Klienci')!.getCell('A4').value).toBe('Klient bez dostępu');
+    } finally {
+      for (const f of [JAN, EWA]) await zdjecie(f, null);
+    }
   });
 
   it('po 24 godzinach pobrania nie ma, a sprzątanie usuwa dokładnie ten plik i zostawia wiersz', async () => {

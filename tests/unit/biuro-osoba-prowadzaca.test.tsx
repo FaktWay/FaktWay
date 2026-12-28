@@ -77,7 +77,7 @@ const wiersz = (i: number, z: Partial<BiuroStanMiesiacaRow> = {}): BiuroStanMies
 /** Trzy osoby; Anna jest właścicielką. `firmy`: numery firm, które prowadzą. */
 const zespol = (ja: string, firmy: Partial<Record<string, number[]>> = {}) =>
   [[ANNA, 'Anna Nowak', 'wlasciciel'], [PIOTR, 'Piotr Lis', 'pracownik'], [OLA, 'Ola Żak', 'pracownik']].map(([user_id, nazwa, rola]) => ({
-    biuro_id: uuid(900), user_id, nazwa, rola, ja: user_id === ja, firmy: (firmy[user_id!] ?? []).map(uuid),
+    biuro_id: uuid(900), user_id, nazwa, rola, ja: user_id === ja, widok: null, firmy: (firmy[user_id!] ?? []).map(uuid),
   }));
 
 let host: HTMLDivElement;
@@ -181,7 +181,7 @@ describe('właściciel biura', () => {
     expect(zaznaczone()).toEqual([]);
     // Przycisk zniknął z zaznaczeniem, więc klawiatura zostaje przy wyniku.
     expect(document.activeElement?.textContent).toBe('Przypisano 2 klientów. Prowadzi: Piotr Lis.');
-    expect(m.revalidate.mock.calls).toEqual([['/biuro/klienci'], ['/biuro/klient/[tenantId]', 'page']]);
+    expect(m.revalidate.mock.calls).toEqual([['/biuro'], ['/biuro/klienci'], ['/biuro/klient/[tenantId]', 'page']]);
   });
 
   it('przy zaznaczonej części pole „wszyscy” ma kreskę, a ptaszek dopiero przy całości', async () => {

@@ -60,13 +60,13 @@ export function KwotyPrzyTerminie({ firmy }: { firmy: readonly FirmaZeStanem[] }
 }
 
 /** Po terminie: pierwsze zdanie ekranu, z linkiem na tablicę klientów za ten sam miesiąc, na te same działalności, które liczy. */
-export function KwotyPoTerminie({ firmy, miesiac, termin }: { firmy: readonly FirmaZeStanem[]; miesiac: string; termin: string }) {
+export function KwotyPoTerminie({ firmy, miesiac, termin, filtry }: { firmy: readonly FirmaZeStanem[]; miesiac: string; termin: string; filtry: string }) {
   const zdanie = ileBezKwot(firmy);
   if (zdanie === null) return null;
   return (
     <p data-po-terminie className="text-base font-medium">
       Termin składek za {monthLabel(miesiac)} minął {formatIsoDatePl(termin)}.{' '}
-      <Link href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}&rodzaj=dzialalnosc`} prefetch={false} className="underline underline-offset-4">
+      <Link href={`/biuro/klienci?${PARAMETR_MIESIACA}=${miesiac}&rodzaj=dzialalnosc${filtry}`} prefetch={false} className="underline underline-offset-4">
         Działalności: {zdanie}
       </Link>
       .

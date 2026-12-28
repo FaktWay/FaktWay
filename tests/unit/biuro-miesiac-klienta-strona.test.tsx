@@ -225,7 +225,7 @@ afterEach(() => {
 });
 
 describe('kto prowadzi klienta (Z-180)', () => {
-  const osoba = (nr: number, nazwa: string, z: Row = {}): Row => ({ biuro_id: id(3), user_id: id(nr), nazwa, rola: 'pracownik', ja: false, firmy: [], ...z });
+  const osoba = (nr: number, nazwa: string, z: Row = {}): Row => ({ biuro_id: id(3), user_id: id(nr), nazwa, rola: 'pracownik', ja: false, widok: null, firmy: [], ...z });
   const ja = (z: Row = {}) => osoba(2, 'Anna Nowak', { ja: true, ...z });
   const czesc = () => host.querySelector<HTMLElement>('[aria-label="Kto prowadzi klienta"]');
   const przyciski = () => [...czesc()!.querySelectorAll('button')].map((b) => b.textContent);

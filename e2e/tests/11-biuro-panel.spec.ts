@@ -125,8 +125,8 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     test.setTimeout(120_000);
     await kliknij(tresc().getByRole('link', { name: '31 gotowych', exact: true }));
     await expect(tresc().getByText('Pokazano 31 z 60 klientów', { exact: true })).toBeVisible();
-    // Na szerokim ekranie lista jest tabelą, a pierwszy link wiersza to nazwa firmy.
-    const gotowi = await tresc().locator('tbody tr td:first-child a').allInnerTexts();
+    // Na szerokim ekranie lista jest tabelą, a nazwa firmy stoi za polem do zaznaczania (Z-180).
+    const gotowi = await tresc().locator('tbody tr td:nth-child(2) a').allInnerTexts();
     expect(gotowi).toHaveLength(31);
 
     await kliknij(tresc().getByRole('link', { name: gotowi[0]!, exact: true }));
@@ -159,6 +159,25 @@ test.describe('Panel biura', { tag: '@dymny' }, () => {
     await expect(tresc().getByText('Pokazano 9 z 60 klientów', { exact: true })).toBeVisible();
     await expect(wiersz(czekajaca).locator('[data-etap="pytania"]')).toHaveText('Pytania: do zrobienia');
     await expect(wiersz(czekajaca).locator('[data-etap="dokumenty"]')).toHaveText('Dokumenty: zrobione');
+  });
+
+  test('„Moi” zostaje po odświeżeniu i na „Dziś”, a „Wszyscy” przywraca całą listę (Z-180)', async () => {
+    const widok = (nazwa: string) => tresc().getByRole('navigation', { name: 'Czyi klienci' }).getByRole('link', { name: nazwa, exact: true });
+    await kliknij(widok('Moi'));
+    await expect(tresc().getByText('Klienci bez osoby prowadzącej w widoku „Moi”: 5.', { exact: true })).toBeVisible();
+    await expect(widok('Moi')).toHaveAttribute('aria-current', 'page');
+    // Zapis przy koncie: adres z menu nie niesie widoku.
+    await expect.poll(async () => {
+      await page.goto('/biuro/klienci');
+      return tresc().locator('tbody tr').count();
+    }).toBe(25);
+    await kliknij(menu().getByRole('link', { name: 'Dziś', exact: true }));
+    await expect(tresc().getByText(/^Sprawy Twoich klientów/)).toBeVisible();
+    await kliknij(menu().getByRole('link', { name: 'Klienci', exact: true }));
+    // Przełącznik jest też na „Dziś”: bez czekania na nową stronę kliknięcie trafiłoby jeszcze w poprzednią.
+    await expect(page.getByRole('heading', { level: 1, name: 'Klienci', exact: true })).toBeVisible();
+    await kliknij(widok('Wszyscy'));
+    await expect(tresc().getByText('Liczba klientów: 60', { exact: true })).toBeVisible();
   });
 
   test('zmiana miesiąca zmienia dane i zostaje po przejściu na „Dziś”', async () => {

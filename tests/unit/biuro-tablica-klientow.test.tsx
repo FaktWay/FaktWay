@@ -682,7 +682,7 @@ describe('„Dokumenty kompletne”', () => {
   it('zerwane połączenie przed końcem liczenia: „Nie udało się sprawdzić”, a nie wieczne „Liczymy stan…”', async () => {
     const { TablicaKlientow } = await import('@/app/(dashboard)/biuro/klienci/_components/tablica-klientow');
     const zerwane = Promise.reject(new Error('Connection closed'));
-    await act(async () => root.render(<TablicaKlientow wiersze={[wiersz(1)]} stany={zerwane} uKlientow={null} osoby={[]} miesiac="2026-11" trwa={false} />));
+    await act(async () => root.render(<TablicaKlientow wiersze={[wiersz(1)]} stany={zerwane} uKlientow={null} osoby={[]} widok={null} miesiac="2026-11" trwa={false} />));
     expect(braki(wierszeTabeli()[0]!)).toBe('Nie udało się sprawdzić. Odśwież stronę za chwilę.');
     expect(status()).toBe('Liczba klientów: 1');
   });

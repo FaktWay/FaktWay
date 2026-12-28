@@ -9,7 +9,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { BiuroRow } from '@/lib/biuro/db-types';
 import { NIE_O_TYTULACH_W_BAZIE } from '@/lib/ksiegowosc/skladki-pytania';
 
-import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, POWIAZANIE_O, PROFIL_OD } from './dane';
+import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, osobaFirmy, POWIAZANIE_O, PRACOWNICY_DEMO, PROFIL_OD } from './dane';
 import { sprawdz } from './dokumenty';
 
 export function wymagana(nazwa: string): string {
@@ -27,11 +27,12 @@ export async function wierszBiura(admin: SupabaseClient): Promise<BiuroRow | nul
 export const KONTA = [
   { id: KONTO_ID, email: KONTO_EMAIL, nazwa: 'Konto Demo', haslo: 'BIURO_DEMO_HASLO' },
   { id: KLIENT_ID, email: KLIENT_EMAIL, nazwa: 'Klient Demo', haslo: 'BIURO_DEMO_HASLO_KLIENTA' },
+  ...PRACOWNICY_DEMO.map((o) => ({ ...o, haslo: 'BIURO_DEMO_HASLO' as const })),
 ] as const;
 
 type Konto = Omit<(typeof KONTA)[number], 'haslo'> & { password: string };
 
-/** Hasła obu kont, zanim cokolwiek powstanie: bez drugiego zostałoby biuro bez konta klienta. */
+/** Hasła wszystkich kont, zanim cokolwiek powstanie: bez drugiego zostałoby biuro bez konta klienta. */
 export const kontaZHaslami = (): Konto[] => KONTA.map(({ haslo, ...konto }) => ({ ...konto, password: wymagana(haslo) }));
 
 export async function jestKonto(admin: SupabaseClient, { id, email }: Pick<Konto, 'id' | 'email'>): Promise<boolean> {
@@ -81,9 +82,12 @@ export async function zalozBiuroDemo(admin: SupabaseClient, opcje: { nazwa?: str
   return biuro;
 }
 
-/** Firmy, profile i dostęp obu kont. Biuro i konta muszą już być; ich nazwy, logo i haseł nie rusza. */
+/** Firmy, profile, dostęp kont i to, kto prowadzi którą firmę. Biuro i konta muszą już być; ich nazwy, logo i haseł nie rusza. */
 export async function przywrocFirmy(admin: SupabaseClient): Promise<void> {
-  await uzupelnij(admin, 'biuro_pracownicy', [{ biuro_id: BIURO_ID, user_id: KONTO_ID, rola: 'wlasciciel' }], 'user_id,biuro_id');
+  await uzupelnij(admin, 'biuro_pracownicy', [
+    { biuro_id: BIURO_ID, user_id: KONTO_ID, rola: 'wlasciciel' },
+    ...PRACOWNICY_DEMO.map((o) => ({ biuro_id: BIURO_ID, user_id: o.id, rola: 'pracownik' })),
+  ], 'user_id,biuro_id');
   await uzupelnij(admin, 'tenants', FIRMY_DEMO.map((f) => ({ id: f.id, nip: f.nip, name: f.nazwa })), 'id');
   await uzupelnij(
     admin,
@@ -97,7 +101,7 @@ export async function przywrocFirmy(admin: SupabaseClient): Promise<void> {
   // Odebrany na pokazie dostęp zostawia wiersz ze statusem `revoked` (00103), więc role i statusy wracają, a nie tylko brakujące wiersze.
   const dostep = await admin.from('memberships').upsert(
     [
-      ...FIRMY_DEMO.map((f) => ({ organization_id: f.id, user_id: KONTO_ID, role: 'accountant', status: 'active' })),
+      ...[KONTO_ID, ...PRACOWNICY_DEMO.map((o) => o.id)].flatMap((user_id) => FIRMY_DEMO.map((f) => ({ organization_id: f.id, user_id, role: 'accountant', status: 'active' }))),
       { organization_id: FIRMY_DEMO[NR_KLIENTA]!.id, user_id: KLIENT_ID, role: 'owner', status: 'active' },
     ],
     { onConflict: 'organization_id,user_id' },
@@ -107,4 +111,13 @@ export async function przywrocFirmy(admin: SupabaseClient): Promise<void> {
   // Osobno, bo firmy z biura założonego przed Z-121 mają dzień pierwszego uruchomienia.
   const powiazanie = await admin.from('biuro_klienci').update({ created_at: POWIAZANIE_O }).eq('biuro_id', BIURO_ID).in('tenant_id', FIRMY_DEMO.map((f) => f.id));
   sprawdz('Zapis dnia powiązania firm', powiazanie.error);
+  // Dopiero po dostępie i składzie biura: osoby bez nich baza nie przyjmie (00300). Zmiany z pokazu znikają.
+  for (const osoba of [KONTO_ID, ...PRACOWNICY_DEMO.map((o) => o.id), null]) {
+    const firmy = FIRMY_DEMO.filter((_, nr) => osobaFirmy(nr) === osoba).map((f) => f.id);
+    const podzial = await admin.from('biuro_klienci').update({ osoba }).eq('biuro_id', BIURO_ID).in('tenant_id', firmy);
+    sprawdz('Zapis osób prowadzących', podzial.error);
+  }
+  // Pokaz zaczyna się od „Wszyscy”, więc liczby z runbooka się zgadzają.
+  const widok = await admin.from('users').update({ biuro_widok: null }).in('id', KONTA.map((k) => k.id));
+  sprawdz('Zapis widoku', widok.error);
 }

@@ -388,6 +388,17 @@ describe('podział na pliki i ponowienie', () => {
     expect(paczka().pliki).toHaveLength(2);
   });
 
+  it('klient, który wypadł po podziale, ma swoje zestawienie także wtedy, gdy za nim na liście stoi pominięty', async () => {
+    for (const n of [1, 2, 3]) dodajFirme(n);
+    h.photo.mockImplementation(async (s: string) => ({ buffer: Buffer.alloc(s.includes(firma(2)) ? 50_000 : 10), mimeType: 'image/jpeg' }));
+    zlec([{ n: 1 }, { n: 2 }, { n: 3, powod: 'Miesiąc czeka na zatwierdzenie.' }]);
+    await sklad(20_000);
+    expect((await arkusz('Klienci'))[1]![2]).toBe('w następnym pliku');
+    expect((await arkusz('Klienci', DRUGI)).map((w) => [w[2], w[4]])).toEqual([['tak, w pliku nr 1', ''], ['nie', klient(2).powod], ['nie', 'Miesiąc czeka na zatwierdzenie.']]);
+    expect(await arkusz('Braki', DRUGI)).toContainEqual(['Firma Testowa 2', '1234567892', 'cały folder klienta', klient(2).powod, 1]);
+    expect(paczka().pliki.map((p) => p.doLp)).toEqual([1, 3]);
+  });
+
   it('dostęp odebrany po zapisie pierwszego pliku: firma stoi już w jego zestawieniu, więc jej stan zamyka pobranie', async () => {
     for (const n of [1, 2, 3]) dodajFirme(n);
     duzeZdjecia();
@@ -398,6 +409,7 @@ describe('podział na pliki i ponowienie', () => {
     expect((await arkusz('Klienci'))[2]!.slice(0, 3)).toEqual(['Firma Testowa 3', '1234567893', 'w następnym pliku']);
     // `biuro_pobierz_paczke` (00298) pomija tylko `bez_dostepu`; przy każdym innym stanie firma bez dostępu daje odmowę.
     expect(klient(3).stan).toBe('blad');
+    expect(JSON.stringify(await arkusz('Klienci', DRUGI))).not.toMatch(/Testowa 3|1234567893/);
   });
 
   it.each([
