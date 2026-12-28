@@ -63,7 +63,7 @@ kodem i mapą z `main`; z PR czyta tylko dane przez API. Wymaga:
 |---|---|
 | plik z sygnałem poza mapą | dopisania do mapy |
 | maszyneria filtra (`.github/workflows/**`, `scripts/filtr/**`, `scripts/ci/**`, `.githooks/**`, `.claude/**`, szablon PR, `filtr/zgody.json`), osłabienie mapy, wzrost zapadki, zmieniona albo usunięta linia w `tests/filtr/**` | `zgoda:zmiana-filtra`, tylko na gałęzi `ustawienia/*` (B2 etapu 0) |
-| wiedza prawna (`filtr/przepisy/**`, `lib/ksiegowosc/parametry/**`, złote przypadki, przykłady urzędowe, wyrocznia, schematy `lib/**/schemas/**`, manifest `filtr/wzorce/**`) | `zgoda:wiedza-prawna` i źródło w karcie, tylko na gałęzi `wzorce/*` (B2 etapu 0); kontrola „Wpis księgowej AI” sprawdza wpis w manifeście ([runbook](../docs/runbooks/wpis-ksiegowej.md)) |
+| wiedza prawna (`filtr/przepisy/**`, `lib/ksiegowosc/parametry/**`, złote przypadki, przykłady urzędowe, wyrocznia, schematy `lib/**/schemas/**`, manifest `filtr/wzorce/**`) | tylko z gałęzi `wzorce/*` do `main`, ze źródłem w karcie; zamiast etykiety `zgoda:wiedza-prawna` rozstrzyga wymagana kontrola „Wpis księgowej AI” (wpis w manifeście, [runbook](../docs/runbooks/wpis-ksiegowej.md)); etykieta tylko, gdy straż nie odczyta rulesetu `main` |
 | nowy komentarz `filtr-wyjatek`, kod R1 bez nowego albo zmienionego testu | od B2 etapu 0 nic tego nie zwalnia: dodaj test albo usuń komentarz; PR czeka |
 | PR R1 albo R2 | karta zmiany prawnej z szablonu PR, każde pole wypełnione |
 

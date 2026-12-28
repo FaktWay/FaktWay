@@ -109,8 +109,16 @@ do takiego środowiska dostałby każdy workflow z dowolnej gałęzi.
 3. **Ruleset**, dopiero po scaleniu PR z tą kontrolą: w rulesecie
    „main - ochrona podstawowa” dopisz wymaganą kontrolę „Wpis księgowej AI”
    (źródło: GitHub Actions).
-4. Następny PR zdejmuje w „Filtr: straż” wymóg etykiety zgody wiedzy dla
-   gałęzi `wzorce/*` przy zielonej kontroli „Wpis księgowej AI”.
+4. Zrobione 20.12.2026: „Filtr: straż” nie wymaga etykiety zgody wiedzy dla
+   PR z `wzorce/*` do `main`, gdy ruleset `main` wymaga kontroli „Wpis
+   księgowej AI” przypiętej do GitHub Actions (odczyt API przy każdym
+   przebiegu; nieudany odczyt: etykieta dalej potrzebna, uwaga w raporcie).
+
+Zaufanie stoi teraz na `main` w `FaktWay/ksiegowa`: kto może tam pisać,
+ten zatwierdza reguły. `main` księgowej musi być chroniony tak, żeby agent
+nie mógł sam dopisać zatwierdzonej reguły z dwoma kluczami. Kontrola wpisu
+nie biegnie w kolejce scalania, więc reguła zastąpiona po zielonym wpisie
+albo ta sama nowa reguła w dwóch PR naraz w kolejce przejdzie.
 
 ## Dlaczego środowisko działa z `pull_request_target`
 

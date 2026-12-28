@@ -126,8 +126,10 @@ Od B2 etapu 0 (`docs/budowa/etap-0.md`) wyjątków nie ma: straż nie liczy
 etykiety `zgoda:wyjatek-filtra`. PR z kodem R1 bez testu albo z nowym
 komentarzem `filtr-wyjatek` czeka, aż dostanie test albo komentarz zniknie;
 raport dnia go zgłasza. Do tego `zgoda:zmiana-filtra` liczy się tylko na
-gałęzi `ustawienia/*`, a `zgoda:wiedza-prawna` tylko na `wzorce/*`, więc
-zmianę maszynerii i wiedzy prawnej naraz dzieli się na dwa PR. Dawny
+gałęzi `ustawienia/*`, a wiedza prawna idzie tylko z `wzorce/*` (zamiast
+`zgoda:wiedza-prawna` rozstrzyga wymagana kontrola „Wpis księgowej AI”,
+[`wpis-ksiegowej.md`](wpis-ksiegowej.md)), więc zmianę maszynerii i wiedzy
+prawnej naraz dzieli się na dwa PR. Dawny
 rejestr wyjątków: `docs/filtr/WYJATKI.md`.
 
 ## Awaria filtra (pilna poprawka produkcji)
