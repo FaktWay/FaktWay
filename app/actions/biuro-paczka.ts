@@ -5,24 +5,25 @@ import { z } from 'zod';
 
 import { czegoBrakuje } from '@/app/(dashboard)/biuro/klienci/_components/braki';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
-import { czytajStanZlecenia, ulozPaczke, type PodsumowaniePaczki, type StanZlecenia } from '@/lib/biuro/paczka-zlecenie';
+import { BEZ_PACZEK, czytajStanPaczek, firmyJednegoBiura, ulozPaczke, type BiuroDoWyboru, type PlanPaczki, type PodsumowaniePaczki, type StanPaczek } from '@/lib/biuro/paczka-zlecenie';
 import { miesiacBiura, miesiacTrwa } from '@/lib/biuro/stan-miesiaca';
 import { monthLabel } from '@/lib/expenses/month';
 import { sendJobEvent } from '@/lib/jobs/enqueue';
-import { formatJobSendError } from '@/lib/jobs/error-message';
 import { biuroMonthPackageRequested } from '@/lib/jobs/events';
 import { getSignedOfficePackageUrl } from '@/lib/storage/r2';
 import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-context';
 
-/** `firmy`: zaznaczone albo widoczne na liście. Zawężają listę z bazy i niczego do niej nie dodają. */
-const wyborSchema = z.object({ miesiac: z.string().refine((m) => miesiacBiura(m) === m), firmy: z.array(z.uuid()).min(1).max(1000) });
+/** `firmy`: zaznaczone albo widoczne na liście. Zawężają listę z bazy i niczego do niej nie dodają. `biuro`: wybór osoby z dwóch biur. */
+const wyborSchema = z.object({ miesiac: z.string().refine((m) => miesiacBiura(m) === m), firmy: z.array(z.uuid()).min(1).max(1000), biuro: z.uuid().optional() });
 const zlecenieSchema = wyborSchema.extend({ skrot: z.string().regex(/^[0-9a-f]{64}$/) });
 const plikSchema = z.object({ id: z.uuid(), nr: z.int().positive() });
 
-type Odmowa = { success: false; error: string };
-export type WynikPodsumowaniaPaczki = { success: true; podsumowanie: PodsumowaniePaczki } | Odmowa;
-export type WynikZleceniaPaczki = { success: true; stan: StanZlecenia; uwaga?: string } | (Odmowa & { podsumowanie?: PodsumowaniePaczki });
-export type WynikStanuPaczki = { success: true; stan: StanZlecenia } | Odmowa;
+/** `koniec`: odmowa, której następne pytanie nie zmieni (sesja, dostęp), a nie chwilowa awaria. */
+type Odmowa = { success: false; error: string; koniec?: true };
+export type WynikPodsumowaniaPaczki = { success: true; podsumowanie: PodsumowaniePaczki } | { success: true; biura: BiuroDoWyboru[] } | Odmowa;
+/** `juzTrwa`: nowej paczki nie zlecono, bo poprzednia jeszcze powstaje. */
+export type WynikZleceniaPaczki = { success: true; stan: StanPaczek; juzTrwa?: string } | (Odmowa & { podsumowanie?: PodsumowaniePaczki });
+export type WynikStanuPaczki = { success: true; stan: StanPaczek } | Odmowa;
 export type WynikLinkuPaczki = { success: true; url: string } | Odmowa;
 
 const ZLE_DANE = 'Nieprawidłowe dane. Odśwież stronę.';
@@ -36,7 +37,6 @@ const LINK_SEKUND = 300;
 /** Odmowy z 00298. Reszta to błąd techniczny z ogólnym zdaniem. */
 const ODMOWY: Readonly<Record<string, string>> = {
   insufficient_role: 'Nie masz już dostępu do któregoś z tych klientów. Odśwież stronę.',
-  many_offices: 'Te firmy należą do dwóch biur. Zaznacz klientów jednego biura.',
   month_not_approved: 'Zatwierdzenie któregoś z miesięcy właśnie się zmieniło. Odśwież stronę.',
   month_not_finished: 'Paczkę robi się po zakończeniu miesiąca.',
   package_not_ready: 'Ta paczka nie jest jeszcze gotowa.',
@@ -57,10 +57,17 @@ async function sesjaBiura(): Promise<SupabaseClient> {
 }
 
 function odmowa(e: unknown, komunikat: string): Odmowa {
-  if (e instanceof ActionAuthError || e instanceof OdmowaBazy) return { success: false, error: e.message };
+  if (e instanceof ActionAuthError || e instanceof OdmowaBazy) return { success: false, error: e.message, koniec: true };
   console.error('[biuro] paczka miesiąca:', e instanceof Error ? e.message : e);
   return { success: false, error: komunikat };
 }
+
+async function plan(client: SupabaseClient, { miesiac, firmy, biuro }: z.infer<typeof wyborSchema>): Promise<PlanPaczki | { biura: BiuroDoWyboru[] } | null> {
+  const wybor = await firmyJednegoBiura(client, firmy, biuro);
+  return 'biura' in wybor ? wybor : ulozPaczke(client, miesiac, wybor.firmy, czegoBrakuje, new Date());
+}
+
+const wyslijZadanie = (paczkaId: string) => sendJobEvent(biuroMonthPackageRequested.create({ paczkaId }));
 
 /** Kto wejdzie do paczki, a kto nie i dlaczego. Niczego nie zapisuje. */
 export async function podsumujPaczkeAction(wejscie: z.input<typeof wyborSchema>): Promise<WynikPodsumowaniaPaczki> {
@@ -69,8 +76,9 @@ export async function podsumujPaczkeAction(wejscie: z.input<typeof wyborSchema>)
   try {
     const client = await sesjaBiura();
     if (miesiacTrwa(dane.data.miesiac)) return { success: false, error: ODMOWY.month_not_finished! };
-    const plan = await ulozPaczke(client, dane.data.miesiac, dane.data.firmy, czegoBrakuje, new Date());
-    return plan ? { success: true, podsumowanie: plan.podsumowanie } : { success: false, error: BLAD_LISTY };
+    const wynik = await plan(client, dane.data);
+    if (wynik === null) return { success: false, error: BLAD_LISTY };
+    return 'biura' in wynik ? { success: true, biura: wynik.biura } : { success: true, podsumowanie: wynik.podsumowanie };
   } catch (e) {
     return odmowa(e, BLAD_LISTY);
   }
@@ -83,45 +91,58 @@ export async function podsumujPaczkeAction(wejscie: z.input<typeof wyborSchema>)
 export async function zlecPaczkeAction(wejscie: z.input<typeof zlecenieSchema>): Promise<WynikZleceniaPaczki> {
   const dane = zlecenieSchema.safeParse(wejscie);
   if (!dane.success) return { success: false, error: ZLE_DANE };
-  const { miesiac, firmy, skrot } = dane.data;
   try {
     const client = await sesjaBiura();
-    const plan = await ulozPaczke(client, miesiac, firmy, czegoBrakuje, new Date());
-    if (!plan) return { success: false, error: BLAD_LISTY };
-    if (plan.podsumowanie.skrot !== skrot) {
-      return { success: false, error: 'Lista się zmieniła, więc paczki jeszcze nie zleciliśmy. Sprawdź ją jeszcze raz.', podsumowanie: plan.podsumowanie };
+    const wynik = await plan(client, dane.data);
+    if (wynik === null || 'biura' in wynik) return { success: false, error: BLAD_LISTY };
+    if (wynik.podsumowanie.skrot !== dane.data.skrot) {
+      return { success: false, error: 'Lista się zmieniła, więc paczki jeszcze nie zleciliśmy. Sprawdź ją jeszcze raz.', podsumowanie: wynik.podsumowanie };
     }
-    const { data, error } = await client.rpc('biuro_zlec_paczke', { p_miesiac: `${miesiac}-01`, p_klienci: plan.klienci });
+    const { data, error } = await client.rpc('biuro_zlec_paczke', { p_miesiac: `${dane.data.miesiac}-01`, p_klienci: wynik.klienci });
     zBazy(error);
     const [zlecenie] = data as { paczka_id: string; nowa: boolean; za_miesiac: string }[];
     if (!zlecenie) throw new Error('biuro_zlec_paczke: brak wiersza');
-
-    let stan = await czytajStanZlecenia(client, new Date()).catch((): StanZlecenia | null => null);
-    // Także przy zastanym zleceniu, z którego jeszcze nikogo nie ma: jego zadanie mogło nie wejść do kolejki. Drugie
-    // zadanie tego samego zlecenia niczego nie psuje, bo skończonego runner nie składa od nowa.
-    if (zlecenie.nowa || (stan?.stan === 'trwa' && stan.gotowych === 0)) {
+    if (zlecenie.nowa) {
       try {
-        await sendJobEvent(biuroMonthPackageRequested.create({ paczkaId: zlecenie.paczka_id }));
+        await wyslijZadanie(zlecenie.paczka_id);
       } catch (e) {
-        // Bez zadania zlecenie blokowałoby następne. Zaczętego baza nie zamknie.
-        await client.rpc('biuro_zamknij_paczke', { p_paczka: zlecenie.paczka_id });
-        return { success: false, error: formatJobSendError(e) };
+        // Bez zadania zlecenie blokowałoby następne. Gdy zamknięcie też się nie uda, ekran po kilku minutach pozwoli wysłać je jeszcze raz.
+        const zamkniecie = await client.rpc('biuro_zamknij_paczke', { p_paczka: zlecenie.paczka_id });
+        if (zamkniecie.error) console.error('[biuro] paczka miesiąca, zamknięcie zlecenia:', zamkniecie.error.message);
+        throw e;
       }
     }
+    const miesiac = zlecenie.za_miesiac.slice(0, 7);
     // Zlecenie jest w kolejce: nieudany odczyt stanu nie może wyglądać jak nieudane zlecenie.
-    stan ??= { stan: 'trwa', id: zlecenie.paczka_id, miesiac: zlecenie.za_miesiac.slice(0, 7), gotowych: 0, wszystkich: plan.podsumowanie.wchodza.length };
-    return zlecenie.nowa
-      ? { success: true, stan }
-      : { success: true, stan, uwaga: `Poprzednia paczka, za ${monthLabel(zlecenie.za_miesiac.slice(0, 7))}, jeszcze powstaje, więc nowej nie zleciliśmy. Następną zlecisz, gdy tamta będzie gotowa.` };
+    const stan = await czytajStanPaczek(client, new Date()).catch((): StanPaczek => ({
+      ...BEZ_PACZEK, trwa: { id: zlecenie.paczka_id, miesiac, gotowych: 0, wszystkich: wynik.podsumowanie.wchodza.length, utknela: false },
+    }));
+    if (zlecenie.nowa) return { success: true, stan };
+    return { success: true, stan, juzTrwa: `Nowej paczki nie zleciliśmy, bo poprzednia, za ${monthLabel(miesiac)}, jeszcze powstaje. Następną zlecisz, gdy tamta będzie gotowa.` };
   } catch (e) {
     return odmowa(e, BLAD_ZLECENIA);
   }
 }
 
-/** Stan ostatniej paczki tej osoby; ekran pyta o niego co kilka sekund, dopóki paczka powstaje. */
+/**
+ * Wysyła zadanie zlecenia, które od kilku minut stoi. Drugie zadanie tego samego zlecenia niczego nie psuje: kolejka
+ * bierze je po kolei, a skończonego zlecenia zadanie nie składa od nowa.
+ */
+export async function ponowPaczkeAction(): Promise<WynikStanuPaczki> {
+  try {
+    const client = await sesjaBiura();
+    const stan = await czytajStanPaczek(client, new Date());
+    if (stan.trwa?.utknela) await wyslijZadanie(stan.trwa.id);
+    return { success: true, stan };
+  } catch (e) {
+    return odmowa(e, BLAD_ZLECENIA);
+  }
+}
+
+/** Paczki tej osoby; ekran pyta o nie co kilka sekund, dopóki któraś powstaje. */
 export async function stanPaczkiAction(): Promise<WynikStanuPaczki> {
   try {
-    return { success: true, stan: await czytajStanZlecenia(await sesjaBiura(), new Date()) };
+    return { success: true, stan: await czytajStanPaczek(await sesjaBiura(), new Date()) };
   } catch (e) {
     return odmowa(e, BLAD_STANU);
   }

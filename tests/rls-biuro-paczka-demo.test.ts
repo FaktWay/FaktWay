@@ -55,6 +55,19 @@ const MIESIAC = '2026-11';
 const TERAZ = new Date('2026-12-23T12:00:00Z');
 const ctx = { logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }, attempt: 0 } as unknown as JobContext;
 
+/** Foldery najwyższego poziomu z katalogu centralnego ZIP. */
+function folderyZip(zip: Buffer): string[] {
+  let cd = zip.readUInt32LE(zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 16);
+  const foldery = new Set<string>();
+  while (zip.readUInt32LE(cd) === 0x02014b50) {
+    const dlugosc = zip.readUInt16LE(cd + 28);
+    const nazwa = zip.subarray(cd + 46, cd + 46 + dlugosc).toString('utf8');
+    if (nazwa.includes('/')) foldery.add(nazwa.split('/')[0]!);
+    cd += 46 + dlugosc + zip.readUInt16LE(cd + 30) + zip.readUInt16LE(cd + 32);
+  }
+  return [...foldery];
+}
+
 describe.skipIf(!hasDatabase)('paczka miesiąca na danych pokazu', { timeout: 240_000 }, () => {
   let sesja: SupabaseClient;
 
@@ -120,6 +133,11 @@ describe.skipIf(!hasDatabase)('paczka miesiąca na danych pokazu', { timeout: 24
       expect(new Set(k.braki.map((b) => `${b.plik}|${b.powod}`)).size).toBe(k.braki.length);
       expect(k.braki.filter((b) => b.plik === 'KPiR'), String(k.lp)).toEqual([]);
     }
+    expect(wiersze.some((k) => k.braki.some((b) => b.plik === 'XML z KSeF' && b.liczba > 1))).toBe(true);
+    expect(m.zapisy).toHaveLength(1);
+    const zip = (m.zapisy[0] as PutObjectCommand).input.Body as Buffer;
+    const nip = new Map(FIRMY_DEMO.map((f) => [f.id, f.nip]));
+    expect(folderyZip(zip).map((f) => f.slice(-10)).sort()).toEqual(wiersze.filter((k) => k.stan === 'gotowy').map((k) => nip.get(k.tenant_id!)!).sort());
 
     const nazwy = new Map(FIRMY_DEMO.map((f) => [f.id, f.nazwa]));
     console.log(`[paczka demo] ${sekundy.toFixed(1)} s, ${(paczka.pliki[0]!.rozmiar! / 1024 / 1024).toFixed(1)} MB, dokumentów ${wiersze.reduce((n, k) => n + (k.dokumentow ?? 0), 0)}`);

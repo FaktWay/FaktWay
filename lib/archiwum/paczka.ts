@@ -459,6 +459,7 @@ async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: str
     if (biuro && !taxOfficeCode) throw new MissingTaxOfficeError();
     const registeredAddress = await readIssuerRegisteredAddress(data.issuer.nip).catch((error: unknown) => {
       if (!biuro) throw error;
+      console.error('[archiwum] adres z GUS do JPK_FA, firma', order.tenantId, error instanceof Error ? error.message : error);
       return null;
     });
     const xml = generateJpkFa({

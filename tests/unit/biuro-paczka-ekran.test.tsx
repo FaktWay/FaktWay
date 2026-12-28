@@ -4,12 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
-import type { PodsumowaniePaczki, StanZlecenia } from '@/lib/biuro/paczka-zlecenie';
+import type { GotowaPaczka, PodsumowaniePaczki, StanPaczek } from '@/lib/biuro/paczka-zlecenie';
 
 import { daneZWiersza } from './helpers/stan-klientow';
 
 /**
- * Z-181: „Pobierz paczkę miesiąca” na prawdziwej stronie „Klienci”. Atrapą są baza, nawigacja i cztery akcje; same akcje
+ * Z-181: „Pobierz paczkę miesiąca” na prawdziwej stronie „Klienci”. Atrapą są baza, nawigacja i akcje; same akcje
  * sprawdza `biuro-paczka-akcje.test.ts`.
  */
 
@@ -19,7 +19,7 @@ window.matchMedia ??= ((query: string) => ({
   addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false,
 })) as typeof window.matchMedia;
 
-const m = vi.hoisted(() => ({ wiersze: [] as unknown[], osoby: [] as unknown[], podsumuj: vi.fn(), zlec: vi.fn(), stan: vi.fn(), link: vi.fn() }));
+const m = vi.hoisted(() => ({ wiersze: [] as unknown[], osoby: [] as unknown[], podsumuj: vi.fn(), zlec: vi.fn(), stan: vi.fn(), ponow: vi.fn(), link: vi.fn(), dane: vi.fn() }));
 vi.mock('next/navigation', () => ({
   notFound: () => { throw new Error('NOT_FOUND'); },
   usePathname: () => '/biuro/klienci',
@@ -35,9 +35,9 @@ vi.mock('@/lib/supabase/server', () => ({
 }));
 vi.mock('@/lib/biuro/miesiac-klienta-dane', async (orig) => ({
   ...(await orig<object>()),
-  czytajDaneKlientow: async (_klient: unknown, wiersze: BiuroStanMiesiacaRow[], miesiac: string) => wiersze.map((w) => daneZWiersza(w, miesiac)),
+  czytajDaneKlientow: async (_klient: unknown, wiersze: BiuroStanMiesiacaRow[], miesiac: string) => { await m.dane(); return wiersze.map((w) => daneZWiersza(w, miesiac)); },
 }));
-vi.mock('@/app/actions/biuro-paczka', () => ({ podsumujPaczkeAction: m.podsumuj, zlecPaczkeAction: m.zlec, stanPaczkiAction: m.stan, linkPaczkiAction: m.link }));
+vi.mock('@/app/actions/biuro-paczka', () => ({ podsumujPaczkeAction: m.podsumuj, zlecPaczkeAction: m.zlec, stanPaczkiAction: m.stan, ponowPaczkeAction: m.ponow, linkPaczkiAction: m.link }));
 
 const { default: KlienciPage } = await import('@/app/(dashboard)/biuro/klienci/page');
 
@@ -53,11 +53,10 @@ const wiersz = (n: number): BiuroStanMiesiacaRow => ({
 /** Zaznaczanie jest w biurze, w którym pracują co najmniej dwie osoby (Z-180). */
 const ZESPOL = [901, 902].map((n, i) => ({ biuro_id: uuid(900), user_id: uuid(n), nazwa: `Osoba ${n}`, rola: i === 0 ? 'wlasciciel' : 'pracownik', ja: i === 0, firmy: [] }));
 const plan = (o: Partial<PodsumowaniePaczki> = {}) => ({ success: true, podsumowanie: { skrot: SKROT, wchodza: ['Firma 1', 'Firma 3'], pominieci: [{ powod: 'Miesiąc czeka na zatwierdzenie.', firmy: ['Firma 2'] }], bezDostepu: 0, ...o } });
-const trwa = (gotowych: number): StanZlecenia => ({ stan: 'trwa', id: PACZKA, miesiac: MIESIAC, gotowych, wszystkich: 31 });
-const gotowa = (o: Partial<Extract<StanZlecenia, { stan: 'gotowa' }>> = {}): StanZlecenia => ({
-  stan: 'gotowa', id: PACZKA, miesiac: MIESIAC, gotowych: 31, wszystkich: 31, wygasa: '2026-12-11T12:00:00Z', pliki: [{ nr: 1, rozmiar: 5 * 1024 * 1024 }], ...o,
-});
-const ustawStan = (stan: StanZlecenia) => m.stan.mockResolvedValue({ success: true, stan });
+const stanem = (o: Partial<StanPaczek> = {}): StanPaczek => ({ trwa: null, blad: null, gotowe: [], ...o });
+const trwa = (gotowych: number, utknela = false) => stanem({ trwa: { id: PACZKA, miesiac: MIESIAC, gotowych, wszystkich: 31, utknela } });
+const paczka = (o: Partial<GotowaPaczka> = {}): GotowaPaczka => ({ id: PACZKA, miesiac: MIESIAC, gotowych: 31, wszystkich: 31, wygasa: '2026-12-11T12:00:00Z', pliki: [{ nr: 1, rozmiar: 5 * 1024 * 1024 }], ...o });
+const ustawStan = (stan: StanPaczek) => m.stan.mockResolvedValue({ success: true, stan });
 
 let host: HTMLDivElement;
 let root: Root;
@@ -78,7 +77,10 @@ beforeEach(() => {
   vi.stubEnv('KSEF_ENV', 'test');
   m.wiersze = [wiersz(1), wiersz(2), wiersz(3)];
   m.osoby = [];
-  ustawStan({ stan: 'brak' });
+  m.stan.mockReset();
+  ustawStan(stanem());
+  m.dane.mockReset().mockResolvedValue(undefined);
+  m.ponow.mockReset().mockResolvedValue({ success: true, stan: trwa(0, true) });
   m.podsumuj.mockReset().mockResolvedValue(plan());
   m.zlec.mockReset().mockResolvedValue({ success: true, stan: trwa(0) });
   m.link.mockReset().mockResolvedValue({ success: true, url: '#plik' });
@@ -95,16 +97,18 @@ afterEach(() => {
 
 describe('okno „Pobierz paczkę miesiąca”', () => {
   it('bez zaznaczenia bierze klientów z widoku, mówi, kto nie wejdzie i dlaczego, a zleca dopiero po potwierdzeniu', async () => {
+    m.podsumuj.mockResolvedValue(plan({ bezDostepu: 2 }));
     await otworz(MIESIAC, '&szukaj=Firma');
     await kliknij('Pobierz paczkę miesiąca');
-    expect(m.podsumuj).toHaveBeenCalledWith({ miesiac: MIESIAC, firmy: [uuid(1), uuid(2), uuid(3)] });
+    expect(m.podsumuj).toHaveBeenCalledWith({ miesiac: MIESIAC, firmy: [uuid(1), uuid(2), uuid(3)], biuro: undefined });
     expect(okno()).toContain('Dotyczy wszystkich klientów widocznych na liście.');
     expect(okno()).toContain('Paczka obejmie 2 klientów:Firma 1, Firma 3');
     expect(okno()).toContain('Miesiąc czeka na zatwierdzenie. (1)Firma 2');
+    expect(okno()).toContain('Paczka nie obejmie 2 klientów, do których nie masz już dostępu.');
     expect(m.zlec).not.toHaveBeenCalled();
 
     await kliknij('Przygotuj paczkę');
-    expect(m.zlec).toHaveBeenCalledWith({ miesiac: MIESIAC, firmy: [uuid(1), uuid(2), uuid(3)], skrot: SKROT });
+    expect(m.zlec).toHaveBeenCalledWith({ miesiac: MIESIAC, firmy: [uuid(1), uuid(2), uuid(3)], biuro: undefined, skrot: SKROT });
     expect(okno()).toBe('');
     expect(postep()).toContain('Paczka za listopad 2026 powstaje: 0 z 31.');
     expect(przycisk('Pobierz paczkę miesiąca')!.disabled).toBe(true);
@@ -114,12 +118,35 @@ describe('okno „Pobierz paczkę miesiąca”', () => {
     m.osoby = ZESPOL;
     await otworz(MIESIAC, '&rodzaj=dzialalnosc');
     await kliknij('Pobierz paczkę miesiąca');
-    expect(m.podsumuj).toHaveBeenLastCalledWith({ miesiac: MIESIAC, firmy: [uuid(1), uuid(2)] });
+    expect(m.podsumuj).toHaveBeenLastCalledWith({ miesiac: MIESIAC, firmy: [uuid(1), uuid(2)], biuro: undefined });
     await kliknij('Anuluj');
     await act(async () => host.querySelector<HTMLElement>('tbody [aria-label="Zaznacz: Firma 2"]')!.click());
     await kliknij('Pobierz paczkę miesiąca');
-    expect(m.podsumuj).toHaveBeenLastCalledWith({ miesiac: MIESIAC, firmy: [uuid(2)] });
+    expect(m.podsumuj).toHaveBeenLastCalledWith({ miesiac: MIESIAC, firmy: [uuid(2)], biuro: undefined });
     expect(okno()).toContain('Dotyczy zaznaczonych klientów.');
+  });
+
+  it('klienci dwóch biur: okno pyta o biuro i zleca paczkę dla wybranego', async () => {
+    m.podsumuj.mockResolvedValueOnce({ success: true, biura: [{ id: uuid(801), nazwa: 'Biuro A' }, { id: uuid(802), nazwa: 'Biuro B' }] });
+    await otworz();
+    await kliknij('Pobierz paczkę miesiąca');
+    expect(okno()).toContain('Wybierz biuro.');
+    await kliknij('Biuro B');
+    expect(m.podsumuj).toHaveBeenLastCalledWith(expect.objectContaining({ biuro: uuid(802) }));
+    await kliknij('Przygotuj paczkę');
+    expect(m.zlec).toHaveBeenCalledWith(expect.objectContaining({ biuro: uuid(802) }));
+  });
+
+  it('przy filtrze stanu przycisk czeka, aż stany się policzą: inaczej objąłby klientów spoza filtra', async () => {
+    let policz!: () => void;
+    m.dane.mockReturnValue(new Promise<void>((ok) => { policz = ok; }));
+    await otworz(MIESIAC, '&stan=brak_dokumentow');
+    expect(przycisk('Pobierz paczkę miesiąca')!.disabled).toBe(true);
+    await act(async () => policz());
+    await minie(0);
+    expect(przycisk('Pobierz paczkę miesiąca')!.disabled).toBe(false);
+    await kliknij('Pobierz paczkę miesiąca');
+    expect(m.podsumuj).toHaveBeenCalledWith({ miesiac: MIESIAC, firmy: [uuid(3)], biuro: undefined });
   });
 
   it('dwa kliknięcia to jedno zlecenie', async () => {
@@ -159,7 +186,7 @@ describe('postęp, powrót na stronę i pobranie', () => {
     ustawStan(trwa(12));
     await otworz();
     expect(postep()).toContain('Paczka za listopad 2026 powstaje: 12 z 31. Możesz wyjść z tej strony');
-    ustawStan(gotowa());
+    ustawStan(stanem({ gotowe: [paczka()] }));
     await minie(3_000);
     expect(postep()).toContain('Paczka za listopad 2026 jest gotowa, do pobrania do 11.12.2026, 13:00.');
     expect(przycisk('Pobierz (')!.textContent).toBe('Pobierz (5,0 MB)');
@@ -173,7 +200,7 @@ describe('postęp, powrót na stronę i pobranie', () => {
   });
 
   it('kilka plików i klient, który nie wszedł, stoją wprost; odmowa pobrania mówi, co zrobić', async () => {
-    ustawStan(gotowa({ gotowych: 29, pliki: [{ nr: 1, rozmiar: 1024 }, { nr: 2, rozmiar: 1024 }] }));
+    ustawStan(stanem({ gotowe: [paczka({ gotowych: 29, pliki: [{ nr: 1, rozmiar: 1024 }, { nr: 2, rozmiar: 1024 }] })] }));
     m.link.mockResolvedValue({ success: false, error: 'Nie masz już dostępu do jednej z firm z tej paczki. Przygotuj nową, bez niej.' });
     await otworz();
     expect(postep()).toContain('Weszło 29 z 31, powody są w zestawieniu.');
@@ -183,9 +210,9 @@ describe('postęp, powrót na stronę i pobranie', () => {
   });
 
   it('nieudana paczka ma powód, a przycisk pozwala zlecić ją jeszcze raz', async () => {
-    ustawStan({ stan: 'blad', id: PACZKA, miesiac: MIESIAC, powod: 'Nie udało się przygotować paczki. Zleć ją ponownie albo napisz do nas.' });
+    ustawStan(stanem({ blad: { miesiac: MIESIAC, powod: 'Do paczki nie wszedł żaden klient.', powody: [{ powod: 'Dokumenty tego klienta przekraczają 150 MB.', ile: 2 }] } }));
     await otworz();
-    expect(postep()).toContain('Paczka za listopad 2026 nie powstała. Nie udało się przygotować paczki. Zleć ją ponownie');
+    expect(postep()).toContain('Paczka za listopad 2026 nie powstała. Do paczki nie wszedł żaden klient.Dokumenty tego klienta przekraczają 150 MB. (2)');
     await kliknij('Pobierz paczkę miesiąca');
     await kliknij('Przygotuj paczkę');
     expect(postep()).toContain('powstaje: 0 z 31');
@@ -200,5 +227,55 @@ describe('postęp, powrót na stronę i pobranie', () => {
     await kliknij('Przygotuj paczkę');
     expect(okno()).toContain('Serwer nie odpowiedział.');
     expect(postep()).toContain('powstaje: 1 z 31');
+  });
+
+  it('poprzednia paczka w toku: zdanie o niej znika, gdy będzie gotowa', async () => {
+    m.zlec.mockResolvedValue({ success: true, stan: trwa(3), juzTrwa: 'Nowej paczki nie zleciliśmy, bo poprzednia jeszcze powstaje.' });
+    await otworz();
+    await kliknij('Pobierz paczkę miesiąca');
+    await kliknij('Przygotuj paczkę');
+    expect(postep()).toContain('Nowej paczki nie zleciliśmy');
+    ustawStan(stanem({ gotowe: [paczka()] }));
+    await minie(3_000);
+    expect(postep()).toContain('jest gotowa');
+    expect(postep()).not.toContain('nie zleciliśmy');
+  });
+
+  it('nowe zlecenie nie chowa gotowej paczki z innego miesiąca', async () => {
+    ustawStan({ ...trwa(1), gotowe: [paczka({ id: uuid(501), miesiac: '2026-10' }), paczka({ id: uuid(502), miesiac: '2026-09' })] });
+    await otworz();
+    expect(postep()).toContain('Paczka za listopad 2026 powstaje: 1 z 31.');
+    await kliknij('Pobierz październik 2026');
+    expect(m.link).toHaveBeenCalledWith({ id: uuid(501), nr: 1 });
+  });
+
+  it('zlecenie, z którym od kilku minut nic się nie dzieje, da się ruszyć z ekranu', async () => {
+    ustawStan(trwa(0, true));
+    await otworz();
+    expect(postep()).toContain('Od kilku minut nic się nie dzieje.');
+    await kliknij('Spróbuj jeszcze raz');
+    expect(m.ponow).toHaveBeenCalledTimes(1);
+    expect(przycisk('Spróbuj jeszcze raz')).toBeUndefined();
+  });
+
+  it('po awarii odczytu pyta dalej, coraz rzadziej, a po odmowie przestaje', async () => {
+    ustawStan(trwa(5));
+    await otworz();
+    m.stan.mockResolvedValue({ success: false, error: 'Spróbujemy jeszcze raz za chwilę.' });
+    await minie(3_000);
+    expect(postep()).toContain('Spróbujemy jeszcze raz');
+    const pytan = () => m.stan.mock.calls.length;
+    const po = pytan();
+    await minie(5_000);
+    expect(pytan()).toBe(po);
+    await minie(1_000);
+    expect(pytan()).toBe(po + 1);
+
+    m.stan.mockResolvedValue({ success: false, error: 'Zaloguj się jeszcze raz.', koniec: true });
+    await minie(30_000);
+    const przyOdmowie = pytan();
+    await minie(300_000);
+    expect(pytan()).toBe(przyOdmowie);
+    expect(postep()).toContain('Zaloguj się jeszcze raz.');
   });
 });

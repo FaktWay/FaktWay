@@ -112,7 +112,7 @@ vi.mock('next/headers', () => ({
   headers: async () => h.naglowki,
 }));
 // Paczka miesiąca (Z-181) pyta o swój stan zaraz po wejściu; sprawdza ją `biuro-paczka-ekran.test.tsx`.
-vi.mock('@/app/actions/biuro-paczka', () => ({ stanPaczkiAction: async () => ({ success: true, stan: { stan: 'brak' } }) }));
+vi.mock('@/app/actions/biuro-paczka', () => ({ stanPaczkiAction: async () => ({ success: true, stan: { trwa: null, blad: null, gotowe: [] } }) }));
 vi.mock('next/navigation', () => ({
   usePathname: () => (h.naglowki.get('x-faktway-sciezka') ?? '/').split('?')[0],
   useRouter: () => ({ prefetch: () => {}, push: () => {}, refresh: () => {}, replace: () => {} }),
