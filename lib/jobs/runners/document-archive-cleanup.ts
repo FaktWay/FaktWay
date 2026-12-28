@@ -33,6 +33,8 @@ import { deleteDocumentArchiveFile } from '@/lib/storage/r2';
 import { isDocumentArchiveFileKey } from '@/lib/storage/tenant-path';
 import { createAdminClient } from '@/lib/supabase/admin';
 
+import { sprzatnijPaczkiBiur, type SprzatanieBiura } from './biuro-package-cleanup';
+
 /**
  * Zapas po wygaśnięciu linku. Podpisany link do pobrania żyje 5 minut
  * (`app/actions/archiwum.ts`), a pobieranie dużej paczki potrafi trwać dłużej.
@@ -66,6 +68,8 @@ export interface DocumentArchiveCleanupResult {
   storageErrors: number;
   /** Limit stron osiągnięty: reszta w następnym przebiegu. */
   truncated: boolean;
+  /** Pliki paczek miesiąca biura (Z-181), z własnymi granicami. */
+  biuro: SprzatanieBiura;
 }
 
 /**
@@ -76,7 +80,7 @@ export async function runDocumentArchiveCleanup({ logger }: JobContext): Promise
   const client = createAdminClient() as unknown as SupabaseClient;
   const cutoffMs = Date.now() - ARCHIVE_FILE_GRACE_MS;
   const cutoff = new Date(cutoffMs).toISOString();
-  const result: DocumentArchiveCleanupResult = { deleted: 0, alreadyMarked: 0, refused: 0, storageErrors: 0, truncated: false };
+  const result: DocumentArchiveCleanupResult = { deleted: 0, alreadyMarked: 0, refused: 0, storageErrors: 0, truncated: false, biuro: { usuniete: 0, odmowy: [], bledy: [] } };
   const refusedIds: string[] = [];
   const failedIds: string[] = [];
   let after: string | null = null;
@@ -137,12 +141,24 @@ export async function runDocumentArchiveCleanup({ logger }: JobContext): Promise
     if (page === CLEANUP_MAX_PAGES - 1) result.truncated = true;
   }
 
+  // Po archiwach firm: gdy magazyn przed chwilą nie odpowiadał, paczki biur czekają na ponowienie.
+  if (result.storageErrors < CLEANUP_MAX_STORAGE_ERRORS) result.biuro = await sprzatnijPaczkiBiur(client, logger, ARCHIVE_FILE_GRACE_MS);
+  failedIds.push(...result.biuro.bledy);
+
   if (refusedIds.length > 0) {
     // Ścieżka operatora: docs/runbooks/joby-pg-boss.md, „Typowe sytuacje”.
     Sentry.captureMessage('Sprzątanie paczek archiwum: klucz pliku spoza katalogu zlecenia, plik zostaje w magazynie', {
       level: 'warning',
       tags: { job: 'document-archive-cleanup' },
       extra: { archiveIds: refusedIds },
+    });
+  }
+  if (result.biuro.odmowy.length > 0) {
+    // Osobno, bo to inna tabela (`biuro_paczki`) i inny wiersz w tym samym runbooku.
+    Sentry.captureMessage('Sprzątanie paczek biur: klucz pliku spoza katalogu zlecenia, plik zostaje w magazynie', {
+      level: 'warning',
+      tags: { job: 'document-archive-cleanup' },
+      extra: { paczkaIds: result.biuro.odmowy },
     });
   }
   if (result.truncated) {

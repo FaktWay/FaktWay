@@ -132,7 +132,7 @@ type Opcje = NonNullable<Parameters<typeof czytajTenMiesiac>[3]>;
 
 const profil = (forma: string, zmiany: Wiersz = {}): Wiersz => ({
   id: 'p1', tenant_id: FIRMA, valid_from: '2026-01-01', forma, stawka_domyslna: forma === 'ryczalt' ? 1200 : null, zus_etap: 'preferencyjny',
-  zus_od: '2026-01-01', chorobowe: true, nrs_zus: null, najem: false, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie', ...zmiany,
+  zus_od: '2026-01-01', chorobowe: true, nrs_zus: null, najem: false, zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'bez_tytulow_i_zwolnien', ...zmiany,
 });
 const ewidencja = () => ({
   ok: true,

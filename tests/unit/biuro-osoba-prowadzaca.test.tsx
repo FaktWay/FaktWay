@@ -228,13 +228,14 @@ describe('właściciel biura', () => {
   });
 
   it('osoba bez dostępu: firmy, do których go brakuje, są wymienione, a baza dostaje, kogo widać przy każdej', async () => {
-    odpowiedz({ 2: { wynik: 'bez_dostepu', osoba: null }, 3: { wynik: 'bez_dostepu', osoba: PIOTR } });
-    await otworz(3, zespol(ANNA, { [PIOTR]: [3] }));
+    odpowiedz({ 4: { wynik: 'bez_zmian', osoba: OLA }, 2: { wynik: 'bez_dostepu', osoba: null }, 3: { wynik: 'bez_dostepu', osoba: PIOTR } });
+    await otworz(4, zespol(ANNA, { [PIOTR]: [3], [OLA]: [4] }));
     await kliknij(wszyscy());
     await przypisz('Ola Żak');
-    expect(wyslane()[0]![3]).toEqual([null, null, PIOTR]);
+    expect(wyslane()[0]![3]).toEqual([null, null, PIOTR, OLA]);
     expect(zdania()).toEqual([
       'Przypisano 1 klienta. Prowadzi: Ola Żak.',
+      'Bez zmian, bo tak już było: 1 klient.',
       'Nie przypisano, bo Ola Żak nie ma dostępu do tych firm: Firma 02, Firma 03. Dostęp daje właściciel firmy zaproszeniem.',
     ]);
   });

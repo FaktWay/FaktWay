@@ -13,6 +13,7 @@ import { getPageContext } from '@/lib/supabase/page-context';
 import { loadKsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import { loadReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
 import { wczytajPoleOdliczenia } from '@/lib/expenses/odliczenie-vat-dane';
+import { adresListyKosztow } from '@/lib/expenses/powrot-na-liste';
 import { czytajStanPojazdu } from '@/lib/expenses/pojazd-z-ue';
 import { czytajDecyzjePrzyKoszcie } from '@/lib/expenses/srodek-trwaly-dane';
 import { czyPokazacPoleSprzedawcy, czyPytacOSprzedawce, czytajZapisZakupu, dzienUslugi, rozpoznajZakupZZagranicy } from '@/lib/expenses/zakup-z-zagranicy';
@@ -30,7 +31,7 @@ export default async function ExpenseDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams?: ParametryPowrotu;
+  searchParams?: Promise<Awaited<NonNullable<ParametryPowrotu>> & { lista?: string | string[] }>;
 }) {
   const { id } = await params;
   const supabase = await createClient();
@@ -94,6 +95,7 @@ export default async function ExpenseDetailPage({
         receiptMatch={receiptMatch}
         ksefCopy={ksefCopy}
         powrot={powrot}
+        lista={adresListyKosztow((await searchParams)?.lista)}
         odliczenie={odliczenie}
         pojazdSection={
           <>

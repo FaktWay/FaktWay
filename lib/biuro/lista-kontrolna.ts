@@ -8,7 +8,7 @@
 import type { DaneKlienta, KosztKlienta } from '@/lib/biuro/miesiac-klienta-dane';
 import { prosbaOPlik } from '@/lib/biuro/powod-kontroli-jpk';
 import { kosztyDoOpisania, PROGI } from '@/lib/biuro/wyjatki';
-import { powodPonowienia, skladkiMiesiaca, skladkiZBiurem } from '@/lib/biuro/zatwierdzenie';
+import { powodPonowienia, skladkiMiesiaca, skladkiZBiurem, wyslanyIAktualny } from '@/lib/biuro/zatwierdzenie';
 import { shiftMonth } from '@/lib/expenses/month';
 import { formatPlnPlain } from '@/lib/flo/money';
 import { formatIsoDatePl, formatTimestampDatePl } from '@/lib/format/iso-date';
@@ -79,6 +79,8 @@ function dokumenty(d: DaneKlienta): Ocena {
   if (d.rodzaj === 'dzialalnosc') {
     if (!d.firma.ok) return ['brak', d.firma.komunikat];
     if (d.firma.dane.ksefPodlaczony) return liczba > 0 ? ['ok', `${ile}, firma jest połączona z KSeF.`] : ['uwaga', '0 dokumentów, choć firma jest połączona z KSeF.'];
+    // Nie wstrzymuje miesiąca, ale biuro ma wiedzieć, że nowych faktur nie zobaczy (Z-177).
+    if (wyslanyIAktualny(d)) return ['uwaga', `${ile}, komplet nieoznaczony. Kwoty są już wysłane, a faktury z KSeF teraz nie spływają.`];
   }
   return liczba > 0 ? ['uwaga', `${ile}, komplet nieoznaczony.`] : ['brak', '0 dokumentów, komplet nieoznaczony.'];
 }

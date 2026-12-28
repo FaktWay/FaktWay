@@ -2,9 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { ETAPY_ZUS, FORMY, profilSchema, type ProfilWejscie } from '@/lib/ksiegowosc/profil';
+import { doWiersza, ETAPY_ZUS, FORMY, profilSchema, zWiersza, type ProfilWejscie } from '@/lib/ksiegowosc/profil';
 import { sprawdzSkladkiZus } from '@/lib/ksiegowosc/skladki-ksiegowej';
-import { MIESIAC_WIEKU, ODPOWIEDZI, pytaniaUstawien, pytaOWiek, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
+import { MIESIAC_WIEKU, NIE_O_TYTULACH_W_BAZIE, ODPOWIEDZI, pytaniaUstawien, pytaOWiek, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 /**
  * Z-100: które etapy ZUS wolno zapisać przy której formie opodatkowania.
@@ -72,6 +72,22 @@ describe('składki księgowej: te same odmowy co u właściciela przy każdej fo
     expect(new Set(wyniki.flatMap((w) => (w.success ? [w.data.zusEtap] : [])))).toEqual(new Set(ETAPY_ZUS));
     const pola = new Set(wyniki.flatMap((w) => (w.success ? [] : w.error.issues.map((i) => String(i.path[0])))));
     expect([...pola].sort()).toEqual(['inneOsoby', 'inneTytuly', 'miesiacWieku', 'najnizszaPensja', 'validFrom', 'wylaczenieUlg', 'wyzszaPodstawa', 'zusOd']);
+  });
+
+  it('baza (00297) przyjmuje dawne odpowiedzi i nową wartość z programu, a „nie” z formularza zapisuje się jako nowa', () => {
+    const katalog = 'supabase/migrations';
+    const sql = readFileSync(`${katalog}/${readdirSync(katalog).find((p) => p.endsWith('_skladki_inne_tytuly_i_zwolnienie.sql'))}`, 'utf8');
+    const wartosci = /CHECK \(zus_inne_tytuly IN \(([^)]*)\)\)/.exec(sql)![1]!.split(',').map((w) => w.trim().replaceAll("'", ''));
+    expect(wartosci).toEqual([...ODPOWIEDZI, NIE_O_TYTULACH_W_BAZIE]);
+    // Zapisanych wierszy ta migracja nie zmienia.
+    expect(sql.replaceAll(/^--.*$/gm, '')).not.toMatch(/UPDATE|DELETE|INSERT/i);
+    const profil = profilSchema.parse({ validFrom: '2026-01-01', forma: 'skala', stawkaDomyslna: null, zusEtap: 'pelny', zusOd: null, chorobowe: true, inneOsoby: 'nie', wyzszaPodstawa: 'nie', inneTytuly: 'nie', miesiacWieku: 'nie_wiem', nrsZus: null });
+    const wiersz = { ...doWiersza('f', profil), id: 'p1' };
+    expect(wiersz.zus_inne_tytuly).toBe(NIE_O_TYTULACH_W_BAZIE);
+    expect(zWiersza(wiersz).inneTytuly).toBe('nie');
+    expect(zWiersza(wiersz)).not.toHaveProperty('dawneNieOTytulach');
+    expect(zWiersza({ ...wiersz, zus_inne_tytuly: 'nie' })).toMatchObject({ inneTytuly: null, dawneNieOTytulach: true });
+    for (const o of ['tak', 'nie_wiem'] as const) expect(zWiersza({ ...wiersz, zus_inne_tytuly: o }).inneTytuly).toBe(o);
   });
 
   it('baza (00294) pyta przy tych samych ustawieniach co formularz', () => {
