@@ -54,7 +54,8 @@ export function AuthSplitLayout({
         <div className='min-h-dvh lg:grid lg:grid-cols-2'>
           <main className='flex min-h-dvh items-center justify-center sm:px-6 md:px-8'>
             <Reveal onLoad className='flex w-full flex-col gap-6 p-6 sm:max-w-lg'>
-              <Link href='/' className='w-fit'>
+              {/* Bez doczytywania: po zalogowaniu Next pobrałby stronę główną jeszcze raz, a proxy przekierowałoby ją do panelu. */}
+              <Link href='/' prefetch={false} className='w-fit'>
                 <AuthLogo className='gap-3' />
               </Link>
 

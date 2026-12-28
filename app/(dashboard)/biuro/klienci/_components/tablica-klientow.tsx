@@ -5,18 +5,22 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { RODZAJE, STANY, adresKlienta, filtrZAdresu, filtryDoAdresu } from '@/lib/biuro/adresy';
+import { ktoProwadzi, NIEZNANE_OSOBY, prowadzacy, type OsobyBiura } from '@/lib/biuro/osoby';
 import { NIEZNANY, type Etap, type EtapyFirmy, type StanFirmy, type StanyKlientow } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { szukajFirm } from '@/lib/dashboard/szukaj-firm';
 import { countLabel } from '@/lib/i18n/plural';
 
 import { LinkKontroliJpk } from '../../_components/link-kontroli-jpk';
+import { PrzypiszOsobe } from '../../_components/przypisz-osobe';
 import { czegoBrakuje, etapyWiersza } from './braki';
 import { Filtry } from './filtry';
 import { ETAPY, EtapNieDotyczy, EtapNieznany, KropkaEtapu } from './kropka-etapu';
+import { PasekZaznaczonych } from './pasek-zaznaczonych';
 import { PrzyciskDokumenty } from './przycisk-dokumenty';
 import { WyslijKlientom } from './wyslij-klientom';
 
@@ -46,11 +50,12 @@ const bezStanow = (miesiac: string): Stany => ({ miesiac, policzone: null, kompl
  * Stany (Z-117) dochodzą po chwili. Czekamy na nie w efekcie, a nie przez `use`: strona wstrzymana
  * na kilka sekund wstrzymałaby też filtry, bo Next zmienia adres w tym samym przejściu.
  */
-export function TablicaKlientow({ wiersze, stany, uKlientow, miesiac, trwa }: {
+export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, miesiac, trwa }: {
   wiersze: Wiersze;
   stany: Promise<StanyKlientow>;
   /** Zdanie o kwotach, które ma klient, według firmy; `null`: nie udało się ich odczytać. */
   uKlientow: Readonly<Record<string, string>> | null;
+  osoby: OsobyBiura;
   miesiac: string;
   trwa: boolean;
 }) {
@@ -136,11 +141,32 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, miesiac, trwa }: {
   );
   const zawezone = rodzaj !== null || stan !== null || wpis.trim() !== '';
 
+  // Z-180: w biurze jednoosobowym nie ma nazwisk ani zaznaczania. Zaznaczenie zostaje przy zmianie filtrów, a firma, która zniknęła z listy, wypada z niego.
+  const kilkaOsob = (osoby?.length ?? 0) > 0;
+  const kto = prowadzacy(osoby);
+  const [zaznaczone, setZaznaczone] = useState<ReadonlySet<string>>(new Set());
+  const zaznaczeni = kilkaOsob ? wiersze.filter((w) => zaznaczone.has(w.tenant_id)) : [];
+  const zaznaczeniWidoczni = widoczne.filter((w) => zaznaczone.has(w.tenant_id)).length;
+  const zaznacz = (firmy: readonly string[], tak: boolean) =>
+    setZaznaczone((z) => {
+      const nowe = new Set(z);
+      for (const f of firmy) if (tak) nowe.add(f); else nowe.delete(f);
+      return nowe;
+    });
+
   // Strona klienta oddaje je w „Wszyscy klienci” (Z-173).
   const filtry = filtryDoAdresu({ stan, rodzaj, szukaj: wpis });
   const pozycje = widoczne.map((w) => ({
     w,
     href: adresKlienta(w.tenant_id, miesiac, filtry),
+    prowadzi: kilkaOsob ? ktoProwadzi(kto.get(w.tenant_id)) : null,
+    zaznaczenie: kilkaOsob ? (
+      <Checkbox
+        aria-label={`Zaznacz: ${w.nazwa}`}
+        checked={zaznaczone.has(w.tenant_id)}
+        onCheckedChange={(v) => zaznacz([w.tenant_id], v)}
+      />
+    ) : null,
     etapy: etapyWiersza(w, w.s, w.komplet),
     braki: czegoBrakuje(w, w.s),
     kontrolaJpk: w.s?.doKontroliJpk ? <LinkKontroliJpk tenantId={w.tenant_id} nazwa={w.nazwa} miesiac={miesiac} filtry={filtry} /> : null,
@@ -195,6 +221,23 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, miesiac, trwa }: {
         <p className="text-sm">Nie udało się sprawdzić, jakie kwoty mają klienci i czy je zapłacili. Odśwież stronę za chwilę.</p>
       ) : null}
 
+      {osoby === null ? <p className="text-sm">{NIEZNANE_OSOBY}</p> : null}
+      {kilkaOsob && osoby ? (
+        <PasekZaznaczonych
+          widoczni={widoczne.length}
+          zaznaczeni={zaznaczeniWidoczni}
+          ukryci={zaznaczeni.length - zaznaczeniWidoczni}
+          wstrzymane={stan !== null && liczymy}
+          onWszyscy={(tak) => zaznacz(widoczne.map((w) => w.tenant_id), tak)}
+        >
+          <PrzypiszOsobe
+            firmy={zaznaczeni.map((w) => ({ tenantId: w.tenant_id, nazwa: w.nazwa }))}
+            osoby={osoby}
+            onZapisane={() => setZaznaczone(new Set())}
+          />
+        </PasekZaznaczonych>
+      ) : null}
+
       {pozycje.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
@@ -220,6 +263,9 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, miesiac, trwa }: {
 interface Pozycja {
   w: BiuroStanMiesiacaRow;
   href: string;
+  /** Kto prowadzi klienta i pole do zaznaczenia; `null` w biurze jednoosobowym. */
+  prowadzi: string | null;
+  zaznaczenie: ReactNode;
   /** Bez policzonego stanu tylko dokumenty. */
   etapy: Pick<EtapyFirmy, 'dokumenty'> & Partial<EtapyFirmy>;
   braki: string;
@@ -235,11 +281,14 @@ interface Pozycja {
 const nieDotyczy = (w: BiuroStanMiesiacaRow, etap: Etap) => w.rodzaj === 'spolka' && (etap === 'zatwierdzenie' || etap === 'kwoty');
 
 /** NIP nigdy nie łamie się w środku; na wąskiej tabeli rodzaj schodzi pod niego. */
-function OpisFirmy({ w }: { w: BiuroStanMiesiacaRow }) {
+function OpisFirmy({ w, prowadzi }: { w: BiuroStanMiesiacaRow; prowadzi: string | null }) {
   return (
-    <p className="text-muted-foreground tabular-nums">
-      <span className="whitespace-nowrap">NIP {w.nip}</span> · {NAZWY_RODZAJU[w.rodzaj]}
-    </p>
+    <>
+      <p className="text-muted-foreground tabular-nums">
+        <span className="whitespace-nowrap">NIP {w.nip}</span> · {NAZWY_RODZAJU[w.rodzaj]}
+      </p>
+      {prowadzi === null ? null : <p data-prowadzi className="text-muted-foreground [overflow-wrap:anywhere]">{prowadzi}</p>}
+    </>
   );
 }
 
@@ -259,16 +308,19 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
   const router = useRouter();
   /** Cały wiersz prowadzi do klienta; klawiatura i czytnik mają link w nazwie. */
   const otworz = (e: MouseEvent<HTMLElement>, href: string) => {
-    if ((e.target as Element).closest('a, button')) return;
+    if ((e.target as Element).closest('a, button, [data-zaznaczenie]')) return;
     if (window.getSelection()?.toString()) return;
     router.push(href);
   };
+
+  const zZaznaczaniem = pozycje.some((p) => p.zaznaczenie !== null);
 
   return (
     <div className="hidden lg:block">
       <Table>
         <TableHeader>
           <TableRow>
+            {zZaznaczaniem ? <TableHead className="w-10"><span className="sr-only">Zaznaczenie</span></TableHead> : null}
             <TableHead>Klient</TableHead>
             {ETAPY.map(({ etap, nazwa }) => (
               <TableHead key={etap}>{nazwa}</TableHead>
@@ -277,13 +329,15 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {pozycje.map(({ w, href, etapy: stany, braki, kontrolaJpk, uKlienta, bezPowiadomienia, przycisk }) => (
+          {pozycje.map(({ w, href, prowadzi, zaznaczenie, etapy: stany, braki, kontrolaJpk, uKlienta, bezPowiadomienia, przycisk }) => (
             <TableRow key={w.tenant_id} className="h-14 cursor-pointer" onClick={(e) => otworz(e, href)}>
+              {/* Chybione kliknięcie obok pola nie otwiera klienta. */}
+              {zaznaczenie ? <TableCell data-zaznaczenie className="cursor-default">{zaznaczenie}</TableCell> : null}
               <TableCell className="min-w-52 whitespace-normal">
                 <Link href={href} prefetch={false} className="font-medium [overflow-wrap:anywhere] hover:underline">
                   {w.nazwa}
                 </Link>
-                <OpisFirmy w={w} />
+                <OpisFirmy w={w} prowadzi={prowadzi} />
               </TableCell>
               {ETAPY.map(({ etap, nazwa }) => {
                 const stan = stany[etap];
@@ -314,14 +368,15 @@ function Tabela({ pozycje }: { pozycje: readonly Pozycja[] }) {
 function Karty({ pozycje }: { pozycje: readonly Pozycja[] }) {
   return (
     <ul aria-label="Klienci" className="flex flex-col gap-3 lg:hidden">
-      {pozycje.map(({ w, href, etapy: stany, braki, kontrolaJpk, uKlienta, bezPowiadomienia, przycisk }) => (
+      {pozycje.map(({ w, href, prowadzi, zaznaczenie, etapy: stany, braki, kontrolaJpk, uKlienta, bezPowiadomienia, przycisk }) => (
         <li key={w.tenant_id} className="bg-card relative flex flex-col gap-3 border p-4 text-sm">
           <div className="min-w-0">
             <Link href={href} prefetch={false} className="font-medium break-words after:absolute after:inset-0">
               {w.nazwa}
             </Link>
-            <OpisFirmy w={w} />
+            <OpisFirmy w={w} prowadzi={prowadzi} />
           </div>
+          {zaznaczenie ? <label className="relative z-10 flex min-h-[44px] w-fit items-center gap-2">{zaznaczenie} Zaznacz</label> : null}
           <p data-braki>{braki}</p>
           {kontrolaJpk}
           <UKlienta zdanie={uKlienta} />

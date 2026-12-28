@@ -9,7 +9,8 @@ import { getRlsTestEnvironment } from './helpers/rls-environment';
  * Z-111 na prawdziwej bazie (00272): odpowiedzi o podstawę składek wyższą niż najniższa i o najniższą pensję na etacie.
  * Prawa, odmowy i ślad funkcji księgowej z poprzednich pytań sprawdza dalej tests/rls-skladki-zus-ksiegowa.test.ts,
  * który woła ją sześcioma parametrami, czyli tak jak wydanie sprzed 00272.
- * Na końcu Z-150 (00294): inne tytuły do ubezpieczeń i miesiąc ukończenia 55 albo 60 lat.
+ * Na końcu Z-150 (00294): inne tytuły do ubezpieczeń i miesiąc ukończenia 55 albo 60 lat, a z 00297 „nie”
+ * na szersze pytanie, ze zwolnieniem ze składki na Fundusz Pracy.
  */
 
 const hasDatabase = Boolean(
@@ -217,6 +218,16 @@ describe.skipIf(!hasDatabase)('Z-111: odpowiedzi o podstawie składek i o pensji
         [null, 'nie', null, '2026-10'],
         ['nie', 'tak', '2026-10', '2026-10'],
       ]);
+    });
+
+    it('00297: nowa wartość na „nie” wchodzi obiema drogami, dawne „nie” dalej przechodzi, a nieznana wartość nie', async () => {
+      const NOWE_NIE = 'bez_tytulow_i_zwolnien';
+      expect((await zapisz('ksiegowa', PELNE)).data).toMatchObject({ status: 'saved', wersja: { zus_inne_tytuly: 'nie' } });
+      expect((await zapisz('ksiegowa', { ...PELNE, p_inne_tytuly: NOWE_NIE })).data).toMatchObject({ status: 'saved', wersja: { zus_inne_tytuly: NOWE_NIE } });
+      const upsert = (zus_inne_tytuly: string) => klient.wlasciciel.from('tax_profiles').upsert({ ...WIERSZ, zus_inne_tytuly }, { onConflict: 'tenant_id,valid_from' });
+      for (const wartosc of ['nie', 'tak', 'nie_wiem', NOWE_NIE]) expect((await upsert(wartosc)).error, wartosc).toBeNull();
+      for (const zla of ['nie_v2', 'bez_tytulow', '']) expect((await upsert(zla)).error?.code, zla).toBe('23514');
+      expect((await noweOdpowiedzi()).map((w) => w[2])).toEqual([null, NOWE_NIE, NOWE_NIE]);
     });
 
     it.each(['czlonek', 'obca', 'obcyWlasciciel'] as const)('%s nie odpowie ani funkcją, ani zwykłym zapisem', async (o) => {

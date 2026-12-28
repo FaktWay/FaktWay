@@ -3,6 +3,7 @@ import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { terminKwotyBiura } from '@/lib/biuro/kwota-biura';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 import { memoryClient, type MemoryTables, type Row } from './helpers/baza-w-pamieci';
@@ -75,6 +76,8 @@ interface Ustawienia {
   pada?: string[];
   /** Tabela, której odczyt pada w zapytaniu o wiele firm naraz. */
   padaWspolny?: string;
+  /** Dzień powiązania firmy `T` z biurem; domyślnie biuro prowadzi ją od dawna. */
+  biuroOd?: string;
   adres?: string;
 }
 
@@ -83,10 +86,10 @@ let wspolneZapytania: string[] = [];
 /** Tabele z zapytań o samą firmę `T`. */
 let zapytaniaFirmy: string[] = [];
 
-function ustawBaze({ tabele = { invoices: [faktura()] }, wiersz = {}, pada = [], padaWspolny }: Ustawienia) {
+function ustawBaze({ tabele = { invoices: [faktura()] }, wiersz = {}, pada = [], padaWspolny, biuroOd }: Ustawienia) {
   wspolneZapytania = [];
   zapytaniaFirmy = [];
-  const wszystko = razem(tabele, zatwierdzone(DRUGA, WYSLANE), { invoices: [faktura({ id: id(62), tenant_id: DRUGA })], biuro_klienci: [powiazanie(BIURO, T), powiazanie(BIURO, DRUGA)] });
+  const wszystko = razem(tabele, zatwierdzone(DRUGA, WYSLANE), { invoices: [faktura({ id: id(62), tenant_id: DRUGA })], biuro_klienci: [powiazanie(BIURO, T, biuroOd), powiazanie(BIURO, DRUGA)] });
   const pamiec = memoryClient(wszystko, { maxRows: 1000 });
   const wierszListy = (tenant_id: string, nazwa: string, o: Partial<BiuroStanMiesiacaRow>): BiuroStanMiesiacaRow => {
     const z = wszystko.biuro_miesiace!.find((w) => w.tenant_id === tenant_id) as unknown as BiuroStanMiesiacaRow | undefined;
@@ -237,11 +240,95 @@ describe('„Do decyzji” z tym samym pierwszym powodem co na stronie klienta',
     expect(tablica).toBe('Miesiąc jest już zatwierdzony. 1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.');
   });
 
-  it('brak KSeF po wysłaniu: powód z list stoi też na stronie zatwierdzonego miesiąca', async () => {
-    const { tablica, strona } = await ekrany({ tabele: razem(zatwierdzone(T, WYSLANE), { invoices: [faktura()] }), wiersz: { ksef_podlaczony: false } });
+  it('brak KSeF po zatwierdzeniu, przed wysłaniem: powód z list stoi też na stronie zatwierdzonego miesiąca', async () => {
+    const { tablica, strona } = await ekrany({ tabele: razem(zatwierdzone(T), { invoices: [faktura()] }), wiersz: { ksef_podlaczony: false } });
     expect(strona.przeszkody).toEqual([expect.stringContaining('Firma nie jest połączona z KSeF')]);
     expect(tablica).toBe(`Miesiąc jest już zatwierdzony. ${strona.przeszkody[0]}`);
     expect(strona.zatwierdzenie).toContain('Po zatwierdzeniu doszło:');
+  });
+});
+
+describe('brak KSeF w miesiącu, którego kwoty klient już ma (Z-177)', () => {
+  const POWOD = 'Firma nie jest połączona z KSeF, więc jej faktury nie spływają.';
+  const PO_ZATWIERDZENIU = 'Po zatwierdzeniu doszło:';
+  const ODLACZONY = { ksef_podlaczony: false };
+  const WYGASL = { ...ODLACZONY, ksef_certyfikat_wygasl_o: '2026-12-08T10:00:00Z' };
+  const wyslany = (...tabele: MemoryTables[]): Ustawienia => ({ tabele: razem(zatwierdzone(T, WYSLANE), { invoices: [faktura()] }, ...tabele), wiersz: ODLACZONY });
+  /** Zdrowotna z programu biura i lista dokumentów z chwili zatwierdzenia: tylko wtedy nowy dokument wymaga ponownego zatwierdzenia (Z-149). */
+  const zDokumentem = (): MemoryTables => {
+    const t = zatwierdzone(T, WYSLANE);
+    Object.assign(t.biuro_miesiace![0]!, { zatwierdzone_dokumenty: { zatwierdzono_o: CZAS, koszty: [], sprzedaz: [{ id: id(60), kwota_gr: 100_000, waluta: 'PLN' }] } });
+    t.biuro_kwoty!.find((k) => k.rodzaj === 'zdrowotna')!.zrodlo = 'biuro';
+    const wpisana = { id: id(80), biuro_id: BIURO, tenant_id: T, miesiac: '2026-11-01', rodzaj: 'zdrowotna', kwota_gr: 49_835, wpisal: null, wpisano_o: CZAS, wycofal: null, wycofano_o: null };
+    return razem(t, { biuro_kwoty_wpisane: [wpisana] });
+  };
+  const etapDokumenty = () => host.querySelector('[data-wiersz="dokumenty"]')?.textContent ?? '';
+
+  it.each([['wygasły certyfikat', WYGASL], ['odłączony KSeF', ODLACZONY]])('%s: na listach „Zatwierdzony”, na stronie nic nie doszło, a ostrzeżenie o certyfikacie zostaje', async (_opis, wiersz) => {
+    const u = { ...wyslany(), wiersz };
+    const { dzis, tablica, strona } = await ekrany(u);
+    expect(dzis.grupa).toBeNull();
+    expect(dzis.tekst).toContain('Nie ma nic do zrobienia');
+    expect(tablica).toBe('Miesiąc jest zatwierdzony, kwoty są wysłane.');
+    expect(strona.przeszkody).toEqual([]);
+    expect(strona.zatwierdzenie).not.toContain(PO_ZATWIERDZENIU);
+    // Sam przycisk zostaje, tak jak na liście: komplet dalej można oznaczyć i cofnąć.
+    expect(strona.zatwierdzenie).toContain('Dokumenty kompletne');
+    expect(etapDokumenty()).toContain('Kwoty są już wysłane, a faktury z KSeF teraz nie spływają.');
+    expect(host.querySelector('[data-certyfikat]') !== null).toBe(wiersz === WYGASL);
+    expect(await przyFiltrze(u, 'zatwierdzony')).toBe(true);
+    expect(await przyFiltrze(u, 'do_decyzji')).toBe(false);
+  });
+
+  const ZDJECIE = koszt({ source: 'ocr_photo', ksef_invoice_id: null, faktura: null, kpir_column: 'col_13', category_label: 'Paliwo', categorization_method: 'ml_heuristic', categorization_confidence: '0.60',
+    ocr_extracted_data: { currency: 'PLN', uwagi_odczytu: [] }, created_at: '2026-12-08T10:00:00Z' });
+  it.each<[string, Ustawienia, string, string, boolean]>([
+    ['miesiąc niezatwierdzony', { ...wyslany(), tabele: { invoices: [faktura()] } }, 'Do decyzji', POWOD, true],
+    ['zatwierdzony i niewysłany', { ...wyslany(), tabele: razem(zatwierdzone(T), { invoices: [faktura()] }) }, 'Do decyzji', POWOD, true],
+    ['wysłany, a kwoty się zmieniły', { ...wyslany(), tabele: razem(zatwierdzone(T, WYSLANE, 40_000), { invoices: [faktura()] }) }, 'Do ponownego zatwierdzenia', 'Dane się zmieniły', true],
+    ['wysłany, a potem doszedł dokument', { ...wyslany(), tabele: razem(zDokumentem(), { invoices: [faktura()], expenses: [ZDJECIE] }) }, 'Do ponownego zatwierdzenia', 'Po zatwierdzeniu doszedł 1 koszt', true],
+    ['wysłany, a potem przyszło pytanie', wyslany({ flo_proposals: [karta('payment.unknown', { month: MIESIAC })] }), 'Czeka na klienta', '1 pytanie', false],
+    ['wysłany, a potem doszła odrzucona faktura', wyslany({ invoices: [ODRZUCONA] }), 'Do decyzji', '1 pozycja z listy „Do obejrzenia” czeka na sprawdzenie.', false],
+  ])('prawdziwa sprawa zostaje: %s', async (_opis, u, grupa, zdanie, zPowodemKsef) => {
+    const { dzis, tablica, strona } = await ekrany(u);
+    expect(dzis.grupa).toBe(grupa);
+    expect(tablica).toContain(zdanie);
+    expect(strona.zatwierdzenie.includes(POWOD)).toBe(zPowodemKsef);
+    expect(strona.zatwierdzenie).toContain('Dokumenty kompletne');
+  });
+
+  const wpis = (komplet: boolean, created_at: string, o: Row = {}): Row => ({
+    id: `${created_at}-${komplet}`, tenant_id: T, action: 'biuro.documents_marked', metadata: { miesiac: '2026-11-01', komplet }, created_at, ...o,
+  });
+  const PRZED = '2026-12-04T10:00:00Z';
+  const PO = '2026-12-06T10:00:00Z';
+  it.each<[string, Row[], boolean]>([
+    ['cofnięty po zatwierdzeniu', [wpis(true, PRZED), wpis(false, PO)], true],
+    ['cofnięty, oznaczony i znowu cofnięty', [wpis(false, PO), wpis(true, '2026-12-07T10:00:00Z'), wpis(false, '2026-12-08T10:00:00Z')], true],
+    ['cofnięty przed zatwierdzeniem, gdy KSeF jeszcze działał', [wpis(true, '2026-12-03T10:00:00Z'), wpis(false, PRZED)], false],
+    ['cofnięty w innym miesiącu', [wpis(false, PO, { metadata: { miesiac: '2026-10-01', komplet: false } })], false],
+    ['cofnięty w innej firmie', [wpis(false, PO, { tenant_id: DRUGA })], false],
+  ])('komplet %s: powód o KSeF stoi tylko, gdy biuro samo otworzyło ten miesiąc', async (_opis, audit_logs, otwarty) => {
+    const { dzis, tablica, strona } = await ekrany(wyslany({ audit_logs }));
+    expect(dzis.grupa).toBe(otwarty ? 'Do decyzji' : null);
+    expect(tablica!.includes(POWOD)).toBe(otwarty);
+    expect(strona.przeszkody).toEqual(otwarty ? [expect.stringContaining(POWOD)] : []);
+  });
+
+  it('nieudany odczyt dziennika nie zamyka miesiąca, a firma z działającym KSeF w ogóle o niego nie pyta', async () => {
+    const { dzis, tablica, strona } = await ekrany({ ...wyslany(), pada: ['audit_logs'] });
+    expect(dzis.grupa).toBe('Nie udało się sprawdzić');
+    expect(tablica).toBe('Nie udało się sprawdzić. Odśwież stronę za chwilę.');
+    expect(strona.zatwierdzenie).toContain(POWOD);
+    ustawBaze({ ...wyslany(), wiersz: {} });
+    await Klienci({ searchParams: Promise.resolve({ miesiac: MIESIAC }) }).then((e) => pokaz(e as ReactElement));
+    expect(zapytaniaFirmy).not.toContain('audit_logs');
+  });
+
+  it('ten sam dokument na liście z zatwierdzenia nie jest nową sprawą, więc powodu o KSeF też nie ma', async () => {
+    const { tablica, strona } = await ekrany({ ...wyslany(), tabele: razem(zDokumentem(), { invoices: [faktura()] }) });
+    expect(tablica).toBe('Miesiąc jest zatwierdzony, kwoty są wysłane.');
+    expect(strona.zatwierdzenie).not.toContain(POWOD);
   });
 });
 
@@ -700,7 +787,8 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
     ['koszt z KSeF jest w innym miesiącu: pozycja jest osobna', '2026-10-31', `pytanie:${id(20)}`],
   ])('pytanie o kopię połączoną z KSeF, %s', async (_opis, issue_date, klucz) => {
     const tabele = (...klucze: string[]): MemoryTables => ({
-      expenses: [koszt({ gross_amount: '200.00', issue_date }), koszt({ id: id(11), ...ZDJECIE })],
+      // Koszt z KSeF jest opisany, więc sam nie jest sprawą (Z-174).
+      expenses: [koszt({ gross_amount: '200.00', issue_date, is_reviewed: true }), koszt({ id: id(11), ...ZDJECIE })],
       expense_ksef_copies: [{ id: id(40), tenant_id: T, copy_expense_id: id(11), ksef_expense_id: id(10), status: 'linked' }],
       flo_proposals: [auto(id(11), NIE_TERAZ)],
       biuro_miesiace: [sprawdzone(...klucze)],
@@ -781,7 +869,9 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
     });
 
     it('awaria części, która z pytaniami nie ma związku, liczby nie zmienia', async () => {
-      expect((await dzis(DWIE, { pada: ['expenses'] })).wiersz).toEqual(wiersz('2 sprawy u 2 klientów, najstarsza z listopada 2026'));
+      // Kwoty tej firmy stan czyta zawsze, a do liczby spraw idą z odczytu całej listy.
+      expect((await dzis(DWIE, { pada: ['biuro_kwoty_wpisane'] })).wiersz).toEqual(wiersz('2 sprawy u 2 klientów, najstarsza z listopada 2026'));
+      expect(zapytaniaFirmy).toContain('biuro_kwoty_wpisane');
     });
 
     it('gdy nie wiadomo o żadnej sprawie, a jednej firmy nie sprawdzono, strona mówi to wprost i nie ma linku', async () => {
@@ -793,7 +883,8 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
     it('nie wiadomo, co jest „Sprawdzone”: pytania liczą się dalej, a pozycje nie udają otwartych ani zamkniętych', async () => {
       const zPytaniem: MemoryTables = { flo_proposals: [przelew(), przelew({ id: id(22), topic_key: 'c', tenant_id: DRUGA, expires_at: '2099-01-01T00:00:00Z' })] };
       expect((await dzis(zPytaniem, { padaWspolny: 'biuro_miesiace' })).wiersz).toEqual(wiersz('co najmniej 1 pytanie u 1 klienta, z listopada 2026'));
-      expect((await dzis({ flo_proposals: [przelew()] }, { padaWspolny: 'biuro_miesiace' })).tekst).toContain('Nie udało się sprawdzić starszych miesięcy u 1 klienta.');
+      // Od Z-174 ten sam odczyt mówi też, które miesiące są zatwierdzone, więc niepełne są obie działalności.
+      expect((await dzis({ flo_proposals: [przelew()] }, { padaWspolny: 'biuro_miesiace' })).tekst).toContain('Nie udało się sprawdzić starszych miesięcy u 2 klientów.');
     });
   });
 
@@ -819,12 +910,16 @@ describe('„Starsze miesiące” na „Dziś” (Z-168)', () => {
     expect([ile('flo_approvals') - zgody, ile('expenses') - koszty]).toEqual([2, 1]);
   });
 
-  it('„Sprawdzone” starszych miesięcy czyta jedno zapytanie dla wszystkich firm, a bez takich spraw żadne', async () => {
+  it('„Sprawdzone” starszych miesięcy czyta jeden odczyt dla wszystkich firm, a drugi jest tylko przy sprawie sprzed sześciu miesięcy', async () => {
+    const zapisy = () => wspolneZapytania.filter((t) => t === 'biuro_miesiace').length;
     await dzis({ flo_proposals: [przelew(), przelew({ id: id(22), topic_key: 'c', tenant_id: DRUGA })] });
-    // Jeden odczyt stronami: strona z wierszami i pusta, która kończy listę. Liczba firm tego nie zmienia.
-    expect(wspolneZapytania).toEqual(['biuro_miesiace', 'biuro_miesiace']);
-    await dzis({ flo_proposals: [przelew({ expires_at: '2099-01-01T00:00:00Z' })] });
-    expect(wspolneZapytania).toEqual([]);
+    // Odczyt stronami: strona z wierszami i pusta, która kończy listę. Liczba firm tego nie zmienia.
+    expect(zapisy()).toBe(2);
+    const dawna = przelew({ payload: { month: '2026-02', data: '2026-02-20' }, ...NIE_TERAZ });
+    expect((await dzis({ flo_proposals: [dawna] })).wiersz).toEqual(wiersz('1 sprawa u 1 klienta, z lutego 2026', '2026-02'));
+    expect(zapisy()).toBe(3);
+    const luty = zapisMiesiaca(T, { id: 'm-luty', miesiac: '2026-02-01', sprawdzone_wyjatki: [`pytanie:${id(20)}`] });
+    expect((await dzis({ flo_proposals: [dawna], biuro_miesiace: [luty] })).wiersz).toEqual([]);
   });
 });
 
@@ -953,11 +1048,231 @@ describe('czytelne zdjęcie kosztu nie jest pytaniem (Z-162)', () => {
       expect(wierszKosztow()).toContain('1 koszt na 80,00 zł brutto, wszystkie opisane.');
     });
 
-    it('koszt usunięty, połączony z KSeF albo z kartą po terminie nie jest sprawą, tak jak dotąd', async () => {
+    it('koszt usunięty nie jest sprawą, a nieopisany jest nią także po terminie karty i wtedy, gdy karty nie ma (Z-174)', async () => {
       expect(await starsze({ tabele: { flo_proposals: [kartaKosztu([])] } })).toBeNull();
-      expect(await starsze(u(zdjecie([], { ...DOMYSLNA, ksef_invoice_id: id(510) }), kartaKosztu([])))).toBeNull();
-      expect(await starsze(u(zdjecie([], DOMYSLNA), kartaKosztu([], PO_TERMINIE)))).toBeNull();
+      expect(await starsze(u(zdjecie([], DOMYSLNA), kartaKosztu([], PO_TERMINIE)))).toBe(SPRAWA);
+      expect(await starsze(u(zdjecie([], DOMYSLNA)))).toBe(SPRAWA);
     });
+
+    it('koszt sprzed sześciu miesięcy, którego „Dziś” nie czyta, liczy się tak długo, jak otwarta jest karta, i tylko w miesiącu biura', async () => {
+      const luty = (karta: Row, biuroOd?: string) => ({ ...u(zdjecie([], { ...DOMYSLNA, issue_date: '2026-02-10' }), karta), ...(biuroOd ? { biuroOd } : {}) });
+      const wiersz = () => host.querySelector('a[href="/biuro?miesiac=2026-02"]')?.textContent ?? null;
+      await starsze(luty(kartaKosztu([])));
+      expect(wiersz()).toBe('Starsze miesiące: 1 sprawa u 1 klienta, z lutego 2026');
+      await starsze(luty(kartaKosztu([], PO_TERMINIE)));
+      expect(wiersz()).toBeNull();
+      await starsze(luty(kartaKosztu([]), '2026-10-15T10:00:00Z'));
+      expect(wiersz()).toBeNull();
+    });
+  });
+});
+
+describe('koszt do opisania i dokument po zatwierdzeniu w „Starszych miesiącach” (Z-174)', () => {
+  const PAZDZIERNIK = '2026-10';
+  const ZATWIERDZONO = '2026-11-05T10:00:00Z';
+  const PRZED_ZATWIERDZENIEM = '2026-10-20T10:00:00Z';
+  const DZIS_RANO = '2026-12-10T09:00:00Z';
+  /** Powiązanie z 15 października: pierwszy miesiąc biura to wrzesień (`domyslnyMiesiacBiura`). */
+  const OD_WRZESNIA = '2026-10-15T10:00:00Z';
+
+  /** Czytelne zdjęcie z kategorią, dodane dziś. */
+  const paragon = (o: Row = {}): Row =>
+    koszt({
+      source: 'ocr_photo', ksef_invoice_id: null, faktura: null, issue_date: '2026-10-28', gross_amount: '80.00', kpir_column: 'col_13', category_label: 'Paliwo',
+      categorization_method: 'ml_heuristic', categorization_confidence: '0.60', ocr_extracted_data: { currency: 'PLN', uwagi_odczytu: [] }, created_at: DZIS_RANO, ...o,
+    });
+  const bezKategorii = (o: Row = {}) => paragon({ category_label: null, ...o });
+  const zapisZ = (miesiac: string, o: Row = {}) => zapisMiesiaca(T, { id: `m-${miesiac}`, miesiac: `${miesiac}-01`, ...o });
+
+  /** Moduł podaje termin składek tego miesiąca, o który pyta strona. Bez tego październik miałby „inne kwoty” przez sam termin. */
+  const termin = (miesiac: string) => terminKwotyBiura(miesiac)!;
+  beforeEach(() => void m.tenMiesiac.mockImplementation(async (_client: unknown, _firma: string, miesiac: string) =>
+    wyliczenie(SKLADKI.map((s) => ({ ...s, termin: { ...s.termin, faktyczny: termin(miesiac) } })))));
+
+  type Lista = { koszty?: Row[]; sprzedaz?: Row[] };
+  /** Miesiąc zatwierdzony 5 listopada: społeczne z programu, zdrowotna z programu biura (`zdrowotna`: skąd jest teraz). */
+  const zatwierdzony = (miesiac = PAZDZIERNIK, { koszty = [], sprzedaz = [] }: Lista = {}, zdrowotna: 'biuro' | 'program' = 'biuro', o: Row = {}): MemoryTables => ({
+    biuro_miesiace: [zapisZ(miesiac, { zatwierdzono_o: ZATWIERDZONO, zatwierdzone_dokumenty: { zatwierdzono_o: ZATWIERDZONO, koszty, sprzedaz }, ...o })],
+    biuro_kwoty: SKLADKI.map((s) => ({
+      id: `k-${miesiac}-${s.rodzaj}`, biuro_id: BIURO, tenant_id: T, miesiac: `${miesiac}-01`, wersja: 1, rodzaj: s.rodzaj, kwota_gr: s.kwotaGr, termin: termin(miesiac), zatwierdzil: null,
+      zatwierdzono_o: ZATWIERDZONO, wyslano_o: ZATWIERDZONO, zaplacono_o: null, zaplacil: null, zrodlo: s.rodzaj === 'zdrowotna' ? zdrowotna : 'program',
+    })),
+    biuro_kwoty_wpisane: zdrowotna === 'program' ? [] : [
+      { id: `w-${miesiac}`, biuro_id: BIURO, tenant_id: T, miesiac: `${miesiac}-01`, rodzaj: 'zdrowotna', kwota_gr: 49_835, wpisal: null, wpisano_o: ZATWIERDZONO, wycofal: null, wycofano_o: null },
+    ],
+  });
+  const naLiscie = (n: number, kwota_gr: number) => ({ id: id(n), kwota_gr, waluta: 'PLN' });
+  const sprzedazPazdziernika = (o: Row = {}) => faktura({ id: id(70), issue_date: '2026-10-30', internal_number: 'FV/70', created_at: PRZED_ZATWIERDZENIEM, ...o });
+
+  /** Wiersz „Starsze miesiące”, gdy biuro ogląda listopad. */
+  async function starsze(u: Ustawienia, miesiac = MIESIAC) {
+    ustawBaze(u);
+    await pokaz((await Dzis({ searchParams: Promise.resolve({ miesiac }) })) as ReactElement);
+    return [...host.querySelectorAll('a[href^="/biuro?"]')].map((a) => [a.textContent, a.getAttribute('href')]);
+  }
+  const wiersz = (tekst: string, miesiac = PAZDZIERNIK) => [[`Starsze miesiące: ${tekst}`, `/biuro?miesiac=${miesiac}`]];
+  const JEDNA = wiersz('1 sprawa u 1 klienta, z października 2026');
+  const JEDNO = wiersz('1 pytanie u 1 klienta, z października 2026');
+
+  it('zdjęcie z 28 października bez kategorii, dodane 10 grudnia: jedna sprawa z października, a opis kosztu albo „Sprawdzone” ją zdejmuje', async () => {
+    const u = (o: Row = {}, ...biuro_miesiace: Row[]): Ustawienia => ({ biuroOd: OD_WRZESNIA, tabele: { expenses: [bezKategorii(o)], biuro_miesiace } });
+    expect(await starsze(u())).toEqual(JEDNA);
+    const pazdziernik = await ekrany(u(), PAZDZIERNIK);
+    // Obok stoi „Przychód od stycznia”, bo biuro prowadzi firmę od września: „Dziś” go nie liczy, tak jak przed zmianą.
+    expect(pazdziernik.strona.doObejrzenia.filter((p) => p.startsWith('Koszt do opisania: Dostawca'))).toHaveLength(1);
+    expect(pazdziernik.dzis.tekst).not.toContain('Starsze miesiące');
+
+    expect(await starsze(u({ is_reviewed: true }))).toEqual([]);
+    const sprawdzone = zapisZ(PAZDZIERNIK, { sprawdzone_wyjatki: [`koszt:${id(10)}:8000`] });
+    expect(await starsze(u({}, sprawdzone))).toEqual([]);
+    expect((await ekrany(u({}, sprawdzone), PAZDZIERNIK)).strona.doObejrzenia.join()).not.toContain('Koszt do opisania');
+    // Po zmianie kwoty koszt wraca w obu miejscach.
+    expect(await starsze(u({ gross_amount: '90.00' }, sprawdzone))).toEqual(JEDNA);
+  });
+
+  it('dwa czytelne paragony w zatwierdzonym październiku to jedna sprawa; znika po ponownym zatwierdzeniu, a następny dokument ją przywraca', async () => {
+    const dwa = [paragon(), paragon({ id: id(11), issue_date: '2026-10-29', gross_amount: '120.00' })];
+    const u: Ustawienia = { tabele: razem(zatwierdzony(), { expenses: dwa }) };
+    expect(await starsze(u)).toEqual(JEDNA);
+    const pazdziernik = await ekrany(u, PAZDZIERNIK);
+    expect(pazdziernik.dzis.grupa).toBe('Do ponownego zatwierdzenia');
+    expect(pazdziernik.strona.zatwierdzenie).toContain('Po zatwierdzeniu doszły 2 koszty (80,00 zł, 120,00 zł).');
+
+    const ponownie = zatwierdzony(PAZDZIERNIK, { koszty: [naLiscie(10, 8_000), naLiscie(11, 12_000)] });
+    expect(await starsze({ tabele: razem(ponownie, { expenses: dwa }) })).toEqual([]);
+    expect(await starsze({ tabele: razem(ponownie, { expenses: [...dwa, paragon({ id: id(12) })] }) })).toEqual(JEDNA);
+  });
+
+  const STARY = paragon({ created_at: PRZED_ZATWIERDZENIEM });
+  it.each<[string, MemoryTables]>([
+    ['faktura sprzedaży przyjęta po zatwierdzeniu', razem(zatwierdzony(), { invoices: [sprzedazPazdziernika()] })],
+    ['faktura sprzedaży ze zmienioną kwotą', razem(zatwierdzony(PAZDZIERNIK, { sprzedaz: [{ id: id(70), kwota_gr: 90_000 }] }), { invoices: [sprzedazPazdziernika()] })],
+    ['usunięty koszt', zatwierdzony(PAZDZIERNIK, { koszty: [naLiscie(10, 8_000)] })],
+    ['koszt ze zmienioną kwotą', razem(zatwierdzony(PAZDZIERNIK, { koszty: [naLiscie(10, 7_000)] }), { expenses: [STARY] })],
+    ['koszt przestawiony na listopad', razem(zatwierdzony(PAZDZIERNIK, { koszty: [naLiscie(10, 8_000)] }), { expenses: [{ ...STARY, issue_date: '2026-11-02' }] })],
+    ['nowy koszt w miesiącu zatwierdzonym, zanim program zapisywał listę', razem(zatwierdzony(PAZDZIERNIK, {}, 'biuro', { zatwierdzone_dokumenty: null }), { expenses: [paragon()] })],
+    ['nieczytelna lista dokumentów z zatwierdzenia', zatwierdzony(PAZDZIERNIK, {}, 'biuro', { zatwierdzone_dokumenty: { co: 'to' } })],
+  ])('liczy się: %s, tak jak na stronie października', async (_opis, tabele) => {
+    expect(await starsze({ tabele })).toEqual(JEDNA);
+    const { dzis, strona } = await ekrany({ tabele }, PAZDZIERNIK);
+    expect(dzis.grupa).toBe('Do ponownego zatwierdzenia');
+    // Powodem są dokumenty, a nie kwoty, które się nie zmieniły.
+    expect(strona.zatwierdzenie).toMatch(/Po zatwierdzeniu (dosz|zmieni|uby)|Nie wiemy, jakie dokumenty były/);
+    expect(strona.zatwierdzenie).not.toContain('kwoty są teraz inne niż zatwierdzone');
+  });
+
+  it.each<[string, Ustawienia]>([
+    ['czytelny koszt z kategorią w miesiącu, którego biuro nie zatwierdziło', { tabele: { expenses: [paragon()] } }],
+    ['nieopisany koszt z miesiąca sprzed biura', { biuroOd: '2026-12-01T10:00:00Z', tabele: { expenses: [bezKategorii()] } }],
+    ['nieopisany koszt sprzed biura, gdy w tamtym miesiącu biuro tylko coś sprawdziło', { biuroOd: '2026-12-01T10:00:00Z', tabele: { expenses: [bezKategorii()], biuro_miesiace: [zapisZ(PAZDZIERNIK, { sprawdzone_wyjatki: ['pytanie:x'] })] } }],
+    ['zdjęcie połączone z kosztem z KSeF', { tabele: {
+      expenses: [bezKategorii(), koszt({ id: id(11), issue_date: '2026-10-28', gross_amount: '80.00', is_reviewed: true })],
+      expense_ksef_copies: [{ id: id(40), tenant_id: T, copy_expense_id: id(10), ksef_expense_id: id(11), status: 'linked' }],
+    } }],
+    ['koszt z wybranego miesiąca', { tabele: { expenses: [bezKategorii({ issue_date: '2026-11-20' })] } }],
+    ['koszt z miesiąca po wybranym', { tabele: { expenses: [bezKategorii({ issue_date: '2026-12-02' })] } }],
+    ['dokumenty na 0 zł w zatwierdzonym miesiącu', { tabele: razem(zatwierdzony(), { expenses: [paragon({ gross_amount: '0.00' })], invoices: [sprzedazPazdziernika({ net_total: '0.00' })] }) }],
+    ['nowy koszt w miesiącu ze zdrowotną z programu', { tabele: razem(zatwierdzony(PAZDZIERNIK, {}, 'program'), { expenses: [paragon()] }) }],
+    ['nowy koszt, gdy biuro wycofało swoją zdrowotną', { tabele: razem({ ...zatwierdzony(), biuro_kwoty_wpisane: [{ ...zatwierdzony().biuro_kwoty_wpisane![0]!, wycofano_o: DZIS_RANO }] }, { expenses: [paragon()] }) }],
+    ['zatwierdzony miesiąc bez zmian', { tabele: razem(zatwierdzony(PAZDZIERNIK, { koszty: [naLiscie(10, 8_000)], sprzedaz: [{ id: id(70), kwota_gr: 100_000 }] }), { expenses: [STARY], invoices: [sprzedazPazdziernika()] }) }],
+  ])('nie liczy się: %s, a strona października nie prosi o ponowne zatwierdzenie', async (_opis, u) => {
+    expect(await starsze(u)).toEqual([]);
+    expect(host.textContent).not.toContain('Nie udało się sprawdzić starszych miesięcy');
+    const { dzis, strona } = await ekrany(u, PAZDZIERNIK);
+    expect(dzis.grupa).not.toBe('Do ponownego zatwierdzenia');
+    expect(strona.zatwierdzenie).not.toMatch(/Po zatwierdzeniu (dosz|zmieni|uby)|Zatwierdź ponownie/);
+    // Koszt sprzed biura strona pokazuje, gdy ktoś ją otworzy. „Dziś” do niego nie prowadzi, bo tamten miesiąc rozliczał ktoś inny.
+    expect(strona.doObejrzenia.some((p) => p.startsWith('Koszt do opisania'))).toBe(u.biuroOd !== undefined);
+  });
+
+  it.each<[string, Row]>([['zatwierdzonym', { zatwierdzono_o: ZATWIERDZONO }], ['z kompletem dokumentów', { dokumenty_komplet_o: ZATWIERDZONO }]])(
+    'miesiąc sprzed powiązania, ale %s przez biuro: nieopisany koszt się liczy', async (_opis, o) => {
+      expect(await starsze({ biuroOd: '2026-12-01T10:00:00Z', tabele: { expenses: [bezKategorii()], biuro_miesiace: [zapisZ(PAZDZIERNIK, o)] } })).toEqual(JEDNA);
+    });
+
+  describe('po jednej sprawie, a nie po dwie', () => {
+    const pytanie = (o: Row = {}) => karta('expense.review', { expenseId: id(10), issues: ['low_confidence'] }, { topic_key: `expense.review:${id(10)}`, ...o });
+    const zUwaga = bezKategorii({ ocr_extracted_data: { currency: 'PLN', uwagi_odczytu: ['low_confidence'] } });
+    const BEZ_ODPOWIEDZI = { status: 'dismissed', dismissed_reason: 'not_now' };
+    const auto = karta('expense.vehicle', { expenseId: id(10) }, { id: id(21), topic_key: `expense.vehicle:${id(10)}`, ...BEZ_ODPOWIEDZI });
+
+    it.each<[string, MemoryTables, ReturnType<typeof wiersz>]>([
+      ['koszt z otwartym pytaniem', { expenses: [zUwaga], flo_proposals: [pytanie()] }, JEDNO],
+      ['koszt z otwartym pytaniem w zatwierdzonym miesiącu', razem(zatwierdzony(), { expenses: [zUwaga], flo_proposals: [pytanie()] }), JEDNO],
+      ['koszt z pytaniem bez odpowiedzi', { expenses: [zUwaga], flo_proposals: [pytanie(BEZ_ODPOWIEDZI)] }, JEDNA],
+      ['koszt do opisania z pytaniem o auto bez odpowiedzi', { expenses: [bezKategorii()], flo_proposals: [auto] }, JEDNA],
+      ['koszt do opisania, który doszedł do zatwierdzonego miesiąca', razem(zatwierdzony(), { expenses: [bezKategorii()] }), JEDNA],
+    ])('%s', async (_opis, tabele, wynik) => {
+      expect(await starsze({ tabele })).toEqual(wynik);
+    });
+
+    it('„Sprawdzone” zdejmuje koszt, ale miesiąc dalej czeka na ponowne zatwierdzenie, więc zostaje jedna sprawa', async () => {
+      const klucz = { sprawdzone_wyjatki: [`koszt:${id(10)}:8000`] };
+      expect(await starsze({ tabele: razem(zatwierdzony(PAZDZIERNIK, {}, 'biuro', klucz), { expenses: [bezKategorii()] }) })).toEqual(JEDNA);
+      expect(await starsze({ tabele: razem(zatwierdzony(PAZDZIERNIK, { koszty: [naLiscie(10, 8_000)] }, 'biuro', klucz), { expenses: [bezKategorii()] }) })).toEqual([]);
+    });
+  });
+
+  it('opis zapisany kiedyś przez biuro nie zamyka kosztu, który znowu wymaga opisania, tak samo jak w październiku', async () => {
+    const u: Ustawienia = { tabele: { expenses: [bezKategorii()], biuro_miesiace: [zapisZ(PAZDZIERNIK, { sprawdzone_wyjatki: [`koszt:${id(10)}:8000:opis`] })] } };
+    expect((await ekrany(u, PAZDZIERNIK)).strona.doObejrzenia).toHaveLength(1);
+    expect(await starsze(u)).toEqual(JEDNA);
+  });
+
+  it('sześć miesięcy wstecz: maj się liczy, kwiecień bez karty nie, a dwie sprawy z dwóch miesięcy prowadzą do starszego', async () => {
+    const maj = bezKategorii({ id: id(12), issue_date: '2026-05-02' });
+    expect(await starsze({ tabele: { expenses: [maj, bezKategorii({ id: id(13), issue_date: '2026-04-30' })] } })).toEqual(wiersz('1 sprawa u 1 klienta, z maja 2026', '2026-05'));
+    expect(await starsze({ tabele: { expenses: [maj, bezKategorii()] } })).toEqual(wiersz('2 sprawy u 1 klienta, najstarsza z maja 2026', '2026-05'));
+  });
+
+  it('zatwierdzony wrzesień: liczy się nowy koszt, a sprzedaży, której „Dziś” za listopad nie czyta, nie uznaje za usuniętą', async () => {
+    const wrzesien = zatwierdzony('2026-09', { sprzedaz: [{ id: id(71), kwota_gr: 100_000 }] });
+    const sprzedana = sprzedazPazdziernika({ id: id(71), issue_date: '2026-09-15' });
+    expect(await starsze({ tabele: razem(wrzesien, { invoices: [sprzedana] }) })).toEqual([]);
+    expect(await starsze({ tabele: razem(wrzesien, { invoices: [sprzedana], expenses: [paragon({ issue_date: '2026-09-28' })] }) })).toEqual(wiersz('1 sprawa u 1 klienta, z września 2026', '2026-09'));
+  });
+
+  it('spółka: koszt do opisania się liczy, a zapis miesiąca niczego nie dokłada', async () => {
+    const spolka = (expense: Row): Ustawienia => ({ wiersz: { rodzaj: 'spolka' }, tabele: razem(zatwierdzony(), { expenses: [expense] }) });
+    expect(await starsze(spolka(bezKategorii()))).toEqual(JEDNA);
+    expect(await starsze(spolka(paragon()))).toEqual([]);
+  });
+
+  describe('nieudany odczyt', () => {
+    const PYTANIE_DRUGIEJ = karta('payment.unknown', { month: PAZDZIERNIK, data: '2026-10-20' }, { id: id(22), tenant_id: DRUGA, topic_key: 'd' });
+    const doszedl = razem(zatwierdzony(), { expenses: [paragon()], flo_proposals: [PYTANIE_DRUGIEJ] });
+    const CO_NAJMNIEJ = wiersz('co najmniej 1 pytanie u 1 klienta, z października 2026');
+
+    it.each(['biuro_miesiace', 'biuro_kwoty_wpisane'])('%s wszystkich firm: pytanie drugiej firmy zostaje ze słowem „co najmniej”', async (padaWspolny) => {
+      expect(await starsze({ tabele: doszedl })).toEqual(wiersz('2 sprawy u 2 klientów, najstarsza z października 2026'));
+      expect(await starsze({ tabele: doszedl, padaWspolny })).toEqual(CO_NAJMNIEJ);
+    });
+
+    it('dzień podpięcia: nie wiadomo, czy koszt jest sprzed biura, chyba że miesiąc jest zatwierdzony', async () => {
+      const tabele: MemoryTables = { expenses: [bezKategorii()], flo_proposals: [PYTANIE_DRUGIEJ] };
+      expect(await starsze({ tabele, padaWspolny: 'biuro_klienci' })).toEqual(CO_NAJMNIEJ);
+      expect(await starsze({ tabele: razem(tabele, zatwierdzony()), padaWspolny: 'biuro_klienci' })).toEqual(wiersz('2 sprawy u 2 klientów, najstarsza z października 2026'));
+    });
+
+    it.each(['expenses', 'invoices'])('%s jednej firmy z zatwierdzonym październikiem', async (tabela) => {
+      expect(await starsze({ tabele: razem(zatwierdzony(), { flo_proposals: [PYTANIE_DRUGIEJ] }), pada: [tabela] })).toEqual(CO_NAJMNIEJ);
+    });
+
+    it('nieodczytana sprzedaż nie zasłania kosztu, o którym wiadomo', async () => {
+      expect(await starsze({ tabele: razem(zatwierdzony(), { expenses: [paragon()] }), pada: ['invoices'] })).toEqual(JEDNA);
+    });
+  });
+
+  it('zapytania: firma ma ich tyle samo co bez starszych spraw, a cała lista trzy odczyty, bez względu na liczbę spraw', async () => {
+    const dokumenty = (o: Row): MemoryTables => ({ expenses: [bezKategorii(o), paragon({ id: id(11), issue_date: '2026-08-28' })], invoices: [sprzedazPazdziernika()] });
+    expect(await starsze({ tabele: dokumenty({ is_reviewed: true }) })).toEqual([]);
+    const [firmy, wspolne] = [[...zapytaniaFirmy].sort(), [...new Set(wspolneZapytania)].sort()];
+    expect(await starsze({ tabele: razem(zatwierdzony(), zatwierdzony('2026-08'), dokumenty({})) })).toEqual(wiersz('2 sprawy u 1 klienta, najstarsza z sierpnia 2026', '2026-08'));
+    expect([...zapytaniaFirmy].sort()).toEqual(firmy);
+    expect([...new Set(wspolneZapytania)].sort()).toEqual(wspolne);
+    expect(wspolne).toEqual(['biuro_klienci', 'biuro_kwoty_wpisane', 'biuro_miesiace']);
+    // Odczyt stronami: strona z wierszami i pusta, która kończy listę.
+    expect(wspolneZapytania.length).toBeLessThanOrEqual(6);
   });
 });
 

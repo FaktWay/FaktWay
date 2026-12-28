@@ -112,6 +112,16 @@ export function zmianyDokumentow({ koszty, faktury }: Dokumenty, zapisane: Dokum
   ];
 }
 
+/**
+ * Czy zatwierdzony miesiąc ze zdrowotną z programu biura czeka przez dokumenty na ponowne zatwierdzenie, tak jak mówi jego strona (Z-174).
+ * `faktury: null`: sprzedaży z tego miesiąca nie odczytano, więc porównujemy same koszty.
+ */
+export function dokumentyInneNizZatwierdzone(koszty: readonly KosztKlienta[], faktury: SprzedazMiesiaca['faktury'] | null, lista: unknown, zatwierdzonoO: string): boolean {
+  const zapisane = czytajZapisaneDokumenty(lista, zatwierdzonoO);
+  if (zapisane === 'nieczytelne') return true;
+  return zmianyDokumentow({ koszty, faktury: faktury ?? [] }, zapisane && faktury === null ? { ...zapisane, sprzedaz: [] } : zapisane, zatwierdzonoO).length > 0;
+}
+
 // ─── Granica porównania ─────────────────────────────────────────
 
 /** Miesiąc z przyimkiem: „z listopada”, „w październiku”. */

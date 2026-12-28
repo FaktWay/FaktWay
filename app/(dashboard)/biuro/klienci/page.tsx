@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
 import { czytajWyslaneKlientow } from '@/lib/biuro/kwoty-zapis';
+import { czytajOsobyBiura } from '@/lib/biuro/osoby';
 import { miesiacBiura, miesiacTrwa } from '@/lib/biuro/stan-miesiaca';
 import { czytajKlientowBezDostepu, czytajStanMiesiaca } from '@/lib/biuro/stan-miesiaca-odczyt';
 import { czytajStanyKlientow } from '@/lib/biuro/stany-klientow';
@@ -49,10 +50,11 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
   const teraz = new Date();
   const wybrany = miesiacBiura(miesiac, teraz);
   const klient = supabase as unknown as KlientRpc;
-  const [wynik, bezDostepu, wyslane] = await Promise.all([
+  const [wynik, bezDostepu, wyslane, osoby] = await Promise.all([
     czytajStanMiesiaca(klient, wybrany),
     czytajKlientowBezDostepu(klient),
     czytajWyslaneKlientow(supabase as unknown as SupabaseClient, wybrany),
+    czytajOsobyBiura(klient),
   ]);
   const wiersze = wynik.ok ? wynik.wiersze : [];
   const dzis = todayInWarsaw(teraz);
@@ -82,6 +84,7 @@ export default async function KlienciBiuraPage({ searchParams }: { searchParams:
           // Bez `await`: tablica pokazuje firmy, zanim policzą się stany (Z-117).
           stany={czytajStanyKlientow(supabase as unknown as SupabaseClient, wiersze, wybrany, teraz)}
           uKlientow={uKlientow}
+          osoby={osoby}
           miesiac={wybrany}
           trwa={miesiacTrwa(wybrany, teraz)}
         />

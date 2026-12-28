@@ -13,6 +13,7 @@ import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from '@
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PoleZakresu } from '@/components/ui/pole-zakresu';
 import { Separator } from '@/components/ui/separator';
 import {
   REMINDER_LIMITS,
@@ -102,12 +103,6 @@ export function ReminderSettingsForm({
     });
   };
 
-  const parseBoundedInt = (raw: string, fallback: number, min: number, max: number) => {
-    const n = Number.parseInt(raw, 10);
-    if (!Number.isFinite(n)) return fallback;
-    return Math.min(max, Math.max(min, n));
-  };
-
   // Wygląd z Finory: przełączniki jak `notifications/quiet-hours-card.tsx`
   // i `security-preferences-card.tsx`, pola liczbowe jak wiersze
   // `general/index.tsx` (etykieta i opis po lewej, pole po prawej), sekcje
@@ -163,18 +158,12 @@ export function ReminderSettingsForm({
             <FieldLabel htmlFor={`days-${idx}`} className="text-muted-foreground text-xs font-normal whitespace-nowrap">
               Dni po terminie:
             </FieldLabel>
-            <Input
+            <PoleZakresu
               id={`days-${idx}`}
-              type="number"
               min={1}
               max={90}
               value={settings[meta.days]}
-              onChange={(e) =>
-                update(
-                  meta.days,
-                  parseBoundedInt(e.target.value, settings[meta.days], 1, 90),
-                )
-              }
+              onValue={(n) => update(meta.days, n)}
               className="w-20"
               disabled={!settings[meta.enabled]}
             />
@@ -218,18 +207,12 @@ export function ReminderSettingsForm({
           <FieldLabel htmlFor="send-hour">Godzina wysyłki</FieldLabel>
           <FieldDescription>Najlepiej rano przed godzinami pracy (6–18)</FieldDescription>
         </FieldContent>
-        <Input
+        <PoleZakresu
           id="send-hour"
-          type="number"
           min={6}
           max={18}
           value={settings.send_hour}
-          onChange={(e) =>
-            update(
-              'send_hour',
-              parseBoundedInt(e.target.value, settings.send_hour, 6, 18),
-            )
-          }
+          onValue={(n) => update('send_hour', n)}
           className="w-full sm:w-64"
         />
       </Field>
@@ -239,23 +222,12 @@ export function ReminderSettingsForm({
           <FieldLabel htmlFor="max-reminders">Maks. przypomnień na fakturę</FieldLabel>
           <FieldDescription>Limit etapów w kolejce (scheduler)</FieldDescription>
         </FieldContent>
-        <Input
+        <PoleZakresu
           id="max-reminders"
-          type="number"
           min={1}
           max={20}
           value={settings.max_reminders_per_invoice}
-          onChange={(e) =>
-            update(
-              'max_reminders_per_invoice',
-              parseBoundedInt(
-                e.target.value,
-                settings.max_reminders_per_invoice,
-                1,
-                20,
-              ),
-            )
-          }
+          onValue={(n) => update('max_reminders_per_invoice', n)}
           className="w-full sm:w-64"
         />
       </Field>

@@ -39,12 +39,14 @@ import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
 import { PowrotDoMiesiaca } from '@/components/biuro/powrot-do-miesiaca';
 import { KopiaKsefAlert } from '@/components/expenses/kopia-ksef-alert';
+import { errorIdFor, fieldErrorProps } from '@/components/invoices/invoice-form-parts/field-error-text';
 import { ReceiptMatchAlert } from '@/components/expenses/receipt-match-alert';
 import { hasKsefCurrencyRate } from '@/lib/expenses/ksef-currency-review';
 import type { KsefCopyView } from '@/lib/expenses/kopia-faktury-ksef-view';
 import type { ReceiptMatchView } from '@/lib/expenses/receipt-invoice-match-view';
 import { uslugaBezOdliczenia } from '@/lib/categorization/bez-odliczenia-vat';
 import { bladOdliczenia, czyZeroDoSprawdzenia, proponowaneOdliczenie, zdanieMinionyMiesiac, ZDANIE_BEZ_ODLICZENIA, ZDANIE_OBCA_WALUTA, ZDANIE_SPRAWDZ_ZERO, type PoleOdliczenia } from '@/lib/expenses/odliczenie-vat';
+import { bladSumyKwot, bruttoPoPoprawce } from '@/lib/expenses/suma-kwot';
 import { costDocumentType, documentAllowsVatDeduction, vatDeductionForDocument } from '@/lib/expenses/vat-deduction-document';
 import { ocrAmountsAwaitingPln, ocrDocumentGross, ocrForeignCurrency } from '@/lib/expenses/ocr-currency-review';
 import { isAutoCategorized, nazwaMetody } from '@/lib/categorization/methods';
@@ -103,6 +105,8 @@ interface ExpenseEditFormProps {
   pojazdSection?: ReactNode;
   /** Z-116: adres „Miesiąca klienta”, z którego biuro otworzyło koszt; bez niego powrót i zapis prowadzą do listy. */
   powrot?: string | null;
+  /** Z-179: adres listy, z której otwarto koszt (`adresListyKosztow`). */
+  lista?: string;
   /** Z-156: pole „VAT do odliczenia”; `null`, gdy firma albo dokument odliczenia nie daje. */
   odliczenie?: PoleOdliczenia | null;
 }
@@ -112,14 +116,25 @@ interface FormState {
   seller_nip: string;
   document_number: string;
   issue_date: string;
-  net_amount: number;
-  vat_amount: number;
-  gross_amount: number;
+  /** Kwoty tak, jak stoją w polach: wyczyszczone pole zostaje puste, a nie zamienia się w 0 (Z-179). */
+  net_amount: string;
+  vat_amount: string;
+  gross_amount: string;
   kpir_column: KpirColumn;
   category_label: string;
   is_deductible: boolean;
   notes: string;
 }
+
+type PoleKwoty = 'net_amount' | 'vat_amount' | 'gross_amount';
+
+const POLA_KWOT: { pole: PoleKwoty; id: string; nazwa: string; brak: string }[] = [
+  { pole: 'net_amount', id: 'expense-net', nazwa: 'Netto', brak: 'Wpisz kwotę netto.' },
+  { pole: 'vat_amount', id: 'expense-vat', nazwa: 'VAT', brak: 'Wpisz kwotę VAT, a gdy jej nie ma, 0.' },
+  { pole: 'gross_amount', id: 'expense-gross', nazwa: 'Brutto', brak: 'Wpisz kwotę brutto.' },
+];
+
+const pusta = (kwota: string) => kwota.trim() === '';
 
 function buildInitialForm(expense: ExpenseRow): FormState {
   return {
@@ -127,9 +142,9 @@ function buildInitialForm(expense: ExpenseRow): FormState {
     seller_nip: expense.seller_nip?.replace(/\D/g, '') ?? '',
     document_number: expense.document_number ?? '',
     issue_date: expense.issue_date,
-    net_amount: Number(expense.net_amount),
-    vat_amount: Number(expense.vat_amount),
-    gross_amount: Number(expense.gross_amount),
+    net_amount: String(Number(expense.net_amount)),
+    vat_amount: String(Number(expense.vat_amount)),
+    gross_amount: String(Number(expense.gross_amount)),
     kpir_column: normalizeKpirColumn(expense.kpir_column),
     category_label: expense.category_label ?? 'Pozostałe wydatki',
     is_deductible: expense.is_deductible,
@@ -137,15 +152,22 @@ function buildInitialForm(expense: ExpenseRow): FormState {
   };
 }
 
-export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSection, receiptMatch = null, ksefCopy = null, pojazdSection, powrot = null, odliczenie = null }: ExpenseEditFormProps) {
-  const poZapisie = powrot ?? '/expenses';
+export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSection, receiptMatch = null, ksefCopy = null, pojazdSection, powrot = null, lista = '/expenses', odliczenie = null }: ExpenseEditFormProps) {
+  const poZapisie = powrot ?? lista;
   const router = useRouter();
   const [form, setForm] = useState<FormState>(() => buildInitialForm(expense));
   const [confirmedForeignCurrency, setConfirmedForeignCurrency] = useState(false);
   const [confirmedPln, setConfirmedPln] = useState(false);
   const [wpisaneOdliczenie, setWpisaneOdliczenie] = useState<string | null>(null);
+  /** Po pierwszej próbie zapisu pola pokazują, czego brakuje i co się nie zgadza. */
+  const [pokazBledyKwot, setPokazBledyKwot] = useState(false);
+  const [bruttoReczne, setBruttoReczne] = useState(false);
   const [isSaving, startSave] = useTransition();
   const [isDeleting, startDelete] = useTransition();
+
+  // Puste pole liczy się tu jak 0, ale takiej kwoty nie da się zapisać (`handleSave`).
+  const vatZPola = Number(form.vat_amount);
+  const bruttoZPola = Number(form.gross_amount);
 
   const currency = ksefCurrency?.trim().toUpperCase();
   const ksefCurrencyUnknown = expense.source === 'ksef_inbox' && (!currency || !/^[A-Z]{3}$/.test(currency));
@@ -163,7 +185,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   const amountsUnit = ocrCurrency !== null && !confirmedPln ? ocrCurrency : 'zł';
   const documentGross = ocrCurrency !== null ? ocrDocumentGross(expense.ocr_extracted_data) : null;
   const grossSameAsDocument =
-    confirmedPln && documentGross !== null && documentGross !== 0 && form.gross_amount === documentGross;
+    confirmedPln && documentGross !== null && documentGross !== 0 && bruttoZPola === documentGross;
   // Wiersze sprzed E17b: koszt już w KPiR (stary checkbox) albo z kwotami
   // poprawionymi ręcznie. Kwoty mogą być w złotych, ale nikt tego nie
   // potwierdził, więc tekst nie twierdzi ani jednego, ani drugiego.
@@ -180,6 +202,27 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
       ? currency
       : ocrCurrency ?? 'zł';
 
+  // Z-179: netto i VAT dają brutto, tak samo pilnuje serwer. Kurs przy koszcie zapisuje tylko `costInPln`, razem z netto, VAT
+  // i brutto przeliczonymi na złote. Bez kursu faktura z KSeF w walucie ma VAT w złotych, a netto i brutto w walucie, więc
+  // jej kwot nie dodajemy. Koszt ze zdjęcia w walucie ma wszystkie trzy kwoty w walucie dokumentu.
+  const kwotyWRoznychWalutach = ksefCurrencyUnknown || (foreignKsef && !hasKsefRate);
+  const zapisaneKwoty = { net: Number(expense.net_amount), vat: Number(expense.vat_amount), gross: Number(expense.gross_amount) };
+  // Bez potwierdzenia faktura w walucie zapisuje się poza KPiR jak dotąd, więc reguła jej nie zatrzymuje.
+  const bladSumy = kwotyWRoznychWalutach || (foreignKsef && !confirmedForeignCurrency) || POLA_KWOT.some(({ pole }) => pusta(form[pole]))
+    ? null
+    : bladSumyKwot(zapisaneKwoty, { net: Number(form.net_amount), vat: vatZPola, gross: bruttoZPola });
+
+  /** Brutto liczy się z netto i VAT, dopóki człowiek nie wpisze go sam. */
+  const zmienKwote = (pole: PoleKwoty, tekst: string) => {
+    const nowe = { ...form, [pole]: tekst };
+    if (pole === 'gross_amount') setBruttoReczne(!pusta(tekst));
+    else if (!bruttoReczne && !kwotyWRoznychWalutach && !pusta(nowe.net_amount) && !pusta(nowe.vat_amount)) {
+      const brutto = bruttoPoPoprawce(zapisaneKwoty, Number(nowe.net_amount), Number(nowe.vat_amount));
+      if (brutto !== null) nowe.gross_amount = String(brutto);
+    }
+    setForm(nowe);
+  };
+
   const confidence = Number(expense.categorization_confidence ?? 0);
   const method = expense.categorization_method;
   const wasAutoClassified = isAutoCategorized(method);
@@ -187,28 +230,34 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
   // Z-156: dopóki nikt nie wpisze kwoty, pole pokazuje propozycję programu (warunek waluty ten sam co w `reviewExpense`). Do zapisu
   // idzie, gdy ktoś ją wpisał, gdy różni się od zapisanej albo gdy zmienił się VAT; inaczej zapis nie rusza odliczenia.
   const poleOdliczenia = odliczenie !== null && amountsUnit === 'zł' && !ksefCurrencyUnknown && (!foreignKsef || hasKsefRate) &&
-    documentAllowsVatDeduction({ documentType: costDocumentType(expense), issueDate: form.issue_date, grossAmount: form.gross_amount });
+    documentAllowsVatDeduction({ documentType: costDocumentType(expense), issueDate: form.issue_date, grossAmount: bruttoZPola });
   const obcaWaluta = !isKsefExpense && ocrForeignCurrency(expense.ocr_extracted_data) !== null;
   const vatPrzed = Number(expense.vat_amount);
   const zapisaneOdliczenie = Number(expense.vat_deductible_amount ?? 0);
   const wyliczoneOdliczenie = !poleOdliczenia || ocrCurrency !== null ? 0 : proponowaneOdliczenie(
     { vat: vatPrzed, deductible: zapisaneOdliczenie },
-    { vat: form.vat_amount, sprzedawca: form.seller_name },
+    { vat: vatZPola, sprzedawca: form.seller_name },
     // Faktura z KSeF w walucie: kwotę ustala przegląd, więc program niczego nie proponuje.
     { ...odliczenie, ustalone: odliczenie.ustalone || foreignKsef }, obcaWaluta,
   );
   const odliczenieTekst = wpisaneOdliczenie ?? String(wyliczoneOdliczenie);
   const kwotaOdliczenia = odliczenieTekst.trim() === '' ? NaN : Number(odliczenieTekst);
-  const wysylaOdliczenie = poleOdliczenia && (wpisaneOdliczenie !== null || (ocrCurrency === null && wyliczoneOdliczenie !== zapisaneOdliczenie) || form.vat_amount !== vatPrzed);
-  const bladPolaOdliczenia = wysylaOdliczenie ? bladOdliczenia(kwotaOdliczenia, form.vat_amount) : null;
+  const wysylaOdliczenie = poleOdliczenia && (wpisaneOdliczenie !== null || (ocrCurrency === null && wyliczoneOdliczenie !== zapisaneOdliczenie) || vatZPola !== vatPrzed);
+  const bladPolaOdliczenia = wysylaOdliczenie ? bladOdliczenia(kwotaOdliczenia, vatZPola) : null;
   const bezOdliczenia = poleOdliczenia && uslugaBezOdliczenia({ sprzedawca: form.seller_name, pozycje: odliczenie.pozycje }) !== null;
-  const zdanieOdliczenia = kwotaOdliczenia !== 0 || form.vat_amount === 0
+  const zdanieOdliczenia = kwotaOdliczenia !== 0 || vatZPola === 0
     ? null
     : obcaWaluta || foreignKsef ? ZDANIE_OBCA_WALUTA : bezOdliczenia ? ZDANIE_BEZ_ODLICZENIA
       : poleOdliczenia && czyZeroDoSprawdzenia(expense.seller_name, form.seller_name, odliczenie) ? ZDANIE_SPRAWDZ_ZERO : null;
   const zdanieOkresu = wysylaOdliczenie && kwotaOdliczenia !== zapisaneOdliczenie ? zdanieMinionyMiesiac(expense.issue_date, todayInWarsaw()) : null;
 
   const handleSave = () => {
+    const brak = POLA_KWOT.find(({ pole }) => pusta(form[pole]));
+    if (brak || bladSumy) {
+      setPokazBledyKwot(true);
+      document.getElementById(brak?.id ?? 'expense-gross')?.focus();
+      return;
+    }
     if (bladPolaOdliczenia) {
       document.getElementById('expense-vat-deductible')?.focus();
       return;
@@ -219,9 +268,9 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
         seller_nip: form.seller_nip === '' ? null : form.seller_nip,
         document_number: form.document_number.trim() || undefined,
         issue_date: form.issue_date,
-        net_amount: form.net_amount,
-        vat_amount: form.vat_amount,
-        gross_amount: form.gross_amount,
+        net_amount: Number(form.net_amount),
+        vat_amount: vatZPola,
+        gross_amount: bruttoZPola,
         kpir_column: form.kpir_column,
         category_label: form.category_label,
         is_deductible: form.is_deductible,
@@ -291,7 +340,7 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
         <PowrotDoMiesiaca href={powrot} />
       ) : (
         <Link
-          href="/expenses"
+          href={lista}
           className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-sm transition-colors"
         >
           <RiArrowLeftLine className="size-3.5" />
@@ -552,54 +601,26 @@ export function ExpenseEditForm({ expense, photoUrl, ksefCurrency, paymentSectio
               <CardTitle>Kwoty</CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <Field label={ocrCurrency !== null ? `Netto (${amountsUnit})` : 'Netto'} htmlFor="expense-net">
-                <Input
-                  id="expense-net"
-                  type="number"
-                  step="0.01"
-                  inputMode="decimal"
-                  value={form.net_amount}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      net_amount: Number(e.target.value),
-                    })
-                  }
-                  className="text-right tabular-nums"
-                />
-              </Field>
-              <Field label={ocrCurrency !== null ? `VAT (${amountsUnit})` : 'VAT'} htmlFor="expense-vat">
-                <Input
-                  id="expense-vat"
-                  type="number"
-                  step="0.01"
-                  inputMode="decimal"
-                  value={form.vat_amount}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      vat_amount: Number(e.target.value),
-                    })
-                  }
-                  className="text-right tabular-nums"
-                />
-              </Field>
-              <Field label={ocrCurrency !== null ? `Brutto (${amountsUnit})` : 'Brutto'} htmlFor="expense-gross">
-                <Input
-                  id="expense-gross"
-                  type="number"
-                  step="0.01"
-                  inputMode="decimal"
-                  value={form.gross_amount}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      gross_amount: Number(e.target.value),
-                    })
-                  }
-                  className="text-right font-medium tabular-nums"
-                />
-              </Field>
+              {POLA_KWOT.map(({ pole, id, nazwa, brak }) => {
+                const blad = !pokazBledyKwot ? null : pusta(form[pole]) ? brak : pole === 'gross_amount' ? bladSumy : null;
+                return (
+                  <Field key={pole} label={ocrCurrency !== null ? `${nazwa} (${amountsUnit})` : nazwa} htmlFor={id}>
+                    <Input
+                      id={id}
+                      type="number"
+                      step="0.01"
+                      inputMode="decimal"
+                      value={form[pole]}
+                      onChange={(e) => zmienKwote(pole, e.target.value)}
+                      {...fieldErrorProps(id, blad !== null)}
+                      className={cn('text-right tabular-nums', pole === 'gross_amount' && 'font-medium')}
+                    />
+                    {blad ? (
+                      <p id={errorIdFor(id)} role="alert" className="text-destructive mt-1 text-sm">{blad}</p>
+                    ) : null}
+                  </Field>
+                );
+              })}
               {ocrCurrency !== null ? (
                 <div className="space-y-2 sm:col-span-3">
                   <label className="text-foreground flex cursor-pointer items-start gap-2 text-sm">

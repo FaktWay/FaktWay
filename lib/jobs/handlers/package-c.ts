@@ -18,8 +18,6 @@
  *
  * 7 → 8 (09.11.2026): archiwum dokumentów firmy i paczka na kontrolę
  * (`archive.document.requested`, krok 6.4 planu kompletnej aplikacji).
- *
- * 8 → 9 (27.12.2026): paczka miesiąca biura (`biuro.month-package.requested`, Z-181).
  */
 
 import { runAutoCategorizeInbox } from '../runners/auto-categorize-inbox';
@@ -27,7 +25,6 @@ import {
   onBulkImportExhausted,
   runBulkImportFile,
 } from '../runners/bulk-import';
-import { onBiuroMonthPackageExhausted, PONOWIEN_PACZKI, runBiuroMonthPackage } from '../runners/biuro-month-package';
 import { runBulkValidateContractors } from '../runners/bulk-validate-contractors';
 import {
   runCoPilotMonthly,
@@ -113,16 +110,4 @@ registerJob<Parameters<typeof runDocumentArchive>[0]>({
   batchSize: 1,
   handler: (data, ctx) => runDocumentArchive(data, ctx),
   onExhausted: onDocumentArchiveExhausted,
-});
-
-// ── Paczka miesiąca biura (Z-181) ──
-// Tak samo jak archiwum: ZIP w pamięci (do 150 MB źródeł na plik), więc jedna paczka naraz.
-// Archiwum firmy ma osobną kolejkę, więc obie mogą iść równolegle. Ponowienie od zera jest
-// bezpieczne: klucze plików są stałe, a skończonych plików zadanie nie składa drugi raz.
-registerJob<Parameters<typeof runBiuroMonthPackage>[0]>({
-  queue: 'biuro.month-package.requested',
-  maxRetries: PONOWIEN_PACZKI,
-  batchSize: 1,
-  handler: (data, ctx) => runBiuroMonthPackage(data, ctx),
-  onExhausted: onBiuroMonthPackageExhausted,
 });

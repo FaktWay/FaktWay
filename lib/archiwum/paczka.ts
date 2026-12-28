@@ -326,13 +326,13 @@ async function readKsefCurrencies(db: SupabaseClient, tenantId: string, ids: str
 }
 
 /** Zdjęcia, które klient połączył z kosztem z KSeF: ten sam dokument, a nie drugi koszt. */
-async function readLinkedCopies(db: SupabaseClient, tenantId: string, ids: string[]): Promise<ReadonlySet<string>> {
-  const rows = await readAllByIdInList<{ id: string; copy_expense_id: string }>('expense_ksef_copies', ids, (values, afterId, limit) => {
-    let query = db.from('expense_ksef_copies').select('id, copy_expense_id').eq('tenant_id', tenantId).eq('status', 'linked').in('copy_expense_id', values);
+async function readLinkedCopies(db: SupabaseClient, tenantId: string, ids: string[]): Promise<ReadonlyMap<string, string>> {
+  const rows = await readAllByIdInList<{ id: string; copy_expense_id: string; ksef_expense_id: string }>('expense_ksef_copies', ids, (values, afterId, limit) => {
+    let query = db.from('expense_ksef_copies').select('id, copy_expense_id, ksef_expense_id').eq('tenant_id', tenantId).eq('status', 'linked').in('copy_expense_id', values);
     if (afterId !== null) query = query.gt('id', afterId);
-    return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<{ id: string; copy_expense_id: string }>;
+    return query.order('id', { ascending: true }).limit(limit) as unknown as KeyPage<{ id: string; copy_expense_id: string; ksef_expense_id: string }>;
   });
-  return new Set(rows.map((r) => r.copy_expense_id));
+  return new Map(rows.map((r) => [r.copy_expense_id, r.ksef_expense_id]));
 }
 
 /**
@@ -658,7 +658,8 @@ export async function layOutDocuments(
 
   const ksefCurrencies = await readKsefCurrencies(db, tenantId, expenses.flatMap((exp) => (exp.ksef_invoice_id ? [exp.ksef_invoice_id] : [])));
   // Biuro przepisuje koszty do swojego programu, więc kopię faktury z KSeF widzi oznaczoną. Archiwum firmy zostaje bez zmian.
-  const linkedCopies = order.kind === 'biuro' ? await readLinkedCopies(db, tenantId, expenses.map((exp) => exp.id)) : new Set<string>();
+  const linkedCopies = order.kind === 'biuro' ? await readLinkedCopies(db, tenantId, expenses.map((exp) => exp.id)) : new Map<string, string>();
+  const inPeriod = new Set(expenses.map((exp) => exp.id));
   const expenseRows: string[][] = [];
   let photoCount = 0;
   for (const exp of expenses) {
@@ -694,7 +695,7 @@ export async function layOutDocuments(
       amount(exp.vat_amount),
       amount(exp.gross_amount),
       cell(expenseCurrency(exp, ksefCurrencies)),
-      cell(linkedCopies.has(exp.id) ? `${where} (kopia faktury z KSeF, nie drugi koszt)` : where),
+      cell(linkedCopies.has(exp.id) ? `${where} (kopia faktury z KSeF${inPeriod.has(linkedCopies.get(exp.id)!) ? '' : ' z innego miesiąca'}, nie drugi koszt)` : where),
     ]);
   }
 

@@ -3,7 +3,7 @@
 //
 // Klienci idą po kolei, a ekran czyta z `biuro_paczki_klienci`, ilu jest gotowych. Plik powstaje w pamięci, więc klient,
 // który nie mieści się w limicie, zaczyna następny plik i nigdy nie jest podzielony. Zlecenia i pobrania pilnuje baza
-// (00298); ekran, który wysyła to zadanie, dochodzi w następnym PR.
+// (00298); kolejkę rejestruje dopiero następny PR, razem z ekranem, który wysyła to zadanie.
 //
 // Ponowienie od zera (worker pg-boss wykonuje cały handler ponownie):
 //   1. `czeka` → `trwa` warunkiem na stan; zlecenie skończone albo zamknięte nie składa się drugi raz;
@@ -15,6 +15,7 @@
 // Dostęp osoby do firmy sprawdza baza przed każdą firmą (`biuro_paczka_dostep`), a pobranie jeszcze raz.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { z } from 'zod';
 
 import { ARCHIVE_MAX_SOURCE_BYTES, ArchiveTooLargeError, safePart, type LaidOutDocuments } from '@/lib/archiwum/paczka';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
@@ -23,7 +24,6 @@ import { BLAD_KLIENTA, pogrupujBraki, powodBleduKlienta, ulozKlienta } from '@/l
 import { kluczPliku, nazwaPliku, type KlientPaczkiRow, type PaczkaRow, type PlikPaczki } from '@/lib/biuro/paczka-miesiaca';
 import { zestawienieXlsx, type WierszZestawienia } from '@/lib/biuro/paczka-zestawienie';
 import { packageZip, type PackagedFile } from '@/lib/exports/zip-packager';
-import { biuroMonthPackageRequested } from '@/lib/jobs/events';
 import type { JobContext } from '@/lib/jobs/registry';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { deleteOfficePackageFile, uploadOfficePackageFile } from '@/lib/storage/r2';
@@ -37,6 +37,9 @@ export const PONOWIEN_PACZKI = 2;
 const BLAD_PACZKI = 'Nie udało się przygotować paczki. Zleć ją ponownie albo napisz do nas.';
 const NIKT_NIE_WSZEDL = 'Do paczki nie wszedł żaden klient. Powód stoi przy każdym z nich.';
 const BRAK_DOSTEPU = 'Osoba, która zleciła paczkę, nie ma już dostępu do tej firmy.';
+
+/** Dane zdarzenia `biuro/month-package.requested`. */
+export const paczkaZadaniaSchema = z.object({ paczkaId: z.string().uuid('paczkaId musi być UUID') });
 
 const db = () => createAdminClient() as unknown as SupabaseClient;
 
@@ -78,7 +81,7 @@ async function zmienKlienta(client: SupabaseClient, k: KlientPaczkiRow, zmiana: 
 }
 
 /** Nazwa, NIP i folder każdej firmy. Dwie firmy o tej samej nazwie i NIP mają w nazwie folderu numer z listy. */
-async function czytajFirmy(client: SupabaseClient, klienci: readonly KlientPaczkiRow[]): Promise<Map<string, Firma>> {
+async function czytajFirmy(client: SupabaseClient, biuroId: string, klienci: readonly KlientPaczkiRow[]): Promise<Map<string, Firma>> {
   const ids = klienci.flatMap((k) => (k.tenant_id === null ? [] : [k.tenant_id]));
   const [firmy, rodzaje] = await Promise.all([
     readAllByIdInList<{ id: string; name: string | null; nip: string | null }>('tenants', ids, (values, afterId, limit) => {
@@ -87,7 +90,7 @@ async function czytajFirmy(client: SupabaseClient, klienci: readonly KlientPaczk
       return q.order('id', { ascending: true }).limit(limit);
     }),
     readAllByIdInList<Pick<BiuroKlientRow, 'id' | 'tenant_id' | 'rodzaj'>>('biuro_klienci', ids, (values, afterId, limit) => {
-      let q = client.from('biuro_klienci').select('id, tenant_id, rodzaj').in('tenant_id', values);
+      let q = client.from('biuro_klienci').select('id, tenant_id, rodzaj').eq('biuro_id', biuroId).in('tenant_id', values);
       if (afterId) q = q.gt('id', afterId);
       return q.order('id', { ascending: true }).limit(limit);
     }),
@@ -123,6 +126,8 @@ async function zestawienie(client: SupabaseClient, miesiac: string, klienci: rea
       wiersze.push({ nazwa: 'Klient bez dostępu', nip: '', rodzaj: 'dzialalnosc', stan: 'bez_dostepu', powod: BRAK_DOSTEPU, folder: '', plik: null, dokumentow: null, braki: [], kwoty: [] });
       continue;
     }
+    // Ostatnia wersja, którą klient dostał, także gdy wysłało ją poprzednie biuro: tyle samo widzi to biuro na liście
+    // „Klienci” przez RLS (00245, „wszystkie wersje swojego klienta”). Zestawienie i lista mają mówić to samo.
     let kwoty: BiuroKwotaRow[] = [];
     if (firma.rodzaj === 'dzialalnosc') {
       const wyslane = await czytajWyslaneKwoty(client, k.tenant_id!, miesiac);
@@ -136,10 +141,10 @@ async function zestawienie(client: SupabaseClient, miesiac: string, klienci: rea
 
 /**
  * Runner joba (worker pg-boss).
- * Rejestracja pg-boss: lib/jobs/handlers/package-c.ts (kolejka biuro.month-package.requested).
+ * Rejestracja pg-boss: następny PR (lib/jobs/handlers/package-c.ts, kolejka biuro.month-package.requested).
  */
 export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { logger, attempt }: JobContext, limitBajtow = ARCHIVE_MAX_SOURCE_BYTES) {
-  const dane = biuroMonthPackageRequested.safeParse(eventData);
+  const dane = paczkaZadaniaSchema.safeParse(eventData);
   if (!dane.success) throw new NonRetriableError('Zły identyfikator zlecenia paczki');
   const { paczkaId } = dane.data;
   const client = db();
@@ -155,7 +160,7 @@ export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { lo
   const miesiac = paczka.miesiac.slice(0, 7);
   const pliki = paczka.pliki.filter((p) => p.rozmiar !== null);
   const klienci = await czytajKlientow(client, paczkaId);
-  const firmy = await czytajFirmy(client, klienci);
+  const firmy = await czytajFirmy(client, biuroId, klienci);
   /**
    * Zanim powstał pierwszy plik, takiej firmy w paczce po prostu nie ma. Później stoi już z nazwą i kwotami w zestawieniu
    * skończonego pliku, więc dostaje stan, przy którym baza odmówi pobrania.

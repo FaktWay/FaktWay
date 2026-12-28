@@ -29,12 +29,12 @@ const JPK_86 = { faktur: 87, zgodnych: 86 };
 const eur = koszt(9, { waluta: 'EUR', bruttoGr: 10_000 });
 
 /** Zatwierdzone kwoty: domyślnie te same, które program liczy teraz. */
-const zatwierdzone = ({ zdrowotnaGr = 49_835, biuro = id(901) }: { zdrowotnaGr?: number; biuro?: string } = {}): Partial<DaneKlienta> => ({
+const zatwierdzone = ({ zdrowotnaGr = 49_835, biuro = id(901), wyslanoO = null }: { zdrowotnaGr?: number; biuro?: string; wyslanoO?: string | null } = {}): Partial<DaneKlienta> => ({
   zatwierdzone: ok({
     kto: 'Osoba Testowa', kiedy: '2026-12-05T10:00:00Z', dokumenty: null,
     kwoty: (['zus_spoleczne', 'zdrowotna'] as const).map((rodzaj, i) => ({
       id: id(70 + i), biuro_id: biuro, tenant_id: id(1), miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr: [42_086, zdrowotnaGr][i]!, termin: '2026-12-21',
-      zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: null, zaplacono_o: null, zaplacil: null, zrodlo: 'program' as const,
+      zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: wyslanoO, zaplacono_o: null, zaplacil: null, zrodlo: 'program' as const,
     })),
   }),
 });
@@ -48,6 +48,8 @@ const PRZYPADKI: Przypadek[] = [
   ['dokumenty', 'spółka bez kompletu', { rodzaj: 'spolka' }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
   ['dokumenty', 'działalność z wygasłym certyfikatem', { firma: firma(false, '2026-11-09T23:30:00Z') }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
   ['dokumenty', 'działalność niepołączona z KSeF', { firma: firma(false) }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
+  ['dokumenty', 'działalność bez KSeF z wysłanymi kwotami (Z-177)', { firma: firma(false), ...zatwierdzone({ wyslanoO: '2026-12-06T10:00:00Z' }) }, 'uwaga', '5 dokumentów, komplet nieoznaczony. Kwoty są już wysłane, a faktury z KSeF teraz nie spływają.'],
+  ['dokumenty', 'działalność bez KSeF, wysłane kwoty są już inne', { firma: firma(false), ...zatwierdzone({ zdrowotnaGr: 40_000, wyslanoO: '2026-12-06T10:00:00Z' }) }, 'uwaga', '5 dokumentów, komplet nieoznaczony.'],
   ['dokumenty', 'KSeF bez żadnego dokumentu', pusto, 'uwaga', '0 dokumentów, choć firma jest połączona z KSeF.'],
   ['dokumenty', 'spółka bez dokumentów', { ...pusto, rodzaj: 'spolka' }, 'brak', '0 dokumentów, komplet nieoznaczony.'],
   ['dokumenty', 'błąd odczytu KSeF', { firma: blad('Błąd KSeF.') }, 'brak', 'Błąd KSeF.'],

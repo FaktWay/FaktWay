@@ -2,7 +2,7 @@
 
 import { Checkbox as CheckboxPrimitive } from '@base-ui/react/checkbox'
 
-import { RiCheckLine } from '@remixicon/react'
+import { RiCheckLine, RiSubtractLine } from '@remixicon/react'
 
 import { cn } from '@/lib/utils'
 
@@ -20,7 +20,8 @@ function Checkbox({ className, ...props }: CheckboxPrimitive.Root.Props) {
         data-slot='checkbox-indicator'
         className='grid place-content-center text-current transition-none [&>svg]:size-3.5'
       >
-        <RiCheckLine />
+        {/* Kreska: zaznaczona tylko część. Ptaszek mówiłby, że wszystko. */}
+        {props.indeterminate ? <RiSubtractLine /> : <RiCheckLine />}
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   )

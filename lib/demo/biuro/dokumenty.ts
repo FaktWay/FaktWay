@@ -22,6 +22,7 @@ import { shiftMonth } from '@/lib/expenses/month';
 import { addDaysToIsoDate, todayInWarsaw, warsawMidnightIso } from '@/lib/format/warsaw-date';
 import { requireConfiguredKsefEnvironment } from '@/lib/ksef/claim-environment';
 import { brakujace } from '@/lib/ksiegowosc/parametry';
+import { NIE_O_TYTULACH_W_BAZIE } from '@/lib/ksiegowosc/skladki-pytania';
 import type { InvoiceAnnotations } from '@/types/invoice';
 import type { KsefEnvironment } from '@/types/ksef';
 
@@ -102,7 +103,7 @@ export function kwotyBiuraDemo(nr: number, miesiac: string): { rodzaj: RodzajKwo
 /** Etap i odpowiedzi o składkach każdej działalności demo: z nich wynika kwota niżej. */
 export const profilZus = (miesiac: string) => ({
   zus_etap: 'preferencyjny' as const, zus_od: poczatekPreferencyjnych(miesiac),
-  zus_inne_osoby: 'nie' as const, zus_wylaczenie_ulg: 'nie' as const, zus_wyzsza_podstawa: 'nie' as const, zus_inne_tytuly: 'nie' as const,
+  zus_inne_osoby: 'nie' as const, zus_wylaczenie_ulg: 'nie' as const, zus_wyzsza_podstawa: 'nie' as const, zus_inne_tytuly: NIE_O_TYTULACH_W_BAZIE,
 });
 
 /**

@@ -334,8 +334,8 @@ export const kluczPytania = (kartaId: string) => `pytanie:${kartaId}`;
 /** Przelew bez kosztu (`wyjatekBezKosztu`). */
 export const kluczDokumentu = (kartaId: string) => `${kluczPytania(kartaId)}:dokument`;
 
-/** Czy zapisane klucze zamykają pozycję z odpowiedzią albo jej brakiem. Klucz samego opisu kosztu jej nie zamyka: nie ma w nim tej karty. */
-export const sprawdzonaOdpowiedz = (klucz: string, zapisane: readonly string[]) => zapisane.some((z) => obejmuje(z, klucz));
+/** Czy zapisane klucze zamykają pozycję ze starszego miesiąca, tak jak na jego stronie. Klucz samego opisu nie zamyka odpowiedzi klienta: nie ma w nim jej karty. */
+export const sprawdzonaPozycja = (w: Pick<Wyjatek, 'klucz' | 'doOpisania'>, zapisane: readonly string[]) => zapisane.some((z) => zamyka(z, w));
 
 const kluczBezOdpowiedzi = ({ id, bruttoGr }: Pick<KosztKlienta, 'id' | 'bruttoGr'>) => `koszt:${id}:${bruttoGr ?? 'brak'}`;
 
@@ -346,7 +346,7 @@ const OPIS = 'opis';
  */
 export const kluczOpisanegoKosztu = (k: Pick<KosztKlienta, 'id' | 'bruttoGr'>) => `${kluczBezOdpowiedzi(k)}:${OPIS}`;
 
-const zamyka = (zapisany: string, w: Wyjatek) => obejmuje(zapisany, w.klucz) && !(w.doOpisania && zapisany.split(':').includes(OPIS));
+const zamyka = (zapisany: string, w: Pick<Wyjatek, 'klucz' | 'doOpisania'>) => obejmuje(zapisany, w.klucz) && !(w.doOpisania && zapisany.split(':').includes(OPIS));
 
 /**
  * Zapisany klucz obejmuje wyjątek o tym samym koszcie i kwocie, gdy ma wszystkie jego odpowiedzi.
