@@ -258,6 +258,15 @@ describe('postęp, powrót na stronę i pobranie', () => {
     expect(przycisk('Spróbuj jeszcze raz')).toBeUndefined();
   });
 
+  it('awaria od pierwszego pytania, bez znanej paczki: po pięciu próbach ekran daje spokój', async () => {
+    m.stan.mockResolvedValue({ success: false, error: 'Spróbujemy jeszcze raz za chwilę.' });
+    await otworz();
+    for (let i = 0; i < 10; i++) await minie(30_000);
+    expect(m.stan).toHaveBeenCalledTimes(5);
+    expect(postep()).toContain('Odśwież stronę za chwilę.');
+    expect(postep()).not.toContain('Spróbujemy');
+  });
+
   it('po awarii odczytu pyta dalej, coraz rzadziej, a po odmowie przestaje', async () => {
     ustawStan(trwa(5));
     await otworz();
@@ -274,7 +283,7 @@ describe('postęp, powrót na stronę i pobranie', () => {
     m.stan.mockResolvedValue({ success: false, error: 'Zaloguj się jeszcze raz.', koniec: true });
     await minie(30_000);
     const przyOdmowie = pytan();
-    await minie(300_000);
+    for (let i = 0; i < 10; i++) await minie(30_000);
     expect(pytan()).toBe(przyOdmowie);
     expect(postep()).toContain('Zaloguj się jeszcze raz.');
   });

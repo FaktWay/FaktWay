@@ -13,6 +13,8 @@ import { countLabel, plural } from '@/lib/i18n/plural';
 const CO_ILE_MS = 3_000;
 /** Po kolejnych awariach odstęp rośnie do pół minuty. */
 const NAJRZADZIEJ_MS = 30_000;
+/** Tyle razy pyta po awarii, gdy nie wiadomo o żadnej paczce, która powstaje. */
+const PROB_BEZ_PACZKI = 5;
 const PRZYCISK = 'max-lg:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]';
 const KLIENTOW = ['klienta', 'klientów', 'klientów'] as const;
 const BRAK_ODPOWIEDZI = 'Serwer nie odpowiedział. Sprawdź połączenie i spróbuj jeszcze raz.';
@@ -64,7 +66,7 @@ export function usePaczkaMiesiaca({ miesiac, firmy, zaznaczone, wstrzymane }: { 
     const zegar = setTimeout(() => void sprawdz(), 0);
     return () => clearTimeout(zegar);
   }, [sprawdz]);
-  const pytaj = bladOdczytu ? !bladOdczytu.koniec : stan.trwa !== null;
+  const pytaj = bladOdczytu ? !bladOdczytu.koniec && (stan.trwa !== null || bladOdczytu.razy < PROB_BEZ_PACZKI) : stan.trwa !== null;
   const odstep = Math.min(NAJRZADZIEJ_MS, CO_ILE_MS * 2 ** (bladOdczytu?.razy ?? 0));
   useEffect(() => {
     if (!pytaj) return;
@@ -183,7 +185,7 @@ export function usePaczkaMiesiaca({ miesiac, firmy, zaznaczone, wstrzymane }: { 
           ) : null}
           {gotowe.map((g) => <p key={g.id}>{zdanieGotowej(g)}</p>)}
           {bladCzynnosci ? <p className="font-medium">{bladCzynnosci}</p> : null}
-          {bladOdczytu ? <p className="text-muted-foreground">{bladOdczytu.tekst}</p> : null}
+          {bladOdczytu ? <p className="text-muted-foreground">{pytaj || bladOdczytu.koniec ? bladOdczytu.tekst : 'Nie udało się sprawdzić, co z paczką. Odśwież stronę za chwilę.'}</p> : null}
         </div>
         {trwa?.utknela ? (
           <div className="flex flex-wrap items-center gap-3">

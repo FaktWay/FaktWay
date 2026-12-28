@@ -281,10 +281,10 @@ describe('zadanie paczki', () => {
   it('odmowa wydruku ma w treści numer faktury, a w „Brakach” trzy takie faktury to jeden wiersz', async () => {
     dodajFirme(1);
     for (const n of [2, 3]) db.tables.invoices!.push({ ...db.tables.invoices![0]!, id: `f1-${n}`, internal_number: `FV/1/${n}` });
-    h.pdf.mockImplementation(async (id: string) => ({ success: false, code: 'PRINT_DATA_MISSING', error: `Faktura ${id} nie ma w FaktWay pełnych danych.` }));
+    h.pdf.mockImplementation(async (id: string) => ({ success: false, code: 'PRINT_DATA_MISSING', error: `Faktura ${id} nie ma w FaktWay pełnych danych.`, powodOgolny: 'Faktura nie ma w FaktWay pełnych danych.' }));
     zlec([{ n: 1 }]);
     await sklad();
-    expect((await arkusz('Braki')).filter((w) => w[2] === 'PDF')).toEqual([['Firma Testowa 1', '1234567891', 'PDF', expect.stringContaining('nie ma pełnych danych sprzedawcy i nabywcy'), 3]]);
+    expect((await arkusz('Braki')).filter((w) => w[2] === 'PDF')).toEqual([['Firma Testowa 1', '1234567891', 'PDF', 'Faktura nie ma w FaktWay pełnych danych.', 3]]);
     // Numery zostają w spisie klienta.
     for (const id of ['f1', 'f1-2', 'f1-3']) expect(spis()).toContain(`Faktura ${id} nie ma w FaktWay pełnych danych.`);
   });

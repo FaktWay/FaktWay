@@ -112,10 +112,6 @@ const PHOTO_MISSING = 'zdjęcia nie ma w magazynie FaktWay. Napisz do nas, spraw
 /** FZ-032: faktura bez danych stron (np. zakup ze Skrzynki KSeF z samymi metadanymi). */
 const PDF_NO_PARTIES =
   'w FaktWay nie ma pełnych danych sprzedawcy i nabywcy tej faktury (tak jest np. przy fakturze zakupu pobranej ze Skrzynki KSeF, która ma tylko dane z KSeF), więc nie zrobiliśmy jej wydruku PDF. Oryginałem faktury jest plik XML z KSeF.';
-const PDF_CURRENCY =
-  'faktura jest w innej walucie, a wydruk PDF w FaktWay pokazuje kwoty tylko w złotych, więc nie zrobiliśmy go. Fakturę pokazuje KSeF: wizualizacja w Aplikacji Podatnika KSeF po numerze KSeF albo plik XML.';
-/** Odmowy wydruku, które mają w treści numer faktury (`lib/pdf/invoice-pdf.ts`). */
-const PDF_REFUSALS: Partial<Record<string, string>> = { PRINT_DATA_MISSING: PDF_NO_PARTIES, CURRENCY_NOT_SUPPORTED: PDF_CURRENCY };
 /** Nieprzewidziany błąd wydruku: PDF to wizualizacja, więc paczka powstaje bez niego. */
 const PDF_FAILED =
   'nie udało się zrobić wydruku PDF tej faktury, więc nie trafił do paczki. Oryginałem faktury jest plik XML z KSeF. Napisz do nas, sprawdzimy wydruk.';
@@ -615,7 +611,7 @@ export async function layOutDocuments(
           add(`${folder}/${base}.pdf`, pdf.pdf);
           included.push('PDF');
         } else if (pdf) {
-          missing.push({ dokument: label, plik: 'PDF', powod: pdf.error, powodOgolny: PDF_REFUSALS[pdf.code ?? ''] });
+          missing.push({ dokument: label, plik: 'PDF', powod: pdf.error, powodOgolny: pdf.powodOgolny });
         }
       }
 

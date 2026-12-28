@@ -73,6 +73,8 @@ describe('FZ-037: PDF faktury bez danych stron albo płatności (faktura zakupu 
       'Aplikacji Podatnika KSeF',
       '„Pobierz XML”',
     ]) expect(wynik.error).toContain(tekst);
+    // Ta sama przyczyna bez numerów: po niej paczka biura łączy faktury (Z-181).
+    expect(wynik.powodOgolny).toBe(wynik.error.replace(`FZ/7/2026 (numer KSeF ${KSEF}) `, ''));
     for (const m of [mocks.exists, mocks.download, mocks.upload, mocks.save]) expect(m).not.toHaveBeenCalled();
   });
 

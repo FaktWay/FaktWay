@@ -28,6 +28,8 @@ export type GenerateInvoicePdfResult =
   | {
       success: false;
       error: string;
+      /** To samo zdanie bez numeru faktury: po nim zestawienie paczki biura łączy faktury z tym samym powodem (Z-181). */
+      powodOgolny?: string;
       code?: 'KSEF_NOT_VERIFIED' | 'NOT_FOUND' | 'FORBIDDEN' | 'OFFLINE_QR_UNAVAILABLE' | 'PDF_STATE_CHANGED' | 'RETIRED_DRAFT' | 'CURRENCY_NOT_SUPPORTED' | 'PRINT_DATA_MISSING';
       /**
        * PR C (5.12): odmowa dla szkicu wycofanego po zapisie oryginału wskazuje PDF faktury K z KSeF
@@ -127,13 +129,10 @@ async function currencyPdfAllowed(data: InvoicePdfData): Promise<boolean> {
 function currencyRefusal(data: InvoicePdfData): PdfFailure {
   const numer = data.internalNumberMissing ? (data.ksefNumber ?? 'bez numeru') : data.invoice.internalNumber;
   const ksef = data.ksefNumber && data.ksefNumber !== numer ? ` (numer KSeF ${data.ksefNumber})` : '';
-  return {
-    success: false,
-    code: 'CURRENCY_NOT_SUPPORTED',
-    error:
-      `Faktura ${numer}${ksef} jest w walucie ${data.currency}. Wydruk PDF w FaktWay pokazuje kwoty tylko w złotych, więc go nie tworzymy. ` +
-      'Tę fakturę pokazuje KSeF: wizualizacja w Aplikacji Podatnika KSeF po numerze KSeF albo plik XML („Pobierz XML” na stronie faktury w FaktWay).',
-  };
+  const powod =
+    `jest w walucie ${data.currency}. Wydruk PDF w FaktWay pokazuje kwoty tylko w złotych, więc go nie tworzymy. ` +
+    'Tę fakturę pokazuje KSeF: wizualizacja w Aplikacji Podatnika KSeF po numerze KSeF albo plik XML („Pobierz XML” na stronie faktury w FaktWay).';
+  return { success: false, code: 'CURRENCY_NOT_SUPPORTED', error: `Faktura ${numer}${ksef} ${powod}`, powodOgolny: `Faktura ${powod}` };
 }
 
 /**
@@ -144,13 +143,10 @@ function currencyRefusal(data: InvoicePdfData): PdfFailure {
 function printDataRefusal(data: InvoicePdfData): PdfFailure {
   const numer = data.internalNumberMissing ? (data.ksefNumber ?? 'bez numeru') : data.invoice.internalNumber;
   const ksef = data.ksefNumber && data.ksefNumber !== numer ? ` (numer KSeF ${data.ksefNumber})` : '';
-  return {
-    success: false,
-    code: 'PRINT_DATA_MISSING',
-    error:
-      `Faktura ${numer}${ksef} nie ma w FaktWay pełnych danych sprzedawcy, nabywcy albo płatności (tak jest przy fakturze zakupu ze Skrzynki KSeF), więc wydruku PDF nie tworzymy. ` +
-      'Tę fakturę pokazuje KSeF: wizualizacja w Aplikacji Podatnika KSeF po numerze KSeF albo plik XML („Pobierz XML” na stronie faktury w FaktWay).',
-  };
+  const powod =
+    'nie ma w FaktWay pełnych danych sprzedawcy, nabywcy albo płatności (tak jest przy fakturze zakupu ze Skrzynki KSeF), więc wydruku PDF nie tworzymy. ' +
+    'Tę fakturę pokazuje KSeF: wizualizacja w Aplikacji Podatnika KSeF po numerze KSeF albo plik XML („Pobierz XML” na stronie faktury w FaktWay).';
+  return { success: false, code: 'PRINT_DATA_MISSING', error: `Faktura ${numer}${ksef} ${powod}`, powodOgolny: `Faktura ${powod}` };
 }
 
 /** Sprawdza stan bezpośrednio przed przekazaniem PDF odbiorcy lub wysyłką. */
