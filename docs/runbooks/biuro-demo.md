@@ -1,5 +1,10 @@
 # Biuro demo na bazie testowej
 
+**Przed pokazem sprawdź dwie rzeczy:**
+
+- **Kroki klienta wymagają telefonu albo symulatora z aplikacją FaktWay.** W przeglądarce pokażesz tylko panel biura. Bez aplikacji zacznij od kroku 6; w kroku 8 okno wymieni wtedy jedną działalność.
+- **Pokaz rób najlepiej do 20. dnia miesiąca.** Potem mija termin składek za miesiąc demo i „Dziś” zaczyna się od zdania „Termin składek za … minął”.
+
 Skrypt `scripts/demo/biuro-demo.ts` zakłada biuro „Biuro Demo”, konto biura z rolą `wlasciciel`,
 dwa konta pracowników, konto jednego klienta i 60 firm: 25 działalności na ryczałcie, 20 na KPiR (12 skala, 8 liniowy) i 15 spółek.
 Każda z trzech osób w biurze ma w każdej firmie rolę `accountant`, więc widać je w „Moi klienci”. Dane są zmyślone
@@ -159,7 +164,7 @@ Kroki niżej podają listopad 2026. Przy innym miesiącu dokumenty i pytania są
 
 | | listopad 2026 (pokaz w grudniu) | grudzień 2026 (pokaz w styczniu) | od stycznia do marca 2027 |
 |---|---|---|---|
-| Składki społeczne, krok 4 | 420,86 zł | 420,86 zł | 433,47 zł |
+| Składki społeczne, krok 4 | 420,86 zł, liczy program | 420,86 zł, liczy program | 433,47 zł; dopóki stawki na 2027 r. nie mają podpisu księgowej, wpisz tę kwotę |
 | Zdrowotna „Remonty Gipsoria” | 498,35 zł, liczy program | 498,35 zł, liczy program | „Brak kwoty”, dopóki nie ma stawek na 2027 r.: wpisz kwotę zmyśloną |
 | Razem u klienta, krok A8 | 919,21 zł | 919,21 zł | zależy od wpisanej kwoty |
 | Zdrowotna „Auto Serwis Gaźnikowo” | 858,94 zł | 858,94 zł | 858,94 zł |
@@ -172,9 +177,9 @@ Kroki niżej podają listopad 2026. Przy innym miesiącu dokumenty i pytania są
 | 1 | telefon klienta | klient „Remonty Gipsoria” loguje się i odpowiada na dwa pytania |
 | 2 | „Dziś” | 8 działalności czeka na odpowiedź, a 6 jest do decyzji biura (przed odpowiedziami: 9 i 5) |
 | 3 | „Klienci”, „Remonty Gipsoria” | w „Odpowiedzi klienta” są obie odpowiedzi. W „Do obejrzenia” kliknij „Sprawdzone” przy nowym dostawcy, przy nietypowej kwocie i przy rachunku, którego klient nie dodał |
-| 4 | ta sama strona, „Kwoty” | składki społeczne mają „Brak kwoty”, a „Zatwierdź miesiąc” jest nieaktywne, dopóki stawki ZUS nie mają podpisu księgowej. Wpisz 420,86 jako kwotę z programu biura i kliknij „Zapisz” |
+| 4 | ta sama strona, „Kwoty” | obie składki podał program: społeczne 420,86 zł i zdrowotną 498,35 zł. Za 2026 r. niczego nie wpisujesz. Za 2027 r. przy składce może stać „Brak kwoty”: wpisz kwotę z tabeli wyżej i kliknij „Zapisz” |
 | 5 | ta sama strona, „Zatwierdzenie miesiąca” | na każde pytanie odpowiedz „Nie” i kliknij „Zatwierdź miesiąc” |
-| 6 | „Klienci”, „Auto Serwis Gaźnikowo” | nie ma nic do obejrzenia, są obie kwoty: 420,86 zł i 858,94 zł (zdrowotna z programu biura). Kliknij „Zatwierdź miesiąc”; gdy nad przyciskiem są pytania, najpierw odpowiedz „Nie” |
+| 6 | „Klienci”, „Auto Serwis Gaźnikowo” | nie ma nic do obejrzenia, są obie kwoty: 420,86 zł z programu FaktWay i 858,94 zł, czyli zdrowotna z programu biura. Kliknij „Zatwierdź miesiąc”; gdy nad przyciskiem są pytania, najpierw odpowiedz „Nie” |
 | 7 | „Klienci”, „Meblorytm sp. z o.o.”, link „Porównaj plik JPK_V7M z fakturami z KSeF” | wgraj `spolka.xml` i zaznacz trzy potwierdzenia: „86 z 87 zgodne; jednej faktury z KSeF nie ma w pliku”. „Zapisz wynik” wpisuje to na listę kontrolną |
 | 8 | „Klienci”, „Wyślij klientom” | okno wymienia obie działalności z kwotami i terminem 21.12.2026. „Wyślij kwoty” wysyła. Konto klienta ma tylko pierwsza, więc przy drugiej okno pisze, że nikt ich jeszcze nie zobaczy |
 | 9 | telefon klienta | klient widzi 420,86 zł i 498,35 zł z terminem i oznacza je jako zapłacone |
