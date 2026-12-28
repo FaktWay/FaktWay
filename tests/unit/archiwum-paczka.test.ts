@@ -611,8 +611,8 @@ describe('Z-181: folder klienta w paczce biura (`biuro`)', () => {
 
   it('JPK_FA, którego nie da się zrobić, jest brakiem: niedostępny GUS, faktura bez środowiska; bez urzędu nie pytamy GUS', async () => {
     h.address.mockRejectedValueOnce(new Error('GUS: timeout'));
-    h.jpk.mockImplementationOnce(({ issuer }: { issuer: { registeredAddress?: unknown } }) => { if (!issuer.registeredAddress) throw new MissingIssuerAddressError(); return '<JPK/>'; });
     expect(await brakiJpk()).toEqual([new MissingIssuerAddressError().message]);
+    expect(h.jpk).not.toHaveBeenCalled();
     h.fetchJpk.mockRejectedValueOnce(new AcceptedInvoiceEnvironmentIncompleteError());
     expect(await brakiJpk()).toEqual([expect.stringContaining('środowisku KSeF')]);
     h.address.mockClear();

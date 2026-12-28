@@ -72,7 +72,7 @@ export async function firmyJednegoBiura(client: SupabaseClient, firmy: readonly 
   const biuroFirmy = new Map((data as Pick<BiuroKlientRow, 'tenant_id' | 'biuro_id'>[]).map((k) => [k.tenant_id, k.biuro_id]));
   const wybrane = [...new Set(firmy.flatMap((f) => biuroFirmy.get(f) ?? []))];
   if (wybrane.length <= 1) return { firmy: [...firmy] };
-  if (biuro !== undefined && wybrane.includes(biuro)) return { firmy: firmy.filter((f) => biuroFirmy.get(f) === biuro) };
+  if (biuro !== undefined && wybrane.includes(biuro)) return { firmy: firmy.filter((f) => (biuroFirmy.get(f) ?? biuro) === biuro) };
   const biura = await client.from('biura').select('id, nazwa').in('id', wybrane).order('nazwa');
   if (biura.error) throw new Error(`biura: ${biura.error.message}`);
   return { biura: (biura.data as Pick<BiuroRow, 'id' | 'nazwa'>[]).map(({ id, nazwa }) => ({ id, nazwa })) };
@@ -90,7 +90,7 @@ export interface GotowaPaczka {
 
 /** Paczki tej osoby, tak jak pokazuje je ekran. */
 export interface StanPaczek {
-  /** `utknela`: od kilku minut nikt nie jest gotowy, więc zadanie mogło nie wejść do kolejki. */
+  /** `utknela`: od kilku minut żadne zadanie nie wzięło zlecenia, więc mogło nie wejść do kolejki. Wzięte (`trwa`) nie utyka. */
   trwa: { id: string; miesiac: string; gotowych: number; wszystkich: number; utknela: boolean } | null;
   /** Ostatnie zlecenie, gdy się nie udało; `powody`: dlaczego nie weszli klienci. */
   blad: { miesiac: string; powod: string; powody: { powod: string; ile: number }[] } | null;
@@ -100,7 +100,7 @@ export interface StanPaczek {
 
 export const BEZ_PACZEK: StanPaczek = { trwa: null, blad: null, gotowe: [] };
 
-/** Tyle najwyżej czeka pierwszy klient, zanim ekran zaproponuje wysłanie zadania jeszcze raz. */
+/** Tyle zlecenie czeka na zadanie, zanim ekran zaproponuje wysłanie zadania jeszcze raz. */
 const UTKNELA_MS = 5 * 60 * 1000;
 /** Tyle nieudane zlecenie stoi na ekranie: w następnym tygodniu nie ma już o czym mówić. */
 const BLAD_WIDOCZNY_MS = 24 * 3600 * 1000;
@@ -129,7 +129,7 @@ export async function czytajStanPaczek(client: SupabaseClient, teraz: Date): Pro
   if (ostatnia?.stan === 'czeka' || ostatnia?.stan === 'trwa') {
     const lista = await klienci(ostatnia.id);
     const gotowych = lista.filter((k) => k.stan !== 'czeka').length;
-    wynik.trwa = { id: ostatnia.id, miesiac: ostatnia.miesiac.slice(0, 7), gotowych, wszystkich: lista.length, utknela: gotowych === 0 && minelo(ostatnia.utworzono_o) > UTKNELA_MS };
+    wynik.trwa = { id: ostatnia.id, miesiac: ostatnia.miesiac.slice(0, 7), gotowych, wszystkich: lista.length, utknela: ostatnia.stan === 'czeka' && minelo(ostatnia.utworzono_o) > UTKNELA_MS };
   }
   if (ostatnia?.stan === 'blad' && ostatnia.wygasa_o !== null && minelo(ostatnia.wygasa_o) <= BLAD_WIDOCZNY_MS) {
     const powody = new Map<string, number>();

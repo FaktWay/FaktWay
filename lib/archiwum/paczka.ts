@@ -460,7 +460,8 @@ async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: str
     const registeredAddress = await readIssuerRegisteredAddress(data.issuer.nip).catch((error: unknown) => {
       if (!biuro) throw error;
       console.error('[archiwum] adres z GUS do JPK_FA, firma', order.tenantId, error instanceof Error ? error.message : error);
-      return null;
+      // Wprost, a nie przez brak adresu: plik nie może powstać z adresem z faktur.
+      throw new MissingIssuerAddressError();
     });
     const xml = generateJpkFa({
       issuer: { ...data.issuer, taxOfficeCode: taxOfficeCode ?? undefined, registeredAddress: registeredAddress ?? undefined },

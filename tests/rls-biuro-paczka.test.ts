@@ -6,10 +6,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { czytajWyslaneKlientow } from '@/lib/biuro/kwoty-zapis';
 import { kluczPliku, type KlientDoZlecenia, type KlientPaczkiRow, type PaczkaRow } from '@/lib/biuro/paczka-miesiaca';
+import { wyslijZadaniePaczki } from '@/lib/jobs/biuro-month-package';
+import { ensureQueue, startBoss, stopBoss } from '@/lib/jobs/boss';
 import { biezacyMiesiac } from '@/lib/biuro/stan-miesiaca';
 import type { JobContext } from '@/lib/jobs/registry';
 
-import { getRlsTestEnvironment } from './helpers/rls-environment';
+import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 import { totpCode } from './helpers/totp';
 
 /**
@@ -481,5 +483,29 @@ describe.skipIf(!hasDatabase)('00298: paczka miesiąca biura na prawdziwej bazie
       await ok(admin.from('biuro_pracownicy').insert(pracownicy.data!));
       await ok(admin.from('biuro_klienci').insert(klienciBiura.data!));
     }
+  });
+});
+
+describe.skipIf(!hasDatabase || !process.env.RLS_TEST_DATABASE_URL?.trim())('kolejka paczki biura na prawdziwym pg-boss', { timeout: 60_000 }, () => {
+  const SCHEMAT = 'pgboss_paczka_biura';
+  const KOLEJKA = 'biuro.month-package.requested';
+  afterAll(async () => {
+    const boss = await startBoss();
+    await boss.getDb().executeSql(`DROP SCHEMA IF EXISTS ${SCHEMAT} CASCADE`);
+    await stopBoss().catch(() => undefined);
+    vi.unstubAllEnvs();
+  });
+
+  it('trzy wysłania naraz to jedno zadanie, także gdy ono już trwa; inne zlecenie i skończone nie przeszkadzają', async () => {
+    vi.stubEnv('DATABASE_URL', getRlsTestDatabaseUrl());
+    vi.stubEnv('JOBS_PGBOSS_SCHEMA', SCHEMAT);
+    const boss = await startBoss();
+    await ensureQueue(KOLEJKA);
+    expect((await Promise.all([1, 2, 3].map(() => wyslijZadaniePaczki(uuid(700))))).sort()).toEqual([false, false, true]);
+    expect(await wyslijZadaniePaczki(uuid(701))).toBe(true);
+    const [zadanie] = await boss.fetch<{ paczkaId: string }>(KOLEJKA);
+    expect(await wyslijZadaniePaczki(zadanie!.data.paczkaId)).toBe(false);
+    await boss.complete(KOLEJKA, zadanie!.id);
+    expect(await wyslijZadaniePaczki(zadanie!.data.paczkaId)).toBe(true);
   });
 });
