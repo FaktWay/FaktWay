@@ -108,12 +108,12 @@ afterEach(() => {
 });
 
 /** Renderuje przycisk i wgrywa zdjęcie — po tym trwa odpytywanie. */
-async function renderAndUpload(miesiacPowrotu?: string) {
+async function renderAndUpload(parametrPowrotu?: string) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root!.render(<CaptureButton miesiacPowrotu={miesiacPowrotu} />);
+    root!.render(<CaptureButton parametrPowrotu={parametrPowrotu} />);
   });
 
   const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -142,7 +142,7 @@ function buttonText() {
 describe('CaptureButton — odpytywanie stanu odczytu (E16)', () => {
   it('zdjęcie dodane z miesiąca klienta: rozpoznany koszt ma powrót do tego miesiąca', async () => {
     mocks.getStatus.mockResolvedValue(job('completed', EXPENSE_ID));
-    await renderAndUpload('2026-11');
+    await renderAndUpload('miesiac=2026-11');
     expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${EXPENSE_ID}?miesiac=2026-11`);
   });
 
@@ -552,9 +552,9 @@ describe('CaptureButton — odczyt w toku po przeładowaniu strony', () => {
 
   it('po przeładowaniu listy otwartej z miesiąca klienta rozpoznany koszt dalej ma powrót', async () => {
     mocks.getStatus.mockResolvedValue(job('processing'));
-    await renderAndUpload('2026-11');
+    await renderAndUpload('miesiac=2026-11');
     mocks.getStatus.mockResolvedValue(job('completed', EXPENSE_ID));
-    await reload(<CaptureButton miesiacPowrotu="2026-11" />);
+    await reload(<CaptureButton parametrPowrotu="miesiac=2026-11" />);
     expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith(`/expenses/${EXPENSE_ID}?miesiac=2026-11`);
   });
 

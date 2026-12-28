@@ -58,7 +58,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
   today: string;
   vatExempt: boolean;
   /** „Miesiąc klienta”, z którego biuro dodaje koszt; bez niego zapis otwiera koszt, a „Anuluj” listę. */
-  powrot?: { href: string; miesiac: string };
+  powrot?: { href: string; dokument: string };
   /** Lista, na której dodaje się zdjęcie; z miesiącem klienta, gdy koszt dodaje biuro. */
   lista?: string;
   /** Ostatni dzień zakończonego miesiąca klienta; bez niego formularz proponuje dzisiaj. */
@@ -137,7 +137,7 @@ export function ManualExpenseForm({ tenantId, today, vatExempt, powrot, lista = 
         else toast.success(result.duplicate ? 'Ten koszt jest już zapisany.' : 'Koszt zapisany.');
         // Pytanie o sprzedawcę spoza Polski jest tylko na stronie kosztu (Z-101), a bez odpowiedzi VAT kupującego po cichu by wypadł.
         // Biuro idzie więc najpierw tam, a stamtąd do miesiąca klienta.
-        router.push(powrot && !otworzKoszt && !result.pytanieOSprzedawce ? powrot.href : adresKosztu(result.expenseId, powrot?.miesiac));
+        router.push(powrot && !otworzKoszt && !result.pytanieOSprzedawce ? powrot.href : adresKosztu(result.expenseId, powrot?.dokument));
       } catch {
         setServerError(SAVE_FAILED);
       } finally {

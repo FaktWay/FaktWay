@@ -9,8 +9,8 @@ import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-fi
 import { zatwierdzMiesiacAction } from '@/app/actions/biuro-miesiac';
 import { Button } from '@/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { adresZPowrotem } from '@/lib/biuro/adresy';
 import type { ZmianaDokumentu } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
-import { PARAMETR_MIESIACA } from '@/lib/biuro/stan-miesiaca';
 import type { OdpowiedziBiura, Ponowienie, PytanieDoBiura } from '@/lib/biuro/zatwierdzenie';
 
 import { LinkNastepnego } from './link-nastepnego';
@@ -31,8 +31,9 @@ interface DaneFormularza {
 }
 
 /** „Zatwierdzenie miesiąca”: zatwierdzenie z powodami, dla których jeszcze nie można, a po nim wysłanie kwot klientowi. */
-export function Zatwierdzenie({ nazwa, zatwierdzony, dokumentyKompletne, nastepny, ...formularz }: DaneFormularza & {
+export function Zatwierdzenie({ nazwa, filtry, zatwierdzony, dokumentyKompletne, nastepny, ...formularz }: DaneFormularza & {
   nazwa: string;
+  filtry: string;
   /** `kompletBezKsef`: czy biuro oznaczyło komplet firmy, której faktury nie spływają z KSeF. `null`: bez przycisku. */
   dokumentyKompletne: boolean | null;
   /** Adres przejścia do następnego gotowego klienta (Z-173); `null` w miesiącu, który trwa. */
@@ -72,7 +73,7 @@ export function Zatwierdzenie({ nazwa, zatwierdzony, dokumentyKompletne, nastepn
           </p>
         ) : null}
         {zatwierdzony?.ponowienie && zatwierdzony.ponowienie.zmiany.length > 0 ? (
-          <Zmiany tenantId={tenantId} miesiac={miesiac} nazwa={nazwa} ponowienie={zatwierdzony.ponowienie} wyslany={zatwierdzony.wyslano !== null} />
+          <Zmiany tenantId={tenantId} miesiac={miesiac} filtry={filtry} nazwa={nazwa} ponowienie={zatwierdzony.ponowienie} wyslany={zatwierdzony.wyslano !== null} />
         ) : null}
         {zatwierdzony?.granica ? <p className="text-muted-foreground">{zatwierdzony.granica}</p> : null}
         {doZatwierdzenia ? (
@@ -180,7 +181,7 @@ function Formularz({ tenantId, miesiac, skrot, przeszkody, pytania, bezOdpowiedz
 const STANY: Record<ZmianaDokumentu['stan'], string> = { doszedl: 'Dodano. ', zmieniony: 'Zmieniono. ', ubyl: '' };
 
 /** Dokumenty, które zmieniły się po zatwierdzeniu, i oba wyjścia (Z-149). */
-function Zmiany({ tenantId, miesiac, nazwa, ponowienie: { zmiany, inneKwoty }, wyslany }: { tenantId: string; miesiac: string; nazwa: string; ponowienie: Ponowienie; wyslany: boolean }) {
+function Zmiany({ tenantId, miesiac, filtry, nazwa, ponowienie: { zmiany, inneKwoty }, wyslany }: { tenantId: string; miesiac: string; filtry: string; nazwa: string; ponowienie: Ponowienie; wyslany: boolean }) {
   const wyslij = wyslany ? 'wyślij klientowi poprawkę' : 'wyślij kwoty klientowi';
   const reszta = zmiany.length - NA_LISCIE;
   return (
@@ -193,7 +194,7 @@ function Zmiany({ tenantId, miesiac, nazwa, ponowienie: { zmiany, inneKwoty }, w
               <p className="text-muted-foreground">{`${STANY[z.stan]}Kwota ${z.rodzaj === 'koszt' ? 'brutto' : 'netto'}: ${z.kwota}`}</p>
             </div>
             {z.link ? (
-              <OtworzFirme organizationId={tenantId} nazwa={nazwa} cel={`${z.link}?${PARAMETR_MIESIACA}=${miesiac}`} tekst="Otwórz dokument" etykieta={`Otwórz dokument: ${z.tytul}`} />
+              <OtworzFirme organizationId={tenantId} nazwa={nazwa} cel={adresZPowrotem(z.link, miesiac, filtry)} tekst="Otwórz dokument" etykieta={`Otwórz dokument: ${z.tytul}`} />
             ) : null}
           </li>
         ))}

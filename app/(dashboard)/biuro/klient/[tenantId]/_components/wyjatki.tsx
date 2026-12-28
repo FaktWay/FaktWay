@@ -7,7 +7,7 @@ import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-fi
 import { cofnijWyjatekAction, sprawdzWyjatekAction, type WynikSprawdzenia } from '@/app/actions/biuro-miesiac';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { PARAMETR_MIESIACA, PARAMETR_POWROTU } from '@/lib/biuro/stan-miesiaca';
+import { adresZPowrotem } from '@/lib/biuro/adresy';
 import type { SprawdzonyWyjatek, Wyjatek } from '@/lib/biuro/wyjatki';
 
 /** Tyle ms po zniknięciu wyjątku kliknięcie to jeszcze druga połowa dwukliku, a trafiłoby już w następny. */
@@ -20,9 +20,11 @@ const otworz = (link: string) => (link.startsWith('/reports/ewidencja') ? 'Otwó
  * Wyjątki miesiąca do obejrzenia i pod nimi zwinięte „Sprawdzone” z „Cofnij” (Z-147). Pozycja zmienia miejsce
  * dopiero po odpowiedzi serwera. Klucz ma w sobie kwotę, więc zmieniony koszt to nowy wyjątek.
  */
-export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, sprawdzone, bledy, zatwierdzony, zmienionePoZatwierdzeniu }: {
+export function Wyjatki({ tenantId, miesiac, filtry, nazwa, otwarte, sprawdzone, bledy, zatwierdzony, zmienionePoZatwierdzeniu }: {
   tenantId: string;
   miesiac: string;
+  /** Filtry listy klientów (`filtryZAdresu`): dokument oddaje je w powrocie (Z-177). */
+  filtry: string;
   nazwa: string;
   otwarte: readonly Wyjatek[];
   sprawdzone: readonly SprawdzonyWyjatek[];
@@ -71,7 +73,7 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, sprawdzone, bledy, 
   const cofnij = (w: Wyjatek | SprawdzonyWyjatek) =>
     zapisz(w.klucz, () => cofnijWyjatekAction({ tenantId, miesiac, klucze: [...new Set([...('zapisane' in w ? w.zapisane : []), w.klucz])] }), false);
 
-  const wspolne = { tenantId, miesiac, nazwa };
+  const wspolne = { tenantId, miesiac, filtry, nazwa };
 
   return (
     <div className="flex flex-col gap-2">
@@ -117,7 +119,7 @@ export function Wyjatki({ tenantId, miesiac, nazwa, otwarte, sprawdzone, bledy, 
   );
 }
 
-function Pozycja({ tenantId, miesiac, nazwa, w, children }: { tenantId: string; miesiac: string; nazwa: string; w: Wyjatek; children: ReactNode }) {
+function Pozycja({ tenantId, miesiac, filtry, nazwa, w, children }: { tenantId: string; miesiac: string; filtry: string; nazwa: string; w: Wyjatek; children: ReactNode }) {
   return (
     <li className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
       <div className="min-w-60 flex-1">
@@ -129,8 +131,7 @@ function Pozycja({ tenantId, miesiac, nazwa, w, children }: { tenantId: string; 
           <OtworzFirme
             organizationId={tenantId}
             nazwa={nazwa}
-            // Sam miesiąc: powrót układa serwer (`lib/biuro/powrot.ts`). Ewidencja ma w adresie własny miesiąc, więc miesiąc powrotu niesie osobno.
-            cel={w.link.includes('?') ? `${w.link}&${PARAMETR_POWROTU}=${miesiac}` : `${w.link}?${PARAMETR_MIESIACA}=${miesiac}`}
+            cel={adresZPowrotem(w.link, miesiac, filtry)}
             tekst={otworz(w.link)}
             etykieta={`${otworz(w.link)}: ${w.tytul}`}
           />

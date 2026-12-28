@@ -8,8 +8,7 @@ import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import { BEZ_PACZEK, czytajStanPaczek, firmyJednegoBiura, ulozPaczke, type BiuroDoWyboru, type PlanPaczki, type PodsumowaniePaczki, type StanPaczek } from '@/lib/biuro/paczka-zlecenie';
 import { miesiacBiura, miesiacTrwa } from '@/lib/biuro/stan-miesiaca';
 import { monthLabel } from '@/lib/expenses/month';
-import { sendJobEvent } from '@/lib/jobs/enqueue';
-import { biuroMonthPackageRequested } from '@/lib/jobs/events';
+import { wyslijZadaniePaczki } from '@/lib/jobs/biuro-month-package';
 import { getSignedOfficePackageUrl } from '@/lib/storage/r2';
 import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-context';
 
@@ -67,8 +66,6 @@ async function plan(client: SupabaseClient, { miesiac, firmy, biuro }: z.infer<t
   return 'biura' in wybor ? wybor : ulozPaczke(client, miesiac, wybor.firmy, czegoBrakuje, new Date());
 }
 
-const wyslijZadanie = (paczkaId: string) => sendJobEvent(biuroMonthPackageRequested.create({ paczkaId }));
-
 /** Kto wejdzie do paczki, a kto nie i dlaczego. Niczego nie zapisuje. */
 export async function podsumujPaczkeAction(wejscie: z.input<typeof wyborSchema>): Promise<WynikPodsumowaniaPaczki> {
   const dane = wyborSchema.safeParse(wejscie);
@@ -93,6 +90,7 @@ export async function zlecPaczkeAction(wejscie: z.input<typeof zlecenieSchema>):
   if (!dane.success) return { success: false, error: ZLE_DANE };
   try {
     const client = await sesjaBiura();
+    if (miesiacTrwa(dane.data.miesiac)) return { success: false, error: ODMOWY.month_not_finished! };
     const wynik = await plan(client, dane.data);
     if (wynik === null || 'biura' in wynik) return { success: false, error: BLAD_LISTY };
     if (wynik.podsumowanie.skrot !== dane.data.skrot) {
@@ -104,7 +102,7 @@ export async function zlecPaczkeAction(wejscie: z.input<typeof zlecenieSchema>):
     if (!zlecenie) throw new Error('biuro_zlec_paczke: brak wiersza');
     if (zlecenie.nowa) {
       try {
-        await wyslijZadanie(zlecenie.paczka_id);
+        await wyslijZadaniePaczki(zlecenie.paczka_id);
       } catch (e) {
         // Bez zadania zlecenie blokowałoby następne. Gdy zamknięcie też się nie uda, ekran po kilku minutach pozwoli wysłać je jeszcze raz.
         const zamkniecie = await client.rpc('biuro_zamknij_paczke', { p_paczka: zlecenie.paczka_id });
@@ -125,14 +123,14 @@ export async function zlecPaczkeAction(wejscie: z.input<typeof zlecenieSchema>):
 }
 
 /**
- * Wysyła zadanie zlecenia, które od kilku minut stoi. Drugie zadanie tego samego zlecenia niczego nie psuje: kolejka
- * bierze je po kolei, a skończonego zlecenia zadanie nie składa od nowa.
+ * Wysyła zadanie zlecenia, którego od kilku minut nikt nie wziął. Gdy zadanie stoi już w kolejce albo trwa, drugiego nie
+ * dokłada, więc powtórne kliknięcia niczego nie mnożą.
  */
 export async function ponowPaczkeAction(): Promise<WynikStanuPaczki> {
   try {
     const client = await sesjaBiura();
     const stan = await czytajStanPaczek(client, new Date());
-    if (stan.trwa?.utknela) await wyslijZadanie(stan.trwa.id);
+    if (stan.trwa?.utknela) await wyslijZadaniePaczki(stan.trwa.id);
     return { success: true, stan };
   } catch (e) {
     return odmowa(e, BLAD_ZLECENIA);

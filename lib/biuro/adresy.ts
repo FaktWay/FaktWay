@@ -4,7 +4,7 @@
  * wysłać poza listę klientów. Importują go też komponenty przeglądarki.
  */
 
-import { PARAMETR_MIESIACA, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
+import { PARAMETR_MIESIACA, PARAMETR_POWROTU, type StanKlienta } from '@/lib/biuro/stan-miesiaca';
 import type { BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 
 export type Rodzaj = BiuroStanMiesiacaRow['rodzaj'];
@@ -65,6 +65,10 @@ export const filtryZAdresu = (p: ParametryAdresu): string =>
     widok: filtrZAdresu(WIDOKI, p[PARAMETR_WIDOKU]),
   });
 
+/** To samo z adresu otwartego w przeglądarce (pasek biura). */
+export const filtryZPrzegladarki = (p: Pick<URLSearchParams, 'keys' | 'getAll'>): string =>
+  filtryZAdresu(Object.fromEntries([...new Set(p.keys())].map((k) => [k, p.getAll(k).length > 1 ? p.getAll(k) : p.getAll(k)[0]])));
+
 const zMiesiacem = (sciezka: string, miesiac: string, reszta: string) => `${sciezka}?${PARAMETR_MIESIACA}=${miesiac}${reszta}`;
 
 export const adresListy = (miesiac: string, filtry = ''): string => zMiesiacem('/biuro/klienci', miesiac, filtry);
@@ -77,3 +81,10 @@ export const PARAMETR_PO = 'po';
 export const adresNastepnego = (po: string, miesiac: string, filtry = ''): string => zMiesiacem('/biuro/klient/nastepny', miesiac, `&${PARAMETR_PO}=${encodeURIComponent(po)}${filtry}`);
 /** Działalności, które można zatwierdzić. */
 export const adresGotowych = (miesiac: string, widok: Widok | null = null): string => adresListy(miesiac, filtryDoAdresu({ stan: 'gotowy', rodzaj: 'dzialalnosc', widok }));
+
+/**
+ * Adres dokumentu otwieranego z „Miesiąca klienta”: `miesiac` i filtry mówią, dokąd wrócić (`lib/biuro/powrot.ts`, Z-177).
+ * Ewidencja i Wydatki mają w adresie własny miesiąc, więc miesiąc powrotu niosą osobno.
+ */
+export const adresZPowrotem = (link: string, miesiac: string, filtry = ''): string =>
+  link.includes('?') ? `${link}&${PARAMETR_POWROTU}=${miesiac}${filtry}` : zMiesiacem(link, miesiac, filtry);

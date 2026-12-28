@@ -13,7 +13,7 @@ vi.mock('@/lib/supabase/auth-context', () => ({ ActionAuthError: class extends E
 vi.mock('@/lib/biuro/dostep', () => ({ maDostepDoBiura: h.biuro }));
 vi.mock('@/lib/biuro/stan-miesiaca-odczyt', () => ({ czytajStanMiesiaca: h.lista }));
 vi.mock('@/lib/biuro/stany-klientow', () => ({ czytajStanyKlientow: h.stany }));
-vi.mock('@/lib/jobs/enqueue', () => ({ sendJobEvent: h.kolejka }));
+vi.mock('@/lib/jobs/biuro-month-package', () => ({ wyslijZadaniePaczki: h.kolejka }));
 vi.mock('@/lib/storage/r2', () => ({ getSignedOfficePackageUrl: h.podpis }));
 
 import { linkPaczkiAction, podsumujPaczkeAction, ponowPaczkeAction, stanPaczkiAction, zlecPaczkeAction } from '@/app/actions/biuro-paczka';
@@ -77,6 +77,8 @@ describe('kto wejdzie do paczki', () => {
 
   it('klienci dwóch biur: najpierw wybór biura, potem tylko jego klienci, także przy zleceniu', async () => {
     rpc.moi_klienci_biura = { data: [1, 2, 3].map((n) => ({ tenant_id: uuid(n), biuro_id: n === 3 ? DRUGIE : BIURO })), error: null };
+    const zObca = await podsumujPaczkeAction({ ...WYBOR, firmy: [...WYBOR.firmy, uuid(99)], biuro: DRUGIE });
+    expect(zObca).toMatchObject({ podsumowanie: { wchodza: ['Firma 3'], bezDostepu: 1 } });
     expect(await podsumujPaczkeAction(WYBOR)).toEqual({ success: true, biura: [{ id: BIURO, nazwa: 'Biuro A' }, { id: DRUGIE, nazwa: 'Biuro B' }] });
     const wynik = await podsumujPaczkeAction({ ...WYBOR, biuro: DRUGIE });
     if (!wynik.success || !('podsumowanie' in wynik)) throw new Error('bez podsumowania');
@@ -108,7 +110,13 @@ describe('zlecenie', () => {
       p_klienci: [{ tenant_id: uuid(1), powod: null }, { tenant_id: uuid(2), powod: 'Brakuje: odpowiedzi na 1 pytanie.' }, { tenant_id: uuid(3), powod: null }],
     }]);
     expect(h.kolejka).toHaveBeenCalledTimes(1);
-    expect(h.kolejka.mock.calls[0]![0]).toMatchObject({ name: 'biuro/month-package.requested', data: { paczkaId: PACZKA } });
+    expect(h.kolejka).toHaveBeenCalledWith(PACZKA);
+  });
+
+  it('miesiąc, który trwa: odmowa, zanim serwer ułoży listę', async () => {
+    const trwajacy = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' }).slice(0, 7);
+    expect(await zlecPaczkeAction({ ...WYBOR, miesiac: trwajacy, skrot: 'a'.repeat(64) })).toMatchObject({ success: false, error: expect.stringContaining('po zakończeniu miesiąca') });
+    expect(h.lista).not.toHaveBeenCalled();
   });
 
   it('lista zmieniona po otwarciu okna: niczego nie zleca i oddaje nową', async () => {
@@ -129,9 +137,9 @@ describe('zlecenie', () => {
     expect(h.kolejka).not.toHaveBeenCalled();
   });
 
-  it.each([['po 6 minutach bez nikogo gotowego', 6, 'czeka', 1], ['po minucie', 1, 'czeka', 0], ['gdy ktoś jest już gotowy', 60, 'gotowy', 0]])('zadanie, które zginęło: ponowienie %s', async (_opis, minut, stan, ile) => {
-    db.tables.biuro_paczki = [paczka({ utworzono_o: new Date(Date.now() - minut * 60_000).toISOString() })];
-    db.tables.biuro_paczki_klienci = klienci(stan, 'czeka');
+  it.each([['po 6 minutach czekania', 6, 'czeka', 1], ['po minucie', 1, 'czeka', 0], ['gdy zadanie już pracuje, choć nikt nie jest gotowy', 6, 'trwa', 0]])('zadanie, które zginęło: ponowienie %s', async (_opis, minut, stan, ile) => {
+    db.tables.biuro_paczki = [paczka({ stan, utworzono_o: new Date(Date.now() - minut * 60_000).toISOString() })];
+    db.tables.biuro_paczki_klienci = klienci('czeka', 'czeka');
     expect(await ponowPaczkeAction()).toMatchObject({ success: true, stan: { trwa: { utknela: ile === 1 } } });
     expect(h.kolejka).toHaveBeenCalledTimes(ile);
   });

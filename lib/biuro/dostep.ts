@@ -7,6 +7,7 @@
 
 import { cache } from 'react';
 import { notFound } from 'next/navigation';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 import { getGlobalFlag } from '@/lib/feature-flags/global-flags';
@@ -55,6 +56,22 @@ export async function pokazPanelBiura(): Promise<boolean> {
   try {
     return await maDostepDoBiura();
   } catch {
+    return false;
+  }
+}
+
+/**
+ * Czy firma jest klientem biura zalogowanego i ma on do niej dostęp, czyli czy jej „Miesiąc klienta” się otworzy (Z-177). To samo źródło
+ * co na tej stronie, `moi_klienci_biura()` (00277), zawężone do jednej firmy. Jeden odczyt; awaria chowa link, a nie psuje strony dokumentu.
+ */
+export async function klientBiura(tenantId: string): Promise<boolean> {
+  try {
+    if (!(await getGlobalFlag('biuroEnabled'))) return false;
+    const { data, error } = await ((await createClient()) as unknown as SupabaseClient).rpc('moi_klienci_biura').eq('tenant_id', tenantId);
+    if (error || !Array.isArray(data)) throw new Error(error?.message ?? 'odpowiedź funkcji nie jest listą');
+    return data.length > 0;
+  } catch (e) {
+    console.error('[biuro] klient biura:', e instanceof Error ? e.message : 'nieznany błąd');
     return false;
   }
 }

@@ -51,13 +51,13 @@ export function KosztyDoZaplaty({
   rachunekFirmy = null,
   grupy = [],
   mozeTworzycIdentyfikator = false,
-  miesiacPowrotu,
+  parametrPowrotu,
 }: {
   lista: ListaDoZaplaty;
   dzis: string;
   mozeOznaczac: boolean;
-  /** Miesiąc „Miesiąca klienta”, z którego biuro otworzyło listę (RRRR-MM). */
-  miesiacPowrotu?: string;
+  /** Powrót biura: `dokument` z `powrotZListy`, np. `miesiac=2026-11&stan=czeka`. */
+  parametrPowrotu?: string;
   /** Zapytanie oddało pełną paczkę: suma dotyczy tylko pokazanych kosztów. */
   obcieta?: boolean;
   /** Rachunek firmy z Ustawień (26 cyfr): rachunek zleceniodawcy w pliku przelewów. */
@@ -153,7 +153,7 @@ export function KosztyDoZaplaty({
                     ) : null}
                     <div className="min-w-0">
                       <CardTitle className="truncate" title={koszt.sprzedawca}>
-                        <Link href={adresKosztu(koszt.id, miesiacPowrotu, 'do-zaplaty')} className="hover:underline">
+                        <Link href={adresKosztu(koszt.id, parametrPowrotu, 'do-zaplaty')} className="hover:underline">
                           {shortenLegalForm(koszt.sprzedawca)}
                         </Link>
                       </CardTitle>

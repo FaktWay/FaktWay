@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 
 import MonthSelector from '@/components/expenses/finora/month-selector';
+import { filtryZPrzegladarki } from '@/lib/biuro/adresy';
 import { pozycjeBiura } from '@/lib/biuro/nawigacja';
 import { PARAMETR_MIESIACA, miesiacBiura } from '@/lib/biuro/stan-miesiaca';
 import { cn } from '@/lib/utils';
@@ -13,12 +14,13 @@ import { cn } from '@/lib/utils';
  * menu po lewej (`AppSidebar`), które ma te same pozycje. Ramka nie zna parametrów adresu, więc czyta
  * je przeglądarka. Zakładka zawsze niesie miesiąc wprost: przejście
  * między zakładkami na przełomie miesiąca go nie zmienia. Strona i tak pisze,
- * który miesiąc czyta, bo ramka nie odświeża się razem z nią.
+ * który miesiąc czyta, bo ramka nie odświeża się razem z nią. Inny miesiąc zostawia filtry listy klientów (Z-177), a zakładka ich nie niesie.
  */
 export function PasekBiura({ biezacy, teraz, daneDemo }: { biezacy: string; teraz: string; daneDemo?: boolean }) {
   const pathname = usePathname();
-  const parametry = useSearchParams().getAll(PARAMETR_MIESIACA);
-  const miesiac = miesiacBiura(parametry.length === 1 ? parametry[0] : parametry, new Date(teraz));
+  const parametry = useSearchParams();
+  const zAdresu = parametry.getAll(PARAMETR_MIESIACA);
+  const miesiac = miesiacBiura(zAdresu.length === 1 ? zAdresu[0] : zAdresu, new Date(teraz));
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -41,7 +43,7 @@ export function PasekBiura({ biezacy, teraz, daneDemo }: { biezacy: string; tera
           );
         })}
       </nav>
-      <MonthSelector month={miesiac} currentMonth={biezacy} basePath={pathname} query={PARAMETR_MIESIACA} ariaLabel="Miesiąc rozliczenia" />
+      <MonthSelector month={miesiac} currentMonth={biezacy} basePath={pathname} query={PARAMETR_MIESIACA} dodatek={filtryZPrzegladarki(parametry).slice(1)} ariaLabel="Miesiąc rozliczenia" />
     </div>
   );
 }

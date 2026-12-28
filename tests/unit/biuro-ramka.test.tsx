@@ -140,6 +140,36 @@ describe('menu po lewej w panelu biura', () => {
   });
 });
 
+describe('zmiana miesiąca na pasku zostawia filtry listy klientów (Z-177)', () => {
+  const pasek = <PasekBiura biezacy="2026-12" teraz="2026-12-23T12:00:00Z" />;
+  /** Adres po wybraniu października w prawdziwym polu miesiąca. */
+  async function wybierzPazdziernik(pathname: string, search: string): Promise<string> {
+    nav.push.mockClear();
+    const host = await pokaz(pasek, pathname, search);
+    const pole = host.querySelector<HTMLElement>('[aria-label="Miesiąc rozliczenia"]')!;
+    await act(async () => {
+      pole.focus();
+      pole.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    const opcja = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent === 'Październik 2026')!;
+    await act(async () => opcja.click());
+    expect(nav.push).toHaveBeenCalledOnce();
+    return nav.push.mock.calls[0]![0] as string;
+  }
+
+  it.each(['/biuro/klienci', '/biuro/klient/00000000-0000-4000-8000-000000000001'])('%s: ten sam stan, rodzaj, nazwa i widok', async (sciezka) => {
+    const filtry = 'stan=do_decyzji&rodzaj=dzialalnosc&szukaj=Firma+%26+C&widok=moi';
+    expect(await wybierzPazdziernik(sciezka, `miesiac=2026-11&${filtry}`)).toBe(`${sciezka}?miesiac=2026-10&${filtry}`);
+  });
+
+  it.each([
+    ['bez filtrów', 'miesiac=2026-11'],
+    ['nieznane, powtórzone i obce wartości', 'miesiac=2026-11&stan=wszystko&rodzaj=spolka&rodzaj=spolka&next=//zly.example&po=1'],
+  ])('%s: sam miesiąc', async (_opis, search) => {
+    expect(await wybierzPazdziernik('/biuro/klienci', search)).toBe('/biuro/klienci?miesiac=2026-10');
+  });
+});
+
 describe('„Dane demo” w menu i w zakładkach (Z-040)', () => {
   const ekrany = (host: HTMLElement) => linki(host.querySelector('nav[aria-label="Panel biura"]')!).map(([nazwa]) => nazwa);
   const menu = (daneDemo?: boolean) => <AppSidebar biuro={{ ...BIURO, daneDemo }} />;
