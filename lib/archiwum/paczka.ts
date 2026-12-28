@@ -441,6 +441,7 @@ export interface ExtraPart {
 /** JPK_FA tą samą drogą co Centrum eksportu: dane, urząd, adres z GUS, generator, XSD. */
 async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: string): Promise<ExtraPart> {
   const scope = exportScopeFor('jpk_fa');
+  const biuro = order.kind === 'biuro';
   try {
     const data = await fetchInvoicesForExport({
       tenantId: order.tenantId,
@@ -454,7 +455,14 @@ async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: str
       return { name: 'JPK_FA', note: 'JPK_FA: w tym okresie nie ma faktur sprzedaży przyjętych w KSeF, więc plik nie powstał.' };
     }
     const taxOfficeCode = await readTenantTaxOffice(db, order.tenantId);
-    const registeredAddress = await readIssuerRegisteredAddress(data.issuer.nip);
+    // W paczce biura bez urzędu nie pytamy GUS o każdego klienta, a niedostępny GUS nie zatrzymuje pozostałych.
+    if (biuro && !taxOfficeCode) throw new MissingTaxOfficeError();
+    const registeredAddress = await readIssuerRegisteredAddress(data.issuer.nip).catch((error: unknown) => {
+      if (!biuro) throw error;
+      console.error('[archiwum] adres z GUS do JPK_FA, firma', order.tenantId, error instanceof Error ? error.message : error);
+      // Wprost, a nie przez brak adresu: plik nie może powstać z adresem z faktur.
+      throw new MissingIssuerAddressError();
+    });
     const xml = generateJpkFa({
       issuer: { ...data.issuer, taxOfficeCode: taxOfficeCode ?? undefined, registeredAddress: registeredAddress ?? undefined },
       periodStart: order.periodStart,
@@ -470,7 +478,7 @@ async function buildJpkFa(db: SupabaseClient, order: ArchiveOrderInput, nip: str
     };
   } catch (error) {
     // Archiwum firmy ponawia jak dotąd, a w paczce biura jeden taki klient nie może zatrzymać pozostałych.
-    if (order.kind === 'biuro' && error instanceof AcceptedInvoiceEnvironmentIncompleteError) {
+    if (biuro && error instanceof AcceptedInvoiceEnvironmentIncompleteError) {
       return { name: 'JPK_FA', missing: { dokument: 'JPK_FA za okres', plik: 'JPK_FA', powod: ENVIRONMENT_UNKNOWN }, note: 'JPK_FA: plik nie powstał, powód jest w części „Braki”.' };
     }
     if (!isJpkRefusal(error)) throw error;
