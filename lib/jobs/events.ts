@@ -304,12 +304,6 @@ export const documentArchiveRequested = zodEvent(
   z.object({ archiveId: z.string().uuid('archiveId musi być UUID') }),
 );
 
-/** Paczka miesiąca biura (Z-181, 00298): zadanie składa pliki ZIP dla zlecenia z `biuro_paczki`. */
-export const biuroMonthPackageRequested = zodEvent(
-  'biuro/month-package.requested',
-  z.object({ paczkaId: z.string().uuid('paczkaId musi być UUID') }),
-);
-
 /** Paczka dla księgowego — generowanie ZIP / e‑mail Co‑Pilot. */
 export const exportsCoPilotSendPackage = jobEvent<{
       tenantId: string;
