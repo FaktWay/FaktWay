@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 
 import { OtworzFirme } from '@/app/(dashboard)/moi-klienci/_components/otworz-firme';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { adresKontroliJpk, adresListy, adresNastepnego, filtryZAdresu, type ParametryAdresu } from '@/lib/biuro/adresy';
+import { adresKontroliJpk, adresListy, adresNastepnego, filtryZAdresu, PARAMETR_WIDOKU, type ParametryAdresu } from '@/lib/biuro/adresy';
 import { czytajAutaKlienta } from '@/lib/biuro/auta-dane';
 import { granicaPorownania } from '@/lib/biuro/dokumenty-po-zatwierdzeniu';
 import { wymagajDostepuDoBiura } from '@/lib/biuro/dostep';
@@ -91,7 +91,7 @@ export default async function MiesiacKlientaPage({ params, searchParams }: {
       prefetch={false}
       className="text-muted-foreground hover:text-foreground w-fit text-sm underline underline-offset-4"
     >
-      Wszyscy klienci
+      {parametry[PARAMETR_WIDOKU] === 'moi' ? 'Moi klienci' : 'Wszyscy klienci'}
     </Link>
   );
   if (!wynik.ok) {

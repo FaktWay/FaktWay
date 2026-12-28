@@ -59,7 +59,14 @@ const faktura = (l: Litera, o: Row = {}): Row => ({
   currency: 'PLN', invoice_kind: 'regular', invoice_type: 'VAT', advance_invoice_ids: [], fa3_data: {}, internal_number: 'FV/1', origin: 'ksef_import', correction_cause: null, ...o,
 });
 
-function ustawBaze(firmy: Partial<Record<Litera, Stan>>, { listaPada = false } = {}) {
+/** Trzy osoby; zalogowany jest pierwszy. `prowadza`: kto prowadzi które firmy (Z-180). */
+const osoby = (prowadza: Partial<Record<'ja' | 'ola', Litera[]>>, widok: string | null = null): Row[] =>
+  [['ja', 800], ['ola', 801], ['piotr', 802]].map(([kto, nr]) => ({
+    biuro_id: BIURO, user_id: id(nr as number), nazwa: `Osoba ${kto}`, rola: 'pracownik', ja: kto === 'ja', widok: kto === 'ja' ? widok : null,
+    firmy: (prowadza[kto as 'ja' | 'ola'] ?? []).map(firma),
+  }));
+
+function ustawBaze(firmy: Partial<Record<Litera, Stan>>, { listaPada = false, zespol = [] as Row[] | null } = {}) {
   zapytania = [];
   const wpisy = LITERY.flatMap((l) => (firmy[l] ? [[l, firmy[l]] as const] : []));
   const tabele: MemoryTables = { invoices: [], biuro_klienci: [], biuro_miesiace: [], biuro_kwoty: [] };
@@ -92,12 +99,13 @@ function ustawBaze(firmy: Partial<Record<Litera, Stan>>, { listaPada = false } =
   m.baza = {
     auth: { getUser: async () => ({ data: { user: { id: id(800) } }, error: null }) },
     rpc: (nazwa: string) => {
-      // Przejście woła trzy funkcje i wszystkie tylko czytają.
-      zapytania.push({ co: nazwa, firma: null, zapis: !['moje_biura', 'moi_klienci_biura', 'biuro_stan_miesiaca'].includes(nazwa) });
+      // Przejście woła cztery funkcje i wszystkie tylko czytają.
+      zapytania.push({ co: nazwa, firma: null, zapis: !['moje_biura', 'moi_klienci_biura', 'biuro_stan_miesiaca', 'biuro_osoby'].includes(nazwa) });
       if (nazwa === 'moje_biura') return wynik([BIURO]);
       if (nazwa === 'moi_klienci_biura') return memoryClient({ w: prowadzone }).from('w').select();
       if (nazwa === 'biuro_stan_miesiaca') return listaPada ? Promise.resolve({ data: null, error: { message: 'awaria' } }) : wynik(lista);
       if (nazwa === 'biuro_klienci_bez_dostepu') return wynik(0);
+      if (nazwa === 'biuro_osoby') return zespol === null ? Promise.resolve({ data: null, error: { message: 'awaria' } }) : wynik(zespol);
       return wynik([]);
     },
     from: (tabela: string) => {
@@ -229,6 +237,57 @@ describe('dokąd prowadzi „Następny gotowy klient”', () => {
     ustawBaze({ B: 'do_decyzji', C: 'gotowy' });
     expect(await otworz(adresPrzejscia('G'))).toBe(adresKlienta('C'));
     expect(await otworz(`/biuro/klient/nastepny?miesiac=${MIESIAC}`)).toBe(adresKlienta('C'));
+  });
+});
+
+describe('zostaje w widoku i w szukanej nazwie (Z-180)', () => {
+  const GOTOWE = { A: 'zatwierdzony', B: 'gotowy', C: 'gotowy', D: 'gotowy' } as const;
+
+  it('w „Moi” pomija klientów innych osób, a bierze swoich i tych bez osoby', async () => {
+    ustawBaze(GOTOWE, { zespol: osoby({ ja: ['A', 'D'], ola: ['B'] }) });
+    await otworz(adresKlienta('A', '&widok=moi'));
+    const poA = await otworz(linki(NAZWA)[0]!);
+    expect(poA).toBe(adresKlienta('C', '&widok=moi'));
+    // Stan cudzego klienta nie jest nawet czytany.
+    expect(zapytania.filter((z) => z.firma === firma('B'))).toEqual([]);
+    expect(await otworz(linki(NAZWA)[0]!)).toBe(adresKlienta('D', '&widok=moi'));
+    expect(linki('Moi klienci')[0]).toBe(`/biuro/klienci?miesiac=${MIESIAC}&widok=moi`);
+  });
+
+  it('gdy nie wiadomo, kto kogo prowadzi, nie otwiera klienta innej osoby, tylko mówi to i pozwala ponowić', async () => {
+    ustawBaze(GOTOWE, { zespol: null });
+    for (const widok of ['&widok=moi', '']) {
+      const adres = `${adresPrzejscia('A')}${widok}`;
+      expect(await otworz(adres)).toBe(adres);
+      expect(host.textContent).toContain('Nie udało się sprawdzić, kto prowadzi klientów.');
+      expect(host.textContent).not.toContain('Nie ma więcej');
+      expect(host.querySelector('button')).not.toBeNull();
+    }
+    expect(await otworz(`${adresPrzejscia('A')}&widok=wszyscy`)).toBe(adresKlienta('B', '&widok=wszyscy'));
+  });
+
+  it('bez widoku w adresie obowiązuje zapisany przy koncie', async () => {
+    ustawBaze(GOTOWE, { zespol: osoby({ ola: ['B'] }, 'moi') });
+    expect(await nastepnyPo('A')).toBe(adresKlienta('C'));
+    ustawBaze(GOTOWE, { zespol: osoby({ ola: ['B'] }) });
+    expect(await nastepnyPo('A')).toBe(adresKlienta('B'));
+  });
+
+  it('z listy zawężonej nazwą nie wychodzi poza nią, a gdy gotowych już nie ma, proponuje wszystkich', async () => {
+    ustawBaze(GOTOWE);
+    await otworz(adresKlienta('A', '&szukaj=firma+d'));
+    expect(await otworz(linki(NAZWA)[0]!)).toBe(adresKlienta('D', '&szukaj=firma+d'));
+    await otworz(linki(NAZWA)[0]!);
+    expect(host.textContent).toContain('Nie ma więcej klientów gotowych do zatwierdzenia pasujących do „firma d”.');
+    expect(await otworz(linki('Szukaj wśród wszystkich klientów')[0]!)).toBe(adresKlienta('B'));
+  });
+
+  it('koniec w „Moi” mówi, czyich klientów szukano, i przechodzi do wszystkich', async () => {
+    ustawBaze(GOTOWE, { zespol: osoby({ ja: ['A'], ola: ['B', 'C', 'D'] }) });
+    await otworz(adresKlienta('A', '&widok=moi'));
+    await otworz(linki(NAZWA)[0]!);
+    expect(host.textContent).toContain('Nie ma więcej klientów gotowych do zatwierdzenia wśród Twoich klientów.');
+    expect(await otworz(linki('Szukaj wśród wszystkich klientów')[0]!)).toBe(adresKlienta('B', '&widok=wszyscy'));
   });
 });
 

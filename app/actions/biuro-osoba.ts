@@ -1,8 +1,10 @@
 'use server';
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
+import { WIDOKI } from '@/lib/biuro/adresy';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import type { WynikFirmy } from '@/lib/biuro/osoby';
 import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
@@ -54,7 +56,26 @@ export async function przypiszOsobeAction(wejscie: z.input<typeof wejscieSchema>
     console.error('[biuro] osoba prowadząca:', e instanceof Error ? e.message : e);
     return { success: false, error: BLAD_ZAPISU };
   }
+  revalidatePath('/biuro');
   revalidatePath('/biuro/klienci');
   revalidatePath('/biuro/klient/[tenantId]', 'page');
   return { success: true, wyniki };
+}
+
+const widokSchema = z.enum(WIDOKI.map((w) => w.value));
+
+/**
+ * Zapamiętuje wybrany widok „Dziś” i „Klientów” przy koncie (`users.biuro_widok`, 00300), jak ostatnią firmę w `last-active.ts`.
+ * Zmienia tylko własny wiersz. Widok niesie i tak adres, więc nieudany zapis nic nie psuje: następnym razem otworzy się poprzedni.
+ */
+export async function zapiszWidokAction(widok: z.input<typeof widokSchema>): Promise<void> {
+  const dane = widokSchema.safeParse(widok);
+  if (!dane.success) return;
+  try {
+    const { supabase, user } = await requireVerifiedUser();
+    const { error } = await (supabase as unknown as SupabaseClient).from('users').update({ biuro_widok: dane.data }).eq('id', user.id);
+    if (error) throw new Error(error.message);
+  } catch (e) {
+    if (!(e instanceof ActionAuthError)) console.error('[biuro] zapis widoku:', e instanceof Error ? e.message : e);
+  }
 }

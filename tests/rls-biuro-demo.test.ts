@@ -9,7 +9,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import { zalozBiuroDemo } from '@/lib/demo/biuro/zalozenie';
 import { uruchom, usunBiuroDemo } from '@/scripts/demo/biuro-demo';
-import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID, PROFIL_OD } from '@/lib/demo/biuro/dane';
+import { BIURO_ID, FIRMY_DEMO, KONTO_EMAIL, KONTO_ID, PRACOWNICY_DEMO, PROFIL_OD } from '@/lib/demo/biuro/dane';
 
 import { getRlsTestDatabaseUrl, getRlsTestEnvironment } from './helpers/rls-environment';
 
@@ -43,7 +43,7 @@ async function stan() {
   return {
     biura: await lista('biura', 'id, nazwa, demo', 'id', [BIURO_ID]),
     pracownicy: await lista('biuro_pracownicy', 'id, user_id, rola', 'biuro_id', [BIURO_ID]),
-    klienci: await lista('biuro_klienci', 'id, tenant_id, rodzaj', 'biuro_id', [BIURO_ID]),
+    klienci: await lista('biuro_klienci', 'id, tenant_id, rodzaj, osoba', 'biuro_id', [BIURO_ID]),
     firmy: await lista('tenants', 'id, nip, name', 'id', FIRMY),
     profile: await lista('tax_profiles', 'id, tenant_id, forma, stawka_domyslna', 'tenant_id', FIRMY),
     dostep: await lista('memberships', 'id, organization_id, role, status', 'user_id', [KONTO_ID]),
@@ -82,11 +82,13 @@ describe.skipIf(!hasDatabase)('biuro demo na prawdziwej bazie', { timeout: 60_00
     delete process.env.BIURO_DEMO_HASLO_KLIENTA;
   }, 60_000);
 
-  it('zakłada 1 biuro, 60 firm 25/12/8/15, 60 dostępów księgowego i rolę właściciela', async () => {
+  it('zakłada 1 biuro, 60 firm 25/12/8/15, 60 dostępów księgowego i trzy osoby w biurze', async () => {
     await zaloz();
     const biura = await wiersze('biura', 'nazwa, demo', 'id', [BIURO_ID]);
     expect(biura).toEqual([{ nazwa: 'Biuro Demo', demo: true }]);
-    expect(await wiersze('biuro_pracownicy', 'user_id, rola', 'biuro_id', [BIURO_ID])).toEqual([{ user_id: KONTO_ID, rola: 'wlasciciel' }]);
+    const sklad = await wiersze('biuro_pracownicy', 'user_id, rola', 'biuro_id', [BIURO_ID]);
+    expect(sklad).toHaveLength(3);
+    expect(sklad).toEqual(expect.arrayContaining([{ user_id: KONTO_ID, rola: 'wlasciciel' }, ...PRACOWNICY_DEMO.map((o) => ({ user_id: o.id, rola: 'pracownik' }))]));
 
     const klienci = await wiersze('biuro_klienci', 'tenant_id, rodzaj', 'biuro_id', [BIURO_ID]);
     const forma = new Map((await wiersze('tax_profiles', 'tenant_id, forma', 'tenant_id', FIRMY)).map((p) => [p.tenant_id, p.forma]));
@@ -101,6 +103,29 @@ describe.skipIf(!hasDatabase)('biuro demo na prawdziwej bazie', { timeout: 60_00
     const dostep = await wiersze('memberships', 'organization_id, role, status', 'user_id', [KONTO_ID]);
     expect(dostep.map((d) => d.organization_id).sort()).toEqual([...FIRMY].sort());
     expect(dostep.every((d) => d.role === 'accountant' && d.status === 'active')).toBe(true);
+  });
+
+  it('trzy osoby prowadzą 20, 20 i 15 firm, a 5 jest bez osoby; ponowne uruchomienie przywraca podział, dostęp i widok (Z-180)', async () => {
+    const podzial = async () => {
+      const ile = new Map<unknown, number>();
+      for (const k of await wiersze('biuro_klienci', 'osoba', 'biuro_id', [BIURO_ID])) ile.set(k.osoba, (ile.get(k.osoba) ?? 0) + 1);
+      return [KONTO_ID, ...PRACOWNICY_DEMO.map((o) => o.id), null].map((o) => ile.get(o) ?? 0);
+    };
+    expect(await podzial()).toEqual([20, 20, 15, 5]);
+    const przed = await stan();
+
+    // Na pokazie: ktoś przepisał firmy, jednej osobie odebrano dostęp, a widok został na „Moi”.
+    const { error } = await admin.from('biuro_klienci').update({ osoba: KONTO_ID }).in('tenant_id', FIRMY.slice(0, 30));
+    expect(error).toBeNull();
+    expect((await admin.from('memberships').update({ status: 'revoked' }).eq('user_id', PRACOWNICY_DEMO[0].id)).error).toBeNull();
+    expect((await admin.from('users').update({ biuro_widok: 'moi' }).eq('id', KONTO_ID)).error).toBeNull();
+    expect(await podzial()).not.toEqual([20, 20, 15, 5]);
+
+    await zaloz();
+    expect(await stan()).toEqual(przed);
+    expect(await podzial()).toEqual([20, 20, 15, 5]);
+    expect(await wiersze('memberships', 'status', 'user_id', PRACOWNICY_DEMO.map((o) => o.id))).toEqual(Array.from({ length: 120 }, () => ({ status: 'active' })));
+    expect(await wiersze('users', 'biuro_widok', 'id', [KONTO_ID])).toEqual([{ biuro_widok: null }]);
   });
 
   it('firmy są powiązane z biurem przed rokiem pokazu, także te z biura założonego wcześniej (Z-121)', async () => {

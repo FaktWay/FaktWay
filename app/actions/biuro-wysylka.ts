@@ -4,15 +4,19 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
+import { WIDOKI } from '@/lib/biuro/adresy';
 import { maDostepDoBiura } from '@/lib/biuro/dostep';
 import { miesiacBiura, miesiacTrwa } from '@/lib/biuro/stan-miesiaca';
-import { podsumowanie, skrotPlanu, ulozPlan, wersjeBezZmian, wyslijWedlugPlanu, type Podsumowanie, type WynikWyslania } from '@/lib/biuro/wysylka';
+import { nadalWWidoku, podsumowanie, skrotPlanu, ulozPlan, wersjeBezZmian, wyslijWedlugPlanu, type Podsumowanie, type WynikWyslania } from '@/lib/biuro/wysylka';
 import { ActionAuthError, requireVerifiedUser } from '@/lib/supabase/auth-context';
 
 /** `RRRR-MM`; przyszły albo zły miesiąc to odmowa, nie miesiąc domyślny. */
 const miesiacSchema = z.string().refine((m) => miesiacBiura(m) === m);
-/** `tenantId`: tylko ten klient, ze swojej strony (Z-144). Zawęża listę serwera i niczego do niej nie dodaje. */
-const podsumowanieSchema = z.object({ miesiac: miesiacSchema, tenantId: z.uuid().optional() });
+/**
+ * `tenantId`: tylko ten klient, ze swojej strony (Z-144). `widok`: „Moi” to klienci zalogowanego i ci bez osoby
+ * prowadzącej (Z-180). Oba zawężają listę serwera i niczego do niej nie dodają.
+ */
+const podsumowanieSchema = z.object({ miesiac: miesiacSchema, tenantId: z.uuid().optional(), widok: z.enum(WIDOKI.map((w) => w.value)).optional() });
 /** `skrot`: `Podsumowanie.skrot`, które widziało biuro. */
 const wysylkaSchema = podsumowanieSchema.extend({ skrot: z.string().regex(/^[0-9a-f]{64}$/) });
 
@@ -26,6 +30,7 @@ const BLAD_WYSYLKI = 'Nie udało się potwierdzić wysłania. Zamknij to okno i 
 const BLAD_WYSYLKI_JEDNEMU = 'Nie udało się potwierdzić wysłania. Odśwież stronę: gdy kwoty poszły, stoi na niej „Kwoty wysłane klientowi” z dzisiejszym dniem. Drugi raz się nie wyślą.';
 const NOWA_WERSJA_JEDNEGO = 'Niczego nie wysłano, bo ktoś właśnie zatwierdził nowe kwoty. Odśwież stronę i sprawdź je.';
 const NOWA_WERSJA = 'Niczego nie wysłano, bo ktoś właśnie zatwierdził nowe kwoty. Zamknij to okno i kliknij „Wyślij klientom” jeszcze raz.';
+const INNA_OSOBA = 'Niczego nie wysłano, bo właśnie zmieniło się, kto prowadzi któregoś klienta. Zamknij to okno i kliknij „Wyślij klientom” jeszcze raz.';
 
 /** Sesja z 2FA, panel biura (flaga i `moje_biura()`, więc nie klient) i miesiąc, który się skończył; dostęp do firm rozstrzyga baza. */
 async function sesjaBiura(miesiac: string): Promise<{ client: SupabaseClient } | Odmowa> {
@@ -48,7 +53,7 @@ export async function podsumujWysylkeAction(wejscie: z.input<typeof podsumowanie
   try {
     const sesja = await sesjaBiura(dane.data.miesiac);
     if (!('client' in sesja)) return sesja;
-    const plan = await ulozPlan(sesja.client, dane.data.miesiac, dane.data.tenantId);
+    const plan = await ulozPlan(sesja.client, dane.data.miesiac, dane.data.tenantId, dane.data.widok);
     return plan ? { success: true, podsumowanie: podsumowanie(plan) } : { success: false, error: BLAD_PODSUMOWANIA };
   } catch (e) {
     return odmowaZBledu(e, BLAD_PODSUMOWANIA);
@@ -63,7 +68,7 @@ export async function podsumujWysylkeAction(wejscie: z.input<typeof podsumowanie
 export async function wyslijKwotyAction(wejscie: z.input<typeof wysylkaSchema>): Promise<WynikAkcjiWysylki> {
   const dane = wysylkaSchema.safeParse(wejscie);
   if (!dane.success) return { success: false, error: ZLE_DANE };
-  const { miesiac, tenantId, skrot } = dane.data;
+  const { miesiac, tenantId, widok, skrot } = dane.data;
   const jeden = tenantId !== undefined;
   const bladWysylki = jeden ? BLAD_WYSYLKI_JEDNEMU : BLAD_WYSYLKI;
   const odswiez = () => {
@@ -73,7 +78,7 @@ export async function wyslijKwotyAction(wejscie: z.input<typeof wysylkaSchema>):
   try {
     const sesja = await sesjaBiura(miesiac);
     if (!('client' in sesja)) return sesja;
-    const plan = await ulozPlan(sesja.client, miesiac, tenantId);
+    const plan = await ulozPlan(sesja.client, miesiac, tenantId, widok);
     if (!plan) return { success: false, error: 'Niczego nie wysłano, bo nie udało się sprawdzić listy klientów. Spróbuj ponownie za chwilę.' };
     if (skrotPlanu(plan) !== skrot) {
       odswiez();
@@ -81,6 +86,7 @@ export async function wyslijKwotyAction(wejscie: z.input<typeof wysylkaSchema>):
       return { success: false, error, podsumowanie: podsumowanie(plan) };
     }
     if (!(await wersjeBezZmian(sesja.client, plan))) return { success: false, error: jeden ? NOWA_WERSJA_JEDNEGO : NOWA_WERSJA };
+    if (!(await nadalWWidoku(sesja.client, plan, widok))) return { success: false, error: INNA_OSOBA };
     const wynik = await wyslijWedlugPlanu(sesja.client, plan);
     odswiez();
     return wynik ? { success: true, ...wynik } : { success: false, error: bladWysylki };

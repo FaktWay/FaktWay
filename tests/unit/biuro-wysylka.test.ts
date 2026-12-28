@@ -95,6 +95,11 @@ function wyslijWBazie(firmy: string[]) {
   });
 }
 
+/** Wiersze `biuro_osoby` (00300); zalogowana jest osoba 2. */
+let osoby: Row[] = [];
+const prowadza = (moje: string[], cudze: string[]): Row[] =>
+  [[2, moje], [5, cudze]].map(([nr, firmy]) => ({ biuro_id: BIURO, user_id: id(nr as number), nazwa: `Osoba ${nr}`, rola: 'pracownik', ja: nr === 2, widok: null, firmy }));
+
 function rpc(nazwa: string, a: Row) {
   wywolania(nazwa, a);
   if (padaRpc.has(nazwa)) return Promise.resolve({ data: null, error: { message: 'awaria' } });
@@ -105,6 +110,7 @@ function rpc(nazwa: string, a: Row) {
   }
   if (nazwa === 'biuro_stan_miesiaca') return wynik(klienci.map(stan));
   if (nazwa === 'biuro_klienci_bez_dostepu') return wynik(bezDostepu);
+  if (nazwa === 'biuro_osoby') return wynik(osoby);
   if (nazwa === 'biuro_klienta') return wynik([{ biuro_id: BIURO, nazwa: 'Wzorcowe', logo_storage_key: null }]);
   if (nazwa === 'biuro_wyslij_kwoty') {
     przedWyslaniem?.();
@@ -147,6 +153,7 @@ beforeEach(() => {
   klienci = [A, B, C, SPOLKA];
   biura = [BIURO];
   bezDostepu = 0;
+  osoby = [];
   padaPowiadomienie = new Set();
   bezOdbiorcy = new Set();
   padaRpc = new Set();
@@ -603,6 +610,75 @@ describe('jeden klient ze swojej strony (Z-144)', () => {
     const { skrot } = await podsumujJednego(A);
     padaRpc.add('biuro_wyslij_kwoty');
     expect(await wyslijJednemu(A, skrot)).toEqual({ success: false, error: 'Nie udało się potwierdzić wysłania. Odśwież stronę: gdy kwoty poszły, stoi na niej „Kwoty wysłane klientowi” z dzisiejszym dniem. Drugi raz się nie wyślą.' });
+  });
+});
+
+describe('widok „Moi” (Z-180)', () => {
+  const MOI = { miesiac: MIESIAC, widok: 'moi' as const };
+
+  it('kwoty idą do moich i do klienta bez osoby, a klient innej osoby nic nie dostaje i nikt o nim nie czyta', async () => {
+    for (const firma of [A, B, C]) zatwierdz(firma);
+    osoby = prowadza([A], [B]);
+    const p = await podsumujWysylkeAction(MOI);
+    if (!p.success) throw new Error(p.error);
+    expect(p.podsumowanie).toMatchObject({ doWyslania: [{ nazwa: 'Firma A' }, { nazwa: 'Firma C' }], pominieci: [] });
+    expect(await wyslijKwotyAction({ ...MOI, skrot: p.podsumowanie.skrot })).toMatchObject({ success: true });
+    expect(wyslaneWersje()).toEqual([[A, 1], [C, 1]]);
+    expect(wpisy().map(([firma]) => firma)).toEqual([A, C]);
+    // W „Wszyscy” została jeszcze firma B.
+    expect(nazwy(await podsumuj())).toEqual(['Firma B']);
+  });
+
+  it('klient, którego ktoś wziął po otwarciu okna, wypada, a okno dostaje nową listę', async () => {
+    zatwierdz(A);
+    zatwierdz(C);
+    osoby = prowadza([A], []);
+    const p = await podsumujWysylkeAction(MOI);
+    if (!p.success) throw new Error(p.error);
+    osoby = prowadza([A], [C]);
+    expect(await wyslijKwotyAction({ ...MOI, skrot: p.podsumowanie.skrot })).toMatchObject({ success: false, podsumowanie: { doWyslania: [{ nazwa: 'Firma A' }] } });
+    expect(wyslaneWersje()).toEqual([]);
+  });
+
+  it('klient wzięty przez kogoś w trakcie układania planu wstrzymuje wysłanie, zaległe powiadomienie też', async () => {
+    zatwierdz(A);
+    zatwierdz(C);
+    osoby = prowadza([A], []);
+    const p = await podsumujWysylkeAction(MOI);
+    if (!p.success) throw new Error(p.error);
+    // Plan czyta osoby pierwszy raz, a tuż przed wysłaniem drugi: między nimi klienta bierze ktoś inny.
+    let odczyt = 0;
+    wywolania.mockImplementation((nazwa: string) => {
+      if (nazwa === 'biuro_osoby' && ++odczyt === 2) osoby = prowadza([A], [C]);
+    });
+    expect(await wyslijKwotyAction({ ...MOI, skrot: p.podsumowanie.skrot })).toEqual({ success: false, error: expect.stringContaining('zmieniło się, kto prowadzi któregoś klienta') });
+    expect(wyslaneWersje()).toEqual([]);
+
+    padaPowiadomienie.add(C);
+    await wyslij((await podsumuj()).skrot);
+    padaPowiadomienie.clear();
+    const zalegle = async () => {
+      osoby = prowadza([A], []);
+      odczyt = 0;
+      const plan = await podsumujWysylkeAction(MOI);
+      if (!plan.success) throw new Error(plan.error);
+      expect(plan.podsumowanie.bezPowiadomienia).toEqual(['Firma C']);
+      osoby = prowadza([A], []);
+      odczyt = 0;
+      return wyslijKwotyAction({ ...MOI, skrot: plan.podsumowanie.skrot });
+    };
+    expect(await zalegle()).toMatchObject({ success: false });
+    expect(wpisy().map(([firma]) => firma)).toEqual([A]);
+  });
+
+  it('gdy nie wiadomo, kto kogo prowadzi, nic nie wychodzi', async () => {
+    zatwierdz(A);
+    padaRpc.add('biuro_osoby');
+    expect(await podsumujWysylkeAction(MOI)).toMatchObject({ success: false });
+    expect(await wyslijKwotyAction({ ...MOI, skrot: '0'.repeat(64) })).toMatchObject({ success: false });
+    expect(ileRazy('biuro_wyslij_kwoty')).toBe(0);
+    // „Wszyscy” od osób nie zależy.
+    expect(nazwy(await podsumuj())).toEqual(['Firma A']);
   });
 });
 
