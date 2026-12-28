@@ -94,6 +94,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'biuro.jpk_checked': 'Biuro porównało plik JPK_V7M z fakturami z KSeF',
   'biuro.month_approved': 'Biuro zatwierdziło kwoty za miesiąc',
   'biuro.amounts_sent': 'Biuro wysłało kwoty do zapłaty',
+  'biuro.package_requested': 'Biuro zleciło paczkę z dokumentami miesiąca',
+  'biuro.package_downloaded': 'Biuro pobrało paczkę z dokumentami miesiąca',
   'biuro.amount_paid_marked': 'Oznaczono kwotę od biura jako zapłaconą albo to cofnięto',
   'accountant.token_created': 'Dostęp dla księgowej utworzony',
   'accountant.token_revoked': 'Dostęp dla księgowej cofnięty',

@@ -6,6 +6,7 @@
 
 import type { BiuroMiesiacRow, BiuroStanMiesiacaRow } from '@/lib/biuro/stan-miesiaca-db';
 import { shiftMonth } from '@/lib/expenses/month';
+import { PARAMETR_LISTY, type ListaKosztow } from '@/lib/expenses/powrot-na-liste';
 import { todayInWarsaw } from '@/lib/format/warsaw-date';
 
 // ─── Miesiąc ────────────────────────────────────────────────────
@@ -17,8 +18,12 @@ export const PARAMETR_POWROTU = 'powrot';
 
 const zMiesiacem = (sciezka: string, miesiacPowrotu?: string) => (miesiacPowrotu ? `${sciezka}?${PARAMETR_MIESIACA}=${miesiacPowrotu}` : sciezka);
 
-/** Adres kosztu z listy; z miesiącem powrotu strona kosztu prowadzi do „Miesiąca klienta” (Z-166), bez niego adres jest zwykły. */
-export const adresKosztu = (id: string, miesiacPowrotu?: string): string => zMiesiacem(`/expenses/${id}`, miesiacPowrotu);
+/**
+ * Adres kosztu z listy. Z miesiącem powrotu strona kosztu prowadzi do „Miesiąca klienta” (Z-166), a bez niego na listę,
+ * z której koszt otwarto (Z-179). Bez obu adres jest zwykły.
+ */
+export const adresKosztu = (id: string, miesiacPowrotu?: string, lista?: ListaKosztow): string =>
+  !miesiacPowrotu && lista ? `/expenses/${id}?${PARAMETR_LISTY}=${lista}` : zMiesiacem(`/expenses/${id}`, miesiacPowrotu);
 
 /** Formularz kosztu wpisywanego ręcznie, z tym samym powrotem. */
 export const adresNowegoKosztu = (miesiacPowrotu?: string): string => zMiesiacem('/expenses/new', miesiacPowrotu);

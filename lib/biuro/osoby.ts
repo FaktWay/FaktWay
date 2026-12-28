@@ -122,7 +122,8 @@ export function zdaniaPoZapisie(wyniki: readonly WynikFirmy[], osoba: string | n
   const kto = (id: string | null) => osoby.find((o) => o.id === id)?.nazwa ?? 'inna osoba';
   const ja = osoby.some((o) => o.ja && o.id === osoba);
   const te = (wynik: WynikFirmy['wynik']) => wyniki.filter((w) => w.wynik === wynik);
-  const zapisane = te('zapisano').length + te('bez_zmian').length;
+  const zapisane = te('zapisano').length;
+  const bezZmian = te('bez_zmian').length;
   const zajete = te('zajete');
   const bezDostepu = te('bez_dostepu').map((w) => nazwaFirmy(w.tenantId));
   const zdania: string[] = [];
@@ -133,6 +134,7 @@ export function zdaniaPoZapisie(wyniki: readonly WynikFirmy[], osoba: string | n
         : `Przypisano ${countLabel(zapisane, KLIENTOW)}. Prowadzi: ${ja ? 'Ty' : kto(osoba)}.`,
     );
   }
+  if (bezZmian > 0 && !jeden) zdania.push(`Bez zmian, bo tak już było: ${countLabel(bezZmian, ['klient', 'klienci', 'klientów'])}.`);
   if (zajete.length > 0) {
     zdania.push(`Bez zmian, bo prowadzi już ktoś inny: ${zajete.map((w) => `${nazwaFirmy(w.tenantId)} (${kto(w.osoba)})`).join(', ')}.`);
   }

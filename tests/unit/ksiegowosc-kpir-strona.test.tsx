@@ -136,6 +136,28 @@ describe('KPiR w zakładce „Ewidencja”', () => {
     expect(html).toContain('powstanie, gdy KPiR nie będzie mieć braków');
   });
 
+  it('miesiąc z samymi brakami nie mówi, że nie ma wpisów, a pusty miesiąc bez braków dalej tak (Z-177)', async () => {
+    const BEZ_WPISOW = 'W tym miesiącu KPiR nie ma wpisów.';
+    const PO_WYJASNIENIU = 'Dokumenty z tej listy mogą wejść do KPiR dopiero po wyjaśnieniu.';
+    const zKosztami = (koszty: KosztKpir[]) => ({ ok: true, kpir: zbudujKpir({ rok: 2026, faktury: [], koszty, wpisy: [], wersje: [SKALA], kursy: new Map() }), wpisy: [], wersje: [SKALA], spisy: [] });
+    // Jedyny koszt marca nie ma kolumny KPiR: jest brakiem, a wierszy nie ma.
+    mocks.kpir = zKosztami([koszt('2026-03-12', 30_000, null)]);
+    const zBrakami = await strona();
+    expect(zBrakami).toContain('Braki w KPiR za marzec 2026');
+    expect(zBrakami).toContain(PO_WYJASNIENIU);
+    expect(zBrakami).not.toContain(BEZ_WPISOW);
+    // Z wpisem obok braku zdania nie ma: część pozycji z listy może już być w księdze.
+    mocks.kpir = zKosztami([koszt('2026-03-12', 30_000, null), koszt('2026-03-13', 10_000)]);
+    const zWpisem = await strona();
+    expect(zWpisem).toContain('Braki w KPiR za marzec 2026');
+    expect(zWpisem).not.toContain(PO_WYJASNIENIU);
+    expect(zWpisem).not.toContain(BEZ_WPISOW);
+    mocks.kpir = zKosztami([]);
+    const pusty = await strona();
+    expect(pusty).toContain(BEZ_WPISOW);
+    expect(pusty).not.toContain(PO_WYJASNIENIU);
+  });
+
   it('członek firmy: bez formularza wpisu i bez pobrania pliku', async () => {
     mocks.rola = 'member';
     const html = await strona();

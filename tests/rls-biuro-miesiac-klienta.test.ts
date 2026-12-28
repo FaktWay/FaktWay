@@ -455,12 +455,16 @@ describe.skipIf(!hasDatabase)('miesiąc klienta na prawdziwym PostgREST', () => 
     } finally {
       await pokazowe(false);
     }
-    // Bez KSeF także po zatwierdzeniu i wysłaniu (Z-117).
+    // Klient ma już aktualne kwoty, więc brak KSeF niczego w tym miesiącu nie wstrzymuje (Z-177).
     await zapisz('biuro_miesiace', { biuro_id: BIURO_A, tenant_id: A1, miesiac: '2026-11-01', zatwierdzono_o: ODPOWIEDZ, kwoty_wyslano_o: ODPOWIEDZ });
     for (const [rodzaj, kwota_gr] of [['zus_spoleczne', 42_086], ['zdrowotna', 49_835]] as const) {
       await zapisz('biuro_kwoty', { biuro_id: BIURO_A, tenant_id: A1, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr, termin: '2026-12-21', zatwierdzono_o: ODPOWIEDZ, wyslano_o: ODPOWIEDZ });
     }
-    expect((await dokumenty()).stan).toBe('do_decyzji');
+    expect(await dokumenty()).toEqual({ tablica: 'zrobione', stan: 'zatwierdzony', strona: 'uwaga' });
+    // Biuro samo cofa komplet: czyta to z dziennika firmy własną sesją, więc miesiąc znowu czeka na decyzję.
+    const sesja = (await m.klient(A1)) as SupabaseClient;
+    for (const p_komplet of [true, false]) expect((await sesja.rpc('biuro_oznacz_dokumenty', { p_tenant: A1, p_miesiac: '2026-11-01', p_komplet })).error).toBeNull();
+    expect(await dokumenty()).toEqual({ tablica: 'otwarte', stan: 'do_decyzji', strona: 'uwaga' });
   });
 
   describe('odmowa na liście wielu firm (Z-117)', () => {

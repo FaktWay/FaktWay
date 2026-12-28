@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -113,7 +114,7 @@ vi.mock('@/lib/exports/jpk-fa-generator', async (orig) => ({ ...(await orig<obje
 vi.mock('@/lib/exports/jpk-schema-check', async (orig) => ({ ...(await orig<object>()), assertJpkMatchesSchema: h.xsd }));
 
 import { JpkDocumentNotSupportedError } from '@/lib/exports/jpk-fa-generator';
-import { ArchiveTooLargeError, buildArchivePackage } from '@/lib/archiwum/paczka';
+import { ArchiveTooLargeError, buildArchivePackage, layOutDocuments } from '@/lib/archiwum/paczka';
 import { renderInvoicePdf } from '@/lib/pdf/invoice-renderer';
 import { finalizeInvoice } from '@/lib/xml/invoice-calculator';
 import type { Invoice } from '@/types/invoice';
@@ -556,5 +557,51 @@ describe('LIM-05: koszty.csv mówi, w jakiej walucie są kwoty kosztu', () => {
     });
     expect(spis).toContain('nie zawsze w złotych');
     expect(spis).toContain('„nieustalona”');
+  });
+});
+
+describe('Z-181: układanie plików oddzielone od pakowania nie zmienia archiwum', () => {
+  /** Skrót nazw i treści wszystkich plików, w kolejności z ZIP; policzony na `lib/archiwum/paczka.ts` z commitu aaf6f3a09, sprzed zmiany. */
+  const odcisk = (zip: Buffer) => {
+    const h1 = createHash('sha256');
+    for (const [nazwa, tresc] of rozpakuj(zip)) h1.update(`${nazwa}\0`).update(tresc).update('\0');
+    return h1.digest('hex').slice(0, 16);
+  };
+
+  it.each([
+    ['archive', false, '9d15906c88722aeb'],
+    ['archive', true, '63577f08e158fa7e'],
+    ['audit', false, '413e431057c7add3'],
+    ['audit', true, '42f2ca2ca9cadd73'],
+  ] as const)('%s, z brakami: %s: te same pliki, nazwy, listy i spis', async (kind, zBrakami, oczekiwany) => {
+    h.fetchJpk.mockResolvedValue({ issuer: { nip: '1234567890', name: 'Firma Testowa', address: {} }, issuedInvoices: [{}], receivedInvoices: [], expenses: [] });
+    h.jpk.mockReturnValue('<JPK/>');
+    if (zBrakami) {
+      h.tables.upo_receipts = [];
+      h.photo.mockRejectedValueOnce(missingObject());
+      h.ksiegi.mockResolvedValue({ wlaczony: true });
+      h.jpk.mockImplementation(() => { throw new JpkDocumentNotSupportedError('FV/1/2026', undefined, 'nie wchodzi do pliku.'); });
+    }
+    const { zip } = await buildArchivePackage({ ...ORDER, kind }, { now: NOW });
+    expect(odcisk(zip)).toBe(oczekiwany);
+  });
+});
+
+describe('Z-181: folder klienta w paczce biura (`biuro`)', () => {
+  const uloz = (extra?: Parameters<typeof layOutDocuments>[1]) => layOutDocuments({ ...ORDER, kind: 'biuro' }, { now: NOW, ...extra });
+  beforeEach(() => {
+    h.fetchJpk.mockResolvedValue({ issuer: { nip: '1234567890', name: 'Firma Testowa', address: {} }, issuedInvoices: [{}], receivedInvoices: [], expenses: [] });
+    h.jpk.mockReturnValue('<JPK/>');
+  });
+
+  it('dokumenty, JPK_FA i dołożony plik, bez wskazówek o JPK_EWP i JPK_PKPIR z paczki na kontrolę', async () => {
+    const extra = async () => [{ name: 'KPiR' as const, file: { filename: 'KPiR.xlsx', content: Buffer.from('K') }, note: 'KPiR: jest.' }];
+    const { files, missing, documentsCount } = await uloz({ extra });
+    const spis = files.find((f) => f.filename === 'CO-JEST-W-PACZCE.txt')!.content.toString('utf8');
+    expect(files.map((f) => f.filename)).toEqual(expect.arrayContaining(['JPK_FA_1234567890_2026-03-01_2026-03-31.xml', 'KPiR.xlsx', 'faktury.csv', 'koszty.csv']));
+    expect(spis).toContain('FaktWay: dokumenty klienta za miesiąc');
+    expect(spis).toContain('- KPiR.xlsx: KPiR za okres');
+    expect(spis).not.toMatch(/JPK_EWP|JPK_PKPIR/);
+    expect([missing, documentsCount]).toEqual([[], 3]);
   });
 });

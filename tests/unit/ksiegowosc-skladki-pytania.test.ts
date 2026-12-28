@@ -87,7 +87,7 @@ const baza = {
 
 /** Miesiąc 55 albo 60 lat daleko po rozliczanych: składka na Fundusz Pracy jest. */
 const WIEK_POZNIEJ = '2050-05';
-const NIE = { zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie', zus_miesiac_wieku: WIEK_POZNIEJ };
+const NIE = { zus_inne_osoby: 'nie', zus_wylaczenie_ulg: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'bez_tytulow_i_zwolnien', zus_miesiac_wieku: WIEK_POZNIEJ };
 const wiersz = (z: Wiersz = {}): Wiersz => ({
   id: 'p1', valid_from: '2026-01-01', forma: 'ryczalt', stawka_domyslna: 1200, zus_etap: 'preferencyjny', zus_od: '2026-01-01', chorobowe: true, nrs_zus: null, najem: false, ...z,
 });
@@ -268,6 +268,8 @@ describe('Fundusz Pracy (Z-150)', () => {
   const PELNE = { ...NIE, zus_etap: 'pelny', zus_od: null };
   const WIEK = 'ukończenia 55 albo 60 lat';
   const TYTULY = 'inne tytuły do ubezpieczeń';
+  /** „Nie” na pytanie sprzed 00297, bez zwolnienia ze składki na Fundusz Pracy. */
+  const DAWNE_NIE = 'nie';
   const naEkranie = async (z: Wiersz, miesiac?: string) => {
     ustaw(z);
     const { klient } = await policz(miesiac);
@@ -308,14 +310,27 @@ describe('Fundusz Pracy (Z-150)', () => {
     expect(await naEkranie({ ...NIE, chorobowe })).toBe(kwotaGr);
   });
 
-  it.each([PELNE, NIE].flatMap((etap) => [null, 'tak', 'nie_wiem'].map((o) => [etap === PELNE ? 'pełne' : 'preferencyjne', o, etap] as const)))(
+  it.each([PELNE, NIE].flatMap((etap) => [null, 'tak', 'nie_wiem', DAWNE_NIE].map((o) => [etap === PELNE ? 'pełne' : 'preferencyjne', o, etap] as const)))(
     '%s, inne tytuły: %s: „brak” z powodem i miejscem, bez żadnej kwoty', async (_etap, odpowiedz, etap) => {
       ustaw({ ...etap, zus_inne_tytuly: odpowiedz });
       const powod = await brak();
       expect(powod).toContain(odpowiedz === 'tak' ? 'inny tytuł do ubezpieczeń' : TYTULY);
+      // Osoby z art. 259 ust. 1 pkt 4 lit. a–n ustawy o rynku pracy tej składki nie płacą (R-0096-v2, warunek W3).
+      expect(powod).toContain(odpowiedz === 'tak' ? 'jest zwolniony ze składki na Fundusz Pracy' : 'zwolnienie ze składki na Fundusz Pracy');
       expect(powod).toContain(GDZIE);
       expect(powod).not.toMatch(/\d zł/);
     });
+
+  it('pytanie o inne tytuły obejmuje osoby, za które nie płaci się Funduszu Pracy, z przykładami i bez wieku', async () => {
+    const { pytaniaEtapu } = await import('@/lib/ksiegowosc/skladki-pytania');
+    for (const etap of ['pelny', 'preferencyjny'] as const) {
+      const p = pytaniaEtapu(etap).find(({ pole }) => pole === 'inneTytuly')!;
+      // Bez tego zdania każdy klient z preferencyjnymi odpowiadałby „tak”, a miałby „brak” zamiast 456,18 zł: tej składki przy niskiej podstawie nie płaci nikt.
+      expect(p.pytanie).toContain('Wiek i niska podstawa składek się tu nie liczą.');
+      for (const slowa of ['inny tytuł do ubezpieczeń', 'emerytury lub renty', 'Fundusz Pracy', 'pielęgnacyjne', 'przedemerytalne', 'urlopie wychowawczym', 'duchown']) expect(p.pytanie).toContain(slowa);
+      expect(p.pytanie.match(/\?/g)).toHaveLength(1);
+    }
+  });
 
   it('po osiągnięciu wieku emerytura i inne tytuły dalej dają „brak”', async () => {
     ustaw({ ...PELNE, zus_miesiac_wieku: '2026-10', zus_inne_tytuly: 'tak' });

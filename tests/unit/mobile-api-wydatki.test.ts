@@ -313,6 +313,8 @@ const expenseRow = (extra: Row = {}): Row => ({
   seller_name: 'Stacja Testowa',
   kpir_column: 'col_13',
   category_label: 'Pozostałe wydatki',
+  net_amount: 81.3,
+  gross_amount: 100,
   vat_amount: 18.7,
   vat_deductible_amount: 18.7,
   is_deductible: true,
@@ -716,6 +718,27 @@ describe('POST /api/mobile/v1/wydatki/{id}/zatwierdzenie', () => {
     const response = await zatwierdz(EXP_OCR, { zmiany: zmiany({ confirmPlnAmounts: true }) });
     expect(response.status).toBe(200);
     expect(expenses[0]!.ocr_extracted_data).toMatchObject({ pln_confirmation: { confirmed_by: USER_A } });
+  });
+
+  // Z-179: ta sama reguła co na stronie (`expense-review-vat-deduction.test.ts`), z odmową, którą telefon pokazuje klientowi.
+  it.each([
+    ['2 grosze różnicy', { vat_amount: 20, gross_amount: 101.32 }, 200],
+    ['3 grosze różnicy', { vat_amount: 20, gross_amount: 101.33 }, 422],
+    ['VAT z dopisanym zerem', { vat_amount: 187 }, 422],
+  ])('%s: %j daje %i', async (_nazwa, kwoty, status) => {
+    const response = await zatwierdz(EXP_OCR, { zmiany: zmiany(kwoty) });
+    expect(response.status).toBe(status);
+    const zapisy = writes.filter((w) => w.table === 'expenses');
+    if (status === 200) return void expect(zapisy).toHaveLength(1);
+    expect(await errorOf(response)).toMatchObject({ code: 'expense_invalid', message: 'Netto i VAT muszą dawać kwotę brutto.' });
+    expect(zapisy).toEqual([]);
+  });
+
+  it('kwoty niezgodne albo samo brutto, których telefon nie zmienia: 200', async () => {
+    for (const k of [{ net_amount: 81.3, vat_amount: 187, gross_amount: 100 }, { net_amount: 0, vat_amount: 0, gross_amount: 100 }]) {
+      Object.assign(expenses[0]!, k);
+      expect((await zatwierdz(EXP_OCR, { zmiany: zmiany(k) })).status).toBe(200);
+    }
   });
 
   it('koszt z KSeF: 422 expense_invalid „na faktway.pl”, bez RPC i bez zapisu', async () => {

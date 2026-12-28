@@ -333,7 +333,10 @@ describe('formularz kosztu', () => {
       await otworz('EUR');
       await wpisz('expense-vat', '30');
       expect(pole(ODLICZENIE)!.value).toBe(String(pokazane));
-      expect(await zmien({ vat_amount: 30, is_deductible: false, confirmForeignCurrencyReview: true })).toMatchObject({ success: true });
+      // Z-179: po potwierdzeniu złotych kwoty muszą się zgadzać, więc sam VAT bez brutto nie przechodzi.
+      expect(await zmien({ vat_amount: 30, is_deductible: false, confirmForeignCurrencyReview: true })).toMatchObject({ success: false, error: 'Netto i VAT muszą dawać kwotę brutto.' });
+      expect(wBazie().vat_amount).toBe(24);
+      expect(await zmien({ vat_amount: 30, gross_amount: 330, is_deductible: false, confirmForeignCurrencyReview: true })).toMatchObject({ success: true });
       expect(wBazie().vat_deductible_amount).toBe(pokazane);
     }
     expect(m.tables.audit_logs).toEqual([]);
@@ -427,7 +430,7 @@ describe('firma zwolniona podmiotowo poprawia VAT z 0,00 zł (Z-175)', () => {
     expect(await zmien({ vat_deductible_amount: 23 })).toMatchObject({ success: false, reason: 'refused' });
     expect(wBazie().vat_deductible_amount).toBe(0);
     // Następna poprawka liczy się z proporcji, więc zero zostaje.
-    await zmien({ vat_amount: 24 });
+    await zmien({ vat_amount: 24, gross_amount: 124 });
     expect(wBazie()).toMatchObject({ vat_amount: 24, vat_deductible_amount: 0 });
   });
 
@@ -465,7 +468,7 @@ describe('firma zwolniona podmiotowo poprawia VAT z 0,00 zł (Z-175)', () => {
     for (const podstawa of [ART_113, null]) {
       zwolnienie(podstawa);
       m.tables.expenses = [zeZdjecia({ seller_name: 'Drukarnia Testowa', vat_deductible_amount: przed })];
-      expect(await zmien({ vat_amount: 30 })).toEqual({ success: true });
+      expect(await zmien({ vat_amount: 30, gross_amount: 330 })).toEqual({ success: true });
       expect(wBazie()).toMatchObject({ vat_amount: 30, vat_deductible_amount: po });
     }
   });
@@ -481,7 +484,7 @@ describe('firma zwolniona podmiotowo poprawia VAT z 0,00 zł (Z-175)', () => {
     expect(await zmien({ category_label: 'Druk', vat_amount: 0 })).toEqual({ success: true }); // formularz wysyła VAT zawsze
     expect(wBazie()).toMatchObject({ category_label: 'Druk', vat_deductible_amount: 0 });
     m.tables.expenses = [{ ...wiersz, vat_amount: 24, vat_deductible_amount: 24 }];
-    expect(await zmien({ vat_amount: 30 })).toEqual({ success: true });
+    expect(await zmien({ vat_amount: 30, gross_amount: 153 })).toEqual({ success: true });
     expect(wBazie()).toMatchObject({ vat_amount: 30, vat_deductible_amount: 30 });
   });
 });

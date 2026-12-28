@@ -96,6 +96,7 @@
         "supabase/migrations/00166_*.sql",
         "supabase/migrations/00272_*.sql",
         "supabase/migrations/00294_*.sql",
+        "supabase/migrations/00297_*.sql",
         "supabase/migrations/00255_*.sql",
         "supabase/migrations/00253_*.sql"
       ]
@@ -804,6 +805,9 @@
         "lib/uploads/server.ts",
         "app/actions/archiwum.ts",
         "lib/archiwum/**",
+        "lib/biuro/paczka-miesiaca.ts",
+        "lib/jobs/runners/biuro-package-cleanup.ts",
+        "supabase/migrations/00298_biuro_paczki.sql",
         "lib/jobs/runners/{document-archive,document-archive-cleanup}.ts"
       ]
     },

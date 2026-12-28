@@ -7,6 +7,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroRow } from '@/lib/biuro/db-types';
+import { NIE_O_TYTULACH_W_BAZIE } from '@/lib/ksiegowosc/skladki-pytania';
 
 import { BIURO_ID, BIURO_NAZWA, FIRMY_DEMO, KLIENT_EMAIL, KLIENT_ID, KONTO_EMAIL, KONTO_ID, NR_KLIENTA, osobaFirmy, POWIAZANIE_O, PRACOWNICY_DEMO, PROFIL_OD } from './dane';
 import { sprawdz } from './dokumenty';
@@ -93,7 +94,7 @@ export async function przywrocFirmy(admin: SupabaseClient): Promise<void> {
     'tax_profiles',
     // Bez odpowiedzi o wieku: zaraz potem `dokumenty.ts` daje każdej firmie składki preferencyjne, a one tego pytania nie mają.
     FIRMY_DEMO.filter((f) => f.forma).map((f) => ({
-      tenant_id: f.id, valid_from: PROFIL_OD, forma: f.forma, stawka_domyslna: f.stawka, zus_etap: 'pelny', zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: 'nie',
+      tenant_id: f.id, valid_from: PROFIL_OD, forma: f.forma, stawka_domyslna: f.stawka, zus_etap: 'pelny', zus_inne_osoby: 'nie', zus_wyzsza_podstawa: 'nie', zus_inne_tytuly: NIE_O_TYTULACH_W_BAZIE,
     })),
     'tenant_id,valid_from',
   );

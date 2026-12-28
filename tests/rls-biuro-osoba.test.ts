@@ -1,8 +1,19 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+import { przypiszOsobeAction } from '@/app/actions/biuro-osoba';
+import { czytajOsobyBiura } from '@/lib/biuro/osoby';
+import type { KlientRpc } from '@/lib/dashboard/moi-klienci';
 
 import { getRlsTestEnvironment } from './helpers/rls-environment';
 import { totpCode } from './helpers/totp';
+
+// Akcja z panelu czyta sesję z ciasteczek; tu dostaje zalogowanego klienta tej bazy. Uprawnienia sprawdza prawdziwa funkcja z 00300.
+const akcja = vi.hoisted(() => ({ klient: null as unknown }));
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('@/lib/feature-flags/global-flags', () => ({ getGlobalFlag: async () => true }));
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => akcja.klient, createAdminClient: () => { throw new Error('bez klienta administracyjnego'); } }));
+vi.mock('@/lib/supabase/auth-context', () => ({ ActionAuthError: class extends Error {}, requireVerifiedUser: async () => ({ supabase: akcja.klient }) }));
 
 /**
  * Z-180 na prawdziwej bazie (00300): kto w biurze prowadzi którego klienta.
@@ -222,6 +233,35 @@ describe.skipIf(!hasDatabase)('Z-180: osoba prowadząca klienta', () => {
       await sesje.piotr.auth.mfa.unenroll({ factorId: krok.data.id });
       sesje.piotr = await zaloguj('piotr');
     }
+  });
+
+  it('akcja panelu na tej samej bazie: co podrobione żądanie dostaje, a co się zapisuje', async () => {
+    const wyslij = (o: Osoba, firmy: { tenantId: string; zastana: string | null }[], osoba: string | null) => {
+      akcja.klient = sesje[o];
+      return przypiszOsobeAction({ firmy, osoba });
+    };
+    const wolna = (tenantId: string) => ({ tenantId, zastana: null });
+    const ODMOWA = { success: false, error: expect.stringContaining('Nie zapisano.') };
+    // Pracownik przypisuje kogoś innego, właściciel innego biura sięga po obcą firmę, a do tego dokłada swoją.
+    expect(await wyslij('ola', [wolna(F1)], id.piotr)).toEqual(ODMOWA);
+    expect(await wyslij('wlasciciel-b', [wolna(F1)], id['wlasciciel-b'])).toEqual(ODMOWA);
+    expect(await wyslij('wlasciciel-b', [wolna(FIRMA_B), wolna(F1)], id['wlasciciel-b'])).toEqual(ODMOWA);
+    // Klient nie pracuje w biurze, więc nie dochodzi nawet do funkcji.
+    expect(await wyslij('klient', [wolna(F1)], id.klient)).toEqual({ success: false, error: expect.stringContaining('Panel biura jest niedostępny') });
+    // Osoba spoza biura i osoba bez dostępu do firmy: wynik przy firmie, bez zapisu.
+    expect(await wyslij('wlascicielka', [wolna(F1)], id['wlasciciel-b'])).toEqual({ success: true, wyniki: [{ tenantId: F1, wynik: 'bez_dostepu', osoba: null }] });
+    expect(await wyslij('wlascicielka', [wolna(BEZ_OLI)], id.ola)).toEqual({ success: true, wyniki: [{ tenantId: BEZ_OLI, wynik: 'bez_dostepu', osoba: null }] });
+    expect([await prowadzi(F1), await prowadzi(BEZ_OLI), await prowadzi(FIRMA_B)]).toEqual([null, null, null]);
+    expect(await dziennik()).toEqual([]);
+
+    expect(await wyslij('ola', [wolna(F1)], id.ola)).toEqual({ success: true, wyniki: [{ tenantId: F1, wynik: 'zapisano', osoba: id.ola }] });
+    expect(await wyslij('piotr', [{ tenantId: F1, zastana: id.ola }], id.piotr)).toEqual({ success: true, wyniki: [{ tenantId: F1, wynik: 'zajete', osoba: id.ola }] });
+    expect(await dziennik()).toHaveLength(1);
+    // Ekran czyta to samo, co jest w bazie, a osoba bez biura nikogo nie widzi.
+    expect((await czytajOsobyBiura(sesje.piotr as unknown as KlientRpc))?.map((o) => [o.id, o.ja, o.wlasciciel, o.firmy])).toEqual([
+      [id.piotr, true, false, []], [id.ola, false, false, [F1]], [id.wlascicielka, false, true, []],
+    ]);
+    expect(await czytajOsobyBiura(sesje.klient as unknown as KlientRpc)).toEqual([]);
   });
 
   it('nikt nie zapisze osoby wprost w tabeli', async () => {
