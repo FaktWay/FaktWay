@@ -98,6 +98,10 @@ describe('FZ-021: PDF faktury tylko w złotych', () => {
     mocks.load.mockResolvedValue(dane({ currency: 'USD', internalNumberMissing: true, invoice: { ...DO_WYDRUKU, internalNumber: 'invoice' } }));
     const wynik = await generateInvoicePdf('invoice', 'tenant-a');
     expect(wynik).toMatchObject({ success: false, code: 'CURRENCY_NOT_SUPPORTED' });
+    // Przyczyna bez numerów faktury: po niej paczka biura łączy faktury w jeden wiersz (Z-181).
+    const { error, powodOgolny } = wynik as { error: string; powodOgolny: string };
+    expect(powodOgolny).toMatch(/^Faktura jest w walucie [A-Z]{3}\. /);
+    expect(error).toContain(powodOgolny.slice('Faktura '.length));
     if (wynik.success) return;
     expect(wynik.error).toContain(`Faktura ${KSEF} jest w walucie USD`);
   });

@@ -20,6 +20,7 @@ import { PrzypiszOsobe } from '../../_components/przypisz-osobe';
 import { czegoBrakuje, etapyWiersza } from './braki';
 import { Filtry } from './filtry';
 import { ETAPY, EtapNieDotyczy, EtapNieznany, KropkaEtapu } from './kropka-etapu';
+import { usePaczkaMiesiaca } from './paczka-miesiaca';
 import { PasekZaznaczonych } from './pasek-zaznaczonych';
 import { PrzyciskDokumenty } from './przycisk-dokumenty';
 import { WyslijKlientom } from './wyslij-klientom';
@@ -158,6 +159,15 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, widok: czyi,
       return nowe;
     });
 
+  // Osobnej flagi nie ma: bez `biuroEnabled` strona „Klienci” nie powstaje (`wymagajDostepuDoBiura`), a akcje odmawiają.
+  const paczka = usePaczkaMiesiaca({
+    miesiac,
+    firmy: (zaznaczeni.length > 0 ? zaznaczeni : widoczne).map((w) => w.tenant_id),
+    zaznaczone: zaznaczeni.length > 0,
+    // Dopóki stany się liczą, filtr stanu pokazuje też klientów, którzy do niego nie pasują.
+    wstrzymane: zaznaczeni.length === 0 && stan !== null && liczymy,
+  });
+
   // Strona klienta oddaje je w „Wszyscy klienci” (Z-173).
   const filtry = filtryDoAdresu({ stan, rodzaj, szukaj: wpis, widok: czyi });
   const pozycje = widoczne.map((w) => ({
@@ -210,17 +220,23 @@ export function TablicaKlientow({ wiersze, stany, uKlientow, osoby, widok: czyi,
           {liczymy ? '. Liczymy stan…' : ''}
         </p>
         {/* Kwoty zatwierdza się po końcu miesiąca, a spółkom ich się nie wysyła. */}
-        {!trwa && wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? (
-          <WyslijKlientom
-            miesiac={miesiac}
-            widok={widokWysylki}
-            onWyslane={(wynik) => {
-              zapamietaj((z) => ({ wyslane: [...z.wyslane, ...wynik.wyslane.map((f) => f.tenantId)] }));
-              setBezPowiadomienia({ miesiac, firmy: wynik.bezPowiadomienia.map((f) => f.tenantId) });
-            }}
-          />
-        ) : null}
+        {trwa ? null : (
+          <div className="flex flex-wrap gap-3">
+            {paczka.przycisk}
+            {wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? (
+              <WyslijKlientom
+                miesiac={miesiac}
+                widok={widokWysylki}
+                onWyslane={(wynik) => {
+                  zapamietaj((z) => ({ wyslane: [...z.wyslane, ...wynik.wyslane.map((f) => f.tenantId)] }));
+                  setBezPowiadomienia({ miesiac, firmy: wynik.bezPowiadomienia.map((f) => f.tenantId) });
+                }}
+              />
+            ) : null}
+          </div>
+        )}
       </div>
+      {paczka.postep}
 
       {uKlientow === null && wiersze.some((w) => w.rodzaj === 'dzialalnosc') ? (
         <p className="text-sm">Nie udało się sprawdzić, jakie kwoty mają klienci i czy je zapłacili. Odśwież stronę za chwilę.</p>

@@ -28,7 +28,8 @@ Pokaz zaczyna się od widoku „Wszyscy”, więc zgadza się z tabelą. „Moi�
 
 Firmy są oznaczone jako połączone z KSeF, ale nie mają danych logowania, więc nic się za nie z KSeF nie
 łączy. Numery KSeF są zmyślone, a plików XML i zdjęć kosztów nie ma: pobranie
-oryginału faktury demo się nie uda, a przy koszcie ze zdjęcia nie widać zdjęcia. Pytania do klientów są ważne rok.
+oryginału faktury demo się nie uda, a przy koszcie ze zdjęcia nie widać zdjęcia.
+„Pobierz paczkę miesiąca” na „Klientach” daje więc listy faktur i kosztów, KPiR i zestawienie, a brakujące pliki XML, UPO, zdjęcia i wydruki PDF wymienia w arkuszu „Braki”. Pytania do klientów są ważne rok.
 Cztery działalności mają wpisane auta i po jednym koszcie paliwa, o który skrypt już pyta, więc poranny przebieg nie dokłada pytań.
 
 Składek, których FaktWay nie liczy, gotowym działalnościom brakuje, więc skrypt wpisuje je jako kwoty z programu biura:

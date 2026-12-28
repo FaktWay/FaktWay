@@ -71,6 +71,8 @@ export interface ArchiveMissing {
   dokument: string;
   plik: string;
   powod: string;
+  /** Ten sam powód bez numeru dokumentu: po nim paczka biura łączy braki klienta w jeden wiersz. */
+  powodOgolny?: string;
 }
 
 /** Pliki jednej firmy przed spakowaniem: dokumenty, listy CSV i spis. */
@@ -609,7 +611,7 @@ export async function layOutDocuments(
           add(`${folder}/${base}.pdf`, pdf.pdf);
           included.push('PDF');
         } else if (pdf) {
-          missing.push({ dokument: label, plik: 'PDF', powod: pdf.error });
+          missing.push({ dokument: label, plik: 'PDF', powod: pdf.error, powodOgolny: pdf.powodOgolny });
         }
       }
 

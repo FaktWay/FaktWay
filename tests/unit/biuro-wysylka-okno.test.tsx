@@ -23,6 +23,8 @@ window.matchMedia ??= ((query: string) => ({
 
 const m = vi.hoisted(() => ({ wiersze: [] as unknown[], kwoty: [] as Record<string, unknown>[], podsumuj: vi.fn(), wyslij: vi.fn() }));
 
+// Paczka miesiąca (Z-181) pyta o swój stan zaraz po wejściu; sprawdza ją `biuro-paczka-ekran.test.tsx`.
+vi.mock('@/app/actions/biuro-paczka', () => ({ stanPaczkiAction: async () => ({ success: true, stan: { trwa: null, blad: null, gotowe: [] } }) }));
 vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('NOT_FOUND');
