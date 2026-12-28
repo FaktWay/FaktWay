@@ -136,9 +136,11 @@ interface Ustawienia {
   pada?: string[];
   /** Ktoś spoza biura ma dostęp do firmy (`biuro_firmy_z_odbiorca`, 00273). */
   klientMaKonto?: boolean;
+  /** Wiersze `biuro_osoby` (00300); domyślnie biuro bez podziału klientów. */
+  osoby?: Row[];
 }
 
-function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef = wygaslO === null, biura = ['biuro-1'], klienci = [T], pada = [], klientMaKonto = true }: Ustawienia = {}) {
+function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef = wygaslO === null, biura = ['biuro-1'], klienci = [T], pada = [], klientMaKonto = true, osoby = [] }: Ustawienia = {}) {
   const pamiec = memoryClient({
     tax_profiles: [profil()],
     biuro_klienci: [powiazanie(id(3))],
@@ -157,6 +159,7 @@ function ustawBaze({ rodzaj = 'dzialalnosc', tabele = {}, wygaslO = null, ksef =
       if (nazwa === 'moje_biura') return Promise.resolve({ data: biura, error: null });
       if (nazwa === 'moi_klienci_biura') return lista(klienci.map((tenant_id) => ({ tenant_id, biuro_id: id(3), rodzaj })));
       if (nazwa === 'biuro_stan_miesiaca') return Promise.resolve({ data: [stan({ tenant_id: id(77), nazwa: 'Inny klient' }), stan({ rodzaj, ksef_podlaczony: ksef, ksef_certyfikat_wygasl_o: wygaslO })], error: null });
+      if (nazwa === 'biuro_osoby') return Promise.resolve({ data: osoby, error: null });
       if (nazwa === 'biuro_firmy_z_odbiorca') return Promise.resolve({ data: klientMaKonto ? argumenty!.p_tenants : [], error: null });
       if (nazwa === 'bank_operations') {
         return Promise.resolve({ data: { pending: [], decided: [], accounts: [], pending_total: 0, confirmed_total: 0, skipped_total: 0 }, error: null });
@@ -219,6 +222,48 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+describe('kto prowadzi klienta (Z-180)', () => {
+  const osoba = (nr: number, nazwa: string, z: Row = {}): Row => ({ biuro_id: id(3), user_id: id(nr), nazwa, rola: 'pracownik', ja: false, firmy: [], ...z });
+  const ja = (z: Row = {}) => osoba(2, 'Anna Nowak', { ja: true, ...z });
+  const czesc = () => host.querySelector<HTMLElement>('[aria-label="Kto prowadzi klienta"]');
+  const przyciski = () => [...czesc()!.querySelectorAll('button')].map((b) => b.textContent);
+  const zapisane = (wynik: string, kto: string | null) => m.zapisz.mockResolvedValue({ data: [{ tenant_id: T, wynik, osoba: kto }], error: null });
+
+  it('biuro z jedną osobą nie ma tej części', async () => {
+    await otworz({ osoby: [ja()] });
+    expect(czesc()).toBeNull();
+    expect(tekst()).not.toMatch(/osoby prowadzącej|Prowadzi:/);
+  });
+
+  it('pracownik bierze klienta bez osoby i oddaje swojego, a przy cudzym nie ma przycisku', async () => {
+    zapisane('zapisano', id(2));
+    await otworz({ osoby: [ja(), osoba(5, 'Piotr Lis')] });
+    expect(czesc()!.textContent).toContain('Bez osoby prowadzącej');
+    await kliknij(przycisk('Biorę', czesc()!));
+    expect(m.zapisz).toHaveBeenCalledExactlyOnceWith('biuro_przypisz_osobe', { p_firmy: [T], p_zastane: [null], p_osoba: id(2) });
+
+    await otworz({ osoby: [ja({ firmy: [T] }), osoba(5, 'Piotr Lis')] });
+    expect([czesc()!.textContent, przyciski()]).toEqual([expect.stringContaining('Prowadzi: Ty'), ['Oddaję']]);
+
+    await otworz({ osoby: [ja(), osoba(5, 'Piotr Lis', { firmy: [T] })] });
+    expect(czesc()!.textContent).toContain('Prowadzi: Piotr Lis');
+    // Ktoś inny już prowadzi, a pracownik nie przejmuje.
+    expect(przyciski()).toEqual([]);
+  });
+
+  it('druga osoba, która kliknęła „Biorę”, czyta, kto prowadzi', async () => {
+    zapisane('zajete', id(5));
+    await otworz({ osoby: [ja(), osoba(5, 'Piotr Lis')] });
+    await kliknij(przycisk('Biorę', czesc()!));
+    expect(czesc()!.querySelector('[role="status"]')!.textContent).toMatch(/^Bez zmian, bo prowadzi już ktoś inny: .+ \(Piotr Lis\)\.$/);
+  });
+
+  it('właściciel biura wybiera osobę także przy kliencie, którego ktoś prowadzi', async () => {
+    await otworz({ osoby: [ja({ rola: 'wlasciciel' }), osoba(5, 'Piotr Lis', { firmy: [T] })] });
+    expect(przyciski()).toEqual(['Przypisz osobę']);
+  });
 });
 
 describe('dostęp', () => {
@@ -890,7 +935,7 @@ describe('zastrzeżenia przy kwocie (Z-126)', () => {
 
 // Z-150: R-0096-v2 etatu obok nie obejmuje, więc zero z modułu nie idzie do zatwierdzenia.
 it('etat obok: „brak” składek ZUS z powodem i pole na kwotę biura, bez pytania o wakacje składkowe', async () => {
-  const PYTANIE = 'korzystał z wakacji składkowych albo dostał zasiłek';
+  const PYTANIE = 'korzystał z wakacji składkowych albo miał prawo do zasiłku z ZUS lub świadczenia rehabilitacyjnego, choćby za część tego czasu i bez względu na dzień wypłaty?';
   await otworz();
   // Przy kwocie programu to pytanie stoi tymi samymi słowami.
   expect(tekst()).toContain(PYTANIE);
@@ -1196,6 +1241,38 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       expect(oznacz()).not.toBeNull();
     });
 
+    it('bez KSeF i bez kompletu zatwierdzenie odmawia, więc w miesiącu z wysłanymi kwotami biuro dokumenty już potwierdziło (Z-177)', async () => {
+      ustawBaze({ tabele: gotowy(), ksef: false });
+      expect(await zatwierdz()).toEqual({ success: false, error: POWOD });
+      expect(zapisaneKwoty()).toEqual([]);
+      ustawBaze({ tabele: gotowy({ biuro_miesiace: [zapisMiesiaca({ dokumenty_komplet_o: '2026-12-02T10:00:00Z' })] }), ksef: false });
+      expect(await zatwierdz()).toEqual({ success: true });
+      expect(zapisaneKwoty()).toEqual([DWIE_KWOTY]);
+    });
+
+    it('po wysłaniu kwot cofnięty komplet przywraca powód, a ponownie oznaczony go zdejmuje (Z-177)', async () => {
+      const kwota = (rodzaj: string, kwota_gr: number, n: number): Row => ({
+        id: id(n), biuro_id: id(3), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr, termin: '2026-12-21',
+        zatwierdzil: id(4), zatwierdzono_o: '2026-12-05T10:00:00Z', wyslano_o: '2026-12-06T10:00:00Z', zaplacono_o: null, zaplacil: null,
+      });
+      const miesiac = zapisMiesiaca({ zatwierdzono_o: '2026-12-05T10:00:00Z', zatwierdzil: id(4), kwoty_wyslano_o: '2026-12-06T10:00:00Z', dokumenty_komplet_o: '2026-12-04T10:00:00Z' });
+      const audit_logs: Row[] = [];
+      const odswiez = await otworzBezKsef(miesiac, { biuro_kwoty: [kwota('zus_spoleczne', 42_086, 70), kwota('zdrowotna', 49_835, 71)], audit_logs });
+      /** Wpis, który przy tym zapisie dopisuje baza (00244). */
+      const wDzienniku = (komplet: boolean) =>
+        audit_logs.push({ id: id(90 + audit_logs.length), tenant_id: T, action: 'biuro.documents_marked', metadata: { miesiac: '2026-11-01', komplet }, created_at: new Date().toISOString() });
+      await kliknij(cofnij());
+      wDzienniku(false);
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).toContain(`Po zatwierdzeniu doszło:${POWOD}`);
+      vi.setSystemTime(new Date('2026-12-10T12:01:00Z'));
+      await kliknij(oznacz());
+      wDzienniku(true);
+      await odswiez();
+      expect(sekcjaZatwierdzenia().textContent).not.toContain('Po zatwierdzeniu doszło:');
+      expect(sekcjaZatwierdzenia().textContent).toContain(KOMPLETNE);
+    });
+
     it('przycisk jest też przy „Zatwierdź ponownie”', async () => {
       const kwoty = ['zus_spoleczne', 'zdrowotna'].map((rodzaj, i) => ({
         id: id(70 + i), biuro_id: id(9), tenant_id: T, miesiac: '2026-11-01', wersja: 1, rodzaj, kwota_gr: 40_000, termin: '2026-12-21',
@@ -1396,10 +1473,11 @@ describe('zatwierdzenie miesiąca (Z-035)', () => {
       await zaznacz('Nie', 1);
       await zaznacz('Tak', 0);
       expect(zatwierdzPrzycisk()!.disabled).toBe(true);
-      expect(sekcjaZatwierdzenia().textContent).toContain('Rok z zawieszeniem działalności rozlicz w swoim programie.');
+      expect(sekcjaZatwierdzenia().textContent).toContain('Rok z zawieszeniem albo zakończeniem działalności rozlicz w swoim programie.');
       expect(sekcjaZatwierdzenia().textContent).toContain('Czy od 01.01.2026 do 30.11.2026 klient sprzedał rzecz używaną w firmie');
       // Zawieszenie od listopada poprzedniego roku też zmienia składkę, więc „zawiesił w tym okresie” by nie wystarczyło.
-      expect(sekcjaZatwierdzenia().textContent).toContain('miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej?');
+      // R-0096-v2, warunek W1: przy zakończeniu w trakcie miesiąca podstawa jest proporcjonalna do dni, więc kwota za cały miesiąc byłaby za wysoka.
+      expect(sekcjaZatwierdzenia().textContent).toContain('miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej, albo ją zakończył?');
     });
 
     it('„Tak” o wakacjach składkowych i zasiłku od razu zamienia kwotę programu na „brak” z polem, a „Nie” ją przywraca (Z-150)', async () => {

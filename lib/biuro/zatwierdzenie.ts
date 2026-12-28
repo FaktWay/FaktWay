@@ -90,10 +90,22 @@ export const doObejrzeniaCzeka = (n: number) =>
 
 /**
  * Komplet dokumentów, gdy faktury klienta nie spływają z KSeF; `null`: spływają albo nie wiadomo. Jeden warunek dla powodu w `przeszkody`
- * i przycisku na stronie klienta (Z-167), więc zawsze stoją razem. Przy wygasłym certyfikacie baza też oddaje `ksef_podlaczony = false` (00254).
+ * i przycisku na stronie klienta (Z-167), więc przy powodzie zawsze jest przycisk; w miesiącu
+ * z wysłanymi kwotami zostaje sam przycisk (Z-177). Przy wygasłym certyfikacie baza też oddaje `ksef_podlaczony = false` (00254).
  */
 export function kompletBezKsef({ firma, zapis }: Pick<DaneStanu, 'firma' | 'zapis'>): boolean | null {
   return firma.ok && !firma.dane.ksefPodlaczony && zapis.ok ? Boolean(zapis.dane?.dokumenty_komplet_o) : null;
+}
+
+/**
+ * Miesiąc zamknięty: klient ma obie zatwierdzone kwoty i nie trzeba ich zatwierdzać ponownie. KSeF odłączony później nie jest w nim powodem do
+ * decyzji (plan, Z-177, punkt 4): bez KSeF i bez kompletu nie dałoby się go zatwierdzić, więc dokumenty z tamtej chwili biuro miało. Zostają:
+ * komplet cofnięty po zatwierdzeniu (znowu powód), pytania, „Do obejrzenia”, zmienione dokumenty i kwoty, a na stronie klienta ostrzeżenie o KSeF.
+ */
+export function wyslanyIAktualny(dane: ZatwierdzonyMiesiac & Pick<DaneStanu, 'rodzaj' | 'kompletCofniety'>): boolean {
+  if (dane.rodzaj !== 'dzialalnosc' || !dane.kompletCofniety.ok || dane.kompletCofniety.dane) return false;
+  const kwoty = dane.zatwierdzone.ok ? (dane.zatwierdzone.dane?.kwoty ?? []) : [];
+  return kwoty.length > 0 && kwoty.every((k) => k.wyslano_o !== null) && ponowienie(dane) === null;
 }
 
 /** Powody, dla których miesiąca nie można teraz zatwierdzić, każdy z tym, co zrobić. Nieodczytana część też blokuje. */
@@ -124,7 +136,7 @@ export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] 
     }
   }
 
-  if (dane.firma.ok && kompletBezKsef(dane) === false) {
+  if (dane.firma.ok && kompletBezKsef(dane) === false && !wyslanyIAktualny(dane)) {
     const wygaslO = dane.firma.dane.certyfikatWygaslO;
     lista.push(
       wygaslO === null
@@ -137,7 +149,10 @@ export function przeszkody(dane: DaneStanu, teraz: Date = new Date()): string[] 
 
 // ─── Pytania do biura ───────────────────────────────────────────
 
-/** Czego program sam nie rozstrzygnie (`UWAGA_ZDROWOTNEJ`, `UWAGA_ZUS`). Zatwierdzić można tylko po „nie” na każde zadane pytanie. */
+/**
+ * Czego program sam nie rozstrzygnie (`UWAGA_ZDROWOTNEJ`, `UWAGA_ZUS`). Zatwierdzić można tylko po „nie” na każde zadane pytanie.
+ * Odpowiedzi idą tylko do dziennika. Żadne następne zatwierdzenie ich nie czyta, więc zmiana treści pytania nie dotyczy dawnych „nie”.
+ */
 export const ID_PYTAN = ['sprzedaz_albo_zawieszenie', 'wyzsze_skladki', 'wakacje_albo_zasilek'] as const;
 export type IdPytania = (typeof ID_PYTAN)[number];
 export type OdpowiedziBiura = Partial<Record<IdPytania, 'tak' | 'nie'>>;
@@ -147,7 +162,7 @@ export type OdpowiedziBiura = Partial<Record<IdPytania, 'tak' | 'nie'>>;
  * `odmowaZOdpowiedzi` w akcji. Wyjściem jest kwota biura: po jej wpisaniu `pytaniaDoBiura` już o to nie pyta, więc nikt nie musi zmieniać odpowiedzi na „nie”.
  */
 export const BRAK_PO_ZASILKU =
-  'Wakacje składkowe i zasiłek obniżają składki społeczne, nawet do zera, a FaktWay liczy je za cały miesiąc. Możesz wpisać kwotę z programu biura, także 0,00 zł.';
+  'Wakacje składkowe, zasiłek i świadczenie rehabilitacyjne obniżają składki społeczne, nawet do zera, a FaktWay liczy je za cały miesiąc. Możesz wpisać kwotę z programu biura, także 0,00 zł.';
 
 export interface PytanieDoBiura {
   id: IdPytania;
@@ -168,9 +183,9 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
   const pytania: PytanieDoBiura[] = [
     {
       id: 'sprzedaz_albo_zawieszenie',
-      tresc: `Czy ${okres} klient sprzedał rzecz używaną w firmie, której nie oznaczono przy fakturze, albo miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej?`,
+      tresc: `Czy ${okres} klient sprzedał rzecz używaną w firmie, której nie oznaczono przy fakturze, albo miał zawieszoną działalność, choćby przez część tego czasu, także gdy zawiesił ją wcześniej, albo ją zakończył?`,
       gdyTak:
-        'Tego miesiąca nie można teraz zatwierdzić. Sprzedaż takiej rzeczy oznacz przy jej fakturze i sprawdź kwoty jeszcze raz. Rok z zawieszeniem działalności rozlicz w swoim programie. ' +
+        'Tego miesiąca nie można teraz zatwierdzić. Sprzedaż takiej rzeczy oznacz przy jej fakturze i sprawdź kwoty jeszcze raz. Rok z zawieszeniem albo zakończeniem działalności rozlicz w swoim programie. ' +
         'Gdy wpiszesz z niego obie kwoty w części „Kwoty”, to pytanie zniknie.',
     },
   ];
@@ -189,9 +204,9 @@ export function pytaniaDoBiura(dane: DaneKlienta): PytanieDoBiura[] {
   if (zatwierdzaKwoteProgramu(dane, 'zus_spoleczne')) {
     pytania.push({
       id: 'wakacje_albo_zasilek',
-      tresc: `Czy od ${formatIsoDatePl(from)} do ${formatIsoDatePl(to)} klient korzystał z wakacji składkowych albo dostał zasiłek z ZUS, choćby za część tego czasu?`,
+      tresc: `Czy od ${formatIsoDatePl(from)} do ${formatIsoDatePl(to)} klient korzystał z wakacji składkowych albo miał prawo do zasiłku z ZUS lub świadczenia rehabilitacyjnego, choćby za część tego czasu i bez względu na dzień wypłaty?`,
       gdyTak:
-        'Kwoty z FaktWay nie można wtedy zatwierdzić, bo jedno i drugie obniża składki społeczne, nawet do zera. ' +
+        'Kwoty z FaktWay nie można wtedy zatwierdzić, bo każda z tych rzeczy obniża składki społeczne, nawet do zera. ' +
         'Przy składkach społecznych ZUS wpisz kwotę z programu biura, także 0,00 zł.',
     });
   }
@@ -205,7 +220,7 @@ function ryczaltZKwotaZdrowotnej(dane: DaneKlienta): boolean {
 }
 
 export const BEZ_ODPOWIEDZI = 'Przed zatwierdzeniem odpowiedz na pytania nad przyciskiem.';
-const ZAMIAST_ODPOWIEDZI = 'Zamiast odpowiedzi o wakacjach składkowych i zasiłku możesz wpisać przy składkach społecznych ZUS kwotę z programu biura, także 0,00 zł.';
+const ZAMIAST_ODPOWIEDZI = 'Zamiast odpowiedzi o wakacjach składkowych, zasiłku i świadczeniu rehabilitacyjnym możesz wpisać przy składkach społecznych ZUS kwotę z programu biura, także 0,00 zł.';
 
 /** Powód odmowy z odpowiedzi biura albo `null`, gdy na każde pytanie jest „nie”. */
 export function odmowaZOdpowiedzi(pytania: readonly PytanieDoBiura[], odpowiedzi: OdpowiedziBiura): string | null {

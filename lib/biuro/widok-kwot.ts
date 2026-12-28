@@ -16,7 +16,7 @@ import * as Sentry from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
-import { domyslnyMiesiacBiura } from '@/lib/biuro/stan-miesiaca';
+import { prowadziBiuro } from '@/lib/biuro/stan-miesiaca';
 import { getGlobalFlagForExecution } from '@/lib/feature-flags/global-flags';
 import type { BrakEwidencji } from '@/lib/ksiegowosc/ewidencja';
 import { NAZWY_SEKCJI, type NazwaSekcji } from '@/lib/ksiegowosc/parametry';
@@ -249,9 +249,8 @@ export async function miesiacProwadziBiuro(tenantId: string, miesiac: string): P
   const biuro = await powiazanie(tenantId, 'created_at');
   if (biuro === undefined) return false;
   if (biuro === null) return (await rozliczyloDawneBiuro(tenantId, miesiac)) ? 'dawne-biuro' : false;
-  if (miesiac >= domyslnyMiesiacBiura(new Date(biuro.created_at))) return 'biuro';
-  const w = await wierszMiesiaca(tenantId, miesiac);
-  return (w?.zatwierdzono_o ?? w?.dokumenty_komplet_o) ? 'biuro' : false;
+  if (prowadziBiuro(miesiac, biuro.created_at, null)) return 'biuro';
+  return prowadziBiuro(miesiac, biuro.created_at, await wierszMiesiaca(tenantId, miesiac)) ? 'biuro' : false;
 }
 
 /**

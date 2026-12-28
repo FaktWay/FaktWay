@@ -22,7 +22,7 @@ import { z } from 'zod';
 import { formatIsoDatePl } from '@/lib/format/iso-date';
 import { isMissingColumnError } from '@/lib/invoices/business-start';
 import { czyRachunekNrb } from '@/lib/ksiegowosc/mikrorachunek';
-import { bezOdpowiedzi, MIESIAC_WIEKU, ODPOWIEDZI, PYTANIE_O_WIEK, pytaniaUstawien, pytaOWiek, ZLY_MIESIAC_WIEKU, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
+import { bezOdpowiedzi, MIESIAC_WIEKU, NIE_O_TYTULACH_W_BAZIE, ODPOWIEDZI, PYTANIE_O_WIEK, pytaniaUstawien, pytaOWiek, ZLY_MIESIAC_WIEKU, type Odpowiedz, type PoleZus } from '@/lib/ksiegowosc/skladki-pytania';
 
 export const FORMY = ['ryczalt', 'skala', 'liniowy'] as const;
 export type Forma = (typeof FORMY)[number];
@@ -182,6 +182,8 @@ export const ZAKRES_V1_ODMOWA =
 
 export interface WersjaProfilu extends Profil {
   id: string;
+  /** W bazie jest „nie” na wcześniejsze, węższe pytanie o inne tytuły (00297). `inneTytuly` to wtedy brak odpowiedzi, a pole służy tylko historii ustawień. */
+  dawneNieOTytulach?: true;
 }
 
 /** Wiersz `tax_profiles` (lokalny typ do czasu typów z produkcji po 00166). */
@@ -199,7 +201,7 @@ interface WierszProfilu {
   zus_wylaczenie_ulg?: Odpowiedz | null;
   zus_wyzsza_podstawa?: Odpowiedz | null;
   zus_najnizsza_pensja?: Odpowiedz | null;
-  zus_inne_tytuly?: Odpowiedz | null;
+  zus_inne_tytuly?: Odpowiedz | typeof NIE_O_TYTULACH_W_BAZIE | null;
   zus_miesiac_wieku?: string | null;
 }
 
@@ -220,6 +222,7 @@ const KOLUMNY_PROFILU_PRZED_00168 = 'id, valid_from, forma, stawka_domyslna, zus
 export type WersjaZBazy = WersjaProfilu & Record<PoleZus, Odpowiedz | null> & { miesiacWieku: string | null };
 
 export function zWiersza(w: WierszProfilu): WersjaZBazy {
+  const tytuly = w.zus_inne_tytuly ?? null;
   return {
     id: w.id,
     validFrom: w.valid_from,
@@ -233,7 +236,8 @@ export function zWiersza(w: WierszProfilu): WersjaZBazy {
     wylaczenieUlg: w.zus_wylaczenie_ulg ?? null,
     wyzszaPodstawa: w.zus_wyzsza_podstawa ?? null,
     najnizszaPensja: w.zus_najnizsza_pensja ?? null,
-    inneTytuly: w.zus_inne_tytuly ?? null,
+    inneTytuly: tytuly === NIE_O_TYTULACH_W_BAZIE ? 'nie' : tytuly === 'nie' ? null : tytuly,
+    ...(tytuly === 'nie' ? { dawneNieOTytulach: true as const } : {}),
     miesiacWieku: w.zus_miesiac_wieku ?? null,
     nrsZus: w.nrs_zus,
   };
@@ -243,6 +247,7 @@ export function doWiersza(tenantId: string, p: Profil) {
   // Pytanie, które nie stoi przy etapie i formie, nie ma odpowiedzi.
   const pytania = pytaniaUstawien(p.zusEtap, p.forma);
   const odpowiedz = (pole: PoleZus) => (pytania.some((q) => q.pole === pole) ? (p[pole] ?? null) : null);
+  const tytuly = odpowiedz('inneTytuly');
   return {
     tenant_id: tenantId,
     valid_from: p.validFrom,
@@ -256,7 +261,7 @@ export function doWiersza(tenantId: string, p: Profil) {
     zus_wylaczenie_ulg: odpowiedz('wylaczenieUlg'),
     zus_wyzsza_podstawa: odpowiedz('wyzszaPodstawa'),
     zus_najnizsza_pensja: odpowiedz('najnizszaPensja'),
-    zus_inne_tytuly: odpowiedz('inneTytuly'),
+    zus_inne_tytuly: tytuly === 'nie' ? NIE_O_TYTULACH_W_BAZIE : tytuly,
     zus_miesiac_wieku: pytaOWiek(p.zusEtap) ? (p.miesiacWieku ?? null) : null,
     nrs_zus: p.nrsZus,
   };

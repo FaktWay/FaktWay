@@ -78,6 +78,7 @@ const klient = {
     if (nazwa === 'moje_biura') return { data: ['biuro-1'], error: null };
     if (nazwa === 'biuro_stan_miesiaca') return { data: mocks.wiersze, error: mocks.wiersze ? null : { message: 'baza nie odpowiada' } };
     if (nazwa === 'biuro_klienci_bez_dostepu') return mocks.pominieci;
+    if (nazwa === 'biuro_osoby') return { data: [], error: null };
     return mocks.zapis(nazwa, argumenty);
   },
   from: (tabela: string) => {
@@ -473,7 +474,8 @@ describe('kwoty, które ma klient (Z-126)', () => {
     mocks.kwoty = Array.from({ length: 45 }, (_, i) => dwie(i, ZAPLACONO)).flat();
     await otworz(Array.from({ length: 45 }, (_, i) => wiersz(i, WYSLANO)));
     expect(wierszeTabeli().filter((w) => w.querySelector('[data-u-klienta]')?.textContent?.includes('zapłacone częściowo'))).toHaveLength(45);
-    expect(mocks.odczyty).toEqual(['biuro_kwoty']);
+    // Trzy pozostałe odczyty są wspólne z „Dziś” (Z-174): też po jednym na całą listę.
+    expect([...mocks.odczyty].sort()).toEqual(['biuro_klienci', 'biuro_kwoty', 'biuro_kwoty_wpisane', 'biuro_miesiace']);
   });
 
   it('ponad stronę wierszy: żadna firma nie ginie', async () => {
@@ -550,6 +552,13 @@ describe('„Dokumenty kompletne”', () => {
     expect(wierszeTabeli().map((w) => przycisk(w)?.textContent)).toEqual([
       undefined, 'Dokumenty kompletne', 'Dokumenty kompletne', 'Cofnij komplet',
     ]);
+  });
+
+  it('wysłany miesiąc bez KSeF nie ma powodu, a komplet da się dalej oznaczyć i cofnąć (Z-177)', async () => {
+    const WYSLANY = { ksef_podlaczony: false, zatwierdzono_o: CZAS, kwoty_wyslano_o: CZAS };
+    await otworz([wiersz(1, WYSLANY), wiersz(2, { ...WYSLANY, dokumenty_komplet_o: CZAS }), wiersz(3, { ...WYSLANY, kwoty_wyslano_o: null })]);
+    expect(wierszeTabeli().map((w) => przycisk(w)?.textContent)).toEqual(['Dokumenty kompletne', 'Cofnij komplet', 'Dokumenty kompletne']);
+    expect(wierszeTabeli().map(braki)).toEqual(['Miesiąc jest zatwierdzony, kwoty są wysłane.', 'Miesiąc jest zatwierdzony, kwoty są wysłane.', `Miesiąc jest już zatwierdzony. ${BEZ_KSEF}`]);
   });
 
   it('działalność bez KSeF: komplet od biura zamyka brak, a cofnięcie go przywraca', async () => {
@@ -671,7 +680,7 @@ describe('„Dokumenty kompletne”', () => {
   it('zerwane połączenie przed końcem liczenia: „Nie udało się sprawdzić”, a nie wieczne „Liczymy stan…”', async () => {
     const { TablicaKlientow } = await import('@/app/(dashboard)/biuro/klienci/_components/tablica-klientow');
     const zerwane = Promise.reject(new Error('Connection closed'));
-    await act(async () => root.render(<TablicaKlientow wiersze={[wiersz(1)]} stany={zerwane} uKlientow={null} miesiac="2026-11" trwa={false} />));
+    await act(async () => root.render(<TablicaKlientow wiersze={[wiersz(1)]} stany={zerwane} uKlientow={null} osoby={[]} miesiac="2026-11" trwa={false} />));
     expect(braki(wierszeTabeli()[0]!)).toBe('Nie udało się sprawdzić. Odśwież stronę za chwilę.');
     expect(status()).toBe('Liczba klientów: 1');
   });

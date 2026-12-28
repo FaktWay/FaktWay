@@ -75,7 +75,7 @@ export const UWAGA_ZDROWOTNEJ =
  * art. 18 ust. 9 i 10), wakacje składkowe (art. 17a), niepełny miesiąc działalności.
  */
 export const UWAGA_ZUS =
-  'Liczymy od najniższej podstawy, bo w ustawieniach podatkowych na pytanie o wyższą jest odpowiedź „nie”, tak samo jak na pytanie o inne tytuły do ubezpieczeń, emeryturę lub rentę. Nie wiemy, czy klient w tym miesiącu miał prawo do zasiłku albo korzystał z wakacji składkowych ani czy działalność była zawieszona albo zakończona. ' +
+  'Liczymy od najniższej podstawy, bo w ustawieniach podatkowych na pytanie o wyższą jest odpowiedź „nie”, tak samo jak na pytanie o inne tytuły do ubezpieczeń, emeryturę lub rentę i zwolnienie ze składki na Fundusz Pracy. Nie wiemy, czy klient w tym miesiącu miał prawo do zasiłku lub świadczenia rehabilitacyjnego albo korzystał z wakacji składkowych ani czy działalność była zawieszona albo zakończona. ' +
   'Każda z tych rzeczy może zmienić tę kwotę, także do zera.';
 /** Etat obok (Z-150): przy pensji poniżej płacy minimalnej składki z działalności są obowiązkowe (art. 9 ust. 1a tej ustawy), a R-0096-v2 tej sytuacji nie obejmuje. */
 export const BRAK_PRZY_ETACIE =
