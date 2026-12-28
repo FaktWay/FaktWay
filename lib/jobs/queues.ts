@@ -28,6 +28,8 @@ export const EVENT_QUEUE_MAP = {
   'billing/payment.succeeded': ['billing.payment.succeeded'],
   // Reset danych biura demo (Z-041). Na produkcji zadanie odmawia, zanim cokolwiek przeczyta.
   'biuro/demo-reset.requested': ['biuro.demo-reset.requested'],
+  // Paczka miesiąca biura (Z-181, 00298): dokumenty zatwierdzonych klientów w jednym pliku.
+  'biuro/month-package.requested': ['biuro.month-package.requested'],
   'email/trial-day-1': ['email.trial-day-1'],
   'email/trial-day-4': ['email.trial-day-4'],
   'email/trial-day-8': ['email.trial-day-8'],

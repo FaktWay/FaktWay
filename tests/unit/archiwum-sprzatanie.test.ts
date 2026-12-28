@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 
-import { DeleteObjectCommand, NoSuchKey, S3ServiceException } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, NoSuchKey, S3ServiceException, S3Client } from '@aws-sdk/client-s3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { JobContext } from '@/lib/jobs/registry';
@@ -32,6 +32,8 @@ const m = vi.hoisted(() => ({
   /** Każde polecenie kończy się tym błędem (awaria całego magazynu). */
   failAll: null as Error | null,
   sentry: [] as Array<{ message: string; extra?: unknown }>,
+  /** Prawdziwy klient do podpisu linku (bez sieci); `null`: atrapa niżej. */
+  klient: null as unknown,
 }));
 
 vi.mock('@sentry/nextjs', () => ({
@@ -44,7 +46,7 @@ vi.mock('@sentry/nextjs', () => ({
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => m.db }));
 vi.mock('@/lib/storage/r2-client', () => ({
   getR2Config: () => ({ bucketName: 'faktury' }),
-  getR2Client: () => ({
+  getR2Client: () => m.klient ?? ({
     send: async (command: { input: { Key?: string } }) => {
       m.sent.push(command);
       if (m.failAll) throw m.failAll;
@@ -64,7 +66,7 @@ import {
 } from '@/lib/jobs/runners/document-archive-cleanup';
 import { CRON_JOBS } from '@/lib/jobs/queues';
 import { cronMaxGapMs } from '@/lib/jobs/jobs-health';
-import { deleteDocumentArchiveFile, uploadOfficePackageFile } from '@/lib/storage/r2';
+import { deleteDocumentArchiveFile, getSignedOfficePackageUrl, uploadOfficePackageFile } from '@/lib/storage/r2';
 import { isDocumentArchiveFileKey } from '@/lib/storage/tenant-path';
 
 const T = '0190aaaa-0000-4000-8000-000000000001';
@@ -413,6 +415,17 @@ describe('pliki paczek miesiąca biura (Z-181)', () => {
   it('zapis pliku odmawia klucza spoza katalogu zlecenia, bez polecenia do magazynu', async () => {
     await expect(uploadOfficePackageFile(klucz(2), paczkaId(1), Buffer.from('x'))).rejects.toThrow('not a file of this office package');
     expect(m.sent).toEqual([]);
+  });
+
+  it('link do pobrania: tylko klucz tego zlecenia, 5 minut, plik do zapisania i bez pamięci podręcznej', async () => {
+    await expect(getSignedOfficePackageUrl(klucz(2), paczkaId(1), 300)).rejects.toThrow('not a file of this office package');
+    m.klient = new S3Client({ region: 'eu', endpoint: 'https://magazyn.test', forcePathStyle: true, credentials: { accessKeyId: 'x', secretAccessKey: 'y' } });
+    const url = new URL(await getSignedOfficePackageUrl(klucz(1), paczkaId(1), 300));
+    m.klient = null;
+    expect(url.pathname).toBe(`/faktury/${klucz(1)}`);
+    expect(Object.fromEntries(['X-Amz-Expires', 'response-content-disposition', 'response-cache-control'].map((k) => [k, url.searchParams.get(k)]))).toEqual({
+      'X-Amz-Expires': '300', 'response-content-disposition': 'attachment; filename="Paczka_2026-11.zip"', 'response-cache-control': 'private, no-store',
+    });
   });
 
   it('utknięte zlecenie dostaje koniec, a jego plik znika w następnym przebiegu', async () => {
