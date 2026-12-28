@@ -95,7 +95,7 @@ export function ulozKlienta(db: SupabaseClient, paczkaId: string, klient: Klient
 /** Numery dokumentów zostają w spisie klienta, a tu stoi ich liczba. */
 export function pogrupujBraki(braki: readonly ArchiveMissing[]): BrakKlienta[] {
   const wedlugPowodu = new Map<string, BrakKlienta>();
-  for (const { plik, powod: tresc } of braki) {
+  for (const { plik, powod: pelny, powodOgolny: tresc = pelny } of braki) {
     // Komunikaty eksportu mają długie myślniki, spis klienta też je zamienia.
     const powod = tresc.replace(/\s*[—–]\s*/g, ', ');
     const klucz = JSON.stringify([plik, powod]);

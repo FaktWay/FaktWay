@@ -48,7 +48,9 @@ function kwotyKlienta(w: WierszZestawienia): (string | number)[] {
 function arkusz(skoroszyt: ExcelJS.Workbook, nazwa: string, kolumny: [naglowek: string, szerokosc: number][], wiersze: (string | number)[][]): ExcelJS.Worksheet {
   const a = skoroszyt.addWorksheet(nazwa, { views: [{ state: 'frozen', ySplit: 1 }] });
   a.columns = kolumny.map(([, width]) => ({ width }));
-  a.addRow(kolumny.map(([naglowek]) => naglowek)).font = { bold: true };
+  const naglowki = a.addRow(kolumny.map(([naglowek]) => naglowek));
+  naglowki.font = { bold: true };
+  naglowki.alignment = { vertical: 'top', wrapText: true };
   for (const w of wiersze) a.addRow(w).alignment = { vertical: 'top', wrapText: true };
   a.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: kolumny.length } };
   return a;

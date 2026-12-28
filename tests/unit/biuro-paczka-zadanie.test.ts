@@ -278,6 +278,17 @@ describe('zadanie paczki', () => {
     expect(h.zapisy).toEqual([]);
   });
 
+  it('odmowa wydruku ma w treści numer faktury, a w „Brakach” trzy takie faktury to jeden wiersz', async () => {
+    dodajFirme(1);
+    for (const n of [2, 3]) db.tables.invoices!.push({ ...db.tables.invoices![0]!, id: `f1-${n}`, internal_number: `FV/1/${n}` });
+    h.pdf.mockImplementation(async (id: string) => ({ success: false, code: 'PRINT_DATA_MISSING', error: `Faktura ${id} nie ma w FaktWay pełnych danych.` }));
+    zlec([{ n: 1 }]);
+    await sklad();
+    expect((await arkusz('Braki')).filter((w) => w[2] === 'PDF')).toEqual([['Firma Testowa 1', '1234567891', 'PDF', expect.stringContaining('nie ma pełnych danych sprzedawcy i nabywcy'), 3]]);
+    // Numery zostają w spisie klienta.
+    for (const id of ['f1', 'f1-2', 'f1-3']) expect(spis()).toContain(`Faktura ${id} nie ma w FaktWay pełnych danych.`);
+  });
+
   it('błąd z danych jednego klienta wyrzuca tylko jego, z powodem w obu arkuszach', async () => {
     for (const n of [1, 2]) dodajFirme(n);
     db.tables.expenses![0]!.issue_date = '2026-11-09';

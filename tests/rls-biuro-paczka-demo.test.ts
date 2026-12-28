@@ -131,6 +131,8 @@ describe.skipIf(!hasDatabase)('paczka miesiąca na danych pokazu', { timeout: 24
     // Pokaz nie ma plików w magazynie: brak XML to jeden wiersz u klienta, a nie jeden na fakturę.
     for (const k of wiersze.filter((w) => w.stan === 'gotowy')) {
       expect(new Set(k.braki.map((b) => `${b.plik}|${b.powod}`)).size).toBe(k.braki.length);
+      // Powód z numerem dokumentu dałby wiersz na każdą fakturę.
+      expect(k.braki.filter((b) => b.plik === 'PDF').length, String(k.lp)).toBeLessThanOrEqual(1);
       expect(k.braki.filter((b) => b.plik === 'KPiR'), String(k.lp)).toEqual([]);
     }
     expect(wiersze.some((k) => k.braki.some((b) => b.plik === 'XML z KSeF' && b.liczba > 1))).toBe(true);
