@@ -120,8 +120,8 @@ async function maDostep(client: SupabaseClient, paczkaId: string, tenantId: stri
 async function zestawienie(client: SupabaseClient, miesiac: string, klienci: readonly KlientPaczkiRow[], firmy: ReadonlyMap<string, Firma>, nr: number): Promise<PackagedFile> {
   const wiersze: WierszZestawienia[] = [];
   for (const k of klienci) {
-    const firma = k.tenant_id === null || k.stan === 'bez_dostepu' ? undefined : firmy.get(k.tenant_id);
-    // Bez dostępu nie ma też nazwy: plik czyta osoba, która go straciła.
+    // Bez dostępu nie ma też nazwy ani kwot: plik czyta osoba, która go straciła. Także przy stanie `blad` z `zabierz`.
+    const firma = k.tenant_id === null || k.powod === BRAK_DOSTEPU ? undefined : firmy.get(k.tenant_id);
     if (!firma) {
       wiersze.push({ nazwa: 'Klient bez dostępu', nip: '', rodzaj: 'dzialalnosc', stan: 'bez_dostepu', powod: BRAK_DOSTEPU, folder: '', plik: null, dokumentow: null, braki: [], kwoty: [] });
       continue;
@@ -179,7 +179,9 @@ export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { lo
   const zamknijPlik = async () => {
     const nr = pliki.length + 1;
     const nazwa = nazwaPliku(miesiac, nr);
-    const plik: PlikPaczki = { nr, klucz: kluczPliku(biuroId, paczkaId, nazwa), nazwa, rozmiar: null, doLp: Math.max(0, ...klienci.filter((k) => k.stan !== 'czeka').map((k) => k.lp)) };
+    // Opisani są tylko klienci sprzed pierwszego, który jeszcze czeka: dalsi, np. pominięci, nie mówią nic o nim samym.
+    const czeka = klienci.find((k) => k.stan === 'czeka');
+    const plik: PlikPaczki = { nr, klucz: kluczPliku(biuroId, paczkaId, nazwa), nazwa, rozmiar: null, doLp: czeka ? czeka.lp - 1 : (klienci.at(-1)?.lp ?? 0) };
     await zmienPaczke(client, paczkaId, ['trwa'], { pliki: [...pliki, plik] });
     const zip = await packageZip([await zestawienie(client, miesiac, klienci, firmy, nr), ...foldery]);
     await uploadOfficePackageFile(plik.klucz, paczkaId, zip);
