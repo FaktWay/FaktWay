@@ -229,6 +229,24 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
     }
   });
 
+  it('„Moi” (Z-180): liczby osób sumują się do „Wszyscy”, a stany czyta się tylko dla firm z widoku', async () => {
+    const zapytan = async (widok: string) => {
+      zapytania.length = 0;
+      await pokaz((await Dzis({ searchParams: Promise.resolve({ miesiac: MIESIAC, widok }) })) as ReactElement);
+      return { firm: zapytania.filter((z) => z.czyje === 'firmy').length, tekst: host.textContent! };
+    };
+    const wszyscy = await zapytan('wszyscy');
+    const moi = await zapytan('moi');
+    expect(wszyscy.tekst).toMatch(/45 działalności: .*15 spółek/);
+    // Konto pokazu prowadzi 20 firm (15 działalności i 5 spółek), a 5 nie ma osoby (4 działalności i spółka).
+    expect(moi.tekst).toMatch(/19 działalności: .*6 spółek/);
+    expect(moi.tekst).toContain('Klienci bez osoby prowadzącej w widoku „Moi”: 5.');
+    expect(moi.firm).toBeLessThan(wszyscy.firm / 2);
+    console.info(`[Z-180] zapytania firm: „Wszyscy” ${wszyscy.firm}, „Moi” ${moi.firm}.`);
+    await pokaz((await Klienci({ searchParams: Promise.resolve({ miesiac: MIESIAC, widok: 'moi' }) })) as ReactElement);
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(25);
+  });
+
   it('błąd kontroli JPK: listy pokazują wynik tego biura, a wyniku poprzedniego nie widzą (Z-167)', async () => {
     const admin = createClient(environment!.url, environment!.serviceRoleKey, { auth: { persistSession: false } });
     const POPRZEDNIE_BIURO = '01670167-0000-4000-8000-000000000001';
@@ -259,7 +277,7 @@ describe.skipIf(!hasDatabase)('stan klienta na trzech ekranach, prawdziwa baza',
   });
 
   describe('starsze miesiące 5 stycznia (Z-168, Z-174)', () => {
-    const WIERSZ = (tekst: string) => [`Starsze miesiące: ${tekst} z listopada 2026`, `/biuro?miesiac=${MIESIAC}`];
+    const WIERSZ = (tekst: string) => [`Starsze miesiące: ${tekst} z listopada 2026`, `/biuro?miesiac=${MIESIAC}&widok=wszyscy`];
     /**
      * Wszystkie odczyty firmy, które Z-168 dodaje albo rozszerza: zgody zamkniętych kart, koszty do przelewów i koszt z KSeF zamiast kopii.
      * Reszta zapytań jest taka sama jak przed zmianą, więc pusta lista znaczy tyle samo zapytań co przedtem (zmierzone 26.12.2026: 2177

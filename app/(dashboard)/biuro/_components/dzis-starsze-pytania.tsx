@@ -18,7 +18,7 @@ function zMiesiaca(dzien: string): string {
  * Sprawy sprzed wybranego miesiąca (Z-168, Z-174): sama liczba i link do najstarszego z tych miesięcy.
  * Podsumowanie i lista pracy ich nie liczą. Liczbę daje to samo miejsce co stan klienta (`stany-klientow.ts`).
  */
-export function DzisStarszePytania({ firmy }: { firmy: readonly FirmaZeStanem[] }) {
+export function DzisStarszePytania({ firmy, filtry }: { firmy: readonly FirmaZeStanem[]; filtry: string }) {
   // Po „u” jest dopełniacz: „u 1 klienta”, „u 2 klientów”, „u 5 klientów”.
   const uKlientow = (ile: number) => `u ${countLabel(ile, ['klienta', 'klientów', 'klientów'])}`;
   const niepelne = firmy.filter(({ s }) => s.starsze.niepelne).length;
@@ -35,7 +35,7 @@ export function DzisStarszePytania({ firmy }: { firmy: readonly FirmaZeStanem[] 
   const [liczba, odNajstarszej] = dlaBiura > 0 ? [countLabel(ile, ['sprawa', 'sprawy', 'spraw']), 'najstarsza '] : [countLabel(ile, ['pytanie', 'pytania', 'pytań']), 'najstarsze '];
   return (
     <Link
-      href={`/biuro?${PARAMETR_MIESIACA}=${najstarszy}`}
+      href={`/biuro?${PARAMETR_MIESIACA}=${najstarszy}${filtry}`}
       prefetch={false}
       className="text-muted-foreground hover:text-foreground w-fit py-1 text-sm underline underline-offset-4"
     >

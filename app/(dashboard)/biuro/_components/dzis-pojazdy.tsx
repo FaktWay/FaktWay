@@ -12,7 +12,7 @@ import { formatIsoDatePl } from '@/lib/format/iso-date';
  * wybranego miesiąca: „Dziś” pokazuje domyślnie poprzedni miesiąc, a część
  * terminów mija wcześniej. Załatwia się je przy koszcie.
  */
-export function DzisPojazdy({ pojazdy }: { pojazdy: readonly PojazdBiura[] | null }) {
+export function DzisPojazdy({ pojazdy, filtry }: { pojazdy: readonly PojazdBiura[] | null; filtry: string }) {
   if (pojazdy === null) {
     return (
       <Alert variant="destructive">
@@ -33,7 +33,7 @@ export function DzisPojazdy({ pojazdy }: { pojazdy: readonly PojazdBiura[] | nul
           <li key={p.expense_id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 flex-col gap-0.5">
               <Link
-                href={`/biuro/klient/${p.tenant_id}?${PARAMETR_MIESIACA}=${p.data.slice(0, 7)}`}
+                href={`/biuro/klient/${p.tenant_id}?${PARAMETR_MIESIACA}=${p.data.slice(0, 7)}${filtry}`}
                 prefetch={false}
                 className="text-sm font-medium break-words underline-offset-4 hover:underline"
               >
