@@ -23,7 +23,7 @@ const megabajty = (bajty: number) => `${Math.max(0.1, bajty / 1024 / 1024).toFix
  * „Pobierz paczkę miesiąca” (Z-181): okno mówi, kto wejdzie, a potem ekran pyta o postęp, także po powrocie na stronę.
  * `firmy`: zaznaczone, a bez zaznaczenia wszystkie z widoku.
  */
-export function usePaczkaMiesiaca({ miesiac, firmy, zaznaczone }: { miesiac: string; firmy: readonly string[]; zaznaczone: boolean }) {
+export function usePaczkaMiesiaca({ miesiac, firmy, zaznaczone, wstrzymane }: { miesiac: string; firmy: readonly string[]; zaznaczone: boolean; wstrzymane: boolean }) {
   const [stan, setStan] = useState<StanZlecenia>({ stan: 'brak' });
   const [bladOdczytu, setBladOdczytu] = useState<string | null>(null);
   const [uwaga, setUwaga] = useState<string | null>(null);
@@ -35,6 +35,8 @@ export function usePaczkaMiesiaca({ miesiac, firmy, zaznaczone }: { miesiac: str
   /** Odpowiedź na zamknięte okno albo sprzed zlecenia jest już nieaktualna. */
   const proba = useRef(0);
   const zlecenie = useRef(0);
+  /** Dwa szybkie kliknięcia trafiają w ten sam przycisk, zanim ekran go schowa. */
+  const zlecam = useRef(false);
 
   const sprawdz = useCallback(async () => {
     const przy = zlecenie.current;
@@ -67,10 +69,13 @@ export function usePaczkaMiesiaca({ miesiac, firmy, zaznaczone }: { miesiac: str
   };
 
   const zlec = async (skrot: string) => {
+    if (zlecam.current) return;
+    zlecam.current = true;
     setKrok({ etap: 'zleca' });
     zlecenie.current += 1;
     const wynik = await zlecPaczkeAction({ miesiac, firmy: [...firmy], skrot }).catch(() => null);
     zlecenie.current += 1;
+    zlecam.current = false;
     if (wynik?.success) {
       setStan(wynik.stan);
       setUwaga(wynik.uwaga ?? null);
@@ -98,7 +103,7 @@ export function usePaczkaMiesiaca({ miesiac, firmy, zaznaczone }: { miesiac: str
   return {
     przycisk: (
       <>
-        <Button type="button" variant="outline" className={PRZYCISK} disabled={stan.stan === 'trwa' || firmy.length === 0} onClick={() => void otworz()}>
+        <Button type="button" variant="outline" className={PRZYCISK} disabled={stan.stan === 'trwa' || firmy.length === 0 || wstrzymane} onClick={() => void otworz()}>
           Pobierz paczkę miesiąca
         </Button>
         <Dialog open={otwarte} onOpenChange={(o) => krok.etap !== 'zleca' && setOtwarte(o)}>

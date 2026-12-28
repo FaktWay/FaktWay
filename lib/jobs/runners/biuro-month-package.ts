@@ -3,7 +3,7 @@
 //
 // Klienci idą po kolei, a ekran czyta z `biuro_paczki_klienci`, ilu jest gotowych. Plik powstaje w pamięci, więc klient,
 // który nie mieści się w limicie, zaczyna następny plik i nigdy nie jest podzielony. Zlecenia i pobrania pilnuje baza
-// (00298); kolejkę rejestruje dopiero następny PR, razem z ekranem, który wysyła to zadanie.
+// (00298), a zadanie wysyła `zlecPaczkeAction` (app/actions/biuro-paczka.ts).
 //
 // Ponowienie od zera (worker pg-boss wykonuje cały handler ponownie):
 //   1. `czeka` → `trwa` warunkiem na stan; zlecenie skończone albo zamknięte nie składa się drugi raz;
@@ -15,7 +15,6 @@
 // Dostęp osoby do firmy sprawdza baza przed każdą firmą (`biuro_paczka_dostep`), a pobranie jeszcze raz.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { z } from 'zod';
 
 import { ARCHIVE_MAX_SOURCE_BYTES, ArchiveTooLargeError, safePart, type LaidOutDocuments } from '@/lib/archiwum/paczka';
 import type { BiuroKlientRow } from '@/lib/biuro/db-types';
@@ -24,6 +23,7 @@ import { BLAD_KLIENTA, pogrupujBraki, powodBleduKlienta, ulozKlienta } from '@/l
 import { kluczPliku, nazwaPliku, type KlientPaczkiRow, type PaczkaRow, type PlikPaczki } from '@/lib/biuro/paczka-miesiaca';
 import { zestawienieXlsx, type WierszZestawienia } from '@/lib/biuro/paczka-zestawienie';
 import { packageZip, type PackagedFile } from '@/lib/exports/zip-packager';
+import { biuroMonthPackageRequested } from '@/lib/jobs/events';
 import type { JobContext } from '@/lib/jobs/registry';
 import { readAllByIdInList } from '@/lib/pagination/in-list';
 import { deleteOfficePackageFile, uploadOfficePackageFile } from '@/lib/storage/r2';
@@ -37,9 +37,6 @@ export const PONOWIEN_PACZKI = 2;
 const BLAD_PACZKI = 'Nie udało się przygotować paczki. Zleć ją ponownie albo napisz do nas.';
 const NIKT_NIE_WSZEDL = 'Do paczki nie wszedł żaden klient. Powód stoi przy każdym z nich.';
 const BRAK_DOSTEPU = 'Osoba, która zleciła paczkę, nie ma już dostępu do tej firmy.';
-
-/** Dane zdarzenia `biuro/month-package.requested`. */
-export const paczkaZadaniaSchema = z.object({ paczkaId: z.string().uuid('paczkaId musi być UUID') });
 
 const db = () => createAdminClient() as unknown as SupabaseClient;
 
@@ -141,10 +138,10 @@ async function zestawienie(client: SupabaseClient, miesiac: string, klienci: rea
 
 /**
  * Runner joba (worker pg-boss).
- * Rejestracja pg-boss: następny PR (lib/jobs/handlers/package-c.ts, kolejka biuro.month-package.requested).
+ * Rejestracja pg-boss: lib/jobs/handlers/package-c.ts (kolejka biuro.month-package.requested).
  */
 export async function runBiuroMonthPackage(eventData: { paczkaId: string }, { logger, attempt }: JobContext, limitBajtow = ARCHIVE_MAX_SOURCE_BYTES) {
-  const dane = paczkaZadaniaSchema.safeParse(eventData);
+  const dane = biuroMonthPackageRequested.safeParse(eventData);
   if (!dane.success) throw new NonRetriableError('Zły identyfikator zlecenia paczki');
   const { paczkaId } = dane.data;
   const client = db();

@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { allEventQueues, CRON_JOBS } from '@/lib/jobs/queues';
+import { PONOWIEN_PACZKI } from '@/lib/jobs/runners/biuro-month-package';
 import { getRegisteredJobs } from '@/lib/jobs/registry';
 import { PONOWIENIA_MIESIACA } from '@/lib/jobs/runners/ksiegowosc-miesiac';
 import { PONOWIENIA_TERMINOW } from '@/lib/jobs/runners/ksiegowosc-terminy';
@@ -134,7 +135,7 @@ describe('rejestr jobów', () => {
     expect(dunning?.groupConcurrency).toBe(1);
   });
 
-  it('paczka C: 8 jobów OCR/importy/eksporty/archiwum (bez Magicznego importu — decyzja Bartosza 22.10.2026)', () => {
+  it('paczka C: 9 jobów OCR/importy/eksporty/archiwum/paczka biura (bez Magicznego importu — decyzja Bartosza 22.10.2026)', () => {
     const packageC = [
       'cron.co-pilot-monthly',
       'ocr.process-photo',
@@ -146,8 +147,10 @@ describe('rejestr jobów', () => {
       // 7 → 8 (09.11.2026, plan kompletnej aplikacji, krok 6.4): archiwum
       // dokumentów firmy i paczka na kontrolę (00178), jedno naraz w procesie.
       'archive.document.requested',
+      // 8 → 9 (28.12.2026, Z-181): paczka miesiąca biura (00298), jedna naraz w procesie.
+      'biuro.month-package.requested',
     ];
-    expect(packageC.length).toBe(8);
+    expect(packageC.length).toBe(9);
     for (const q of packageC) expect(queues, `brak ${q}`).toContain(q);
     // 8 → 7: Magiczny import wycofany — kolejka w RETIRED_QUEUES, bez workera.
     expect(queues).not.toContain('import.ksef-history.requested');
@@ -160,6 +163,8 @@ describe('rejestr jobów', () => {
       'import.file.uploaded',
       // Bez tego zlecenie archiwum wisiałoby „w przygotowaniu” po wyczerpaniu prób.
       'archive.document.requested',
+      // Tak samo zlecenie paczki biura: aktywne blokuje następne.
+      'biuro.month-package.requested',
     ];
     const byQueue = new Map(registered.map((j) => [j.queue, j]));
     for (const q of withHandler) {
@@ -263,7 +268,8 @@ describe('rejestr jobów', () => {
     // +1: od B2b-2 (30.11.2026) z `cron.ksef-unsent-alarm`.
     // 63 → 64: od Z-108 (24.12.2026) z `cron.import-number-repair`.
     // 64 → 65: od Z-041 (25.12.2026) z `biuro.demo-reset.requested`.
-    expect(registered.length).toBe(65);
+    // 65 → 66: od Z-181 (28.12.2026) z `biuro.month-package.requested`.
+    expect(registered.length).toBe(66);
   });
 
   it('paczka W: 3 joby webhooków publicznego API (krok 7.1, część 3)', () => {
@@ -297,5 +303,9 @@ describe('rejestr jobów', () => {
     // Paczka ZIP powstaje w pamięci workera (do 150 MB źródeł): jedna naraz.
     expect(byQueue.get('archive.document.requested')?.batchSize).toBe(1);
     expect(byQueue.get('archive.document.requested')?.localConcurrency ?? 1).toBe(1);
+    expect(byQueue.get('biuro.month-package.requested')?.batchSize).toBe(1);
+    expect(byQueue.get('biuro.month-package.requested')?.localConcurrency ?? 1).toBe(1);
+    // `attempt` liczy od 0, więc na próbie o tym numerze runner odpuszcza klienta z nieznanym błędem.
+    expect(byQueue.get('biuro.month-package.requested')?.maxRetries).toBe(PONOWIEN_PACZKI);
   });
 });
