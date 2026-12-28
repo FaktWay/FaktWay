@@ -35,7 +35,7 @@ import { NonRetriableError } from '../errors';
 export const PONOWIEN_PACZKI = 2;
 
 const BLAD_PACZKI = 'Nie udało się przygotować paczki. Zleć ją ponownie albo napisz do nas.';
-const NIKT_NIE_WSZEDL = 'Do paczki nie wszedł żaden klient. Powód stoi przy każdym z nich.';
+const NIKT_NIE_WSZEDL = 'Do paczki nie wszedł żaden klient.';
 const BRAK_DOSTEPU = 'Osoba, która zleciła paczkę, nie ma już dostępu do tej firmy.';
 
 /** Dane zdarzenia `biuro/month-package.requested`. */
