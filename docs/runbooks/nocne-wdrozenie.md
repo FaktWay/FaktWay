@@ -58,22 +58,29 @@ zniknięcie pingu to alarm, że noc się w ogóle nie odbyła.
 ## Migracje: co przechodzi automatycznie
 
 `kontrola-migracji.mjs` czyta migrację bez komentarzy, tekstów w apostrofach
-i ciał funkcji (te przy wgraniu się nie wykonują; ciało bloku `DO` tak). Przepuszcza
+i ciał funkcji, które przy wgraniu się nie wykonują. Ciało bloku `DO` czyta całe, a ciało
+funkcji wtedy, gdy ta sama migracja ją zakłada i wywołuje (`SELECT f()`, `PERFORM f()`, `CALL f()`). Przepuszcza
 wzorce addytywne: `CREATE`, `ALTER TABLE ... ADD`, zastępowanie
 (`DROP POLICY/TRIGGER/FUNCTION/INDEX/VIEW/CONSTRAINT`, `DROP NOT NULL`),
-`GRANT` i `REVOKE`, `INSERT`, `COMMENT`.
+`GRANT` i `REVOKE`, `INSERT` (także `ON CONFLICT DO UPDATE`), `MERGE`, który tylko dodaje, `COMMENT`.
 
 Zatrzymuje (wymaga człowieka): `DROP TABLE/SCHEMA/DATABASE/ROLE/TYPE/SEQUENCE/EXTENSION`,
-`DROP COLUMN`, `TRUNCATE`, `DELETE FROM`, `UPDATE` na wierszach, `RENAME` w
+`DROP COLUMN`, `TRUNCATE`, `DELETE FROM` i `UPDATE` na wierszach (także po `WITH`
+i w jego środku), `MERGE`, który usuwa albo zmienia wiersze, dynamiczny SQL (`EXECUTE`) w bloku `DO`, `RENAME` w
 `ALTER TABLE`, zmianę typu kolumny, wyłączenie RLS, `SUPERUSER` i `BYPASSRLS`,
-`ALTER SYSTEM`, `COPY ... PROGRAM`. Zatrzymuje też migrację bez linii fazy w nagłówku
+`ALTER SYSTEM`, `COPY ... PROGRAM` i polecenia psql (`\gexec`, `\set`). W bloku `DO` słowa `EXECUTE` i `TRUNCATE`
+zatrzymują zawsze, także w `GRANT EXECUTE`, `EXECUTE FUNCTION` i `REVOKE ... TRUNCATE`:
+uprawnienia i wyzwalacze zapisuj poza blokiem. Zatrzymuje też migrację bez linii fazy w nagłówku
 i taką, w której numer „PRZED” jest wyższy niż numer „PO wdrożeniu”
 (kolejności numerów nie da się wtedy zachować przy jednym wdrożeniu).
 
+Kontrola widzi tylko tekst jednej migracji. Nie widzi wywołania funkcji założonej wcześniej,
+tego, co zrobi wyzwalacz, ani `INSERT ... ON CONFLICT DO UPDATE`, który nadpisuje istniejące wiersze: to ocenia się przy PR z migracją.
+
 Nagłówek każdej nowej migracji ma linię `-- KIEDY WGRAĆ: PRZED wdrożeniem …` albo `-- KIEDY WGRAĆ: PO wdrożeniu …`
-z powodem (od 00207 wymaga jej test rejestru; kontrola przyjmuje też zapis `-- Wdrożenie: PRZED|PO`). Z 187
-istniejących migracji kontrola zatrzymałaby 9, wszystkie sprzed 00164, które
-robią `UPDATE`, `DELETE` albo `DROP COLUMN`; migracje od 00164 przechodzą (poza 00200,
+z powodem (od 00207 wymaga jej test rejestru; kontrola przyjmuje też zapis `-- Wdrożenie: PRZED|PO`). Ze starszych
+migracji kontrola zatrzymałaby 12, wszystkie sprzed 00164, które robią `UPDATE`,
+`DELETE`, `DROP COLUMN` albo `EXECUTE` w bloku `DO`; migracje od 00164 przechodzą (poza 00200,
 wgraną już bez nagłówka fazy, i 00251, która usuwa wiersze i czeka na zgodę właściciela).
 
 ### Migracje zatrzymane
