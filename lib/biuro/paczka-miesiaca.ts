@@ -13,6 +13,8 @@ export interface PlikPaczki {
   nazwa: string;
   /** `null`: klucz jest zapisany, a plik jeszcze nie leży w magazynie. */
   rozmiar: number | null;
+  /** Numer z listy ostatniego klienta, którego opisało zestawienie w tym pliku. */
+  doLp: number;
 }
 
 /** Czego brakuje w folderze klienta; ten sam powód to jeden wpis. */
@@ -51,9 +53,6 @@ export interface KlientPaczkiRow {
   dokumentow: number | null;
   braki: BrakKlienta[];
 }
-
-/** Tyle godzin gotowy plik da się pobrać; potem usuwa go `cron.document-archive-cleanup`. */
-export const PACZKA_GODZIN = 24;
 
 /** Argument `biuro_zlec_paczke`: w kolejności listy, `powod` null przy kliencie, który wchodzi. */
 export interface KlientDoZlecenia {
