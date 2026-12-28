@@ -51,7 +51,7 @@ const wiersz = (n: number): BiuroStanMiesiacaRow => ({
   dokumenty_komplet_kto: null, sprawdzone_wyjatki: [], zatwierdzono_o: null, zatwierdzil: null, kwoty_wyslano_o: null,
 });
 /** Zaznaczanie jest w biurze, w którym pracują co najmniej dwie osoby (Z-180). */
-const ZESPOL = [901, 902].map((n, i) => ({ biuro_id: uuid(900), user_id: uuid(n), nazwa: `Osoba ${n}`, rola: i === 0 ? 'wlasciciel' : 'pracownik', ja: i === 0, firmy: [] }));
+const ZESPOL = [901, 902].map((n, i) => ({ biuro_id: uuid(900), user_id: uuid(n), nazwa: `Osoba ${n}`, rola: i === 0 ? 'wlasciciel' : 'pracownik', ja: i === 0, widok: null, firmy: [] }));
 const plan = (o: Partial<PodsumowaniePaczki> = {}) => ({ success: true, podsumowanie: { skrot: SKROT, wchodza: ['Firma 1', 'Firma 3'], pominieci: [{ powod: 'Miesiąc czeka na zatwierdzenie.', firmy: ['Firma 2'] }], bezDostepu: 0, ...o } });
 const stanem = (o: Partial<StanPaczek> = {}): StanPaczek => ({ trwa: null, blad: null, gotowe: [], ...o });
 const trwa = (gotowych: number, utknela = false) => stanem({ trwa: { id: PACZKA, miesiac: MIESIAC, gotowych, wszystkich: 31, utknela } });
